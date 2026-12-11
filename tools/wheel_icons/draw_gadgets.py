@@ -179,6 +179,21 @@ def qspecs():
     return im
 
 
+def open_hand():
+    im, d = canvas()
+    # an open hand, palm on, fingers up and a little spread: round ends, no corners
+    rrect(d, 130, 240, 382, 480, 100)  # palm
+    for x, top, tilt in ((160, 110, -8), (222, 60, -3), (288, 70, 3), (348, 130, 8)):
+        w = 56
+        pts = rotated([(x - w / 2, top), (x + w / 2, top), (x + w / 2, 300), (x - w / 2, 300)], x, 300, tilt)
+        poly(d, pts)
+        cx, cy = rotated([(x, top)], x, 300, tilt)[0]
+        ellipse(d, cx, cy, w / 2)
+    thumb = [(150, 380), (95, 300), (60, 250)]  # out to the side, rounded
+    line(d, thumb, 64)
+    return im
+
+
 def finish(im, size=256):
     a = im.resize((size, size), Image.LANCZOS)
     w = Image.new("L", (size, size), 255)
@@ -207,7 +222,7 @@ def watch_laser():
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-GADGETS = {"Watch": watch_laser, "CarKey": stunner, "Grapple": grapple, "Shaver": shaver, "Card": decryptor, "Worm": qworm, "Pen": qpen,
+GADGETS = {"Melee": open_hand, "Watch": watch_laser, "CarKey": stunner, "Grapple": grapple, "Shaver": shaver, "Card": decryptor, "Worm": qworm, "Pen": qpen,
            "Specs": qspecs}
 
 if __name__ == "__main__":
