@@ -31,7 +31,6 @@ constexpr uint32_t kPartIndex = 0x08;
 constexpr uint32_t kLevel = 0x1F658C;       // the level being played
 constexpr uint32_t kMultiplayer = 0x260018;  // nonzero in a multiplayer game
 constexpr uint32_t kGameState = 0x6AA70;
-constexpr uint32_t kInLevel = 2;
 constexpr uint32_t kPlayer1 = 0x1F6654;  // player 1's character, null outside a level
 constexpr uint32_t kCharacterInventory = 0xBC;
 
@@ -77,9 +76,9 @@ std::vector<Part> MissionParts(uint32_t level) {
     return parts;
 }
 
-bool InMission(X86Context& ctx) {
+// single player in a mission's level; the pause has its own game state, so player 1's character says a level is up
+bool InMission(X86Context&) {
     if (R32(kMultiplayer)) return false;
-    if (kernel::CallGuest(ctx, kGameState, {}) != kInLevel) return false;
     return R32(kPlayer1) && !MissionParts(R32(kLevel)).empty();
 }
 
@@ -96,7 +95,14 @@ void LeaveThePause(X86Context& ctx, uint32_t player) {
 
 std::vector<app::RecompPages::Line> game::CheckpointLines(X86Context& ctx) {
     std::vector<app::RecompPages::Line> lines;
-    if (!InMission(ctx)) return lines;
+    if (!InMission(ctx)) {
+        static int logged = 0;
+        if (logged++ < 8) {
+            LOGR("checkpoints: none, multiplayer %u, player %08X, level %08X, state %u", R32(kMultiplayer),
+                 R32(kPlayer1), R32(kLevel), kernel::CallGuest(ctx, kGameState, {}));
+        }
+        return lines;
+    }
     lines.push_back({kLastCheckpoint, {}});
     uint32_t level = R32(kLevel);
     std::vector<Part> parts = MissionParts(level);
