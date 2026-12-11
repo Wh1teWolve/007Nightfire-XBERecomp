@@ -2,8 +2,11 @@
 // asks for the object's removal (+0xDA bit 0), and the frame's object loop (0x2DD00) frees each object so marked
 // with 0x2D080. That call, from the loop, is passed over for a dead character, so the body stays where it fell; past
 // kMaxBodies the oldest goes as before, so the object pool and the NPC spawners keep room.
+#include <cmath>
 #include <cstdint>
 #include <deque>
+
+#include "game/bodies.h"
 
 #include "core/log.h"
 #include "kernel/memory.h"
@@ -15,6 +18,7 @@ using kernel::G;
 using kernel::R32;
 
 constexpr uint32_t kFromObjectLoop = 0x2DDCC;  // the return address of 0x2D080's call in the frame's object loop
+constexpr uint32_t kUnlinkFromLoop = 0x2DDC6;  // and of 0x6FBA0's, just before: it takes the object out of its rooms
 constexpr uint32_t kObjectType = 0xDB;
 constexpr uint8_t kCharacter = 2;
 constexpr uint32_t kObjectData = 0xBC;
@@ -73,7 +77,107 @@ void Forget(uint32_t object) {
     }
 }
 
+
 }  // namespace
+
+// takes an object out of the rooms it is drawn in, cdecl (object); the loop does it before freeing one, which a body
+// kept would otherwise go without: drawn until it leaves the view, then never again
+X86_EXTERN_FUNC(__imp__sub_0006FBA0);
+X86_FUNC(sub_0006FBA0) {
+    uint32_t object = R32(ctx.esp + 4);
+    if (object && R32(ctx.esp) == kUnlinkFromLoop && !Released(object) && Dead(object) && Keep(object)) {
+        kernel::Return(ctx, 0, 0);
+        return;
+    }
+    __imp__sub_0006FBA0(ctx, base);
+}
+
+namespace {
+
+// Shots through bodies: the shot's path, from where it was fired to what it hit, against each body as a capsule
+// along the ground in the way it faces, which is how a body lies. Positions are +0x24 (x, y up, z), the facing the
+// angle at +0x40 (sin to x, cos to z, as the character update moves along it).
+
+constexpr uint32_t kObjects = 0x1DF34C;
+constexpr uint32_t kNext = 0x14;
+constexpr uint32_t kPosition = 0x24;
+constexpr uint32_t kFacing = 0x40;
+constexpr uint32_t kShooter = 0x24;  // in the shot's data
+constexpr uint32_t kContactPosition = 0x38;
+constexpr float kEyeHeight = 1.55f;
+constexpr float kBodyHalfLength = 0.85f;
+constexpr float kBodyHeight = 0.22f;
+constexpr float kBodyRadius = 0.38f;
+constexpr float kJolt = 0.05f;
+
+struct V {
+    float x, y, z;
+};
+V operator-(V a, V b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+V operator+(V a, V b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+V operator*(V a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+float Dot(V a, V b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+// the closest points of segments p0-p1 and q0-q1: s and t along them
+float SegmentDistance(V p0, V p1, V q0, V q1, float& s, float& t) {
+    V d1 = p1 - p0, d2 = q1 - q0, r = p0 - q0;
+    float a = Dot(d1, d1), e = Dot(d2, d2), f = Dot(d2, r);
+    float c = Dot(d1, r), b = Dot(d1, d2), den = a * e - b * b;
+    s = den > 1e-6f ? std::fmin(std::fmax((b * f - c * e) / den, 0.0f), 1.0f) : 0.0f;
+    t = e > 1e-6f ? (b * s + f) / e : 0.0f;
+    if (t < 0.0f) {
+        t = 0.0f;
+        s = a > 1e-6f ? std::fmin(std::fmax(-c / a, 0.0f), 1.0f) : 0.0f;
+    } else if (t > 1.0f) {
+        t = 1.0f;
+        s = a > 1e-6f ? std::fmin(std::fmax((b - c) / a, 0.0f), 1.0f) : 0.0f;
+    }
+    V gap = (p0 + d1 * s) - (q0 + d2 * t);
+    return std::sqrt(Dot(gap, gap));
+}
+
+}  // namespace
+
+bool game::ShotThroughBody(uint32_t shot, uint32_t contact, float at[3], float dir[3]) {
+    uint32_t data = shot ? R32(shot + kObjectData) : 0;
+    uint32_t shooter = data ? R32(data + kShooter) : 0;
+    if (!shooter) return false;
+    V from = G<V>(shooter + kPosition) + V{0.0f, kEyeHeight, 0.0f};
+    V to = G<V>(contact + kContactPosition);
+    float length = std::sqrt(Dot(to - from, to - from));
+    if (length < 0.01f) return false;
+    uint32_t best = 0;
+    float best_s = 2.0f;
+    for (uint32_t object = R32(kObjects); object; object = R32(object + kNext)) {
+        if (object == shooter || !Dead(object)) continue;
+        V root = G<V>(object + kPosition);
+        float facing = G<float>(object + kFacing);
+        V along{std::sin(facing) * kBodyHalfLength, 0.0f, std::cos(facing) * kBodyHalfLength};
+        V lift{0.0f, kBodyHeight, 0.0f};
+        float s, t;
+        float d = SegmentDistance(from, to, root + lift - along, root + lift + along, s, t);
+        if (d < kBodyRadius && s < best_s) {
+            best = object;
+            best_s = s;
+        }
+    }
+    static int logged = 0;
+    if (logged++ < 24) {
+        V p = G<V>(shooter + kPosition);
+        LOGR("bodies: shot from %.2f %.2f %.2f to %.2f %.2f %.2f, %s", p.x, p.y, p.z, to.x, to.y, to.z,
+             best ? "through a body" : "no body");
+    }
+    if (!best) return false;
+    V d = (to - from) * (1.0f / length);
+    V hit = from + (to - from) * best_s;
+    at[0] = hit.x, at[1] = hit.y, at[2] = hit.z;
+    dir[0] = d.x, dir[1] = d.y, dir[2] = d.z;
+    // the jolt: pushed along the shot, over the ground
+    V& position = G<V>(best + kPosition);
+    position.x += d.x * kJolt;
+    position.z += d.z * kJolt;
+    return true;
+}
 
 // frees an object, cdecl (object); the level's end and other callers free bodies as before
 X86_EXTERN_FUNC(__imp__sub_0002D080);
