@@ -17,6 +17,10 @@
 #endif
 #include <windows.h>
 #include <mmsystem.h>
+#include <objbase.h>
+#include <xaudio2.h>
+#pragma comment(lib, "xaudio2.lib")
+#pragma comment(lib, "ole32.lib")
 
 #include <algorithm>
 #include <array>
@@ -57,13 +61,10 @@ constexpr uint32_t kAlongNormal = 0x1A;  // byte: made along the normal, on wall
 constexpr uint32_t kAtPoint = 0x1B;      // byte: at the contact itself, not off the surface
 constexpr uint32_t kDust = 0;
 constexpr uint32_t kSmoke = 1;
-constexpr uint32_t kFlash = 2;
 
 constexpr uint32_t kSmokeSprite = 0x2000039;
-constexpr uint32_t kFlashSprite = 0x2000124;
 constexpr uint32_t kDustKind = 9;
 constexpr uint32_t kSmokeKind = 10;
-constexpr uint32_t kFlashKind = 5;
 
 // the contact
 constexpr uint32_t kContactMaterial = 0x44;  // byte, low six bits
@@ -72,6 +73,8 @@ constexpr uint32_t kContactObject = 0x4C;  // what was hit
 constexpr uint32_t kObjectType = 0xDB;     // byte
 constexpr uint8_t kCharacter = 2;
 constexpr uint32_t kObjectData = 0xBC;
+constexpr uint32_t kObjectFlags = 0xCC;
+constexpr uint32_t kDeadFlag = 0x20;  // a character's death sets it
 constexpr uint32_t kShooter = 0x24;  // in the shot's data
 constexpr uint32_t kBullet = 1;      // the flags' puff bit
 constexpr uint32_t kDebrisAndSound = 0x20;  // the material's debris and its +0x84 sound; LAST has neither
@@ -119,11 +122,12 @@ constexpr Dust kAddedDust[] = {
     {21, 0x7F7F7F7F},  // GENERIC
 };
 
-// dark, near opaque red: the game's tinted smoke reads as pink when it is light
+// Strong, opaque red. A colour's bytes run to 0xFF (the stock flashes are 0xFFFFFFFF); the flash slot is a third
+// puff, as a flash draws added light, which turns red into pink on a bright wall.
 constexpr Particle kBloodParticles[] = {
-    {kSmokeSprite, kDustKind, 0x3A02027F, 0x00000000, 0.012f, 0.05f, 30, 1, 0},
-    {kSmokeSprite, kSmokeKind, 0x2C01017F, 0x00000000, 0.04f, 0.16f, 40, 0, 0},
-    {kFlashSprite, kFlashKind, 0x5A06067F, 0x20000040, 0.8f, 1.3f, 3, 0, 1},
+    {kSmokeSprite, kDustKind, 0x9A0404FF, 0x50000000, 0.02f, 0.07f, 34, 1, 0},
+    {kSmokeSprite, kSmokeKind, 0x6E0202E8, 0x38000000, 0.05f, 0.24f, 48, 0, 0},
+    {kSmokeSprite, kDustKind, 0xB00808FF, 0x60000000, 0.03f, 0.1f, 16, 0, 1},
 };
 
 // The spray: droplets of the falling kinds out of the far side of the body and a few back towards the shooter. The
@@ -132,23 +136,23 @@ constexpr uint32_t kSpawn = 0xCD140;  // cdecl (room, position, velocity, 0, sta
 constexpr uint32_t kContactNormal = 0x10;    // towards the shooter
 constexpr uint32_t kContactPosition = 0x38;
 constexpr uint32_t kContactRoom = 0x48;
-constexpr uint32_t kFallingKind = 3;  // falls a little each frame
-constexpr uint32_t kDriftingKind = 0;  // slows and sinks
-constexpr uint32_t kDropColour = 0x3002027F;
-constexpr uint32_t kMistColour = 0x2401017F;
-constexpr int kExitDrops = 9;
-constexpr int kBackDrops = 3;
-constexpr int kExitMists = 3;
-constexpr float kExitSpeed = 2.4f;
-constexpr float kBackSpeed = 1.1f;
-constexpr float kSpread = 0.9f;
-constexpr float kLift = 0.6f;
-constexpr float kDropStart = 0.010f;
-constexpr float kDropEnd = 0.006f;
-constexpr uint16_t kDropLife = 40;
-constexpr float kMistStart = 0.03f;
-constexpr float kMistEnd = 0.11f;
-constexpr uint16_t kMistLife = 34;
+// kind 0 slows and falls, as the stock sparks (0x68EFB, sizes 0.05 to 0.2); kind 7 rises as smoke
+constexpr uint32_t kDropKind = 0;
+constexpr uint32_t kDropColour = 0x8A0303FF;
+constexpr uint32_t kMistColour = 0x700202D0;
+constexpr int kExitDrops = 12;
+constexpr int kBackDrops = 4;
+constexpr int kExitMists = 4;
+constexpr float kExitSpeed = 3.2f;
+constexpr float kBackSpeed = 1.4f;
+constexpr float kSpread = 1.1f;
+constexpr float kLift = 0.8f;
+constexpr float kDropStart = 0.035f;
+constexpr float kDropEnd = 0.02f;
+constexpr uint16_t kDropLife = 38;
+constexpr float kMistStart = 0.06f;
+constexpr float kMistEnd = 0.26f;
+constexpr uint16_t kMistLife = 40;
 
 uint32_t Darker(uint32_t rgba) {
     uint32_t out = rgba & 0xFF;
@@ -284,9 +288,80 @@ std::vector<uint8_t> LoadHitSound() {
     return Tick();
 }
 
+// The sound plays through an XAudio2 of its own, in the game's audio session: PlaySound goes by Windows' system
+// sounds, which can be muted on their own.
+struct HitVoice {
+    IXAudio2* audio = nullptr;
+    std::array<IXAudio2SourceVoice*, 4> voices{};  // a few, so quick hits overlap
+    size_t next = 0;
+    std::vector<uint8_t> wav;
+    WAVEFORMATEX format{};
+    const uint8_t* samples = nullptr;
+    uint32_t bytes = 0;
+};
+
+// the fmt and data chunks of a RIFF WAVE
+bool ParseWav(HitVoice& v) {
+    const std::vector<uint8_t>& w = v.wav;
+    if (w.size() < 12 || std::memcmp(w.data(), "RIFF", 4) || std::memcmp(w.data() + 8, "WAVE", 4)) return false;
+    bool format = false;
+    for (size_t at = 12; at + 8 <= w.size();) {
+        uint32_t size = 0;
+        std::memcpy(&size, w.data() + at + 4, 4);
+        const uint8_t* body = w.data() + at + 8;
+        if (at + 8 + size > w.size()) size = uint32_t(w.size() - at - 8);
+        if (!std::memcmp(w.data() + at, "fmt ", 4) && size >= 16) {
+            std::memcpy(&v.format, body, 16);
+            v.format.cbSize = 0;
+            format = true;
+        } else if (!std::memcmp(w.data() + at, "data", 4)) {
+            v.samples = body;
+            v.bytes = size;
+        }
+        at += 8 + size + (size & 1);
+    }
+    return format && v.samples && v.bytes && v.format.wFormatTag == WAVE_FORMAT_PCM;
+}
+
+HitVoice* OpenHitVoice() {
+    static HitVoice v;
+    static bool tried = false;
+    if (tried) return v.audio ? &v : nullptr;
+    tried = true;
+    v.wav = LoadHitSound();
+    if (!ParseWav(v)) {
+        LOGR("impacts: hit sound file is not 16 bit PCM, using the tick");
+        v.wav = Tick();
+        if (!ParseWav(v)) return nullptr;
+    }
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IXAudio2MasteringVoice* master = nullptr;
+    if (FAILED(XAudio2Create(&v.audio, 0, XAUDIO2_DEFAULT_PROCESSOR)) ||
+        FAILED(v.audio->CreateMasteringVoice(&master))) {
+        LOGR("impacts: no XAudio2 for the hit sound");
+        v.audio = nullptr;
+        return nullptr;
+    }
+    for (IXAudio2SourceVoice*& voice : v.voices) {
+        if (FAILED(v.audio->CreateSourceVoice(&voice, &v.format))) voice = nullptr;
+    }
+    return &v;
+}
+
 void PlayHitSound() {
-    static const std::vector<uint8_t> sound = LoadHitSound();
-    PlaySoundW(reinterpret_cast<LPCWSTR>(sound.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    HitVoice* v = OpenHitVoice();
+    if (!v) return;
+    IXAudio2SourceVoice* voice = v->voices[v->next];
+    v->next = (v->next + 1) % v->voices.size();
+    if (!voice) return;
+    voice->Stop();
+    voice->FlushSourceBuffers();
+    XAUDIO2_BUFFER buffer{};
+    buffer.AudioBytes = v->bytes;
+    buffer.pAudioData = v->samples;
+    buffer.Flags = XAUDIO2_END_OF_STREAM;
+    voice->SubmitSourceBuffer(&buffer);
+    voice->Start();
 }
 
 uint32_t g_seed = 0x9E3779B9u;
@@ -320,12 +395,13 @@ void Spray(X86Context& ctx, uint32_t contact) {
         float speed = (exit ? -kExitSpeed : kBackSpeed) * (0.6f + 0.4f * std::abs(Random()));
         Vec v{n.x * speed + Random() * kSpread, n.y * speed + Random() * kSpread + kLift,
               n.z * speed + Random() * kSpread};
-        Spawn(ctx, room, at, v, kFallingKind, kDropColour, kDropStart, kDropEnd, kDropLife);
+        float size = 0.7f + 0.3f * std::abs(Random());
+        Spawn(ctx, room, at, v, kDropKind, kDropColour, kDropStart * size, kDropEnd * size, kDropLife);
     }
     for (int i = 0; i < kExitMists; i++) {
-        float speed = -kExitSpeed * 0.35f * float(i + 1);
-        Vec v{n.x * speed + Random() * 0.2f, n.y * speed + Random() * 0.2f, n.z * speed + Random() * 0.2f};
-        Spawn(ctx, room, at, v, kDriftingKind, kMistColour, kMistStart, kMistEnd, kMistLife);
+        float speed = -kExitSpeed * 0.25f * float(i + 1);
+        Vec v{n.x * speed + Random() * 0.3f, n.y * speed + Random() * 0.3f, n.z * speed + Random() * 0.3f};
+        Spawn(ctx, room, at, v, kDropKind, kMistColour, kMistStart, kMistEnd, kMistLife);
     }
 }
 
@@ -344,6 +420,17 @@ bool ShotByPlayer1(uint32_t shot) {
 
 namespace game {
 void NpcLogHit(uint32_t object, uint32_t shot);  // TEMPORARY, npc_log.cpp
+}
+
+// a bullet's flash on a character it hurt (eax the shot's data, edx the contact, esi the character): white, drawn
+// over the blood
+X86_EXTERN_FUNC(__imp__sub_00036430);
+X86_FUNC(sub_00036430) {
+    if (game::Opt().blood) {
+        kernel::Return(ctx, ctx.eax, 0);
+        return;
+    }
+    __imp__sub_00036430(ctx, base);
 }
 
 // the hit effects, cdecl (contact, shot, flags, scale)
@@ -375,5 +462,8 @@ X86_FUNC(sub_00070430) {
         Spray(ctx, contact);
         ctx.eax = eax;
     }
-    if (character && o.hit_sound && ShotByPlayer1(shot)) PlayHitSound();
+    // not on a body: its death marks it (0x20) a frame after the killing shot
+    uint32_t object = contact ? R32(contact + kContactObject) : 0;
+    bool body = object && (R32(object + kObjectFlags) & kDeadFlag);
+    if (character && !body && o.hit_sound && ShotByPlayer1(shot)) PlayHitSound();
 }
