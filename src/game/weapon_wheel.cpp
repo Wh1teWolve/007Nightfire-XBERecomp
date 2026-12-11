@@ -58,6 +58,8 @@ constexpr uint32_t kActionState = 0xD0;
 constexpr uint32_t kText = 0x6D460;    // cdecl (id, 0): the text, or 0
 constexpr uint32_t kUsable = 0xB9EB0;  // cdecl (controller, record): it has the ammo to be taken out
 
+constexpr int kUnarmed = 1;
+
 uint32_t Record(int r) { return kRecords + uint32_t(r) * kRecordSize; }
 uint32_t Slot(uint32_t controller, int r) { return controller + kControllerSlots + uint32_t(r) * kSlotSize; }
 
@@ -135,8 +137,12 @@ void Add(X86Context& ctx, uint32_t controller, int in_hand, int first, int last,
         item.current = in_hand == r || (in_hand > 0 && G<uint8_t>(Record(in_hand) + kRecordBase) == base);
         item.name = Text(ctx, R32(Record(r) + kRecordName));
         if (item.name.empty()) item.name = Text(ctx, R32(Record(base) + kRecordName));
-        if (item.name.empty()) item.name = "?";
         item.ammo = Ammo(controller, base, r);
+        if (item.name.empty() && base == kUnarmed) {
+            item.name = "Unarmed";  // the first record, which has no name
+            item.ammo.clear();
+        }
+        if (item.name.empty()) item.name = "?";
         items.push_back(std::move(item));
     }
 }
