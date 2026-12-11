@@ -264,13 +264,13 @@ int IconFor(const Item& item) {
     if (Has(n, {"satchel", "charge", "mine", "bomb", "c4"})) return kExplosive;
     if (Has(n, {"sniper", "covert", "scope"})) return kSniper;
     if (Has(n, {"launcher", "rocket", "at-420", "sentinel", "missile"})) return kLauncher;
-    if (Has(n, {"shotgun", "frinesi", "special 12"})) return kShotgun;
-    if (Has(n, {"commando", "sg5", "bullpup"})) return kBullpup;
+    if (Has(n, {"shotgun", "frinesi", "special 12", "spas"})) return kShotgun;
+    if (Has(n, {"commando", "sg5", "sg 552", "bullpup"})) return kBullpup;
     if (Has(n, {"storm", "m32", "uzi", "mac"})) return kUzi;
     if (Has(n, {"m9k", "smg", "mp5", "mp9"})) return kSmg;
-    if (Has(n, {"rifle", "assault", "carbine"})) return kRifle;
-    if (Has(n, {"p2k", "kowloon", "type 40"})) return kGlock;
-    if (Has(n, {"raptor", "magnum", "golden", "mustang"})) return kMagnum;
+    if (Has(n, {"rifle", "assault", "carbine", "famas"})) return kRifle;
+    if (Has(n, {"p2k", "p99", "kowloon", "type 40", "glock"})) return kGlock;
+    if (Has(n, {"raptor", "magnum", "eagle", "golden", "mustang"})) return kMagnum;
     return kPistol;
 }
 
