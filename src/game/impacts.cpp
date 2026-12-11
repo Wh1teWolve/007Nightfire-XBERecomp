@@ -27,6 +27,7 @@
 #include <iterator>
 #include <vector>
 
+#include "common/guest_call.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "kernel/memory.h"
@@ -118,11 +119,36 @@ constexpr Dust kAddedDust[] = {
     {21, 0x7F7F7F7F},  // GENERIC
 };
 
+// dark, near opaque red: the game's tinted smoke reads as pink when it is light
 constexpr Particle kBloodParticles[] = {
-    {kSmokeSprite, kDustKind, 0x6A06067F, 0x00000000, 0.008f, 0.03f, 32, 1, 0},
-    {kSmokeSprite, kSmokeKind, 0x4A04047F, 0x00000000, 0.03f, 0.12f, 36, 0, 0},
-    {kFlashSprite, kFlashKind, 0x7F10107F, 0x60000040, 1.0f, 1.8f, 4, 0, 1},
+    {kSmokeSprite, kDustKind, 0x3A02027F, 0x00000000, 0.012f, 0.05f, 30, 1, 0},
+    {kSmokeSprite, kSmokeKind, 0x2C01017F, 0x00000000, 0.04f, 0.16f, 40, 0, 0},
+    {kFlashSprite, kFlashKind, 0x5A06067F, 0x20000040, 0.8f, 1.3f, 3, 0, 1},
 };
+
+// The spray: droplets of the falling kinds out of the far side of the body and a few back towards the shooter. The
+// spawn (0xCD140) takes a velocity in units a second; the world's Y is up.
+constexpr uint32_t kSpawn = 0xCD140;  // cdecl (room, position, velocity, 0, start, end, sprite, kind, colour, end colour, life)
+constexpr uint32_t kContactNormal = 0x10;    // towards the shooter
+constexpr uint32_t kContactPosition = 0x38;
+constexpr uint32_t kContactRoom = 0x48;
+constexpr uint32_t kFallingKind = 3;  // falls a little each frame
+constexpr uint32_t kDriftingKind = 0;  // slows and sinks
+constexpr uint32_t kDropColour = 0x3002027F;
+constexpr uint32_t kMistColour = 0x2401017F;
+constexpr int kExitDrops = 9;
+constexpr int kBackDrops = 3;
+constexpr int kExitMists = 3;
+constexpr float kExitSpeed = 2.4f;
+constexpr float kBackSpeed = 1.1f;
+constexpr float kSpread = 0.9f;
+constexpr float kLift = 0.6f;
+constexpr float kDropStart = 0.010f;
+constexpr float kDropEnd = 0.006f;
+constexpr uint16_t kDropLife = 40;
+constexpr float kMistStart = 0.03f;
+constexpr float kMistEnd = 0.11f;
+constexpr uint16_t kMistLife = 34;
 
 uint32_t Darker(uint32_t rgba) {
     uint32_t out = rgba & 0xFF;
@@ -263,6 +289,46 @@ void PlayHitSound() {
     PlaySoundW(reinterpret_cast<LPCWSTR>(sound.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
+uint32_t g_seed = 0x9E3779B9u;
+float Random() {  // -1 to 1
+    g_seed = g_seed * 1664525u + 1013904223u;
+    return float(g_seed >> 8) / float(1u << 23) - 1.0f;
+}
+
+struct Vec {
+    float x, y, z;
+};
+
+void Spawn(X86Context& ctx, uint32_t room, const Vec& at, const Vec& velocity, uint32_t kind, uint32_t colour,
+           float start, float end, uint16_t life) {
+    static const uint32_t scratch = mem::AllocSystem(sizeof(Vec) * 2);
+    std::memcpy(kernel::HostPtr(scratch), &at, sizeof(Vec));
+    std::memcpy(kernel::HostPtr(scratch + sizeof(Vec)), &velocity, sizeof(Vec));
+    float scale = float(std::clamp<uint32_t>(game::Opt().impact_size, game::kMinImpactSize, game::kMaxImpactSize)) /
+                  100.0f;
+    kernel::CallGuest(ctx, kSpawn,
+                      {room, scratch, scratch + uint32_t(sizeof(Vec)), 0, game::Bits(start * scale),
+                       game::Bits(end * scale), kSmokeSprite, kind, colour, colour & 0xFFFFFF00u, life});
+}
+
+void Spray(X86Context& ctx, uint32_t contact) {
+    Vec at = G<Vec>(contact + kContactPosition);
+    Vec n = G<Vec>(contact + kContactNormal);
+    uint32_t room = R32(contact + kContactRoom);
+    for (int i = 0; i < kExitDrops + kBackDrops; i++) {
+        bool exit = i < kExitDrops;
+        float speed = (exit ? -kExitSpeed : kBackSpeed) * (0.6f + 0.4f * std::abs(Random()));
+        Vec v{n.x * speed + Random() * kSpread, n.y * speed + Random() * kSpread + kLift,
+              n.z * speed + Random() * kSpread};
+        Spawn(ctx, room, at, v, kFallingKind, kDropColour, kDropStart, kDropEnd, kDropLife);
+    }
+    for (int i = 0; i < kExitMists; i++) {
+        float speed = -kExitSpeed * 0.35f * float(i + 1);
+        Vec v{n.x * speed + Random() * 0.2f, n.y * speed + Random() * 0.2f, n.z * speed + Random() * 0.2f};
+        Spawn(ctx, room, at, v, kDriftingKind, kMistColour, kMistStart, kMistEnd, kMistLife);
+    }
+}
+
 bool HitsCharacter(uint32_t contact) {
     uint32_t object = R32(contact + kContactObject);
     return object && G<uint8_t>(object + kObjectType) == kCharacter;
@@ -305,6 +371,9 @@ X86_FUNC(sub_00070430) {
     if (bleeds) {
         G<uint8_t>(contact + kContactMaterial) = material;
         kernel::W32(ctx.esp + 12, flags);
+        uint32_t eax = ctx.eax;
+        Spray(ctx, contact);
+        ctx.eax = eax;
     }
     if (character && o.hit_sound && ShotByPlayer1(shot)) PlayHitSound();
 }

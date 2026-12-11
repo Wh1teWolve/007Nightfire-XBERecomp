@@ -39,7 +39,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 ### Effects
 - **Impact Effects** - Bullets kick up dust and smoke in the surface's colour on every solid material, where most of them only flashed.
 - **Impact Size** - Sizes the dust and smoke at a bullet's hit, from 100% (the original) to 400%.
-- **Blood** - A bullet's hit on a character shows a red mist, a red smoke and a red flash.
+- **Blood** - A bullet's hit on a character sprays dark blood: droplets out of the far side and back towards you, a mist and a short flash.
 - **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` beside the exe to replace it.
 
 ### Weapon Wheel
