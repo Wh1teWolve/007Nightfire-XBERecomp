@@ -1091,6 +1091,7 @@ void RestoreDefaults(int page) {
     s = Settings{};
     s.join_ip = join_ip;
     s.fps_cap = kFpsCapRefresh;
+    s.aniso = game::kDefaultAniso;
     game::Opt().skip_intros = game::Options{}.skip_intros;
     game::Opt().fov = game::Options{}.fov;
     game::Opt().viewmodel_fov = game::Options{}.viewmodel_fov;

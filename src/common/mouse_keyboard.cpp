@@ -113,22 +113,27 @@ constexpr Target kActions[] = {
     {{"walk", "WALK", "LAlt"}, kWalk, 0},
     {{"fire", "FIRE", "LMB"}, kFire, 1},
     {{"aim", "MANUAL AIM", "RMB"}, kAim, 1},
-    {{"alt_fire", "ALT FIRE", "Z"}, kAltFire, 1},
+    {{"alt_fire", "ALT FIRE", "F"}, kAltFire, 1},
     {{"reload", "RELOAD", "R"}, kReloadKey, 0},
-    {{"action", "ACTION", "F"}, kActionKey, 0},
-    {{"vision", "VISION MODE", "V"}, kVision, 1},
-    {{"next_weapon", "NEXT WEAPON", "Wheel Down"}, kNextWeapon, 1},
-    {{"prev_weapon", "PREVIOUS WEAPON", "Wheel Up"}, kPrevWeapon, 1},
+    {{"action", "ACTION", "E"}, kActionKey, 0},
+    {{"vision", "VISION MODE", "Q"}, kVision, 1},
+    {{"next_weapon", "NEXT WEAPON", "Wheel Down,4"}, kNextWeapon, 1},
+    {{"prev_weapon", "PREVIOUS WEAPON", "Wheel Up,3"}, kPrevWeapon, 1},
     {{"zoom_in", "ZOOM IN", "Wheel Up"}, kZoom, -1},
     {{"zoom_out", "ZOOM OUT", "Wheel Down"}, kZoom, 1},
+<<<<<<< HEAD
     {{"next_gadget", "NEXT GADGET", "E"}, kNextGadget, 1},
     {{"prev_gadget", "PREVIOUS GADGET", "Q"}, kPrevGadget, 1},
     {{"weapon_wheel", "WEAPON WHEEL", "Tab"}, kImageKey, 0},  // default.xbe's, src/game/weapon_wheel.cpp
+=======
+    {{"next_gadget", "NEXT GADGET", "1"}, kNextGadget, 1},
+    {{"prev_gadget", "PREVIOUS GADGET", "2"}, kPrevGadget, 1},
+>>>>>>> feature/my-defaults
     {{"pause", "PAUSE MENU", "Escape"}, kStart, 1},
     {{"menu_x", "MENU BUTTON X", "X"}, kMenuX, 1},
     {{"menu_y", "MENU BUTTON Y", "Y"}, kMenuY, 1},
     {{"settings_panel", "SETTINGS PANEL", "F10"}, kHostKey, 0},
-    {{"toggle_hud", "TOGGLE HUD", ""}, kHostKey, 0},
+    {{"toggle_hud", "TOGGLE HUD", "F11"}, kHostKey, 0},
     {{"toggle_textures", "TOGGLE TEXTURE REPLACEMENT", ""}, kHostKey, 0},
     {{"noclip", "NOCLIP KEY", "F1"}, kHostKey, 0},  // on the debug page
     {{"look_up", "LOOK UP", "Up"}, kPitch, 1},

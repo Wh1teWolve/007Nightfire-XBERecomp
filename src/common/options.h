@@ -22,6 +22,7 @@ inline constexpr uint32_t kMinVibration = 10;
 inline constexpr uint32_t kMaxVibration = 200;
 inline constexpr uint32_t kMinImpactSize = 100;  // percent of the stock dust and smoke at a shot's hit
 inline constexpr uint32_t kMaxImpactSize = 400;
+inline constexpr uint32_t kDefaultAniso = 16;  // anisotropic filtering with none saved
 inline constexpr uint32_t kGameFov = 75;  // the game's 60 degrees vertical as horizontal degrees on a 4:3 frame
 // the F10 DEBUG page and its cheats, debug builds only
 #ifdef NDEBUG
@@ -45,13 +46,13 @@ enum Language : uint32_t {
 
 struct Options {
     bool skip_intros = false;  // the EA GAMES and MGM INTERACTIVE logos at boot and the intro film
-    uint32_t fov = kGameFov;  // first person play, horizontal degrees on a 4:3 frame
+    uint32_t fov = 80;  // first person play, horizontal degrees on a 4:3 frame
     uint32_t viewmodel_fov = kGameFov;  // the gun and arms
     bool fps_counter = false;
     uint32_t msaa = 0;  // samples a pixel of the screen, 0 off
-    bool taa = false;  // temporal anti aliasing in place of MSAA, over the scene before the HUD
+    bool taa = true;  // temporal anti aliasing in place of MSAA, over the scene before the HUD
     bool fsr = false;  // AMD FSR 3 in place of TAA: the scene drawn at the render resolution and upscaled
-    bool smaa = false;  // over the scene before the HUD; combines with msaa, taa and fsr
+    bool smaa = true;  // over the scene before the HUD; combines with msaa, taa and fsr
     uint32_t ambient_occlusion = 0;  // from the scene's depth: 0 off, 1 SSAO, 2 GTAO
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
@@ -64,11 +65,11 @@ struct Options {
     bool blood = true;  // a bullet's hit on a character shows red mist and a red flash
     bool hit_sound = true;  // a tick when player 1's shot hits a character, hitmarker.wav beside the exe if there
     uint32_t language = 0;  // 0 the Windows display language, then English, French, German, Italian, Spanish, Dutch, Swedish
-    float mouse_sensitivity = 1.0f;  // horizontal
-    float mouse_vertical_sensitivity = 1.0f;
+    float mouse_sensitivity = 1.8f;  // horizontal
+    float mouse_vertical_sensitivity = 1.8f;
     // in manual aim or zoomed in, times the sensitivity above
-    float aim_horizontal_sensitivity = 1.0f;
-    float aim_vertical_sensitivity = 1.0f;
+    float aim_horizontal_sensitivity = 1.8f;
+    float aim_vertical_sensitivity = 1.8f;
     // manual aim keeps the sight in the middle and turns the view, for every weapon, by the input in use
     bool mouse_static_aim = false;
     bool pad_static_aim = false;

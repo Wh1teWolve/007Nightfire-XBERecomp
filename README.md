@@ -20,7 +20,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Display Mode** - Switch between Fullscreen, Borderless and Windowed.
 - **Resolution** - Lists every mode your monitor reports and defaults to your desktop resolution, replacing the original 640x480 resolution.
 - **Render Resolution** - Renders the game at 20% to 200% of the output resolution, allowing supersampling or downscaling independent of the window size.
-- **Field of View** - Sets the horizontal field of view during gameplay from 45 to 140 degrees, with 75 being the game's default. Cutscenes, other cameras and the zoom keep the original.
+- **Field of View** - Sets the horizontal field of view during gameplay from 45 to 140 degrees, defaulting to 80 (the game's own is 75). Cutscenes, other cameras and the zoom keep the original.
 - **Viewmodel Field of View** - Adjusts the first-person weapon and arms field of view, from 45 to 140 degrees, with 75 being the game's default.
 - **Max Frame Rate** - Caps the frame rate to your monitor's refresh rate or a custom value, or removes the cap entirely, replacing the Xbox's 30 FPS limiter.
 - **V-Sync** - Reduces screen tearing.
