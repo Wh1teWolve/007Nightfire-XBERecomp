@@ -398,6 +398,8 @@ void ApplyLevel(X86Context& ctx, uint32_t player) {
 // CHECKPOINTS among the categories while a mission's level is up
 void SetCheckpoints(X86Context& ctx) {
     std::vector<app::RecompPages::Line> checkpoints = game::CheckpointLines(ctx);
+    static int logged = 0;
+    if (logged++ < 16) LOGR("checkpoints: %zu lines for the RECOMP tab", checkpoints.size());
     g_tab.pages.SetExtra(checkpoints.empty() ? "" : kCheckpointsLabel, std::move(checkpoints));
 }
 
