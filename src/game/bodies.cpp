@@ -159,6 +159,7 @@ bool game::ShotThroughBody(uint32_t shot, uint32_t contact, float at[3], float d
     uint32_t best = 0;
     float best_s = 2.0f;
     float best_d = 0.0f;
+    V best_axis0{}, best_axis1{};
     float nearest = 1e9f;
     int bodies = 0;
     for (uint32_t object = R32(kObjects); object; object = R32(object + kNext)) {
@@ -172,6 +173,8 @@ bool game::ShotThroughBody(uint32_t shot, uint32_t contact, float at[3], float d
         bodies++;
         nearest = std::fmin(nearest, d);
         if (d < kBodyRadius && s < best_s) {
+            best_axis0 = root + lift - along;
+            best_axis1 = root + lift + along;
             best = object;
             best_s = s;
             best_d = d;
@@ -189,7 +192,14 @@ bool game::ShotThroughBody(uint32_t shot, uint32_t contact, float at[3], float d
     // where the shot enters the body: back from its nearest pass by what the body's round leaves
     V hit = from + (to - from) * best_s - d * std::sqrt(kBodyRadius * kBodyRadius - best_d * best_d);
     at[0] = hit.x, at[1] = hit.y, at[2] = hit.z;
-    dir[0] = d.x, dir[1] = d.y, dir[2] = d.z;
+    // the body's own surface there, out from its middle line: the blood leaves along it, not along the floor's.
+    // dir is handed back pointing into the body, as a shot's would.
+    V axis = best_axis1 - best_axis0;
+    float along_t = std::fmin(std::fmax(Dot(hit - best_axis0, axis) / Dot(axis, axis), 0.0f), 1.0f);
+    V out = hit - (best_axis0 + axis * along_t);
+    float out_length = std::sqrt(Dot(out, out));
+    V n = out_length > 1e-4f ? out * (1.0f / out_length) : d * -1.0f;
+    dir[0] = -n.x, dir[1] = -n.y, dir[2] = -n.z;
     return true;
 }
 
