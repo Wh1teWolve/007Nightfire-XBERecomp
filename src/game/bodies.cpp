@@ -26,8 +26,7 @@ constexpr uint32_t kObjectState = 0xDA;
 constexpr uint8_t kRemove = 1;
 constexpr uint32_t kObjectFlags = 0xCC;
 constexpr uint32_t kHiddenFlag = 0x10;
-constexpr uint32_t kRoomFlags = 0xD6;
-constexpr uint8_t kInRooms = 0x20;
+constexpr uint32_t kDataObject = 0x0C;  // the character's data back to its object
 constexpr uint32_t kHealth = 0x90;  // float, in the character's data
 constexpr size_t kMaxBodies = 24;
 
@@ -39,12 +38,10 @@ bool Dead(uint32_t object) {
     return G<uint8_t>(object + kObjectType) == kCharacter && data && G<float>(data + kHealth) <= 0.0f;
 }
 
-// the removal's other marks undone too: hidden (+0xCC 0x10), and out of the rooms' lists (+0xD6 0x20 cleared), so
-// the body went once out of view and was never drawn again
+// the removal's hidden mark (+0xCC 0x10) undone too
 void Unhide(uint32_t object) {
     G<uint8_t>(object + kObjectState) &= uint8_t(~kRemove);
     G<uint32_t>(object + kObjectFlags) &= ~kHiddenFlag;
-    G<uint8_t>(object + kRoomFlags) |= kInRooms;
 }
 
 // true keeps it: the removal undone, the body noted
@@ -120,7 +117,6 @@ constexpr float kEyeHeight = 1.55f;
 constexpr float kBodyHalfLength = 0.85f;
 constexpr float kBodyHeight = 0.22f;
 constexpr float kBodyRadius = 0.38f;
-constexpr float kJolt = 0.1f;
 
 struct V {
     float x, y, z;
@@ -160,6 +156,7 @@ bool game::ShotThroughBody(uint32_t shot, uint32_t contact, float at[3], float d
     if (length < 0.01f) return false;
     uint32_t best = 0;
     float best_s = 2.0f;
+    float best_d = 0.0f;
     float nearest = 1e9f;
     int bodies = 0;
     for (uint32_t object = R32(kObjects); object; object = R32(object + kNext)) {
@@ -175,6 +172,7 @@ bool game::ShotThroughBody(uint32_t shot, uint32_t contact, float at[3], float d
         if (d < kBodyRadius && s < best_s) {
             best = object;
             best_s = s;
+            best_d = d;
         }
     }
     static int logged = 0;
@@ -186,14 +184,27 @@ bool game::ShotThroughBody(uint32_t shot, uint32_t contact, float at[3], float d
     }
     if (!best) return false;
     V d = (to - from) * (1.0f / length);
-    V hit = from + (to - from) * best_s;
+    // where the shot enters the body: back from its nearest pass by what the body's round leaves
+    V hit = from + (to - from) * best_s - d * std::sqrt(kBodyRadius * kBodyRadius - best_d * best_d);
     at[0] = hit.x, at[1] = hit.y, at[2] = hit.z;
     dir[0] = d.x, dir[1] = d.y, dir[2] = d.z;
-    // the jolt: pushed along the shot, over the ground
-    V& position = G<V>(best + kPosition);
-    position.x += d.x * kJolt;
-    position.z += d.z * kJolt;
     return true;
+}
+
+// shows or hides a character, cdecl (show, its data): the removal (0x31970 and others) hides a body before it asks
+// for the free, and the game hides bodies out of view; a body stays shown
+X86_EXTERN_FUNC(__imp__sub_000376B0);
+X86_FUNC(sub_000376B0) {
+    uint8_t show = G<uint8_t>(ctx.esp + 4);
+    uint32_t data = R32(ctx.esp + 8);
+    uint32_t object = data ? R32(data + kDataObject) : 0;
+    if (!show && object && Dead(object)) {
+        static int logged = 0;
+        if (logged++ < 8) LOGR("bodies: kept %08X from hiding (from %08X)", object, R32(ctx.esp));
+        kernel::Return(ctx, ctx.eax, 0);
+        return;
+    }
+    __imp__sub_000376B0(ctx, base);
 }
 
 // frees an object, cdecl (object); the level's end and other callers free bodies as before
