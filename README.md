@@ -36,6 +36,12 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 
+### Effects
+- **Impact Effects** - Bullets kick up dust and smoke in the surface's colour on every solid material, where most of them only flashed.
+- **Impact Size** - Sizes the dust and smoke at a bullet's hit, from 100% (the original) to 400%.
+- **Blood** - A bullet's hit on a character shows a red mist, a red smoke and a red flash.
+- **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` beside the exe to replace it.
+
 ### Textures
 - **Texture Replacement** - Replaces the game's textures with the `.dds` or `.png` images in the `textures\replacement` folder beside the exe.
 - **Texture Dumping** - Saves every texture the game uses into the `textures\dumps` folder beside the exe as you play.

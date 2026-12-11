@@ -572,6 +572,17 @@ std::string StepFov(Settings&, int step) {
     return fov == game::kGameFov ? text + " (DEFAULT)" : text;
 }
 
+constexpr int kImpactSizeStep = 25;
+
+// the dust and smoke at a shot's hit, in percent of the stock size; it stops at either end
+std::string StepImpactSize(Settings&, int step) {
+    uint32_t& size = game::Opt().impact_size;
+    int value = std::clamp(int(size), int(game::kMinImpactSize), int(game::kMaxImpactSize));
+    if (step) value = std::clamp(value + step * kImpactSizeStep, int(game::kMinImpactSize), int(game::kMaxImpactSize));
+    size = uint32_t(value);
+    return std::to_string(size) + "%";
+}
+
 template <bool game::Options::*Value>
 std::string StepToggle(Settings&, int step) {
     bool& on = game::Opt().*Value;
@@ -698,6 +709,10 @@ enum RowId {
     kInvincibilityRow,
     kInfiniteAmmoRow,
     kNoclipRow,
+    kImpactEffectsRow,
+    kImpactSizeRow,
+    kBloodRow,
+    kHitSoundRow,
 };
 
 // in RowId order
@@ -756,6 +771,10 @@ constexpr StepFn kSteps[] = {
     StepToggle<&game::Options::invincibility>,
     StepToggle<&game::Options::infinite_ammo>,
     StepToggle<&game::Options::noclip>,
+    StepToggle<&game::Options::impact_effects>,
+    StepImpactSize,
+    StepToggle<&game::Options::blood>,
+    StepToggle<&game::Options::hit_sound>,
 };
 
 bool Held(int id) { return id == kMonitorRow || id == kDisplayModeRow || id == kResolutionRow; }
@@ -803,6 +822,11 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kAntiAliasingRow, "ANTI ALIASING"},
     {Kind::Value, kSmaaRow, "SMAA"},
     {Kind::Value, kAnisoRow, "ANISOTROPIC FILTERING"},
+    {Kind::Heading, -1, "EFFECTS"},
+    {Kind::Value, kImpactEffectsRow, "IMPACT EFFECTS"},
+    {Kind::Value, kImpactSizeRow, "IMPACT SIZE"},
+    {Kind::Value, kBloodRow, "BLOOD"},
+    {Kind::Value, kHitSoundRow, "HIT SOUND"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntrosRow, "SKIP INTROS"},
     {Kind::Value, kPauseOnFocusLossRow, "PAUSE ON FOCUS LOSS"},
@@ -1079,6 +1103,10 @@ void RestoreDefaults(int page) {
     game::Opt().smaa = game::Options{}.smaa;
     game::Opt().ambient_occlusion = game::Options{}.ambient_occlusion;
     game::Opt().pause_on_focus_loss = game::Options{}.pause_on_focus_loss;
+    game::Opt().impact_effects = game::Options{}.impact_effects;
+    game::Opt().impact_size = game::Options{}.impact_size;
+    game::Opt().blood = game::Options{}.blood;
+    game::Opt().hit_sound = game::Options{}.hit_sound;
     game::Opt().language = game::Options{}.language;
     game::Opt().voice_volume = game::Options{}.voice_volume;
     audio::SetOutputMode(s.audio_output);
