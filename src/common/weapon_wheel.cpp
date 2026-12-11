@@ -201,6 +201,7 @@ Label FitName(const std::string& name, float width, float scale) {
 const ImU32 kBack = IM_COL32(16, 14, 12, 150);
 const ImU32 kEmpty = IM_COL32(30, 26, 22, 175);
 const ImU32 kFilled = IM_COL32(66, 54, 42, 215);
+const ImU32 kCurrent = IM_COL32(88, 72, 54, 225);  // the one in hand: lighter than the rest, darker than hovered
 const ImU32 kHover = IM_COL32(104, 82, 56, 235);
 const ImU32 kEdge = IM_COL32(120, 104, 86, 90);
 const ImU32 kHub = IM_COL32(20, 17, 14, 225);
@@ -379,7 +380,8 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
         float a1 = a0 + slice;
         bool hovered = s.hovered.slot == k && s.hovered.gadget == gadget;
         int index = k < int(ring.size()) ? ring[size_t(k)] : -1;
-        Sector(dl, c, r0, r1, a0, a1, gap, hovered ? kHover : index >= 0 ? kFilled : kEmpty);
+        bool current = index >= 0 && s.items[size_t(index)].current;
+        Sector(dl, c, r0, r1, a0, a1, gap, hovered ? kHover : current ? kCurrent : index >= 0 ? kFilled : kEmpty);
         if (index < 0) continue;
         const Item& item = s.items[size_t(index)];
         float mid = (a0 + a1) / 2.0f;
