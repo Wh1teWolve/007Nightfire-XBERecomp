@@ -64,6 +64,10 @@ constexpr uint32_t kDust = 0;
 constexpr uint32_t kSmoke = 1;
 
 constexpr uint32_t kSmokeSprite = 0x2000039;
+// the explosions' dark smoke: its material blends over what is behind it, where kSmokeSprite's adds light, which no
+// colour could make look like blood
+constexpr uint32_t kBloodSprite = 0x200001F;
+constexpr uint32_t kLit = 0x800;  // +0xCC: the object's colour is multiplied by the light where it is (0xD9900)
 constexpr uint32_t kDustKind = 9;
 constexpr uint32_t kSmokeKind = 10;
 
@@ -129,9 +133,9 @@ constexpr Dust kAddedDust[] = {
 // Strong, opaque red. A colour's bytes run to 0xFF (the stock flashes are 0xFFFFFFFF); the flash slot is a third
 // puff, as a flash draws added light, which turns red into pink on a bright wall.
 constexpr Particle kBloodParticles[] = {
-    {kSmokeSprite, kDustKind, 0x5E0806FF, 0x30040280, 0.02f, 0.045f, 12, 1, 0},
-    {kSmokeSprite, kSmokeKind, 0x4A0605D0, 0x20030200, 0.025f, 0.06f, 10, 0, 0},
-    {kSmokeSprite, kDustKind, 0x660907FF, 0x30040280, 0.022f, 0.05f, 7, 0, 1},
+    {kBloodSprite, kDustKind, 0x5E0806FF, 0x30040280, 0.02f, 0.045f, 12, 1, 0},
+    {kBloodSprite, kSmokeKind, 0x4A0605D0, 0x20030200, 0.025f, 0.06f, 10, 0, 0},
+    {kBloodSprite, kDustKind, 0x660907FF, 0x30040280, 0.022f, 0.05f, 7, 0, 1},
 };
 
 // The spray: droplets of the falling kinds out of the far side of the body and a few back towards the shooter. The
@@ -388,9 +392,10 @@ void Spawn(X86Context& ctx, uint32_t room, const Vec& at, const Vec& velocity, u
     static const uint32_t scratch = mem::AllocSystem(sizeof(Vec) * 2);
     std::memcpy(kernel::HostPtr(scratch), &at, sizeof(Vec));
     std::memcpy(kernel::HostPtr(scratch + sizeof(Vec)), &velocity, sizeof(Vec));
-    kernel::CallGuest(ctx, kSpawn,
+    uint32_t particle = kernel::CallGuest(ctx, kSpawn,
                       {room, scratch, scratch + uint32_t(sizeof(Vec)), 0, game::Bits(start),
-                       game::Bits(end), kSmokeSprite, kind, colour, (colour & 0xFFFFFF00u) | kEndAlpha, life});
+                       game::Bits(end), kBloodSprite, kind, colour, (colour & 0xFFFFFF00u) | kEndAlpha, life});
+    if (particle) G<uint32_t>(particle + kObjectFlags) |= kLit;
 }
 
 // n points back towards the shooter
