@@ -125,9 +125,9 @@ constexpr Dust kAddedDust[] = {
 // Strong, opaque red. A colour's bytes run to 0xFF (the stock flashes are 0xFFFFFFFF); the flash slot is a third
 // puff, as a flash draws added light, which turns red into pink on a bright wall.
 constexpr Particle kBloodParticles[] = {
-    {kSmokeSprite, kDustKind, 0x9A0404FF, 0x50000000, 0.02f, 0.07f, 34, 1, 0},
-    {kSmokeSprite, kSmokeKind, 0x6E0202E8, 0x38000000, 0.05f, 0.24f, 48, 0, 0},
-    {kSmokeSprite, kDustKind, 0xB00808FF, 0x60000000, 0.03f, 0.1f, 16, 0, 1},
+    {kSmokeSprite, kDustKind, 0x3A0605D8, 0x1E030200, 0.012f, 0.035f, 28, 1, 0},
+    {kSmokeSprite, kSmokeKind, 0x2C0504B0, 0x16020200, 0.025f, 0.09f, 36, 0, 0},
+    {kSmokeSprite, kDustKind, 0x440706E0, 0x20030200, 0.015f, 0.04f, 12, 0, 1},
 };
 
 // The spray: droplets of the falling kinds out of the far side of the body and a few back towards the shooter. The
@@ -138,20 +138,20 @@ constexpr uint32_t kContactPosition = 0x38;
 constexpr uint32_t kContactRoom = 0x48;
 // kind 0 slows and falls, as the stock sparks (0x68EFB, sizes 0.05 to 0.2); kind 7 rises as smoke
 constexpr uint32_t kDropKind = 0;
-constexpr uint32_t kDropColour = 0x8A0303FF;
-constexpr uint32_t kMistColour = 0x700202D0;
-constexpr int kExitDrops = 12;
+constexpr uint32_t kDropColour = 0x3E0605E8;
+constexpr uint32_t kMistColour = 0x300504A0;
+constexpr int kExitDrops = 9;
 constexpr int kBackDrops = 4;
-constexpr int kExitMists = 4;
+constexpr int kExitMists = 2;
 constexpr float kExitSpeed = 3.2f;
 constexpr float kBackSpeed = 1.4f;
 constexpr float kSpread = 1.1f;
 constexpr float kLift = 0.8f;
-constexpr float kDropStart = 0.035f;
-constexpr float kDropEnd = 0.02f;
+constexpr float kDropStart = 0.016f;
+constexpr float kDropEnd = 0.009f;
 constexpr uint16_t kDropLife = 38;
-constexpr float kMistStart = 0.06f;
-constexpr float kMistEnd = 0.26f;
+constexpr float kMistStart = 0.025f;
+constexpr float kMistEnd = 0.08f;
 constexpr uint16_t kMistLife = 40;
 
 uint32_t Darker(uint32_t rgba) {
@@ -224,6 +224,7 @@ void ApplyTable() {
     }
     float scale = float(size) / 100.0f;
     for (uint32_t m = 0; m < kMaterialCount; m++) {
+        if (m == kBlood) continue;  // blood keeps its size: IMPACT SIZE is the surfaces'
         for (uint32_t slot : {kDust, kSmoke}) {
             uint32_t at = ParticleAt(m, slot);
             if (R32(at + kSprite)) Scale(at, scale);
@@ -379,11 +380,9 @@ void Spawn(X86Context& ctx, uint32_t room, const Vec& at, const Vec& velocity, u
     static const uint32_t scratch = mem::AllocSystem(sizeof(Vec) * 2);
     std::memcpy(kernel::HostPtr(scratch), &at, sizeof(Vec));
     std::memcpy(kernel::HostPtr(scratch + sizeof(Vec)), &velocity, sizeof(Vec));
-    float scale = float(std::clamp<uint32_t>(game::Opt().impact_size, game::kMinImpactSize, game::kMaxImpactSize)) /
-                  100.0f;
     kernel::CallGuest(ctx, kSpawn,
-                      {room, scratch, scratch + uint32_t(sizeof(Vec)), 0, game::Bits(start * scale),
-                       game::Bits(end * scale), kSmokeSprite, kind, colour, colour & 0xFFFFFF00u, life});
+                      {room, scratch, scratch + uint32_t(sizeof(Vec)), 0, game::Bits(start),
+                       game::Bits(end), kSmokeSprite, kind, colour, colour & 0xFFFFFF00u, life});
 }
 
 void Spray(X86Context& ctx, uint32_t contact) {
