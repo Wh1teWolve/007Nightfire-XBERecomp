@@ -214,16 +214,16 @@ Label FitName(const std::string& name, float width, float scale) {
     return {{Cut(name, width, kMinScale)}, kMinScale};
 }
 const ImU32 kBack = IM_COL32(16, 14, 12, 150);
-const ImU32 kEmpty = IM_COL32(30, 26, 22, 175);
-const ImU32 kFilled = IM_COL32(66, 54, 42, 215);
-const ImU32 kCurrent = IM_COL32(104, 86, 64, 230);  // the one in hand: lighter than the rest, darker than hovered
-const ImU32 kHover = IM_COL32(158, 126, 84, 240);
+const ImU32 kEmpty = IM_COL32(26, 22, 18, 170);
+const ImU32 kFilled = IM_COL32(48, 39, 30, 205);
+const ImU32 kCurrent = IM_COL32(84, 66, 46, 220);  // the one in hand: lighter than the rest, darker than hovered
+const ImU32 kHover = IM_COL32(178, 128, 60, 230);
 const ImU32 kEdge = IM_COL32(120, 104, 86, 90);
 const ImU32 kHub = IM_COL32(20, 17, 14, 225);
 const ImU32 kText = IM_COL32(236, 228, 214, 255);
 const ImU32 kSoft = IM_COL32(200, 190, 175, 220);
 const ImU32 kDim = IM_COL32(130, 122, 110, 200);
-const ImU32 kRimStroke = IM_COL32(214, 168, 92, 235);
+const ImU32 kRimStroke = IM_COL32(244, 198, 112, 255);
 const ImU32 kMark = IM_COL32(236, 172, 96, 255);
 
 // Icons: game-icons.net masks (src/common/wheel_icons.h) in the font atlas, so they draw as the text does. The kind
@@ -296,7 +296,7 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
         int index = k < int(ring.size()) ? ring[size_t(k)] : -1;
         bool current = index >= 0 && s.items[size_t(index)].current;
         Sector(dl, c, r0, r1, a0, a1, gap, hovered ? kHover : current ? kCurrent : index >= 0 ? kFilled : kEmpty);
-        if (hovered) OuterEdge(dl, c, r1, a0, a1, gap, std::max(1.5f, h * 0.0016f), kRimStroke);
+        if (hovered) OuterEdge(dl, c, r1, a0, a1, gap, std::max(3.0f, h * 0.0036f), kRimStroke);
         if (index < 0) continue;
         const Item& item = s.items[size_t(index)];
         float mid = (a0 + a1) / 2.0f;
