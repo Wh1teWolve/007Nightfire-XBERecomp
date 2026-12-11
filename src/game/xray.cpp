@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <fstream>
 #include <string>
@@ -21,10 +22,18 @@
 // A loaded texture keeps its "KXT" record in memory: the name at +0x34, and at +0x54 the D3D texture the loader
 // (0xDDF90) made over the pixels that follow. The pixels are written over in place and the texture marked for
 // upload again; turning x-ray off puts the saved pixels back.
+//
+// Where the console's clothes hide no body (the party girls' floor-length gowns), x-ray draws another mesh instead:
+// the console character with the PC's underwear body in place of the gown, skinned to the console skeleton, from
+// xray\*.xrm (the same tool makes them). A mesh record ("KXE") is matched by its vertices when the loader (0xDE220)
+// registers it; the swap is then built in contiguous memory beside it with the game's own vertex and index buffer
+// calls, and drawn in place of the original (0xDDE50) while x-ray is on. Its new textures get records of their own in
+// free slots at the top of the texture table. Level loads (0xE02E0) and the buffer reset (0xE7370) let them go.
 namespace {
 
 using kernel::G;
 using kernel::R32;
+using kernel::W32;
 
 constexpr uint32_t kViews = 0x1F661C;     // a view each player, its vision mode a word at +0x206
 constexpr uint32_t kVisionMode = 0x206;
@@ -59,7 +68,42 @@ struct Applied {
     std::vector<uint8_t> saved;
 };
 
+// a mesh to draw instead in x-ray, as xray\<name>.xrm holds it
+struct MeshSwap {
+    uint32_t vertices = 0, indices = 0, hash = 0;  // the console mesh it replaces
+    std::vector<uint8_t> record;                   // header, vertices, indices and group table, as the loader reads
+    std::vector<int16_t> group_texture;            // a group's texture: -1 the original's, else one of these
+    struct Texture {
+        uint32_t like_group = 0;  // the group whose texture it has the size and format of
+        uint32_t width = 0, height = 0;
+        std::vector<uint8_t> dxt;
+    };
+    std::vector<Texture> textures;
+};
+
+struct Built {
+    uint32_t mesh, original, record, memory, size;
+    uint32_t vertex_buffer, index_buffer;
+    std::vector<uint32_t> slots;  // its textures' table slots
+};
+
+constexpr uint32_t kMeshMagic = 0x0645584B;  // "KXE" 6
+constexpr uint32_t kMeshes = 0x2A0E68;      // the loaded meshes' records
+constexpr uint32_t kTextures = 0x2ABE80;    // the loaded textures' records
+constexpr uint32_t kTextureCount = 0x19480C;
+constexpr uint32_t kTableSize = 0x800;
+constexpr uint32_t kMakeVertexBuffer = 0xE4680;  // (count, data, skinned, 0)
+constexpr uint32_t kMakeIndexBuffer = 0xE4890;   // (count, data)
+constexpr uint32_t kFreeVertexBuffer = 0xE64C0;  // (buffer)
+constexpr uint32_t kRelease = 0x1050B0;          // a D3D resource, stdcall
+constexpr uint32_t kIndexBuffers = 0x2F0CF8;     // 0x1C apart; the resource first, its size at +8
+constexpr uint32_t kIndexBufferBytes = 0x2C6FD8;
+constexpr uint32_t kVertexSize = 32;
+
 std::vector<Swap> g_swaps;
+std::vector<MeshSwap> g_meshes;
+std::vector<Built> g_built;
+bool g_on = false;
 std::vector<Applied> g_applied;
 bool g_loaded = false;
 
@@ -71,8 +115,11 @@ std::wstring Folder() {
 }
 
 // xray\<texture>.xry: "XRY1", width, height, then DXT1 levels down to 1x1
+void LoadMeshes();
+
 void Load() {
     g_loaded = true;
+    LoadMeshes();
     WIN32_FIND_DATAW f;
     std::wstring dir = Folder();
     HANDLE h = FindFirstFileW((dir + L"*.xry").c_str(), &f);
@@ -95,6 +142,167 @@ void Load() {
     } while (FindNextFileW(h, &f));
     FindClose(h);
     LOGI("xray: %u textures", unsigned(g_swaps.size()));
+}
+
+uint32_t Hash(const uint8_t* p, size_t n) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+
+// xray\<name>.xrm: "XRM1", vertices, indices, hash of the console mesh; the record's size and bytes; the group count
+// and each group's texture (i16, -1 the original's); the texture count and each: like_group, width, height, size, DXT1
+void LoadMeshes() {
+    WIN32_FIND_DATAW f;
+    std::wstring dir = Folder();
+    HANDLE h = FindFirstFileW((dir + L"*.xrm").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        std::ifstream in(dir + f.cFileName, std::ios::binary);
+        std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        size_t p = 0;
+        auto u32 = [&](uint32_t& v) {
+            if (p + 4 > b.size()) return false;
+            std::memcpy(&v, b.data() + p, 4);
+            p += 4;
+            return true;
+        };
+        auto bytes = [&](std::vector<uint8_t>& v, uint32_t n) {
+            if (p + n > b.size()) return false;
+            v.assign(b.begin() + p, b.begin() + p + n);
+            p += n;
+            return true;
+        };
+        MeshSwap m;
+        uint32_t magic, size, groups, textures;
+        bool ok = u32(magic) && magic == 0x314D5258 && u32(m.vertices) && u32(m.indices) && u32(m.hash) && u32(size) &&
+                  bytes(m.record, size) && u32(groups);
+        for (uint32_t g = 0; ok && g < groups; g++) {
+            uint32_t t;
+            ok = u32(t);
+            m.group_texture.push_back(int16_t(t));
+        }
+        ok = ok && u32(textures);
+        for (uint32_t t = 0; ok && t < textures; t++) {
+            MeshSwap::Texture x;
+            ok = u32(x.like_group) && u32(x.width) && u32(x.height) && u32(size) && bytes(x.dxt, size);
+            m.textures.push_back(std::move(x));
+        }
+        if (ok && m.record.size() >= 0x60)
+            g_meshes.push_back(std::move(m));
+        else
+            LOGI("xray: %ls is not a mesh file", f.cFileName);
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+    LOGI("xray: %u meshes", unsigned(g_meshes.size()));
+}
+
+const MeshSwap* MatchMesh(uint32_t record) {
+    if (!record || R32(record) != kMeshMagic) return nullptr;
+    uint32_t vertices = R32(record + 8), indices = R32(record + 12);
+    for (const MeshSwap& m : g_meshes)
+        if (m.vertices == vertices && m.indices == indices &&
+            m.hash == Hash(&G<uint8_t>(record + 0x60), size_t(vertices) * kVertexSize))
+            return &m;
+    return nullptr;
+}
+
+uint32_t FreeSlot() {
+    for (uint32_t s = kTableSize - 1; s > R32(kTextureCount) && s > 0; s--)
+        if (!R32(kTextures + s * 4)) return s;
+    return 0;
+}
+
+// the swap for a mesh just loaded as number mesh from original, built beside it
+void Build(X86Context& ctx, const MeshSwap& m, uint32_t mesh, uint32_t original) {
+    uint32_t groups = R32(original + 0x10);
+    uint32_t table = R32(original + 0x54);
+    if (m.group_texture.size() != groups) return;
+    for (int16_t t : m.group_texture)
+        if (t >= int(m.textures.size())) return;
+    uint32_t count, indices;
+    std::memcpy(&count, m.record.data() + 8, 4);
+    std::memcpy(&indices, m.record.data() + 12, 4);
+    // the textures' records and D3D headers after the mesh, their pixels after those, 256 aligned
+    size_t at = (m.record.size() + 255) & ~size_t(255);
+    size_t heads = at;
+    at += m.textures.size() * 0x80;
+    std::vector<size_t> pixels;
+    for (const auto& t : m.textures) {
+        pixels.push_back(at);
+        at = (at + t.dxt.size() + 255) & ~size_t(255);
+    }
+    uint32_t memory = mem::AllocContiguous(uint32_t(at), 0, 0xFFFFFFFF, 0x1000);
+    if (!memory) {
+        LOGI("xray: no memory for a mesh");
+        return;
+    }
+    std::memcpy(&G<uint8_t>(memory), m.record.data(), m.record.size());
+    Built b{mesh, original, memory, memory, uint32_t(at), 0, 0, {}};
+    for (size_t i = 0; i < m.textures.size(); i++) {
+        const auto& t = m.textures[i];
+        uint32_t like = R32(kTextures + G<uint16_t>(table + t.like_group * 12) * 4);
+        uint32_t header = like ? R32(like + kRecordTexture) : 0;
+        uint32_t slot = FreeSlot();
+        int wbits = std::countr_zero(t.width), hbits = std::countr_zero(t.height);
+        if (!header || !slot || (1u << wbits) != t.width || (1u << hbits) != t.height) {
+            LOGI("xray: no texture for a mesh to copy, or no slot for it");
+            for (uint32_t s : b.slots) W32(kTextures + s * 4, 0);
+            mem::FreeContiguous(memory);
+            return;
+        }
+        // the record and D3D header copied from one of the mesh's own, as a DXT1 texture of this size, every level
+        uint32_t record = memory + uint32_t(heads + i * 0x80), head = record + 0x60, data = memory + uint32_t(pixels[i]);
+        std::memcpy(&G<uint8_t>(record), &G<uint8_t>(like), 0x58);
+        W32(record + 0x24, 1);  // one picture
+        W32(record + 0x28, 1);
+        W32(record + kRecordTexture, head);
+        std::memcpy(&G<uint8_t>(head), &G<uint8_t>(header), 20);
+        uint32_t levels = std::min(std::max(wbits, hbits) + 1, 15);
+        W32(head + 4, mem::PhysicalFromVirtual(data));
+        W32(head + 12, (R32(header + 12) & 0xFF) | kDxt1 << 8 | levels << 16 | wbits << 20 | hbits << 24 | (R32(header + 12) & 0xF0000000));
+        W32(head + 16, 0);
+        gpu::TextureDesc d;
+        gpu::Describe(head, d);
+        std::memcpy(&G<uint8_t>(data), t.dxt.data(), std::min<size_t>(gpu::TotalSize(d), t.dxt.size()));
+        gpu::MarkDirty(head);
+        W32(kTextures + slot * 4, record);
+        b.slots.push_back(slot);
+    }
+    uint32_t r = memory;
+    W32(r + 0x4C, kernel::CallGuest(ctx, kMakeVertexBuffer, {count, r + 0x60, 1, 0}));
+    uint32_t index_data = r + 0x60 + count * kVertexSize + 3;
+    W32(r + 0x50, kernel::CallGuest(ctx, kMakeIndexBuffer, {indices, index_data}));
+    uint32_t mine = index_data + indices * 2 + 3;
+    W32(r + 0x54, mine);
+    W32(r + 0x58, R32(original + 0x58));  // the bone palettes and face shapes stay the original's
+    W32(r + 0x5C, R32(original + 0x5C));
+    for (uint32_t g = 0; g < groups; g++) {
+        int16_t t = m.group_texture[g];
+        G<uint16_t>(mine + g * 12) = t < 0 ? G<uint16_t>(table + g * 12) : uint16_t(b.slots[t]);
+        G<uint16_t>(mine + g * 12 + 2) = G<uint16_t>(table + g * 12 + 2);
+    }
+    b.vertex_buffer = R32(r + 0x4C);
+    b.index_buffer = R32(r + 0x50);
+    g_built.push_back(std::move(b));
+    LOGI("xray: mesh %u has an x-ray body", mesh);
+}
+
+void FreeBuilt(X86Context& ctx) {
+    for (const Built& b : g_built) {
+        if (b.vertex_buffer) kernel::CallGuest(ctx, kFreeVertexBuffer, {b.vertex_buffer});
+        if (b.index_buffer) {
+            uint32_t slot = kIndexBuffers + b.index_buffer * 0x1C;
+            if (R32(slot)) kernel::CallGuest(ctx, kRelease, {R32(slot)});
+            W32(kIndexBufferBytes, R32(kIndexBufferBytes) - R32(slot + 8));
+            W32(slot, 0);
+            W32(slot + 8, 0);
+        }
+        for (uint32_t s : b.slots)
+            if (R32(kTextures + s * 4) - b.memory < b.size) W32(kTextures + s * 4, 0);
+        mem::FreeContiguous(b.memory);
+    }
+    g_built.clear();
 }
 
 // the loaded records named as a swap, found in contiguous memory where the loader puts them
@@ -182,6 +390,7 @@ X86_FUNC(sub_000B4EC0) {
         ShowPanel(player, false);
     }
     bool on = mode == kXray;
+    g_on = on;
     if (on && g_applied.empty())
         Apply();
     else if (!on && !g_applied.empty())
@@ -202,4 +411,44 @@ X86_FUNC(sub_000B3EE0) {
     uint32_t items = R32(panel + 8);
     uint32_t item = items ? R32(items) : 0;
     if (item) G<uint32_t>(item + 0x10) = (G<uint32_t>(item + 0x10) & 0xFF) | 0x60B0FF00;
+}
+
+// a mesh record loaded (cdecl, a load item whose +4 holds the record, and on return the mesh's number)
+X86_EXTERN_FUNC(__imp__sub_000DE220);
+X86_FUNC(sub_000DE220) {
+    if (!g_loaded) Load();
+    uint32_t item = R32(ctx.esp + 4);
+    uint32_t record = item ? R32(item + 4) : 0;
+    const MeshSwap* m = g_meshes.empty() ? nullptr : MatchMesh(record);
+    __imp__sub_000DE220(ctx, base);
+    uint32_t mesh = item ? R32(item + 4) : 0;
+    if (m && mesh && R32(kMeshes + mesh * 4) == record) Build(ctx, *m, mesh, record);
+}
+
+// a mesh drawn, its number at +4 of the object (esi): the x-ray one in its place while x-ray is on
+X86_EXTERN_FUNC(__imp__sub_000DDE50);
+X86_FUNC(sub_000DDE50) {
+    if (!g_on || g_built.empty()) {
+        __imp__sub_000DDE50(ctx, base);
+        return;
+    }
+    for (const Built& b : g_built)
+        if (R32(kMeshes + b.mesh * 4) == b.original) W32(kMeshes + b.mesh * 4, b.record);
+    __imp__sub_000DDE50(ctx, base);
+    for (const Built& b : g_built)
+        if (R32(kMeshes + b.mesh * 4) == b.record) W32(kMeshes + b.mesh * 4, b.original);
+}
+
+// every vertex and index buffer let go: the swaps' with them
+X86_EXTERN_FUNC(__imp__sub_000E7370);
+X86_FUNC(sub_000E7370) {
+    __imp__sub_000E7370(ctx, base);
+    for (Built& b : g_built) b.vertex_buffer = b.index_buffer = 0;
+}
+
+// the mesh and texture tables emptied for a level
+X86_EXTERN_FUNC(__imp__sub_000E02E0);
+X86_FUNC(sub_000E02E0) {
+    FreeBuilt(ctx);
+    __imp__sub_000E02E0(ctx, base);
 }
