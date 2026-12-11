@@ -11,7 +11,7 @@
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
-// The games' texts name the console and its parts: they read as on PC instead. A text that names it gets a copy in
+// The games' texts name the console and its parts: they read as on PC instead. The weapons take their real guns' names. A text that names it gets a copy in
 // guest memory once, which its lookup returns while the text stays the same.
 namespace {
 
@@ -26,6 +26,18 @@ constexpr Swap kSwaps[] = {
     {"Xbox Console", "PC"},            {"Xbox console", "PC"},            {"XBOX CONSOLE", "PC"},
     {"Xbox Dashboard", "desktop"},     {"Xbox dashboard", "desktop"},     {"XBOX DASHBOARD", "DESKTOP"},
     {"Xbox", "PC"},                    {"XBox", "PC"},                    {"XBOX", "PC"},
+};
+// the weapons go by the real guns they were drawn from: a long name wherever it stands, a short one (the HUD's) only
+// as the whole text, since words like "Storm" turn up in the story too
+constexpr Swap kGunNames[] = {
+    {"Raptor Magnum .50", "Desert Eagle .50"}, {"Raptor Magnum", "Desert Eagle"}, {"Wolfram PP7", "Walther PPK"},
+    {"Wolfram P2K", "Walther P99"},            {"Gold PP7", "Gold PPK"},          {"Gold P2K", "Gold P99"},
+    {"Kowloon Type 40", "Glock 17"},           {"Deutsche M9K", "MP5K"},          {"Storm M32", "MAC-11"},
+    {"SG5 Commando", "SG 552"},                {"FA1 Clarion", "FAMAS"},          {"Frinesi Special A3", "SPAS-12"},
+};
+constexpr Swap kShortGunNames[] = {
+    {"Raptor", "Desert Eagle"}, {"Raptor .50", "Desert Eagle .50"}, {"K-40", "Glock 17"}, {"M9K", "MP5K"},
+    {"P2K", "P99"},             {"PP7", "PPK"},                     {"Storm", "MAC-11"},  {"SG5", "SG 552"},
 };
 constexpr size_t kMaxText = 1024;
 
@@ -42,6 +54,19 @@ bool NamesConsole(std::string_view text) {
     return std::search(text.begin(), text.end(), kName.begin(), kName.end(), same) != text.end();
 }
 
+const Swap* ShortGunName(std::string_view text) {
+    for (const Swap& swap : kShortGunNames)
+        if (text == swap.from) return &swap;
+    return nullptr;
+}
+
+bool NamesGun(std::string_view text) {
+    if (ShortGunName(text)) return true;
+    for (const Swap& swap : kGunNames)
+        if (text.find(swap.from) != text.npos) return true;
+    return false;
+}
+
 bool StartsSentence(const std::string& text, size_t at) {
     if (at == 0) return true;
     size_t before = text.find_last_not_of(' ', at - 1);
@@ -51,6 +76,13 @@ bool StartsSentence(const std::string& text, size_t at) {
 }
 
 std::string Swapped(std::string text) {
+    if (const Swap* gun = ShortGunName(text)) return gun->to;
+    for (const Swap& swap : kGunNames) {
+        size_t to = std::strlen(swap.to);
+        for (size_t at = text.find(swap.from); at != text.npos; at = text.find(swap.from, at + to))
+            text.replace(at, std::strlen(swap.from), swap.to);
+    }
+    if (!NamesConsole(text)) return text;
     for (const Swap& swap : kSwaps) {
         size_t from = std::strlen(swap.from);
         size_t to = std::strlen(swap.to);
@@ -68,7 +100,7 @@ uint32_t game::PcWording(uint32_t text) {
     if (!text) return text;
     const char* host = static_cast<const char*>(kernel::HostPtr(text));
     std::string_view view(host, strnlen(host, kMaxText));
-    if (!NamesConsole(view)) return text;
+    if (!NamesConsole(view) && !NamesGun(view)) return text;
     std::lock_guard lock(g_lock);
     auto it = g_copies.find(text);
     if (it != g_copies.end() && it->second.text == view) return it->second.at;

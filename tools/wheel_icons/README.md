@@ -15,3 +15,16 @@ To draw your own, put a square PNG in `png/` named as the icon in the script's l
 or the list, run the script again and rebuild:
 
     python tools/wheel_icons/make_icons.py
+
+## Icons from the game's own models
+
+`game/game_icons.py` draws most icons from the weapon and gadget models in your copy of the game: it unpacks the
+archives in `assets/eurocom` with the game's own unpacking code (taken from `assets/default.xbe` and built as a small
+32-bit program, `game/edl.c`, with Visual Studio's C++ tools), draws each model side on and shaded into `png_game/`,
+then runs `make_icons.py`, which writes `src/common/wheel_icons_game.h`. The wheel uses that header when it is there.
+Both are the game's art, so git ignores them; delete the header to go back to the drawings above.
+
+    python tools/wheel_icons/game/game_icons.py
+
+The first run unpacks the archives (a few minutes) and keeps the files it needs in `.local/game_icons/`. Its list of
+models is `MODELS` in the script. The melee, camera, watch, grapple, key, pen and gear icons keep their drawings.

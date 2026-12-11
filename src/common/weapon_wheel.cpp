@@ -15,7 +15,11 @@
 
 #include <imgui.h>
 
+#if __has_include("common/wheel_icons_game.h")  // drawn from the game's models: tools/wheel_icons/game
+#include "common/wheel_icons_game.h"
+#else
 #include "common/wheel_icons.h"
+#endif
 
 // Each ring has a fixed number of slots, the items filling them clockwise from the top and the rest drawn empty, so
 // the wheel keeps its shape however much the player carries; a ring with more items than slots grows to fit.
@@ -226,8 +230,8 @@ const ImU32 kDim = IM_COL32(130, 122, 110, 200);
 const ImU32 kRimStroke = IM_COL32(244, 198, 112, 255);
 const ImU32 kMark = IM_COL32(236, 172, 96, 255);
 
-// Icons: game-icons.net masks (src/common/wheel_icons.h) in the font atlas, so they draw as the text does. The kind
-// comes from the item's name, as the game's text has it.
+// Icons: game-icons.net masks (src/common/wheel_icons.h), or ones drawn from the game's models, in the font atlas,
+// so they draw as the text does. The kind comes from the item's name, as the game's text has it.
 std::array<int, wheel_icons::kCount> g_rects{};
 bool g_icons = false;
 
@@ -260,13 +264,13 @@ int IconFor(const Item& item) {
     if (Has(n, {"satchel", "charge", "mine", "bomb", "c4"})) return kExplosive;
     if (Has(n, {"sniper", "covert", "scope"})) return kSniper;
     if (Has(n, {"launcher", "rocket", "at-420", "sentinel", "missile"})) return kLauncher;
-    if (Has(n, {"shotgun", "frinesi", "special 12"})) return kShotgun;
-    if (Has(n, {"commando", "sg5", "bullpup"})) return kBullpup;
+    if (Has(n, {"shotgun", "frinesi", "special 12", "spas"})) return kShotgun;
+    if (Has(n, {"commando", "sg5", "sg 552", "bullpup"})) return kBullpup;
     if (Has(n, {"storm", "m32", "uzi", "mac"})) return kUzi;
     if (Has(n, {"m9k", "smg", "mp5", "mp9"})) return kSmg;
-    if (Has(n, {"rifle", "assault", "carbine"})) return kRifle;
-    if (Has(n, {"p2k", "kowloon", "type 40"})) return kGlock;
-    if (Has(n, {"raptor", "magnum", "golden", "mustang"})) return kMagnum;
+    if (Has(n, {"rifle", "assault", "carbine", "famas"})) return kRifle;
+    if (Has(n, {"p2k", "p99", "kowloon", "type 40", "glock"})) return kGlock;
+    if (Has(n, {"raptor", "magnum", "eagle", "golden", "mustang"})) return kMagnum;
     return kPistol;
 }
 
