@@ -181,18 +181,20 @@ def qspecs():
 
 def open_hand():
     im, d = canvas()
-    # an open hand, palm on, fingers up and a little spread: round ends, no corners
-    rrect(d, 130, 240, 382, 480, 100)  # palm
-    for x, top, tilt in ((160, 110, -8), (222, 60, -3), (288, 70, 3), (348, 130, 8)):
-        w = 56
-        pts = rotated([(x - w / 2, top), (x + w / 2, top), (x + w / 2, 300), (x - w / 2, 300)], x, 300, tilt)
-        poly(d, pts)
-        cx, cy = rotated([(x, top)], x, 300, tilt)[0]
-        ellipse(d, cx, cy, w / 2)
-    thumb = [(150, 380), (95, 300), (60, 250)]  # out to the side, rounded
-    line(d, thumb, 64)
-    return im
+    # a raised hand, fingers together and tipped to the left, thumb out to the right; solid, with straight edges
+    cx, cy, tilt = 290, 270, -38
 
+    def part(pts, fill=255):
+        poly(d, rotated(pts, cx, cy, tilt), fill)
+
+    part([(150, 250), (362, 250), (372, 400), (330, 470), (196, 470), (150, 400)])  # palm
+    for x0, top in ((150, 120), (204, 70), (258, 80), (312, 130)):  # fingers, side by side
+        w = 50
+        part([(x0, 262), (x0, top + 14), (x0 + 10, top), (x0 + w - 10, top), (x0 + w, top + 14), (x0 + w, 262)])
+    for x in (202, 256, 310):  # the seams between them
+        part([(x - 3, 250), (x - 3, 120), (x + 3, 120), (x + 3, 250)], fill=0)
+    part([(330, 300), (408, 196), (430, 186), (450, 200), (450, 224), (378, 390), (340, 430)])  # thumb
+    return im
 
 def finish(im, size=256):
     a = im.resize((size, size), Image.LANCZOS)
