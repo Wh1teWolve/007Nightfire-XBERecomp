@@ -141,7 +141,8 @@ constexpr uint32_t kContactPosition = 0x38;
 constexpr uint32_t kContactRoom = 0x48;
 // kind 0 slows and falls, as the stock sparks (0x68EFB, sizes 0.05 to 0.2); kind 7 rises as smoke
 constexpr uint32_t kDropKind = 0;
-constexpr uint32_t kEndAlpha = 0xA0;  // still mostly solid as they go: a fade to nothing read as see-through = 0x480706FF;
+constexpr uint32_t kEndAlpha = 0xA0;  // still mostly solid as they go: a fade to nothing read as see-through
+constexpr uint32_t kDropColour = 0x480706FF;
 constexpr uint32_t kMistColour = 0x3A0605E0;
 constexpr int kExitDrops = 9;
 constexpr int kBackDrops = 4;
