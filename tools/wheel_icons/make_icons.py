@@ -3,7 +3,8 @@ src/common/wheel_icons.h: one 64x64 alpha mask per icon, 4 bits a pixel.
 
     python tools/wheel_icons/make_icons.py [contact-sheet.png]
 
-Only plain <path> elements are read; the black square behind each icon is left out.
+Only plain <path> elements are read; the black square behind each icon is left out. A PNG in png/ named as the
+icon (Pistol.png, Grapple.png...) replaces its SVG: white on transparent, or white on black, any square size.
 """
 import math
 import os
@@ -274,6 +275,14 @@ def load(name):
 def main():
     masks = []
     for label, name, *more in ICONS:
+        png = os.path.join(HERE, "png", label + ".png")
+        if os.path.exists(png):  # a drawn one wins: its alpha, or its brightness where it has none
+            from PIL import Image
+            im = Image.open(png).convert("RGBA").resize((SIZE, SIZE), Image.LANCZOS)
+            a = np.asarray(im, dtype=np.float32) / 255.0
+            img = a[:, :, 3] if a[:, :, 3].min() < 1.0 else a[:, :, :3].mean(axis=2)
+            masks.append((label, "png/" + label + ".png", img))
+            continue
         img = raster(load(name), SIZE, more[0] if more else 0)
         if len(more) > 1:  # the badge: half size, in the corner, cut clear of the icon under it
             half = SIZE // 2
