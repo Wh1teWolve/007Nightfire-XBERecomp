@@ -12,8 +12,9 @@ namespace app {
 
 class RecompPages {
 public:
-    enum class Level { Categories, Sections, Rows, Confirm };  // Confirm: RESTORE DEFAULTS asks first
-    enum class Pressed { Nothing, Opened, Stepped, Binding, Restored };
+    // Confirm: RESTORE DEFAULTS asks first; Extra: the lines of an image's own page
+    enum class Level { Categories, Sections, Rows, Confirm, Extra };
+    enum class Pressed { Nothing, Opened, Stepped, Binding, Restored, Picked };  // Picked: an Extra line
     struct Line {
         std::string label;
         std::string value;
@@ -21,6 +22,10 @@ public:
 
     void Open();  // the pause opened: the categories, no line remembered
     void Top();   // the categories, at the line they were left on
+    // an image's own page, first among the categories; A picks one of its lines, picked() says which. An empty label
+    // takes it away.
+    void SetExtra(std::string label, std::vector<Line> lines);
+    int picked() const { return picked_; }
     Level level() const { return level_; }
     int line() const { return lines_[size_t(level_)]; }  // the line to select as the level shows
     std::vector<Line> Lines() const;
@@ -38,7 +43,10 @@ private:
     Level level_ = Level::Categories;
     int category_ = 0;    // rows::Page
     size_t section_ = 0;  // its heading's index in the page
-    std::array<int, 4> lines_{};  // by level
+    std::array<int, 5> lines_{};  // by level
+    std::string extra_label_;
+    std::vector<Line> extra_lines_;
+    int picked_ = -1;
 };
 
 }  // namespace app
