@@ -129,9 +129,9 @@ constexpr Dust kAddedDust[] = {
 // Strong, opaque red. A colour's bytes run to 0xFF (the stock flashes are 0xFFFFFFFF); the flash slot is a third
 // puff, as a flash draws added light, which turns red into pink on a bright wall.
 constexpr Particle kBloodParticles[] = {
-    {kSmokeSprite, kDustKind, 0x4A0706FF, 0x300404C0, 0.024f, 0.06f, 30, 1, 0},
-    {kSmokeSprite, kSmokeKind, 0x3A0605E0, 0x20030260, 0.04f, 0.14f, 36, 0, 0},
-    {kSmokeSprite, kDustKind, 0x520807FF, 0x300404C0, 0.028f, 0.07f, 14, 0, 1},
+    {kSmokeSprite, kDustKind, 0x5E0806FF, 0x30040280, 0.02f, 0.045f, 12, 1, 0},
+    {kSmokeSprite, kSmokeKind, 0x4A0605D0, 0x20030200, 0.025f, 0.06f, 10, 0, 0},
+    {kSmokeSprite, kDustKind, 0x660907FF, 0x30040280, 0.022f, 0.05f, 7, 0, 1},
 };
 
 // The spray: droplets of the falling kinds out of the far side of the body and a few back towards the shooter. The
@@ -143,21 +143,21 @@ constexpr uint32_t kContactRoom = 0x48;
 // kind 0 slows and falls, as the stock sparks (0x68EFB, sizes 0.05 to 0.2); kind 7 rises as smoke
 constexpr uint32_t kDropKind = 0;
 constexpr uint32_t kEndAlpha = 0xA0;  // still mostly solid as they go: a fade to nothing read as see-through
-constexpr uint32_t kDropColour = 0x480706FF;
-constexpr uint32_t kMistColour = 0x3A0605E0;
-constexpr int kExitDrops = 9;
-constexpr int kBackDrops = 4;
-constexpr int kExitMists = 2;
-constexpr float kExitSpeed = 3.2f;
-constexpr float kBackSpeed = 1.4f;
-constexpr float kSpread = 1.1f;
-constexpr float kLift = 0.8f;
-constexpr float kDropStart = 0.026f;
-constexpr float kDropEnd = 0.016f;
-constexpr uint16_t kDropLife = 38;
-constexpr float kMistStart = 0.04f;
-constexpr float kMistEnd = 0.13f;
-constexpr uint16_t kMistLife = 40;
+constexpr uint32_t kDropColour = 0x640806FF;
+constexpr uint32_t kMistColour = 0x4A0605D0;
+constexpr int kExitDrops = 14;
+constexpr int kBackDrops = 3;
+constexpr int kExitMists = 1;
+constexpr float kExitSpeed = 7.0f;
+constexpr float kBackSpeed = 3.0f;
+constexpr float kSpread = 1.6f;
+constexpr float kLift = 1.2f;
+constexpr float kDropStart = 0.022f;
+constexpr float kDropEnd = 0.012f;
+constexpr uint16_t kDropLife = 20;
+constexpr float kMistStart = 0.03f;
+constexpr float kMistEnd = 0.07f;
+constexpr uint16_t kMistLife = 12;
 
 uint32_t Darker(uint32_t rgba) {
     uint32_t out = rgba & 0xFF;
