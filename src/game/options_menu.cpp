@@ -395,10 +395,17 @@ void ApplyLevel(X86Context& ctx, uint32_t player) {
     ApplyNav();
 }
 
+// CHECKPOINTS among the categories while a mission's level is up
+void SetCheckpoints(X86Context& ctx) {
+    std::vector<app::RecompPages::Line> checkpoints = game::CheckpointLines(ctx);
+    g_tab.pages.SetExtra(checkpoints.empty() ? "" : kCheckpointsLabel, std::move(checkpoints));
+}
+
 void ShowTab(X86Context& ctx, uint32_t player, bool shown) {
     g_tab.shown = shown;
     if (shown) {
         g_tab.legend.clear();  // the stock tabs wrote the bar
+        if (g_tab.pages.level() == Level::Categories) SetCheckpoints(ctx);  // the tab may have been made since
         g_tab.pages.Top();
         ApplyLevel(ctx, player);
     } else {
@@ -414,8 +421,7 @@ void OpenTab(X86Context& ctx, uint32_t player, uint32_t page) {
     bool fresh = page != g_tab.page;
     g_tab.page = page;
     g_tab.pages.Open();
-    std::vector<app::RecompPages::Line> checkpoints = game::CheckpointLines(ctx);
-    g_tab.pages.SetExtra(checkpoints.empty() ? "" : kCheckpointsLabel, std::move(checkpoints));
+    SetCheckpoints(ctx);
     LatchStockParts(ctx);
     LayOutTabs(ctx, player, fresh);
     uint32_t focus = R32(page + kPageFocus);
