@@ -1,0 +1,2 @@
+// the exe's icon; id 1 is what the game's windows load too (LoadIconW(inst, 1))
+1 ICON "@NIGHTFIRE_ICON@"
