@@ -150,6 +150,18 @@ void Sector(ImDrawList* dl, ImVec2 c, float r0, float r1, float a0, float a1, fl
     }
 }
 
+// a thin line along a slot's outer edge, inside it
+void OuterEdge(ImDrawList* dl, ImVec2 c, float r1, float a0, float a1, float gap, float width, ImU32 colour) {
+    float r = r1 - width / 2.0f;
+    float g = gap / 2.0f / r1;
+    int steps = std::max(2, int(std::ceil((a1 - a0) / kTwoPi * kArcSteps)));
+    for (int i = 0; i <= steps; i++) {
+        float a = (a0 + g) + (a1 - a0 - 2.0f * g) * float(i) / float(steps);
+        dl->PathLineTo(At(c, r, a));
+    }
+    dl->PathStroke(colour, 0, width);
+}
+
 void CentredText(ImDrawList* dl, ImVec2 at, ImU32 colour, const std::string& text, float scale = 1.0f) {
     ImFont* font = ImGui::GetFont();
     float size = ImGui::GetFontSize() * scale;
@@ -382,6 +394,7 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
         int index = k < int(ring.size()) ? ring[size_t(k)] : -1;
         bool current = index >= 0 && s.items[size_t(index)].current;
         Sector(dl, c, r0, r1, a0, a1, gap, hovered ? kHover : current ? kCurrent : index >= 0 ? kFilled : kEmpty);
+        if (hovered) OuterEdge(dl, c, r1, a0, a1, gap, std::max(1.5f, h * 0.0016f), kRimStroke);
         if (index < 0) continue;
         const Item& item = s.items[size_t(index)];
         float mid = (a0 + a1) / 2.0f;
@@ -422,7 +435,7 @@ void Draw(const std::string& key) {
     ImVec2 c{io.DisplaySize.x / 2.0f, io.DisplaySize.y / 2.0f};
     float h = io.DisplaySize.y;
     dl->AddCircleFilled(c, h * kRim, kBack, 128);
-    dl->AddCircle(c, h * kRim, kRimStroke, 160, std::max(2.0f, h * 0.0022f));
+    dl->AddCircle(c, h * kRim, kEdge, 128, 1.5f);
     DrawRing(dl, c, h * kOuterIn, h * kOuterOut, s, false, h);
     DrawRing(dl, c, h * kInnerIn, h * kInnerOut, s, true, h);
     dl->AddCircleFilled(c, h * kHole, kHub, 96);
