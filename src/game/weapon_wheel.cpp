@@ -138,8 +138,8 @@ void Add(X86Context& ctx, uint32_t controller, int in_hand, int first, int last,
         item.name = Text(ctx, R32(Record(r) + kRecordName));
         if (item.name.empty()) item.name = Text(ctx, R32(Record(base) + kRecordName));
         item.ammo = Ammo(controller, base, r);
-        if (item.name.empty() && base == kUnarmed) {
-            item.name = "Unarmed";  // the first record, which has no name
+        if (base == kUnarmed) {
+            item.name = "Melee";  // the first record, which has no name
             item.ammo.clear();
         }
         if (item.name.empty()) item.name = "?";
