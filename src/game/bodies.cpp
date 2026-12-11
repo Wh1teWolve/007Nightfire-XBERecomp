@@ -4,7 +4,9 @@
 // kMaxBodies the oldest goes as before, so the object pool and the NPC spawners keep room.
 #include <cmath>
 #include <cstdint>
+#include <algorithm>
 #include <deque>
+#include <vector>
 
 #include "game/bodies.h"
 
@@ -231,5 +233,46 @@ X86_FUNC(sub_0002DC10) {
     failed++;
     if (failed <= 10 || failed % 200 == 0) {
         LOGR("bodies: no room for a new object (from %08X), %d so far, %zu bodies kept", from, failed, g_bodies.size());
+    }
+}
+
+// the frame's objects (0x2DD00): after it, each kept body is made to show again. Something still turns bodies
+// invisible while they stay solid (shots still find them); the two marks a hide leaves are undone here each frame,
+// and any other change to a body's draw state is logged so it can be found.
+namespace {
+
+constexpr uint32_t kModel = 0x42C;         // in the character's data: its drawn model
+constexpr uint32_t kModelShown = 0x94;     // float, 1 shown, 0 hidden (0x376B0)
+
+struct Seen {
+    uint32_t object, flags, rooms, model;
+    float shown;
+};
+std::vector<Seen> g_seen;
+
+}  // namespace
+
+X86_EXTERN_FUNC(__imp__sub_0002DD00);
+X86_FUNC(sub_0002DD00) {
+    __imp__sub_0002DD00(ctx, base);
+    static int logged = 0;
+    for (uint32_t object : g_bodies) {
+        if (!Dead(object)) continue;
+        uint32_t data = R32(object + kObjectData);
+        uint32_t model = R32(data + kModel);
+        Seen now{object, R32(object + kObjectFlags), G<uint8_t>(object + 0xD6), model,
+                 model ? G<float>(model + kModelShown) : -1.0f};
+        auto it = std::find_if(g_seen.begin(), g_seen.end(), [&](const Seen& s) { return s.object == object; });
+        if (it == g_seen.end()) {
+            g_seen.push_back(now);
+        } else if (it->flags != now.flags || it->rooms != now.rooms || it->model != now.model || it->shown != now.shown) {
+            if (logged++ < 60) {
+                LOGR("bodies: %08X now cc %X d6 %X model %08X shown %.2f (was cc %X d6 %X model %08X shown %.2f)",
+                     object, now.flags, now.rooms, now.model, now.shown, it->flags, it->rooms, it->model, it->shown);
+            }
+            *it = now;
+        }
+        G<uint32_t>(object + kObjectFlags) &= ~kHiddenFlag;
+        if (model && G<float>(model + kModelShown) == 0.0f) G<float>(model + kModelShown) = 1.0f;
     }
 }
