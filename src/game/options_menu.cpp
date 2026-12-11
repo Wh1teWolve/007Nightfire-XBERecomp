@@ -400,7 +400,9 @@ void SetCheckpoints(X86Context& ctx) {
     std::vector<app::RecompPages::Line> checkpoints = game::CheckpointLines(ctx);
     static int logged = 0;
     if (logged++ < 16) LOGR("checkpoints: %zu lines for the RECOMP tab", checkpoints.size());
-    g_tab.pages.SetExtra(checkpoints.empty() ? "" : kCheckpointsLabel, std::move(checkpoints));
+    // the label first: the arguments go right to left here, and the move would leave the lines empty
+    std::string label = checkpoints.empty() ? "" : kCheckpointsLabel;
+    g_tab.pages.SetExtra(std::move(label), std::move(checkpoints));
 }
 
 void ShowTab(X86Context& ctx, uint32_t player, bool shown) {
