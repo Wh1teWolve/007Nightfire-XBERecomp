@@ -45,9 +45,9 @@ std::string KeyFor(char code) {
         case 'B':
             return "ESC";
         case 'V':
-            return "UP/DOWN";
+            return "UP/DN";  // short: the pause menu's legend has four keys on one bar
         case 'H':
-            return "LEFT/RIGHT";
+            return "LT/RT";
         case 'W':
             return "ARROWS";
         case 'X':
@@ -81,7 +81,9 @@ Rewritten Rewrite(std::string_view text, int count) {
         if (count >= 0 && int(i) == count) out.count = int(out.text.size());
         std::string key = text[i] == kGlyph && i + 1 < text.size() ? KeyFor(text[i + 1]) : std::string();
         if (key.empty()) {
-            out.text += text[i];
+            // the key names are longer than the buttons, so the legend's double spaces go single
+            bool doubled = text[i] == ' ' && !out.text.empty() && out.text.back() == ' ';
+            if (!doubled) out.text += text[i];
             continue;
         }
         out.text += "(" + key + ")";
