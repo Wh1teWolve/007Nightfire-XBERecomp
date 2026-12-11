@@ -43,7 +43,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` beside the exe to replace it.
 
 ### Weapon Wheel
-- Hold **Tab** (rebindable as WEAPON WHEEL) and point the mouse at a weapon on the outer ring or a gadget on the inner ring, then let go to take it out. The game's own switching rules apply, so the wheel doesn't open where the game wouldn't let you switch.
+- Hold **Tab** (rebindable as WEAPON WHEEL) and point the mouse at a weapon on the outer ring or a gadget on the inner ring, then let go to take it out. The game's own switching rules apply, so the wheel doesn't open where the game wouldn't let you switch. Icons from [game-icons.net](https://game-icons.net) (CC BY 3.0) by Skoll, Delapouite and Lorc; see [tools/wheel_icons](tools/wheel_icons).
 
 ### Textures
 - **Texture Replacement** - Replaces the game's textures with the `.dds` or `.png` images in the `textures\replacement` folder beside the exe.

@@ -23,6 +23,9 @@ bool IsOpen();
 // game thread: the record picked when the key was let go, -1 for none
 int TakePick();
 
+// the icons into ImGui's font atlas: once, after its context is made and before a renderer takes the atlas
+void AddIcons();
+
 // the host's interface frame (app::DrawUi)
 void Draw(const std::string& key);
 
