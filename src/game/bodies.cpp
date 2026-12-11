@@ -28,7 +28,7 @@ constexpr uint32_t kObjectFlags = 0xCC;
 constexpr uint32_t kHiddenFlag = 0x10;
 constexpr uint32_t kDataObject = 0x0C;  // the character's data back to its object
 constexpr uint32_t kHealth = 0x90;  // float, in the character's data
-constexpr size_t kMaxBodies = 24;
+constexpr size_t kMaxBodies = 16;
 
 std::deque<uint32_t> g_bodies;  // oldest first
 std::deque<uint32_t> g_released;  // past the limit, to be freed
@@ -218,4 +218,18 @@ X86_FUNC(sub_0002D080) {
     }
     if (object) Forget(object);
     __imp__sub_0002D080(ctx, base);
+}
+
+// makes an object, cdecl (type's extra bytes, ...): 0 when the game's memory for objects is used up, as kept bodies
+// and blood may do; counted so the log shows whether shots lose their impacts to it
+X86_EXTERN_FUNC(__imp__sub_0002DC10);
+X86_FUNC(sub_0002DC10) {
+    uint32_t from = R32(ctx.esp);
+    __imp__sub_0002DC10(ctx, base);
+    if (ctx.eax) return;
+    static int failed = 0;
+    failed++;
+    if (failed <= 10 || failed % 200 == 0) {
+        LOGR("bodies: no room for a new object (from %08X), %d so far, %zu bodies kept", from, failed, g_bodies.size());
+    }
 }
