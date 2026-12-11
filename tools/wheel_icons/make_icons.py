@@ -5,6 +5,9 @@ src/common/wheel_icons.h: one 64x64 alpha mask per icon, 4 bits a pixel.
 
 Only plain <path> elements are read; the black square behind each icon is left out. A PNG in png/ named as the
 icon (Pistol.png, Grapple.png...) replaces its SVG: white on transparent, or white on black, any square size.
+After those, PNGs in png_game/ (drawn from the game's own models by game/game_icons.py) replace SVGs too: then the
+header written is src/common/wheel_icons_game.h, kept out of git as it holds the game's art, which the wheel uses in
+place of wheel_icons.h.
 """
 import math
 import os
@@ -15,6 +18,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "..", "src", "common", "wheel_icons.h")
+OUT_GAME = os.path.join(HERE, "..", "..", "src", "common", "wheel_icons_game.h")
 SIZE = 64
 SS = 4  # samples a pixel, each way
 CURVE_STEPS = 12
@@ -272,18 +276,26 @@ def load(name):
     return polys
 
 
+def read_png(path):
+    from PIL import Image
+    im = Image.open(path).convert("RGBA").resize((SIZE, SIZE), Image.LANCZOS)
+    a = np.asarray(im, dtype=np.float32) / 255.0
+    return a[:, :, 3] if a[:, :, 3].min() < 1.0 else a[:, :, :3].mean(axis=2)
+
+
 def main():
     masks = []
+    game = False
     for label, name, *more in ICONS:
         png = os.path.join(HERE, "png", label + ".png")
         if os.path.exists(png):  # a drawn one wins: its alpha, or its brightness where it has none
-            from PIL import Image
-            im = Image.open(png).convert("RGBA").resize((SIZE, SIZE), Image.LANCZOS)
-            a = np.asarray(im, dtype=np.float32) / 255.0
-            img = a[:, :, 3] if a[:, :, 3].min() < 1.0 else a[:, :, :3].mean(axis=2)
-            masks.append((label, "png/" + label + ".png", img))
+            masks.append((label, "png/" + label + ".png", read_png(png)))
             continue
-        img = raster(load(name), SIZE, more[0] if more else 0)
+        png = os.path.join(HERE, "png_game", label + ".png")
+        if os.path.exists(png):
+            img, name, game = read_png(png), "png_game/" + label + ".png (the game's model)", True
+        else:
+            img = raster(load(name), SIZE, more[0] if more else 0)
         if len(more) > 1:  # the badge: half size, in the corner, cut clear of the icon under it
             half = SIZE // 2
             badge = raster(load(more[1]), half)
@@ -292,7 +304,8 @@ def main():
             img[SIZE - half:, :half] = np.maximum(corner * (1 - grown), badge)
         masks.append((label, name, img))
     lines = [
-        "// Made by tools/wheel_icons/make_icons.py from game-icons.net (CC BY 3.0): do not edit",
+        "// Made by tools/wheel_icons/make_icons.py from game-icons.net (CC BY 3.0)"
+        + (" and the game's own models: kept out of git" if game else "") + ": do not edit",
         "#pragma once",
         "#include <cstdint>",
         "",
@@ -314,9 +327,12 @@ def main():
             lines.append("        " + ",".join(f"0x{v:02X}" for v in packed[k:k + 32]) + ",")
         lines.append("    },")
     lines += ["};", "", "}  // namespace wheel_icons", ""]
-    with open(OUT, "w", newline="\r\n", encoding="utf-8") as f:
+    out = OUT_GAME if game else OUT
+    with open(out, "w", newline="\r\n", encoding="utf-8") as f:
         f.write("\n".join(lines))
-    print("wrote", os.path.normpath(OUT), len(masks), "icons")
+    if not game and os.path.exists(OUT_GAME):  # no game icons any more: the wheel goes back to wheel_icons.h
+        os.remove(OUT_GAME)
+    print("wrote", os.path.normpath(out), len(masks), "icons")
     if len(sys.argv) > 1:
         from PIL import Image
         cols = 6
