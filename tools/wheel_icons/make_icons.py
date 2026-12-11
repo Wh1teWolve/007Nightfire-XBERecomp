@@ -19,7 +19,11 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "..", "src", "common", "wheel_icons.h")
 OUT_GAME = os.path.join(HERE, "..", "..", "src", "common", "wheel_icons_game.h")
-SIZE = 64
+SIZE = 64  # a mask's height; it is twice as wide, so that a long gun need not be a thin line
+WIDE = SIZE * 2
+DRAWN = 256  # the guns' size before they are fitted
+# fitted by area, so a rifle looks as big as a pistol; the rest keep to the square in the middle
+GUNS = {"Pistol", "Glock", "Magnum", "Smg", "Uzi", "Rifle", "Bullpup", "Sniper", "Shotgun", "Launcher"}
 SS = 4  # samples a pixel, each way
 CURVE_STEPS = 12
 
@@ -279,9 +283,26 @@ def load(name):
     return polys
 
 
-def read_png(path):
+def fitted(img, gun):
+    """The drawing on its wide mask: a gun cropped and scaled, the rest as it is in the middle."""
     from PIL import Image
-    im = Image.open(path).convert("RGBA").resize((SIZE, SIZE), Image.LANCZOS)
+    out = np.zeros((SIZE, WIDE), dtype=np.float32)
+    if gun:
+        ys, xs = np.nonzero(img > 0.05)
+        img = img[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        h, w = img.shape
+        scale = min((WIDE - 4) / w, (SIZE - 4) / h, math.sqrt(0.9 * SIZE * SIZE / (w * h)))
+        size = (max(1, round(w * scale)), max(1, round(h * scale)))
+        img = np.asarray(Image.fromarray(img.astype(np.float32)).resize(size, Image.LANCZOS)).clip(0, 1)
+    h, w = img.shape
+    y, x = (SIZE - h) // 2, (WIDE - w) // 2
+    out[y:y + h, x:x + w] = img
+    return out
+
+
+def read_png(path, size=SIZE):
+    from PIL import Image
+    im = Image.open(path).convert("RGBA").resize((size, size), Image.LANCZOS)
     a = np.asarray(im, dtype=np.float32) / 255.0
     return a[:, :, 3] if a[:, :, 3].min() < 1.0 else a[:, :, :3].mean(axis=2)
 
@@ -290,22 +311,24 @@ def main():
     masks = []
     game = False
     for label, name, *more in ICONS:
+        gun = label in GUNS
+        size = DRAWN if gun else SIZE
         png = os.path.join(HERE, "png", label + ".png")
         if os.path.exists(png):  # a drawn one wins: its alpha, or its brightness where it has none
-            masks.append((label, "png/" + label + ".png", read_png(png)))
+            masks.append((label, "png/" + label + ".png", fitted(read_png(png, size), gun)))
             continue
         png = os.path.join(HERE, "png_game", label + ".png")
         if os.path.exists(png):
-            img, name, game = read_png(png), "png_game/" + label + ".png (the game's model)", True
+            img, name, game = read_png(png, size), "png_game/" + label + ".png (the game's model)", True
         else:
-            img = raster(load(name), SIZE, more[0] if more else 0)
+            img = raster(load(name), size, more[0] if more else 0)
         if len(more) > 1:  # the badge: half size, in the corner, cut clear of the icon under it
             half = SIZE // 2
             badge = raster(load(more[1]), half)
             corner = img[SIZE - half:, :half]
             grown = np.maximum.reduce([np.roll(np.roll(badge, dy, 0), dx, 1) for dy in (-2, 0, 2) for dx in (-2, 0, 2)])
             img[SIZE - half:, :half] = np.maximum(corner * (1 - grown), badge)
-        masks.append((label, name, img))
+        masks.append((label, name, fitted(img, gun)))
     lines = [
         "// Made by tools/wheel_icons/make_icons.py from game-icons.net (CC BY 3.0)"
         + (" and the game's own models: kept out of git" if game else "") + ": do not edit",
@@ -314,13 +337,14 @@ def main():
         "",
         "namespace wheel_icons {",
         "",
-        f"constexpr int kSize = {SIZE};  // each icon's side; 4 bits a pixel, high nibble first, rows top down",
+        f"constexpr int kWidth = {WIDE};  // each icon's; 4 bits a pixel, high nibble first, rows top down",
+        f"constexpr int kHeight = {SIZE};",
         "",
         "enum Id : int {",
     ]
     for label, _, _ in masks:
         lines.append(f"    k{label},")
-    lines += ["    kCount", "};", "", f"inline const uint8_t kMasks[kCount][{SIZE * SIZE // 2}] = {{"]
+    lines += ["    kCount", "};", "", f"inline const uint8_t kMasks[kCount][{WIDE * SIZE // 2}] = {{"]
     for label, name, img in masks:
         q = np.clip(np.round(img * 15), 0, 15).astype(np.uint8).flatten()
         packed = (q[0::2] << 4) | q[1::2]
@@ -338,12 +362,12 @@ def main():
     print("wrote", os.path.normpath(out), len(masks), "icons")
     if len(sys.argv) > 1:
         from PIL import Image
-        cols = 6
+        cols = 4
         rows = (len(masks) + cols - 1) // cols
-        sheet = Image.new("L", (cols * (SIZE + 8), rows * (SIZE + 8)), 40)
+        sheet = Image.new("L", (cols * (WIDE + 8), rows * (SIZE + 8)), 40)
         for k, (_, _, img) in enumerate(masks):
             tile = Image.fromarray((40 + img * 215).astype(np.uint8))
-            sheet.paste(tile, ((k % cols) * (SIZE + 8) + 4, (k // cols) * (SIZE + 8) + 4))
+            sheet.paste(tile, ((k % cols) * (WIDE + 8) + 4, (k // cols) * (SIZE + 8) + 4))
         sheet.resize((sheet.width * 2, sheet.height * 2)).save(sys.argv[1])
 
 

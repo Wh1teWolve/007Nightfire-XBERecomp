@@ -197,12 +197,11 @@ struct Label {
     float scale = 1.0f;
 };
 
-// A name inside a width: smaller down to kMinScale, then on two lines at the space nearest the middle, then cut
+// A name inside a width: on two lines at the space nearest the middle where one is too long, then smaller down to
+// kMinScale, then cut
 constexpr float kMinScale = 0.62f;
 Label FitName(const std::string& name, float width, float scale) {
-    for (float s = scale; s >= kMinScale - 0.001f; s -= 0.04f) {
-        if (TextWidth(name, s) <= width) return {{name}, s};
-    }
+    if (TextWidth(name, scale) <= width) return {{name}, scale};
     size_t best = std::string::npos;
     for (size_t i = name.find(' '); i != std::string::npos; i = name.find(' ', i + 1)) {
         if (best == std::string::npos || std::abs(int(i) - int(name.size() / 2)) < std::abs(int(best) - int(name.size() / 2))) best = i;
@@ -214,6 +213,9 @@ Label FitName(const std::string& name, float width, float scale) {
             if (TextWidth(first, s) <= width && TextWidth(second, s) <= width) return {{first, second}, s};
         }
         return {{Cut(first, width, kMinScale), Cut(second, width, kMinScale)}, kMinScale};
+    }
+    for (float s = scale; s >= kMinScale - 0.001f; s -= 0.04f) {
+        if (TextWidth(name, s) <= width) return {{name}, s};
     }
     return {{Cut(name, width, kMinScale)}, kMinScale};
 }
@@ -277,6 +279,7 @@ int IconFor(const Item& item) {
     return kPistol;
 }
 
+// size is its height: a mask is wider than high, for the long guns
 void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour) {
     if (!g_icons) return;
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
@@ -285,7 +288,8 @@ void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour) {
     ImVec2 uv0, uv1;
     atlas->CalcCustomRectUV(rect, &uv0, &uv1);
     float half = size / 2.0f;
-    dl->AddImage(atlas->TexID, {at.x - half, at.y - half}, {at.x + half, at.y + half}, uv0, uv1, colour);
+    float across = half * float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
+    dl->AddImage(atlas->TexID, {at.x - across, at.y - half}, {at.x + across, at.y + half}, uv0, uv1, colour);
 }
 void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool gadget, float h) {
     std::vector<int> ring = Ring(s.items, gadget);
@@ -294,7 +298,7 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
     float gap = h * kGap;
     float thick = r1 - r0;
     // the text keeps to the slot's narrowest width, its inner chord, and an icon above it
-    float width = std::min(thick * 1.45f, 2.0f * r0 * std::sin(slice / 2.0f) - gap * 3.0f) * 0.9f;
+    float width = std::min(thick * 1.45f, 2.0f * r0 * std::sin(slice / 2.0f) - gap * 3.0f) * (gadget ? 0.9f : 0.8f);
     float scale = gadget ? 0.82f : 0.9f;
     for (int k = 0; k < slots; k++) {
         float a0 = slice * float(k) - slice / 2.0f;
@@ -377,7 +381,7 @@ void AddIcons() {
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
     if (g_icons || atlas->Locked) return;
     for (int i = 0; i < wheel_icons::kCount; i++) {
-        g_rects[size_t(i)] = atlas->AddCustomRectRegular(wheel_icons::kSize, wheel_icons::kSize);
+        g_rects[size_t(i)] = atlas->AddCustomRectRegular(wheel_icons::kWidth, wheel_icons::kHeight);
     }
     atlas->ClearTexData();
     if (!atlas->Build()) return;
@@ -388,9 +392,9 @@ void AddIcons() {
         const ImFontAtlasCustomRect* rect = atlas->GetCustomRectByIndex(g_rects[size_t(i)]);
         if (!rect || !rect->IsPacked()) return;
         const uint8_t* mask = wheel_icons::kMasks[i];
-        for (int y = 0; y < wheel_icons::kSize; y++) {
-            for (int x = 0; x < wheel_icons::kSize; x++) {
-                int at = y * wheel_icons::kSize + x;
+        for (int y = 0; y < wheel_icons::kHeight; y++) {
+            for (int x = 0; x < wheel_icons::kWidth; x++) {
+                int at = y * wheel_icons::kWidth + x;
                 uint8_t nibble = (at & 1) ? (mask[at / 2] & 0x0F) : (mask[at / 2] >> 4);
                 pixels[(rect->Y + y) * width + rect->X + x] = uint8_t(nibble * 17);
             }

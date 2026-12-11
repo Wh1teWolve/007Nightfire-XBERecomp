@@ -71,24 +71,30 @@ def stunner():
 
 def grapple():
     im, d = canvas()
-    cx, top, base = 256, 70, 330
-    rope = [(cx - 30 - 200 * t, top - 10 + 40 * t + 30 * math.sin(t * math.pi * 1.4)) for t in [i / 30 for i in range(31)]]
-    ellipse(d, cx, top, 38)
-    ellipse(d, cx, top, 17, fill=0)  # eye
-    line(d, rope, 16)
-    line(d, [(cx, top + 30), (cx, base + 30)], 38)  # shank
+    # the phone it is hidden in
+    rrect(d, 14, 20, 50, 130, 16)  # aerial
+    rrect(d, 14, 80, 190, 492, 34)
+    rrect(d, 40, 114, 164, 244, 12, fill=0)  # screen
+    for row in range(3):
+        for col in range(3):
+            rrect(d, 40 + col * 46, 282 + row * 60, 72 + col * 46, 318 + row * 60, 8, fill=0)
+    # the hook beside it, its claws curled right round
+    cx, top, base = 356, 66, 356
+    line(d, [(cx, top + 36), (cx, base + 50)], 34)  # shank
+    ellipse(d, cx, top, 44)
+    ellipse(d, cx, top, 19, fill=0)  # eye
+
     def claw(sgn, r, w, tip):
-        # from the shank's foot, down and out, then up into a hooked point
+        # from the shank's foot, down and out, then up and back in to a point
         c = (cx + sgn * r, base)
-        pts = [(c[0] - sgn * r * math.cos(a), c[1] + r * math.sin(a)) for a in [i * math.radians(200) / 20 for i in range(21)]]
+        pts = [(c[0] - sgn * r * math.cos(a), c[1] + r * 1.25 * math.sin(a)) for a in [i * math.radians(205) / 20 for i in range(21)]]
         line(d, pts, w)
         x, y = pts[-1]
-        poly(d, [(x - sgn * w * 0.9, y + 4), (x + sgn * w * 0.7, y + 8), (x + sgn * tip * 0.15, y - tip)])
-    claw(-1, 52, 22, 44)  # the claws behind, seen at an angle
-    claw(1, 52, 22, 44)
-    claw(-1, 112, 34, 64)  # the claws to each side
-    claw(1, 112, 34, 64)
-    ellipse(d, cx, base + 34, 34)
+        poly(d, [(x - sgn * w * 1.25, y + 14), (x + sgn * w * 0.5, y + 4), (x - sgn * tip * 0.25, y - tip)])
+
+    claw(-1, 64, 34, 62)
+    claw(1, 64, 34, 62)
+    poly(d, [(cx - 34, 300), (cx, 214), (cx + 34, 300), (cx + 17, 300), (cx + 17, 440), (cx - 17, 440), (cx - 17, 300)])  # the one in front
     return im
 
 
