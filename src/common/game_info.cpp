@@ -229,6 +229,7 @@ struct FloatOption {
 };
 // the max frame rate is the display's refresh rate until the player sets one, not the runtime's 60
 bool g_fps_cap_saved = false;
+bool g_aniso_saved = false;
 
 constexpr FloatOption kFloats[] = {
     {"mouse_sensitivity", &Options::mouse_sensitivity},
@@ -261,11 +262,13 @@ void Load(const void* table) {
             if (auto v = value.value<std::string>()) o.pad_buttons[std::string(id.str())] = *v;
     LoadPlayers(t, o.players);
     g_fps_cap_saved = t.contains("fps_cap");
+    g_aniso_saved = t.contains("anisotropic_filtering");
 }
 
 // after the settings load, which leaves the runtime's own when there is no settings file
 void Init() {
     if (!g_fps_cap_saved) app::Get().fps_cap = app::kFpsCapRefresh;
+    if (!g_aniso_saved) app::Get().aniso = kDefaultAniso;
     input::LoadBindings();
     input::LoadPadBindings();
 }
@@ -318,6 +321,10 @@ const app::GameInfo app::kGame = {
     .options = {{"skip_intros", &game::Opt().skip_intros, nullptr},
                 {"fps_counter", &game::Opt().fps_counter, nullptr},
                 {"pause_on_focus_loss", &game::Opt().pause_on_focus_loss, nullptr},
+                {"impact_effects", &game::Opt().impact_effects, nullptr},
+                {"impact_size", nullptr, &game::Opt().impact_size},
+                {"blood", &game::Opt().blood, nullptr},
+                {"hit_sound", &game::Opt().hit_sound, nullptr},
                 {"language", nullptr, &game::Opt().language},
                 {"mouse_static_aim", &game::Opt().mouse_static_aim, nullptr},
                 {"pad_static_aim", &game::Opt().pad_static_aim, nullptr},

@@ -125,3 +125,13 @@ set_source_files_properties(src/common/version.rc PROPERTIES
     INCLUDE_DIRECTORIES ${CMAKE_CURRENT_BINARY_DIR} OBJECT_DEPENDS ${BUILD_INFO})
 target_sources(launcher PRIVATE src/common/version.rc)
 add_dependencies(launcher build_info)
+
+# exe and window icon, only when res/nightfire.ico is there: it is kept out of git (tools/exe_icon/make_icon.py)
+set(NIGHTFIRE_ICON ${CMAKE_CURRENT_SOURCE_DIR}/res/nightfire.ico)
+if(EXISTS ${NIGHTFIRE_ICON})
+    configure_file(src/common/icon.rc.in ${CMAKE_CURRENT_BINARY_DIR}/icon.rc @ONLY)
+    set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/icon.rc PROPERTIES OBJECT_DEPENDS ${NIGHTFIRE_ICON})
+    target_sources(launcher PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/icon.rc)
+else()
+    message(STATUS "res/nightfire.ico not found, nightfire.exe gets no icon")
+endif()

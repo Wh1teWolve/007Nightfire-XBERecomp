@@ -1,0 +1,32 @@
+#pragma once
+#include <string>
+#include <vector>
+
+// The weapon wheel: while its key is held the mouse points at a weapon on the outer ring or a gadget on the inner
+// one, and letting go takes it. The game side (src/game/weapon_wheel.cpp) lists what the player carries and makes the
+// switch; this side keeps the pointer and draws the wheel over the frame.
+namespace wheel {
+
+struct Item {
+    std::string name;
+    std::string ammo;  // empty for none
+    int record = 0;    // the weapon record to switch to
+    bool gadget = false;
+    bool usable = false;   // has the ammo to be taken out
+    bool current = false;  // in hand
+};
+
+// game thread, each frame of play: the key, what the player carries and the mouse's counts this frame. The pointer
+// starts in the middle each time the wheel opens.
+void Update(bool held, std::vector<Item> items, float dx, float dy);
+bool IsOpen();
+// game thread: the record picked when the key was let go, -1 for none
+int TakePick();
+
+// the icons into ImGui's font atlas: once, after its context is made and before a renderer takes the atlas
+void AddIcons();
+
+// the host's interface frame (app::DrawUi)
+void Draw(const std::string& key);
+
+}  // namespace wheel

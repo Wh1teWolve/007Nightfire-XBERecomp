@@ -32,6 +32,7 @@
 #include <backends/imgui_impl_win32.h>
 
 #include "app/app.h"
+#include "common/weapon_wheel.h"
 #include "common/aspect.h"
 #include "common/options.h"
 #include "core/diag.h"
@@ -669,6 +670,7 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
     CreateBackBufferView();
     CreateBuffers();
     CreatePassStates();
+    wheel::AddIcons();  // before the backend takes the font atlas
     ready_ = ImGui_ImplDX11_Init(dev_.Get(), ctx_.Get());
     LoadSettings();
     LOGI("d3d11: %ux%u guest, %ux%u window, render scale %.3f", width, height, bb_w_, bb_h_, scale_);

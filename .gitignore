@@ -26,3 +26,11 @@ settings.toml
 
 # Local temporary folder
 .local
+
+# exe icon: third-party art, made locally by tools/exe_icon/make_icon.py
+/res/nightfire.ico
+/res/nightfire_preview.png
+
+# weapon wheel icons drawn from the game's own models (its art: never committed)
+/tools/wheel_icons/png_game/
+/src/common/wheel_icons_game.h

@@ -14,6 +14,7 @@
 #include "common/recomp_pages.h"
 #include "common/translations.h"
 #include "core/log.h"
+#include "game/checkpoints.h"
 #include "game/custom_layout.h"
 #include "game/options_menu.h"
 #include "kernel/memory.h"
@@ -129,6 +130,7 @@ constexpr uint32_t kSoundLower = 3;
 constexpr uint32_t kSoundHigher = 4;
 
 constexpr char kRecompLabel[] = "RECOMP";
+constexpr char kCheckpointsLabel[] = "CHECKPOINTS";  // the page checkpoints.cpp fills, first of RECOMP's
 
 constexpr uint32_t kMaxText = 128;  // a list cell holds 0x84 bytes
 // guest memory: RECOMP's definition, a measured size, its label, the legend, then a text on its way to the list
@@ -322,7 +324,8 @@ std::string JoinLegend(const char* first, const char* last, bool rows) {
 
 std::string Legend(const Row* selected) {
     if (g_tab.pages.level() == Level::Categories) return JoinLegend("~A Select", "~S Continue", false);
-    bool lists = g_tab.pages.level() == Level::Sections || g_tab.pages.level() == Level::Confirm;
+    Level level = g_tab.pages.level();
+    bool lists = level == Level::Sections || level == Level::Confirm || level == Level::Extra;
     if (lists) return JoinLegend("~A Select", "~B Back", false);
     if (app::CapturingPad()) return "Press a controller button to bind, Escape cancels";
     if (app::Capturing()) return "Press a key or mouse button to bind, Escape cancels";
@@ -392,10 +395,21 @@ void ApplyLevel(X86Context& ctx, uint32_t player) {
     ApplyNav();
 }
 
+// CHECKPOINTS among the categories while a mission's level is up
+void SetCheckpoints(X86Context& ctx) {
+    std::vector<app::RecompPages::Line> checkpoints = game::CheckpointLines(ctx);
+    static int logged = 0;
+    if (logged++ < 16) LOGR("checkpoints: %zu lines for the RECOMP tab", checkpoints.size());
+    // the label first: the arguments go right to left here, and the move would leave the lines empty
+    std::string label = checkpoints.empty() ? "" : kCheckpointsLabel;
+    g_tab.pages.SetExtra(std::move(label), std::move(checkpoints));
+}
+
 void ShowTab(X86Context& ctx, uint32_t player, bool shown) {
     g_tab.shown = shown;
     if (shown) {
         g_tab.legend.clear();  // the stock tabs wrote the bar
+        if (g_tab.pages.level() == Level::Categories) SetCheckpoints(ctx);  // the tab may have been made since
         g_tab.pages.Top();
         ApplyLevel(ctx, player);
     } else {
@@ -411,6 +425,7 @@ void OpenTab(X86Context& ctx, uint32_t player, uint32_t page) {
     bool fresh = page != g_tab.page;
     g_tab.page = page;
     g_tab.pages.Open();
+    SetCheckpoints(ctx);
     LatchStockParts(ctx);
     LayOutTabs(ctx, player, fresh);
     uint32_t focus = R32(page + kPageFocus);
@@ -429,6 +444,7 @@ void Press(X86Context& ctx, uint32_t player) {
     Pressed pressed = g_tab.pages.Press(line);
     if (pressed == Pressed::Opened || pressed == Pressed::Restored) ApplyLevel(ctx, player);
     if (pressed == Pressed::Stepped) PlayStep(ctx, 1);
+    if (pressed == Pressed::Picked) game::LoadCheckpoint(ctx, player, g_tab.pages.picked());
 }
 
 // B goes a level up; false on the categories, where it does what it always did

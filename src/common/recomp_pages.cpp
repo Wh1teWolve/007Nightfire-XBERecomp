@@ -1,6 +1,7 @@
 #include "common/recomp_pages.h"
 
 #include <iterator>
+#include <utility>
 
 namespace app {
 
@@ -67,9 +68,19 @@ void RecompPages::Open() {
 
 void RecompPages::Top() { level_ = Level::Categories; }
 
+void RecompPages::SetExtra(std::string label, std::vector<Line> lines) {
+    bool had = !extra_label_.empty();
+    extra_label_ = std::move(label);
+    extra_lines_ = std::move(lines);
+    bool has = !extra_label_.empty();
+    if (level_ == Level::Extra && !has) level_ = Level::Categories;
+    if (had != has) lines_[size_t(Level::Categories)] = 0;  // the categories moved a line
+}
+
 std::vector<RecompPages::Line> RecompPages::Lines() const {
     std::vector<Line> lines;
     if (level_ == Level::Categories) {
+        if (!extra_label_.empty()) lines.push_back({extra_label_, {}});
         for (int page : Categories()) lines.push_back({kCategories[page], {}});
         lines.push_back({kRestoreDefaults, {}});
     } else if (level_ == Level::Sections) {
@@ -77,6 +88,8 @@ std::vector<RecompPages::Line> RecompPages::Lines() const {
         for (size_t heading : Sections(category_)) lines.push_back({rows.list[heading].label, {}});
     } else if (level_ == Level::Confirm) {
         for (const char* line : kConfirmLines) lines.push_back({line, {}});
+    } else if (level_ == Level::Extra) {
+        lines = extra_lines_;
     } else {
         for (const Row* row : SectionRows(category_, section_)) lines.push_back({row->label, rows::Value(*row)});
     }
@@ -91,6 +104,12 @@ const rows::Row* RecompPages::RowAt(int line) const {
 
 RecompPages::Pressed RecompPages::Press(int line) {
     if (level_ == Level::Confirm) return Answer(line);
+    if (level_ == Level::Extra) {
+        if (line < 0 || line >= int(extra_lines_.size())) return Pressed::Nothing;
+        lines_[size_t(Level::Extra)] = line;
+        picked_ = line;
+        return Pressed::Picked;
+    }
     if (level_ == Level::Rows) {
         const Row* row = RowAt(line);
         if (!row) return Pressed::Nothing;
@@ -110,9 +129,18 @@ RecompPages::Pressed RecompPages::Press(int line) {
         level_ = Level::Rows;
         return Pressed::Opened;
     }
-    std::vector<int> pages = Categories();
-    if (line < 0 || line > int(pages.size())) return Pressed::Nothing;
+    if (line < 0) return Pressed::Nothing;
     lines_[size_t(Level::Categories)] = line;
+    if (!extra_label_.empty()) {
+        if (line == 0) {
+            lines_[size_t(Level::Extra)] = 0;
+            level_ = Level::Extra;
+            return Pressed::Opened;
+        }
+        line--;
+    }
+    std::vector<int> pages = Categories();
+    if (line > int(pages.size())) return Pressed::Nothing;
     if (line == int(pages.size())) {
         lines_[size_t(Level::Confirm)] = kNoLine;
         level_ = Level::Confirm;

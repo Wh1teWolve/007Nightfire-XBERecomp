@@ -1,0 +1,325 @@
+"""Draws the weapon wheel's icons from the game's own models, then runs make_icons.py.
+
+    python tools/wheel_icons/game/game_icons.py [--assets DIR] [--sheet sheet.png]
+
+It reads your copy of the game (assets/ by default: default.xbe and eurocom/filesys.d00...), unpacks the archives with
+the game's own unpacking code (edl.c, built for 32-bit with Visual Studio's C++ tools), finds each weapon's model,
+draws it side on and shaded, and saves it as tools/wheel_icons/png_game/<icon>.png. make_icons.py then writes
+src/common/wheel_icons_game.h, which the wheel uses in place of wheel_icons.h. All of these are the game's art: they
+are kept out of git, and only your own build has them. Icons with no model here keep their game-icons.net drawing.
+
+What it keeps between runs is in .local/game_icons/ (the unpacked files that hold the models, about 150 MB).
+"""
+import argparse
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+
+import numpy as np
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ICONS_DIR = os.path.dirname(HERE)
+REPO = os.path.normpath(os.path.join(ICONS_DIR, "..", ".."))
+CACHE = os.path.join(REPO, ".local", "game_icons")
+PNG_OUT = os.path.join(ICONS_DIR, "png_game")
+
+# the wheel's icon: the model it is drawn from (its name and vertex count, as one name is used by many), how many
+# records from it make up the whole (its parts follow it in the file), parts left out, and a turn in degrees
+MODELS = {
+    "Pistol": ("Grip", 641, 7, ("Suppressor",), 0),  # Wolfram PP7, first person
+    "Glock": ("Glock_3rd_LOD0", 508, 1, (), 0),  # Kowloon Type 40 (Glock 17)
+    "Magnum": ("Deagle_3rd_LOD0", 569, 1, (), 0),
+    "Smg": ("Case", 1688, 7, ("Suppressor",), 0),  # MP5K, first person
+    "Uzi": ("Case", 1696, 5, (), 0),  # Storm M32, first person
+    "Rifle": ("Main_case", 1834, 5, (), 0),
+    "Bullpup": ("Sg5commando_nosight_3rd_LOD0", 870, 1, (), 0),
+    "Sniper": ("SniperRifle", 1780, 1, (), 0),
+    "Shotgun": ("Case", 1656, 5, (), 0),  # Frinesi, first person
+    "Launcher": ("Launcher", 1429, 1, (), 0),
+    "Grenade": ("Frag", 1883, 4, (), 90),
+    "Flash": ("Grenade", 349, 4, (), 90),
+    "Explosive": ("Explosive", 636, 2, (), 0),
+    "Lighter": ("Lighter_Case", 1030, 5, (), 0),
+    "Phone": ("CellPhoneBase", 526, 3, (), 0),
+}
+
+# --- the game's unpacking code, from default.xbe ------------------------------------------------------------------
+
+CODE = (0xD3A30, 0xD4C50)  # the unpacker and what it calls
+DATA = (0x18C000, 0x2A0000)  # its tables and work space
+RELOCS = [0x19D, 0x1B3, 0x226, 0x2D1, 0x2D9, 0x2E1, 0x301, 0x319, 0x322, 0x343, 0x34F, 0x364, 0x36A, 0x379, 0x39C,
+          0x3B6, 0x3C3, 0x3D2, 0x3D8, 0x402, 0x423, 0x453, 0x466, 0x4B4, 0x4D3, 0x4DA, 0x4E4, 0x512, 0x575, 0x5B7,
+          0x5F4, 0x604, 0x60F, 0x685, 0x6AC, 0x6F8, 0x75B, 0x781, 0x7A8, 0x7D6, 0x837]  # where the code names DATA
+UNPACK_START = bytes.fromhex("83ec208b4424288b4c2424")  # the code at 0xD4BC0, to be sure it is the same game
+
+
+def xbe_sections(x):
+    base = struct.unpack_from("<I", x, 0x104)[0]
+    count, at = struct.unpack_from("<II", x, 0x11C)
+    out = []
+    for i in range(count):
+        _, va, vsize, raw, rsize = struct.unpack_from("<5I", x, at - base + i * 56)
+        out.append((va, vsize, raw, rsize))
+    return out
+
+
+def file_at(sections, va):
+    for v, _, raw, rsize in sections:
+        if v <= va < v + rsize:
+            return raw + va - v
+    return None
+
+
+def make_blob(xbe_path):
+    x = open(xbe_path, "rb").read()
+    secs = xbe_sections(x)
+    at = file_at(secs, 0xD4BC0)
+    if at is None or x[at:at + len(UNPACK_START)] != UNPACK_START:
+        sys.exit("default.xbe is not the version this was made for: its unpacker is not where it should be")
+    os.makedirs(CACHE, exist_ok=True)
+    c0 = file_at(secs, CODE[0])
+    open(os.path.join(CACHE, "code.bin"), "wb").write(x[c0:c0 + CODE[1] - CODE[0]])
+    data = bytearray(DATA[1] - DATA[0])
+    for va, vsize, raw, rsize in secs:  # what the file holds; the rest starts as zeros
+        lo, hi = max(va, DATA[0]), min(va + rsize, DATA[1])
+        if lo < hi:
+            data[lo - DATA[0]:hi - DATA[0]] = x[raw + lo - va:raw + hi - va]
+    open(os.path.join(CACHE, "data.bin"), "wb").write(bytes(data))
+    open(os.path.join(CACHE, "relocs.bin"), "wb").write(struct.pack("<%dI" % len(RELOCS), *RELOCS))
+
+
+def build_unpacker():
+    exe = os.path.join(CACHE, "edl.exe")
+    if os.path.exists(exe) and os.path.getmtime(exe) >= os.path.getmtime(os.path.join(HERE, "edl.c")):
+        return exe
+    vswhere = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                           "Microsoft Visual Studio", "Installer", "vswhere.exe")
+    vs = subprocess.run([vswhere, "-latest", "-products", "*", "-requires",
+                         "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
+                        capture_output=True, text=True).stdout.strip()
+    if not vs:
+        sys.exit("Visual Studio with the C++ tools was not found")
+    dev = os.path.join(vs, "Common7", "Tools", "VsDevCmd.bat")
+    bat = os.path.join(CACHE, "build_edl.bat")
+    with open(bat, "w") as f:  # cmd reads its quotes best from a file
+        f.write(f'@call "{dev}" -arch=x86 -host_arch=amd64 >nul 2>nul\n'
+                f'@cl /nologo /O2 "{os.path.join(HERE, "edl.c")}" /Fe:"{exe}" /Fo:"{CACHE}\\\\" >nul\n')
+    subprocess.run(["cmd", "/c", bat], check=True)
+    return exe
+
+
+# --- the archives ---------------------------------------------------------------------------------------------------
+
+def records(b):
+    """Each model in an unpacked file: (offset, name, vertex count)."""
+    out = []
+    for m in re.finditer(b"KXE\x06", b):
+        o = m.start()
+        name = b[o + 0x2C:o + 0x4C].split(b"\0")[0]
+        try:
+            out.append((o, name.decode("ascii"), struct.unpack_from("<I", b, o + 8)[0]))
+        except (UnicodeDecodeError, struct.error):
+            pass
+    return out
+
+
+def find_models(assets):
+    """Unpacks the archives until every model is found; keeps only the files that hold one."""
+    manifest = os.path.join(CACHE, "models.json")
+    if os.path.exists(manifest):
+        found = json.load(open(manifest))
+        # each entry kept with the model it was found for: a model changed in MODELS is looked for again
+        if all(k in found and found[k][2:] == list(MODELS[k][:2]) and os.path.exists(found[k][0]) for k in MODELS):
+            return found
+    make_blob(os.path.join(assets, "default.xbe"))
+    exe = build_unpacker()
+    want = {(a, n): icon for icon, (a, n, *_) in MODELS.items()}
+    found = {}
+    keep = set()
+    part = 0
+    while len(found) < len(MODELS):
+        archive = os.path.join(assets, "eurocom", "filesys.d%02d" % part)
+        if not os.path.exists(archive):
+            break
+        print("unpacking", os.path.basename(archive))
+        lines = []
+        with open(archive, "rb") as f:
+            at = 0
+            while True:
+                head = f.read(0x800)
+                if len(head) < 12:
+                    break
+                if head[:4] == b"KXC\x04" and head[8:11] == b"EDL":
+                    lines.append(f"{archive} {at} {os.path.join(CACHE, 'f%02d_%08x.bin' % (part, at))}\n")
+                at += 0x800
+        listing = os.path.join(CACHE, "list.txt")
+        open(listing, "w").writelines(lines)
+        result = subprocess.run([exe, CACHE, listing], capture_output=True, text=True, check=True).stdout
+        for line in result.splitlines():
+            path = line.split()[0]
+            b = open(path, "rb").read()
+            for o, name, nv in records(b):
+                icon = want.get((name, nv))
+                if icon and icon not in found:
+                    found[icon] = (path, o, name, nv)
+                    keep.add(path)
+            if path not in keep:
+                os.remove(path)
+        part += 1
+    missing = [k for k in MODELS if k not in found]
+    if missing:
+        print("not found:", ", ".join(missing))
+    json.dump(found, open(manifest, "w"), indent=1)
+    return found
+
+
+# --- the models -----------------------------------------------------------------------------------------------------
+
+def load(b, o):
+    """A model's points and triangles. Each vertex: place (3 floats), normal, colour, uv (2 floats), and for skinned
+    models 4 bytes more; then u16 indices from one byte past the vertices, the first unused, one strip a material."""
+    nv, ni, groups = struct.unpack_from("<3I", b, o + 8)
+    skinned = struct.unpack_from("<I", b, o + 0x1C)[0] == 1
+    stride = 8 if skinned else 7
+    v = np.frombuffer(b, dtype=np.float32, count=nv * stride, offset=o + 0x60).reshape(nv, stride)[:, :3].copy()
+    at = o + 0x60 + nv * stride * 4
+    idx = np.frombuffer(b, dtype="<u2", count=ni + 1, offset=at + 1).astype(np.int64)
+    table = at + 2 + ni * 2 + 4
+    tris = []
+    p = 1
+    for g in range(groups):
+        count = struct.unpack_from("<I", b, table + 12 * g + 4)[0]
+        strip = idx[p:p + count + 2]
+        p += count + 2
+        for k in range(len(strip) - 2):
+            a, c, d = int(strip[k]), int(strip[k + 1]), int(strip[k + 2])
+            if a != c and c != d and a != d and max(a, c, d) < nv:
+                tris.append((a, c, d))
+    return v, np.array(tris, dtype=np.int64).reshape(-1, 3)
+
+
+def model(path, offset, count, skip):
+    b = open(path, "rb").read()
+    recs = [r for r in records(b) if r[0] >= offset][:count]
+    vs, ts, n = [], [], 0
+    for o, name, _ in recs:
+        if name in skip or "GLOW" in name:
+            continue
+        v, t = load(b, o)
+        if len(t):
+            vs.append(v)
+            ts.append(t + n)
+            n += len(v)
+    return np.vstack(vs), np.vstack(ts)
+
+
+def level(v, r):
+    """The small turn (within 20 degrees) that lays a gun's long straight edges flat: where the heights bunch most."""
+    p = v @ r.T
+    best, at = None, 0.0
+    for a in np.radians(np.arange(-20, 20.01, 0.25)):
+        h, _ = np.histogram(p[:, 0] * np.sin(a) + p[:, 1] * np.cos(a), bins=400)
+        score = float((h.astype(float) ** 2).sum())
+        if best is None or score > best:
+            best, at = score, a
+    c, s = np.cos(at), np.sin(at)
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ r
+
+
+def side_on(v, turn):
+    """Longest extent across, next longest up, the thinnest toward the viewer; a gun laid level, the rest turned."""
+    order = np.argsort(-(v.max(0) - v.min(0)))
+    r = np.zeros((3, 3))
+    r[0, order[0]] = 1
+    r[1, order[1]] = 1
+    r[2] = np.cross(r[0], r[1])
+    if turn == 0:
+        return level(v, r)
+    a = np.radians(turn)
+    return np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]]) @ r
+
+
+def draw(v, t, rot, size=512, pad=0.03):
+    """Coverage and shading, size x size: flat faces lit from the upper left, both sides."""
+    p = v @ rot.T
+    lo, hi = p[:, :2].min(0), p[:, :2].max(0)
+    s = (1 - 2 * pad) * size / max(hi - lo)
+    mid = (lo + hi) / 2
+    x = (p[:, 0] - mid[0]) * s + size / 2
+    y = size / 2 - (p[:, 1] - mid[1]) * s
+    z = p[:, 2]
+    depth = np.full((size, size), -1e9)
+    shade = np.zeros((size, size))
+    cover = np.zeros((size, size), bool)
+    light = np.array([-0.4, 0.6, 0.7])
+    light /= np.linalg.norm(light)
+    for a, b, c in t:
+        n = np.cross(p[b] - p[a], p[c] - p[a])
+        ln = np.linalg.norm(n)
+        if ln == 0:
+            continue
+        n = n / ln
+        if n[2] < 0:
+            n = -n
+        lum = 0.35 + 0.65 * max(0.0, float(n @ light))
+        tx, ty, tz = x[[a, b, c]], y[[a, b, c]], z[[a, b, c]]
+        x0, x1 = int(max(0, np.floor(tx.min()))), int(min(size - 1, np.ceil(tx.max())))
+        y0, y1 = int(max(0, np.floor(ty.min()))), int(min(size - 1, np.ceil(ty.max())))
+        if x1 < x0 or y1 < y0:
+            continue
+        gx, gy = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+        den = (ty[1] - ty[2]) * (tx[0] - tx[2]) + (tx[2] - tx[1]) * (ty[0] - ty[2])
+        if abs(den) < 1e-12:
+            continue
+        w0 = ((ty[1] - ty[2]) * (gx - tx[2]) + (tx[2] - tx[1]) * (gy - ty[2])) / den
+        w1 = ((ty[2] - ty[0]) * (gx - tx[2]) + (tx[0] - tx[2]) * (gy - ty[2])) / den
+        w2 = 1 - w0 - w1
+        inside = (w0 >= -1e-6) & (w1 >= -1e-6) & (w2 >= -1e-6)
+        zz = w0 * tz[0] + w1 * tz[1] + w2 * tz[2]
+        d = depth[y0:y1 + 1, x0:x1 + 1]
+        nearer = inside & (zz > d)
+        d[nearer] = zz[nearer]
+        shade[y0:y1 + 1, x0:x1 + 1][nearer] = lum
+        cover[y0:y1 + 1, x0:x1 + 1] |= inside
+    return cover, shade
+
+
+def icon(v, t, turn, size=256):
+    """White, its alpha the model: half for the darkest face, whole for the lightest."""
+    big = size * 2
+    cover, shade = draw(v, t, side_on(v, turn), big)
+    a = np.zeros((big, big))
+    if cover.any():
+        lo, hi = shade[cover].min(), shade[cover].max()
+        a[cover] = 0.5 + 0.5 * (shade[cover] - lo) / max(1e-6, hi - lo)
+    alpha = Image.fromarray((a * 255).astype(np.uint8)).resize((size, size), Image.BOX)
+    white = Image.new("L", (size, size), 255)
+    return Image.merge("RGBA", (white, white, white, alpha))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--assets", default=os.path.join(REPO, "assets"))
+    ap.add_argument("--sheet", help="also save a contact sheet of the icons here")
+    args = ap.parse_args()
+    found = find_models(args.assets)
+    os.makedirs(PNG_OUT, exist_ok=True)
+    for name, (anchor, nv, count, skip, turn) in MODELS.items():
+        if name not in found:
+            continue
+        path, offset = found[name][:2]
+        v, t = model(path, offset, count, skip)
+        icon(v, t, turn).save(os.path.join(PNG_OUT, name + ".png"))
+        print("drew", name)
+    sys.path.insert(0, ICONS_DIR)
+    import make_icons
+    sys.argv = [sys.argv[0]] + ([args.sheet] if args.sheet else [])
+    make_icons.main()
+
+
+if __name__ == "__main__":
+    main()
