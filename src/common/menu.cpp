@@ -31,6 +31,7 @@
 #include "common/options.h"
 #include "common/pad_binds.h"
 #include "common/translations.h"
+#include "common/weapon_wheel.h"
 #include "gpu/backend.h"
 #include "gpu/fsr.h"
 #include "kernel/kernel.h"
@@ -1607,7 +1608,11 @@ void DrawUi(double fps) {
     io.KeyRepeatRate = kRepeatSeconds;
     io.FontGlobalScale = std::max(kMinFontScale, io.DisplaySize.y / kFontScaleLines);
     PollCapture();  // a bind started in the pause menu waits here too
-    if (MenuOpen()) DrawPanel();
+    if (MenuOpen()) {
+        DrawPanel();
+    } else {
+        wheel::Draw(input::FirstKey("weapon_wheel"));
+    }
 }
 
 }  // namespace app

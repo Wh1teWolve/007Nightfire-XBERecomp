@@ -42,6 +42,9 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Blood** - A bullet's hit on a character shows a red mist, a red smoke and a red flash.
 - **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` beside the exe to replace it.
 
+### Weapon Wheel
+- Hold **Tab** (rebindable as WEAPON WHEEL) and point the mouse at a weapon on the outer ring or a gadget on the inner ring, then let go to take it out. The game's own switching rules apply, so the wheel doesn't open where the game wouldn't let you switch.
+
 ### Textures
 - **Texture Replacement** - Replaces the game's textures with the `.dds` or `.png` images in the `textures\replacement` folder beside the exe.
 - **Texture Dumping** - Saves every texture the game uses into the `textures\dumps` folder beside the exe as you play.

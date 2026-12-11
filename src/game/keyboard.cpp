@@ -4,6 +4,7 @@
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "game/custom_layout.h"
+#include "game/weapon_wheel.h"
 #include "xdk/hle.h"
 
 // The keys join the game's actions after its controller layout has made them from the pad (0xDE720, a switch on the
@@ -29,6 +30,8 @@ constexpr uint32_t kRecordKind = 0x1B4;   // 0 closed
 constexpr uint32_t kRecordClose = 0x1C8;  // the action value that closes it
 constexpr uint32_t kRecordActive = 0x1D1;
 constexpr uint32_t kStart = 30;
+// the values the weapon wheel holds back: zoom, fire, the gadget and weapon steps, alt fire and manual aim
+constexpr uint32_t kWheelBlocks[] = {6, 9, 10, 11, 12, 15, 16, 19};
 
 // Reload and action share one value. Its read in 0xBB300 uses what is in front of the player (0xB86B0), then reloads
 // unless a door took the press; every other read acts (leaves a turret, uses an object).
@@ -85,6 +88,10 @@ X86_FUNC(sub_000DE720) {
     if (player < 0) return;
     uint32_t actions = kPlayer1Actions + uint32_t(player) * kPlayerBlock;
     for (uint32_t i = 0; i < input::kActionValues; i++) kernel::G<float>(actions + i * 4) += keys[i];
+    // while the weapon wheel is open the player neither fires nor switches by the buttons
+    if (game::WeaponWheelOpen()) {
+        for (uint32_t i : kWheelBlocks) kernel::G<float>(actions + i * 4) = 0.0f;
+    }
 }
 
 // (player, value, state bits): nonzero in ax when the value has any of the bits

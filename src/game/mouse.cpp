@@ -5,6 +5,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "game/weapon_wheel.h"
 #include "xdk/hle.h"
 
 // The mouse turns the view itself: the game's turn and look are stick rates, ramped and capped by 0xB7420.
@@ -227,7 +228,8 @@ X86_FUNC(sub_000B7610) {
     bool aim = Aiming(player, controller);
     bool keyboard = G<int8_t>(controller + kControllerPlayer) == input::KeyboardPlayer();
     if (!keyboard || !input::KeyboardActive()) ScalePadLook(controller, aim, pitch);
-    if (keyboard) MouseLook(player, controller, aim);
+    // the weapon wheel takes the mouse while it is open
+    if (keyboard && !game::WeaponWheel(ctx, player, controller)) MouseLook(player, controller, aim);
     if (G<int8_t>(controller + kControllerPlayer) == kPlayer1) GyroLook(player, controller);
 }
 

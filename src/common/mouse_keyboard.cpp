@@ -123,6 +123,7 @@ constexpr Target kActions[] = {
     {{"zoom_out", "ZOOM OUT", "Wheel Down"}, kZoom, 1},
     {{"next_gadget", "NEXT GADGET", "E"}, kNextGadget, 1},
     {{"prev_gadget", "PREVIOUS GADGET", "Q"}, kPrevGadget, 1},
+    {{"weapon_wheel", "WEAPON WHEEL", "Tab"}, kImageKey, 0},  // default.xbe's, src/game/weapon_wheel.cpp
     {{"pause", "PAUSE MENU", "Escape"}, kStart, 1},
     {{"menu_x", "MENU BUTTON X", "X"}, kMenuX, 1},
     {{"menu_y", "MENU BUTTON Y", "Y"}, kMenuY, 1},
