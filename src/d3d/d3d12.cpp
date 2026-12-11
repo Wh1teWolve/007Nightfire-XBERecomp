@@ -32,6 +32,7 @@
 #include <backends/imgui_impl_win32.h>
 
 #include "app/app.h"
+#include "common/weapon_wheel.h"
 #include "common/aspect.h"
 #include "common/options.h"
 #include "core/diag.h"
@@ -727,6 +728,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     if (!CreateRootSignature()) return false;
     CreateFrames();
     CreateGammaLut();
+    wheel::AddIcons();  // before the backend takes the font atlas
     ready_ = ImGui_ImplDX12_Init(dev_.Get(), kFrames, DXGI_FORMAT_B8G8R8A8_UNORM, ui_heap_.Get(),
                                  ui_heap_->GetCPUDescriptorHandleForHeapStart(),
                                  ui_heap_->GetGPUDescriptorHandleForHeapStart());

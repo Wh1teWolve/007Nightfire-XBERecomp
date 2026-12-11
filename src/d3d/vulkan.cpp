@@ -25,6 +25,7 @@
 #include <backends/imgui_impl_win32.h>
 
 #include "app/app.h"
+#include "common/weapon_wheel.h"
 #include "common/aspect.h"
 #include "common/options.h"
 #include "core/diag.h"
@@ -1420,6 +1421,7 @@ bool VulkanBackend::InitUi() {
     ii.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
     ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &kSwapFormat;
     std::lock_guard lock(app::UiLock());
+    wheel::AddIcons();  // before the backend takes the font atlas
     if (!ImGui_ImplVulkan_LoadFunctions(UiFunction, this) || !ImGui_ImplVulkan_Init(&ii)) {
         LOGE("vulkan: the overlay could not be set up");
         return false;

@@ -1,6 +1,7 @@
 #include "common/weapon_wheel.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <initializer_list>
 #include <string>
@@ -13,6 +14,8 @@
 #include <utility>
 
 #include <imgui.h>
+
+#include "common/wheel_icons.h"
 
 // Each ring has a fixed number of slots, the items filling them clockwise from the top and the rest drawn empty, so
 // the wheel keeps its shape however much the player carries; a ring with more items than slots grows to fit.
@@ -223,9 +226,10 @@ const ImU32 kDim = IM_COL32(130, 122, 110, 200);
 const ImU32 kRimStroke = IM_COL32(214, 168, 92, 235);
 const ImU32 kMark = IM_COL32(236, 172, 96, 255);
 
-// Icons, drawn as silhouettes in a square of side size: the kind comes from the name, as the game's text has it
-enum class Icon { Melee, Pistol, Rifle, Shotgun, Sniper, Launcher, Grenade, Explosive, Camera, Laser, Stunner, Grapple,
-                  Key, Lighter, Phone, Gadget };
+// Icons: game-icons.net masks (src/common/wheel_icons.h) in the font atlas, so they draw as the text does. The kind
+// comes from the item's name, as the game's text has it.
+std::array<int, wheel_icons::kCount> g_rects{};
+bool g_icons = false;
 
 bool Has(const std::string& lower, std::initializer_list<const char*> words) {
     for (const char* w : words) {
@@ -234,150 +238,48 @@ bool Has(const std::string& lower, std::initializer_list<const char*> words) {
     return false;
 }
 
-Icon IconFor(const Item& item) {
+int IconFor(const Item& item) {
+    using namespace wheel_icons;
     std::string n = item.name;
     for (char& ch : n) ch = char(std::tolower(uint8_t(ch)));
     if (item.gadget) {
-        if (Has(n, {"camera"})) return Icon::Camera;
-        if (Has(n, {"laser"})) return Icon::Laser;
-        if (Has(n, {"stun"})) return Icon::Stunner;
-        if (Has(n, {"grapple", "grappling"})) return Icon::Grapple;
-        if (Has(n, {"key"})) return Icon::Key;
-        if (Has(n, {"lighter", "flame"})) return Icon::Lighter;
-        if (Has(n, {"phone", "decrypt", "pda", "q-"})) return Icon::Phone;
-        if (Has(n, {"dart", "pen"})) return Icon::Laser;
-        return Icon::Gadget;
+        if (Has(n, {"camera"})) return kCamera;
+        if (Has(n, {"laser", "watch"})) return kWatch;
+        if (Has(n, {"stun"})) return kCarKey;
+        if (Has(n, {"grapple", "grappling"})) return kGrapple;
+        if (Has(n, {"decrypt", "card"})) return kCard;
+        if (Has(n, {"lighter"})) return kLighter;
+        if (Has(n, {"phone", "pda"})) return kPhone;
+        if (Has(n, {"dart", "pen"})) return kPen;
+        if (Has(n, {"key"})) return kKey;
+        return kGear;
     }
-    if (Has(n, {"melee", "unarmed", "fist"})) return Icon::Melee;
-    if (Has(n, {"grenade", "flash", "smoke"})) return Icon::Grenade;
-    if (Has(n, {"satchel", "charge", "mine", "bomb", "c4"})) return Icon::Explosive;
-    if (Has(n, {"sniper", "crossbow", "scope", "covert"})) return Icon::Sniper;
-    if (Has(n, {"launcher", "rocket", "at-420", "sentinel", "rpg", "missile"})) return Icon::Launcher;
-    if (Has(n, {"shotgun", "frinesi", "special 12"})) return Icon::Shotgun;
-    if (Has(n, {"commando", "rifle", "storm", "m9k", "k9", "sr2", "smg", "mp", "assault", "carbine", "m32"}))
-        return Icon::Rifle;
-    return Icon::Pistol;
+    if (Has(n, {"melee", "unarmed", "fist"})) return kMelee;
+    if (Has(n, {"flash"})) return kFlash;
+    if (Has(n, {"grenade"})) return kGrenade;
+    if (Has(n, {"satchel", "charge", "mine", "bomb", "c4"})) return kExplosive;
+    if (Has(n, {"sniper", "covert", "scope"})) return kSniper;
+    if (Has(n, {"launcher", "rocket", "at-420", "sentinel", "missile"})) return kLauncher;
+    if (Has(n, {"shotgun", "frinesi", "special 12"})) return kShotgun;
+    if (Has(n, {"commando", "sg5", "bullpup"})) return kBullpup;
+    if (Has(n, {"storm", "m32", "uzi", "mac"})) return kUzi;
+    if (Has(n, {"m9k", "smg", "mp5", "mp9"})) return kSmg;
+    if (Has(n, {"rifle", "assault", "carbine"})) return kRifle;
+    if (Has(n, {"p2k", "kowloon", "type 40"})) return kGlock;
+    if (Has(n, {"raptor", "magnum", "golden", "mustang"})) return kMagnum;
+    return kPistol;
 }
 
-// a point of the icon's square, -1 to 1 each way
-struct Pen {
-    ImDrawList* dl;
-    ImVec2 c;
-    float r;
-    ImU32 colour;
-    ImVec2 P(float x, float y) const { return {c.x + x * r, c.y + y * r}; }
-    void Box(float x0, float y0, float x1, float y1) const { dl->AddRectFilled(P(x0, y0), P(x1, y1), colour); }
-    void Quad(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy) const {
-        dl->AddQuadFilled(P(ax, ay), P(bx, by), P(cx, cy), P(dx, dy), colour);
-    }
-    void Tri(float ax, float ay, float bx, float by, float cx, float cy) const {
-        dl->AddTriangleFilled(P(ax, ay), P(bx, by), P(cx, cy), colour);
-    }
-    void Dot(float x, float y, float radius) const { dl->AddCircleFilled(P(x, y), radius * r, colour, 20); }
-    void Ring(float x, float y, float radius, float width) const {
-        dl->AddCircle(P(x, y), radius * r, colour, 24, width * r);
-    }
-    void Line(float x0, float y0, float x1, float y1, float width) const {
-        dl->AddLine(P(x0, y0), P(x1, y1), colour, width * r);
-    }
-};
-
-void DrawIcon(ImDrawList* dl, ImVec2 at, float size, Icon icon, ImU32 colour) {
-    Pen p{dl, at, size / 2.0f, colour};
-    switch (icon) {
-        case Icon::Melee:  // a fist
-            p.Box(-0.55f, -0.35f, 0.45f, 0.35f);
-            p.Box(-0.45f, 0.35f, 0.25f, 0.7f);
-            p.Quad(0.45f, -0.15f, 0.7f, -0.05f, 0.7f, 0.3f, 0.45f, 0.35f);
-            break;
-        case Icon::Pistol:
-            p.Box(-0.8f, -0.45f, 0.75f, -0.12f);                              // slide
-            p.Quad(0.15f, -0.12f, 0.6f, -0.12f, 0.75f, 0.6f, 0.32f, 0.6f);   // grip
-            p.Box(-0.05f, -0.12f, 0.08f, 0.12f);                              // trigger guard
-            break;
-        case Icon::Rifle:
-            p.Box(-0.95f, -0.22f, 0.55f, -0.02f);                             // barrel and body
-            p.Box(-0.35f, -0.35f, 0.15f, -0.22f);                             // sight rail
-            p.Quad(-0.15f, -0.02f, 0.05f, -0.02f, 0.05f, 0.55f, -0.12f, 0.55f);  // magazine
-            p.Quad(0.25f, -0.02f, 0.45f, -0.02f, 0.5f, 0.35f, 0.32f, 0.35f);     // grip
-            p.Quad(0.55f, -0.24f, 0.95f, -0.18f, 0.95f, 0.22f, 0.55f, 0.08f);    // stock
-            break;
-        case Icon::Shotgun:
-            p.Box(-0.95f, -0.2f, 0.45f, -0.06f);
-            p.Box(-0.7f, -0.06f, -0.2f, 0.08f);                               // pump
-            p.Quad(0.4f, -0.22f, 0.95f, -0.12f, 0.95f, 0.25f, 0.4f, 0.12f);
-            break;
-        case Icon::Sniper:
-            p.Box(-1.0f, -0.1f, 0.5f, 0.02f);
-            p.Box(-0.35f, -0.4f, 0.2f, -0.22f);                               // scope
-            p.Box(-0.1f, -0.22f, -0.02f, -0.1f);
-            p.Quad(0.45f, -0.14f, 0.98f, -0.08f, 0.98f, 0.32f, 0.45f, 0.12f);
-            p.Quad(0.18f, 0.02f, 0.32f, 0.02f, 0.38f, 0.36f, 0.24f, 0.36f);
-            break;
-        case Icon::Launcher:
-            p.Box(-0.95f, -0.3f, 0.8f, 0.0f);
-            p.Tri(0.8f, -0.38f, 1.0f, -0.15f, 0.8f, 0.08f);
-            p.Box(-0.2f, 0.0f, -0.05f, 0.35f);
-            p.Box(0.25f, 0.0f, 0.4f, 0.3f);
-            p.Box(-0.55f, -0.5f, -0.3f, -0.3f);
-            break;
-        case Icon::Grenade:
-            p.Dot(0.0f, 0.18f, 0.52f);
-            p.Box(-0.2f, -0.55f, 0.22f, -0.3f);
-            p.Line(0.22f, -0.45f, 0.55f, -0.2f, 0.12f);
-            p.Ring(-0.28f, -0.6f, 0.14f, 0.08f);
-            break;
-        case Icon::Explosive:
-            p.Box(-0.75f, -0.35f, 0.75f, 0.5f);
-            p.Line(-0.45f, -0.35f, -0.45f, -0.7f, 0.1f);
-            p.Line(-0.45f, -0.7f, 0.2f, -0.75f, 0.1f);
-            break;
-        case Icon::Camera:
-            p.Box(-0.8f, -0.4f, 0.8f, 0.5f);
-            p.Box(-0.55f, -0.58f, -0.15f, -0.4f);
-            p.dl->AddCircleFilled(p.P(0.05f, 0.05f), 0.32f * p.r, IM_COL32(30, 26, 22, 220), 24);
-            p.Ring(0.05f, 0.05f, 0.32f, 0.1f);
-            break;
-        case Icon::Laser:  // a pen and its beam
-            p.Quad(-0.95f, 0.15f, 0.25f, -0.18f, 0.32f, 0.0f, -0.88f, 0.33f);
-            p.Tri(0.25f, -0.18f, 0.5f, -0.2f, 0.32f, 0.0f);
-            p.Line(0.5f, -0.2f, 1.0f, -0.36f, 0.06f);
-            break;
-        case Icon::Stunner:  // a bolt
-            p.Quad(0.15f, -0.95f, 0.45f, -0.95f, 0.1f, -0.05f, -0.25f, -0.05f);
-            p.Quad(-0.05f, -0.05f, 0.35f, -0.05f, -0.15f, 0.95f, -0.05f, 0.1f);
-            break;
-        case Icon::Grapple:  // a hook on a line
-            p.Line(0.55f, -0.9f, 0.55f, 0.1f, 0.1f);
-            p.dl->PathArcTo(p.P(0.15f, 0.1f), 0.4f * p.r, 0.0f, kPi, 16);
-            p.dl->PathStroke(colour, 0, 0.1f * p.r);
-            p.Tri(-0.25f, 0.1f, -0.05f, 0.1f, -0.32f, -0.15f);
-            break;
-        case Icon::Key:
-            p.Ring(-0.45f, 0.0f, 0.3f, 0.14f);
-            p.Box(-0.15f, -0.07f, 0.9f, 0.07f);
-            p.Box(0.55f, 0.07f, 0.68f, 0.32f);
-            p.Box(0.78f, 0.07f, 0.9f, 0.25f);
-            break;
-        case Icon::Lighter:
-            p.Box(-0.35f, -0.1f, 0.35f, 0.85f);
-            p.Tri(-0.15f, -0.15f, 0.15f, -0.15f, 0.0f, -0.85f);
-            break;
-        case Icon::Phone:
-            p.Box(-0.4f, -0.85f, 0.4f, 0.85f);
-            p.dl->AddRectFilled(p.P(-0.28f, -0.65f), p.P(0.28f, 0.35f), IM_COL32(30, 26, 22, 220));
-            break;
-        case Icon::Gadget:  // a gear
-            for (int i = 0; i < 8; i++) {
-                float a = kTwoPi * float(i) / 8.0f;
-                p.Line(0.0f, 0.0f, 0.85f * std::sin(a), 0.85f * std::cos(a), 0.22f);
-            }
-            p.Dot(0.0f, 0.0f, 0.62f);
-            p.dl->AddCircleFilled(p.P(0.0f, 0.0f), 0.25f * p.r, IM_COL32(30, 26, 22, 220), 16);
-            break;
-    }
+void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour) {
+    if (!g_icons) return;
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    const ImFontAtlasCustomRect* rect = atlas->GetCustomRectByIndex(g_rects[size_t(icon)]);
+    if (!rect) return;
+    ImVec2 uv0, uv1;
+    atlas->CalcCustomRectUV(rect, &uv0, &uv1);
+    float half = size / 2.0f;
+    dl->AddImage(atlas->TexID, {at.x - half, at.y - half}, {at.x + half, at.y + half}, uv0, uv1, colour);
 }
-
 void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool gadget, float h) {
     std::vector<int> ring = Ring(s.items, gadget);
     int slots = Slots(s.items, gadget);
@@ -404,7 +306,7 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
         float line = ImGui::GetFontSize() * name.scale;
         bool ammo = !item.ammo.empty();
         float ammo_line = ImGui::GetFontSize() * scale * 0.78f;
-        float icon = std::min(thick * 0.3f, width * 0.42f);
+        float icon = std::min(thick * 0.4f, width * 0.55f);
         float text_height = line * float(name.lines.size()) + (ammo ? ammo_line : 0.0f);
         float total = icon + thick * 0.06f + text_height;
         float top = centre.y - total / 2.0f;
@@ -461,6 +363,33 @@ void Draw(const std::string& key) {
     dl->AddCircleFilled(pointer, h * 0.006f, kMark);
     std::string hint = "Release " + (key.empty() ? std::string("the key") : key) + " to choose";
     CentredText(dl, {c.x, c.y + h * kRim + line * 1.1f}, kSoft, hint, 0.8f);
+}
+
+// the icons into the font atlas, its pixels made again with them: before the renderer first takes the atlas
+void AddIcons() {
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    if (g_icons || atlas->Locked) return;
+    for (int i = 0; i < wheel_icons::kCount; i++) {
+        g_rects[size_t(i)] = atlas->AddCustomRectRegular(wheel_icons::kSize, wheel_icons::kSize);
+    }
+    atlas->ClearTexData();
+    if (!atlas->Build()) return;
+    unsigned char* pixels = nullptr;
+    int width = 0, height = 0;
+    atlas->GetTexDataAsAlpha8(&pixels, &width, &height);
+    for (int i = 0; i < wheel_icons::kCount; i++) {
+        const ImFontAtlasCustomRect* rect = atlas->GetCustomRectByIndex(g_rects[size_t(i)]);
+        if (!rect || !rect->IsPacked()) return;
+        const uint8_t* mask = wheel_icons::kMasks[i];
+        for (int y = 0; y < wheel_icons::kSize; y++) {
+            for (int x = 0; x < wheel_icons::kSize; x++) {
+                int at = y * wheel_icons::kSize + x;
+                uint8_t nibble = (at & 1) ? (mask[at / 2] & 0x0F) : (mask[at / 2] >> 4);
+                pixels[(rect->Y + y) * width + rect->X + x] = uint8_t(nibble * 17);
+            }
+        }
+    }
+    g_icons = true;
 }
 
 }  // namespace wheel
