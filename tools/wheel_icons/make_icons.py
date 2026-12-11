@@ -48,6 +48,9 @@ ICONS = [
     ("Lighter", "delapouite/lighter"),
     ("Phone", "skoll/smartphone"),
     ("Pen", "lorc/fountain-pen"),
+    ("Shaver", "lorc/cog"),  # drawn: png/Shaver.png
+    ("Worm", "lorc/cog"),  # drawn: png/Worm.png
+    ("Specs", "lorc/cog"),  # drawn: png/Specs.png
     ("Gear", "lorc/cog"),
 ]
 
