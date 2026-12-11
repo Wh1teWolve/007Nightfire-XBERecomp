@@ -8,6 +8,7 @@
 #include <string_view>
 #include <unordered_map>
 
+#include "core/log.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -107,6 +108,7 @@ uint32_t game::PcWording(uint32_t text) {
     std::string swapped = Swapped(std::string(view));
     uint32_t at = mem::AllocSystem(uint32_t(swapped.size() + 1));
     std::memcpy(kernel::HostPtr(at), swapped.c_str(), swapped.size() + 1);
+    if (NamesGun(view)) LOGR("wording: \"%.*s\" reads \"%s\"", int(std::min<size_t>(view.size(), 60)), view.data(), swapped.c_str());
     g_copies[text] = {std::string(view), at};
     return at;
 }
