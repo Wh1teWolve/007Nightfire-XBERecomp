@@ -33,7 +33,7 @@ constexpr uint32_t kPictureWidth = 0x40;
 constexpr uint32_t kPictureHeight = 0x44;
 // a slot takes its picture's width, 5 to its label and 20 to the next slot; the blank's width takes back most of
 // that, so the longer labels still fit the panel with 7 between them
-constexpr float kBlankWidth = -18.0f;
+constexpr float kBlankWidth = -22.0f;
 
 constexpr uint32_t kLabelSize = 64;
 constexpr uint32_t kSlotSize = kPictureSize + kLabelSize;
@@ -43,8 +43,8 @@ std::string KeyFor(uint32_t menu, uint32_t picture) {
     if (picture == R32(menu + kSelectPicture)) return "ENTER";
     if (picture == R32(menu + kBackPicture)) return "BACKSPACE";
     if (picture == R32(menu + kContinuePicture)) return input::FirstKey("car_pause");
-    if (picture == R32(menu + kChangePagePicture)) return "LEFT/RIGHT";
-    if (picture == R32(menu + kScrollPicture)) return "UP/DOWN";
+    if (picture == R32(menu + kChangePagePicture)) return "LT/RT";  // short, as in the game's own legend: four keys share one bar
+    if (picture == R32(menu + kScrollPicture)) return "UP/DN";
     return {};
 }
 
@@ -63,7 +63,7 @@ void SwapSlot(X86Context& ctx, uint32_t i, const std::string& key) {
     G<float>(blank + kPictureWidth) = kBlankWidth;
     G<float>(blank + kPictureHeight) = 0.0f;
     const char* stock = static_cast<const char*>(kernel::HostPtr(R32(label_at)));
-    std::string text = "(" + key + ") " + std::string(stock, strnlen(stock, kLabelSize));
+    std::string text = "(" + key + ")" + std::string(stock, strnlen(stock, kLabelSize));
     size_t length = std::min<size_t>(text.size(), kLabelSize - 1);
     std::memcpy(kernel::HostPtr(label), text.data(), length);
     G<char>(label + uint32_t(length)) = 0;
