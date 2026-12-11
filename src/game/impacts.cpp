@@ -76,6 +76,9 @@ constexpr uint8_t kCharacter = 2;
 constexpr uint32_t kObjectData = 0xBC;
 constexpr uint32_t kObjectFlags = 0xCC;
 constexpr uint32_t kDeadFlag = 0x20;  // a character's death sets it
+constexpr uint32_t kShotRecord = 0x38;  // in the shot's data: its weapon record
+constexpr uint32_t kRecordBase = 0x02;
+constexpr uint8_t kFirstGadget = 0x4A;
 constexpr uint32_t kShooter = 0x24;  // in the shot's data
 constexpr uint32_t kBullet = 1;      // the flags' puff bit
 constexpr uint32_t kDebrisAndSound = 0x20;  // the material's debris and its +0x84 sound; LAST has neither
@@ -290,6 +293,8 @@ std::vector<uint8_t> LoadHitSound() {
     return Tick();
 }
 
+constexpr float kHitVolume = 2.5f;  // over the game's gunfire
+
 // The sound plays through an XAudio2 of its own, in the game's audio session: PlaySound goes by Windows' system
 // sounds, which can be muted on their own.
 struct HitVoice {
@@ -346,6 +351,7 @@ HitVoice* OpenHitVoice() {
     }
     for (IXAudio2SourceVoice*& voice : v.voices) {
         if (FAILED(v.audio->CreateSourceVoice(&voice, &v.format))) voice = nullptr;
+        if (voice) voice->SetVolume(kHitVolume);
     }
     return &v;
 }
@@ -414,6 +420,13 @@ bool ShotByPlayer1(uint32_t shot) {
     return player && data && R32(data + kShooter) == player;
 }
 
+// a gadget's shot, as the stunner's: its weapon record (+0x38 in the shot's data) is past the weapons
+bool GadgetShot(uint32_t shot) {
+    uint32_t data = shot ? R32(shot + kObjectData) : 0;
+    uint32_t record = data ? R32(data + kShotRecord) : 0;
+    return record && G<uint8_t>(record + kRecordBase) >= kFirstGadget;
+}
+
 }  // namespace
 
 namespace game {
@@ -470,5 +483,5 @@ X86_FUNC(sub_00070430) {
     // not on a body: its death marks it (0x20) a frame after the killing shot
     uint32_t object = contact ? R32(contact + kContactObject) : 0;
     bool body = object && (R32(object + kObjectFlags) & kDeadFlag);
-    if (character && !body && o.hit_sound && ShotByPlayer1(shot)) PlayHitSound();
+    if (character && !body && o.hit_sound && ShotByPlayer1(shot) && !GadgetShot(shot)) PlayHitSound();
 }
