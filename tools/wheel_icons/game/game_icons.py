@@ -31,9 +31,9 @@ PNG_OUT = os.path.join(ICONS_DIR, "png_game")
 # records from it make up the whole (its parts follow it in the file), parts left out, and a turn in degrees
 MODELS = {
     "Pistol": ("Grip", 641, 7, ("Suppressor",), 0),  # Wolfram PP7, first person
-    "Glock": ("Grip1", 478, 4, (), 0),  # P2K, first person
+    "Glock": ("Glock_3rd_LOD0", 508, 1, (), 0),  # Kowloon Type 40 (Glock 17)
     "Magnum": ("Deagle_3rd_LOD0", 569, 1, (), 0),
-    "Smg": ("Case", 1688, 5, (), 0),  # MP5K, first person
+    "Smg": ("Case", 1688, 7, ("Suppressor",), 0),  # MP5K, first person
     "Uzi": ("Case", 1696, 5, (), 0),  # Storm M32, first person
     "Rifle": ("Main_case", 1834, 5, (), 0),
     "Bullpup": ("Sg5commando_nosight_3rd_LOD0", 870, 1, (), 0),
@@ -43,10 +43,8 @@ MODELS = {
     "Grenade": ("Frag", 1883, 4, (), 90),
     "Flash": ("Grenade", 349, 4, (), 90),
     "Explosive": ("Explosive", 636, 2, (), 0),
-    "CarKey": ("Key", 295, 5, ("Fob", "Key_2"), 0),
     "Lighter": ("Lighter_Case", 1030, 5, (), 0),
     "Phone": ("CellPhoneBase", 526, 3, (), 0),
-    "Card": ("Pheonix Keycard", 174, 1, (), 0),
 }
 
 # --- the game's unpacking code, from default.xbe ------------------------------------------------------------------
@@ -134,7 +132,8 @@ def find_models(assets):
     manifest = os.path.join(CACHE, "models.json")
     if os.path.exists(manifest):
         found = json.load(open(manifest))
-        if all(k in found and os.path.exists(found[k][0]) for k in MODELS):
+        # each entry kept with the model it was found for: a model changed in MODELS is looked for again
+        if all(k in found and found[k][2:] == list(MODELS[k][:2]) and os.path.exists(found[k][0]) for k in MODELS):
             return found
     make_blob(os.path.join(assets, "default.xbe"))
     exe = build_unpacker()
@@ -166,7 +165,7 @@ def find_models(assets):
             for o, name, nv in records(b):
                 icon = want.get((name, nv))
                 if icon and icon not in found:
-                    found[icon] = (path, o)
+                    found[icon] = (path, o, name, nv)
                     keep.add(path)
             if path not in keep:
                 os.remove(path)
@@ -218,13 +217,28 @@ def model(path, offset, count, skip):
     return np.vstack(vs), np.vstack(ts)
 
 
+def level(v, r):
+    """The small turn (within 20 degrees) that lays a gun's long straight edges flat: where the heights bunch most."""
+    p = v @ r.T
+    best, at = None, 0.0
+    for a in np.radians(np.arange(-20, 20.01, 0.25)):
+        h, _ = np.histogram(p[:, 0] * np.sin(a) + p[:, 1] * np.cos(a), bins=400)
+        score = float((h.astype(float) ** 2).sum())
+        if best is None or score > best:
+            best, at = score, a
+    c, s = np.cos(at), np.sin(at)
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ r
+
+
 def side_on(v, turn):
-    """Longest extent across, next longest up, the thinnest toward the viewer; then turned."""
+    """Longest extent across, next longest up, the thinnest toward the viewer; a gun laid level, the rest turned."""
     order = np.argsort(-(v.max(0) - v.min(0)))
     r = np.zeros((3, 3))
     r[0, order[0]] = 1
     r[1, order[1]] = 1
     r[2] = np.cross(r[0], r[1])
+    if turn == 0:
+        return level(v, r)
     a = np.radians(turn)
     return np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]]) @ r
 
@@ -297,7 +311,7 @@ def main():
     for name, (anchor, nv, count, skip, turn) in MODELS.items():
         if name not in found:
             continue
-        path, offset = found[name]
+        path, offset = found[name][:2]
         v, t = model(path, offset, count, skip)
         icon(v, t, turn).save(os.path.join(PNG_OUT, name + ".png"))
         print("drew", name)

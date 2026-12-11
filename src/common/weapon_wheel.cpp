@@ -255,6 +255,9 @@ int IconFor(const Item& item) {
         if (Has(n, {"lighter"})) return kLighter;
         if (Has(n, {"phone", "pda"})) return kPhone;
         if (Has(n, {"dart", "pen"})) return kPen;
+        if (Has(n, {"shaver"})) return kShaver;
+        if (Has(n, {"worm", "virus"})) return kWorm;
+        if (Has(n, {"spec", "glasses", "vision", "goggle"})) return kSpecs;
         if (Has(n, {"key"})) return kKey;
         return kGear;
     }
