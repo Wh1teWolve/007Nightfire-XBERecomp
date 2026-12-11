@@ -124,7 +124,7 @@ void Load() {
     std::wstring dir = Folder();
     HANDLE h = FindFirstFileW((dir + L"*.xry").c_str(), &f);
     if (h == INVALID_HANDLE_VALUE) {
-        LOGI("xray: no textures in xray\\ (tools/xray/make_xray.py makes them from the PC disc)");
+        LOGR("xray: no textures in xray\\ (tools/xray/make_xray.py makes them from the PC disc)");
         return;
     }
     do {
@@ -141,7 +141,7 @@ void Load() {
         g_swaps.push_back(std::move(s));
     } while (FindNextFileW(h, &f));
     FindClose(h);
-    LOGI("xray: %u textures", unsigned(g_swaps.size()));
+    LOGR("xray: %u textures", unsigned(g_swaps.size()));
 }
 
 uint32_t Hash(const uint8_t* p, size_t n) {
@@ -191,10 +191,10 @@ void LoadMeshes() {
         if (ok && m.record.size() >= 0x60)
             g_meshes.push_back(std::move(m));
         else
-            LOGI("xray: %ls is not a mesh file", f.cFileName);
+            LOGR("xray: %ls is not a mesh file", f.cFileName);
     } while (FindNextFileW(h, &f));
     FindClose(h);
-    LOGI("xray: %u meshes", unsigned(g_meshes.size()));
+    LOGR("xray: %u meshes", unsigned(g_meshes.size()));
 }
 
 const MeshSwap* MatchMesh(uint32_t record) {
@@ -234,7 +234,7 @@ void Build(X86Context& ctx, const MeshSwap& m, uint32_t mesh, uint32_t original)
     }
     uint32_t memory = mem::AllocContiguous(uint32_t(at), 0, 0xFFFFFFFF, 0x1000);
     if (!memory) {
-        LOGI("xray: no memory for a mesh");
+        LOGR("xray: no memory for a mesh");
         return;
     }
     std::memcpy(&G<uint8_t>(memory), m.record.data(), m.record.size());
@@ -246,7 +246,7 @@ void Build(X86Context& ctx, const MeshSwap& m, uint32_t mesh, uint32_t original)
         uint32_t slot = FreeSlot();
         int wbits = std::countr_zero(t.width), hbits = std::countr_zero(t.height);
         if (!header || !slot || (1u << wbits) != t.width || (1u << hbits) != t.height) {
-            LOGI("xray: no texture for a mesh to copy, or no slot for it");
+            LOGR("xray: no texture for a mesh to copy, or no slot for it");
             for (uint32_t s : b.slots) W32(kTextures + s * 4, 0);
             mem::FreeContiguous(memory);
             return;
@@ -285,7 +285,7 @@ void Build(X86Context& ctx, const MeshSwap& m, uint32_t mesh, uint32_t original)
     b.vertex_buffer = R32(r + 0x4C);
     b.index_buffer = R32(r + 0x50);
     g_built.push_back(std::move(b));
-    LOGI("xray: mesh %u has an x-ray body", mesh);
+    LOGR("xray: mesh %u has an x-ray body", mesh);
 }
 
 void FreeBuilt(X86Context& ctx) {
@@ -326,7 +326,7 @@ void Apply() {
                 gpu::TextureDesc d;
                 uint32_t texture = R32(record + kRecordTexture);
                 if (!gpu::Describe(texture, d) || d.format != kDxt1 || d.width != s.width || d.height != s.height) {
-                    LOGI("xray: %s is not a %ux%u DXT1 texture here", name, s.width, s.height);
+                    LOGR("xray: %s is not a %ux%u DXT1 texture here", name, s.width, s.height);
                     break;
                 }
                 size_t size = std::min<size_t>(gpu::TotalSize(d), s.dxt.size());
@@ -339,7 +339,7 @@ void Apply() {
             }
         }
     }
-    LOGI("xray: on, %u textures swapped", unsigned(g_applied.size()));
+    LOGR("xray: on, %u textures swapped", unsigned(g_applied.size()));
 }
 
 // only where the texture is still the one swapped: a level loaded since has put others there
