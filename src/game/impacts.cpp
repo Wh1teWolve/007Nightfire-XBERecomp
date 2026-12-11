@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "common/guest_call.h"
+#include "game/bodies.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "kernel/memory.h"
@@ -385,10 +386,8 @@ void Spawn(X86Context& ctx, uint32_t room, const Vec& at, const Vec& velocity, u
                        game::Bits(end), kSmokeSprite, kind, colour, colour & 0xFFFFFF00u, life});
 }
 
-void Spray(X86Context& ctx, uint32_t contact) {
-    Vec at = G<Vec>(contact + kContactPosition);
-    Vec n = G<Vec>(contact + kContactNormal);
-    uint32_t room = R32(contact + kContactRoom);
+// n points back towards the shooter
+void Spray(X86Context& ctx, uint32_t room, Vec at, Vec n) {
     for (int i = 0; i < kExitDrops + kBackDrops; i++) {
         bool exit = i < kExitDrops;
         float speed = (exit ? -kExitSpeed : kBackSpeed) * (0.6f + 0.4f * std::abs(Random()));
@@ -448,7 +447,14 @@ X86_FUNC(sub_00070430) {
         G<uint8_t>(contact + kContactMaterial) = material;
         kernel::W32(ctx.esp + 12, flags);
         uint32_t eax = ctx.eax;
-        Spray(ctx, contact);
+        Spray(ctx, R32(contact + kContactRoom), G<Vec>(contact + kContactPosition), G<Vec>(contact + kContactNormal));
+        ctx.eax = eax;
+    }
+    // a body the shot passed through on its way to what it hit: the game gives bodies no contacts
+    float at[3], dir[3];
+    if (!character && contact && o.blood && (flags & kBullet) && game::ShotThroughBody(shot, contact, at, dir)) {
+        uint32_t eax = ctx.eax;
+        Spray(ctx, R32(contact + kContactRoom), {at[0], at[1], at[2]}, {-dir[0], -dir[1], -dir[2]});
         ctx.eax = eax;
     }
     // not on a body: its death marks it (0x20) a frame after the killing shot
