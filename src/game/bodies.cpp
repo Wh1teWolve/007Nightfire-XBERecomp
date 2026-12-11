@@ -24,6 +24,10 @@ constexpr uint8_t kCharacter = 2;
 constexpr uint32_t kObjectData = 0xBC;
 constexpr uint32_t kObjectState = 0xDA;
 constexpr uint8_t kRemove = 1;
+constexpr uint32_t kObjectFlags = 0xCC;
+constexpr uint32_t kHiddenFlag = 0x10;
+constexpr uint32_t kRoomFlags = 0xD6;
+constexpr uint8_t kInRooms = 0x20;
 constexpr uint32_t kHealth = 0x90;  // float, in the character's data
 constexpr size_t kMaxBodies = 24;
 
@@ -35,11 +39,19 @@ bool Dead(uint32_t object) {
     return G<uint8_t>(object + kObjectType) == kCharacter && data && G<float>(data + kHealth) <= 0.0f;
 }
 
+// the removal's other marks undone too: hidden (+0xCC 0x10), and out of the rooms' lists (+0xD6 0x20 cleared), so
+// the body went once out of view and was never drawn again
+void Unhide(uint32_t object) {
+    G<uint8_t>(object + kObjectState) &= uint8_t(~kRemove);
+    G<uint32_t>(object + kObjectFlags) &= ~kHiddenFlag;
+    G<uint8_t>(object + kRoomFlags) |= kInRooms;
+}
+
 // true keeps it: the removal undone, the body noted
 bool Keep(uint32_t object) {
     for (uint32_t body : g_bodies) {
         if (body == object) {
-            G<uint8_t>(object + kObjectState) &= uint8_t(~kRemove);
+            Unhide(object);
             return true;
         }
     }
@@ -52,7 +64,7 @@ bool Keep(uint32_t object) {
         }
     }
     g_bodies.push_back(object);
-    G<uint8_t>(object + kObjectState) &= uint8_t(~kRemove);
+    Unhide(object);
     static int logged = 0;
     if (logged++ < 8) LOGR("bodies: kept %08X, %zu kept", object, g_bodies.size());
     return true;
@@ -108,7 +120,7 @@ constexpr float kEyeHeight = 1.55f;
 constexpr float kBodyHalfLength = 0.85f;
 constexpr float kBodyHeight = 0.22f;
 constexpr float kBodyRadius = 0.38f;
-constexpr float kJolt = 0.05f;
+constexpr float kJolt = 0.1f;
 
 struct V {
     float x, y, z;
@@ -148,6 +160,8 @@ bool game::ShotThroughBody(uint32_t shot, uint32_t contact, float at[3], float d
     if (length < 0.01f) return false;
     uint32_t best = 0;
     float best_s = 2.0f;
+    float nearest = 1e9f;
+    int bodies = 0;
     for (uint32_t object = R32(kObjects); object; object = R32(object + kNext)) {
         if (object == shooter || !Dead(object)) continue;
         V root = G<V>(object + kPosition);
@@ -156,15 +170,18 @@ bool game::ShotThroughBody(uint32_t shot, uint32_t contact, float at[3], float d
         V lift{0.0f, kBodyHeight, 0.0f};
         float s, t;
         float d = SegmentDistance(from, to, root + lift - along, root + lift + along, s, t);
+        bodies++;
+        nearest = std::fmin(nearest, d);
         if (d < kBodyRadius && s < best_s) {
             best = object;
             best_s = s;
         }
     }
     static int logged = 0;
-    if (logged++ < 24) {
+    if (bodies && logged++ < 60) {
         V p = G<V>(shooter + kPosition);
-        LOGR("bodies: shot from %.2f %.2f %.2f to %.2f %.2f %.2f, %s", p.x, p.y, p.z, to.x, to.y, to.z,
+        LOGR("bodies: shot from %.2f %.2f %.2f to %.2f %.2f %.2f, %d bodies, nearest %.2f away, %s", p.x, p.y, p.z,
+             to.x, to.y, to.z, bodies, nearest,
              best ? "through a body" : "no body");
     }
     if (!best) return false;
