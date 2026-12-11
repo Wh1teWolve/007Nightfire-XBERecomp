@@ -276,6 +276,10 @@ bool ShotByPlayer1(uint32_t shot) {
 
 }  // namespace
 
+namespace game {
+void NpcLogHit(uint32_t object, uint32_t shot);  // TEMPORARY, npc_log.cpp
+}
+
 // the hit effects, cdecl (contact, shot, flags, scale)
 X86_EXTERN_FUNC(__imp__sub_00070430);
 X86_FUNC(sub_00070430) {
@@ -287,6 +291,12 @@ X86_FUNC(sub_00070430) {
     bool character = contact && HitsCharacter(contact);
     bool bleeds = character && o.blood && (flags & kBullet);
     uint8_t material = contact ? G<uint8_t>(contact + kContactMaterial) : 0;
+    if (contact && (flags & kBullet)) {
+        uint32_t object = R32(contact + kContactObject);
+        if (object && (G<uint8_t>(object + kObjectType) == kCharacter || G<uint8_t>(object + kObjectType) == 0x11)) {
+            game::NpcLogHit(object, shot);
+        }
+    }
     if (bleeds) {
         G<uint8_t>(contact + kContactMaterial) = uint8_t((material & ~kMaterialBits) | kBlood);
         kernel::W32(ctx.esp + 12, flags & ~(kDebrisAndSound | kMaterialSound));
