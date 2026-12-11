@@ -207,11 +207,8 @@ const ImU32 kHub = IM_COL32(20, 17, 14, 225);
 const ImU32 kText = IM_COL32(236, 228, 214, 255);
 const ImU32 kSoft = IM_COL32(200, 190, 175, 220);
 const ImU32 kDim = IM_COL32(130, 122, 110, 200);
+const ImU32 kRimStroke = IM_COL32(214, 168, 92, 235);
 const ImU32 kMark = IM_COL32(236, 172, 96, 255);
-
-void Diamond(ImDrawList* dl, ImVec2 at, float r, ImU32 colour) {
-    dl->AddQuadFilled({at.x, at.y - r}, {at.x + r, at.y}, {at.x, at.y + r}, {at.x - r, at.y}, colour);
-}
 
 // Icons, drawn as silhouettes in a square of side size: the kind comes from the name, as the game's text has it
 enum class Icon { Melee, Pistol, Rifle, Shotgun, Sniper, Launcher, Grenade, Explosive, Camera, Laser, Stunner, Grapple,
@@ -406,7 +403,6 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
             std::string count = Cut(item.ammo, width, scale * 0.78f);
             CentredText(dl, {centre.x, y - line / 2.0f + ammo_line / 2.0f}, item.usable ? kSoft : kDim, count, scale * 0.78f);
         }
-        if (item.current) Diamond(dl, At(c, r1 - thick * 0.12f, a1 - slice * 0.14f), h * 0.0055f, kMark);
     }
 }
 }  // namespace
@@ -424,7 +420,7 @@ void Draw(const std::string& key) {
     ImVec2 c{io.DisplaySize.x / 2.0f, io.DisplaySize.y / 2.0f};
     float h = io.DisplaySize.y;
     dl->AddCircleFilled(c, h * kRim, kBack, 128);
-    dl->AddCircle(c, h * kRim, kEdge, 128, 1.5f);
+    dl->AddCircle(c, h * kRim, kRimStroke, 160, std::max(2.0f, h * 0.0022f));
     DrawRing(dl, c, h * kOuterIn, h * kOuterOut, s, false, h);
     DrawRing(dl, c, h * kInnerIn, h * kInnerOut, s, true, h);
     dl->AddCircleFilled(c, h * kHole, kHub, 96);
