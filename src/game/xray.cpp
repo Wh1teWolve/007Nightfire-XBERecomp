@@ -12,6 +12,7 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "game/pc_fighters.h"
+#include "game/pc_guns.h"
 #include "game/xray.h"
 #include "gpu/texture.h"
 #include "kernel/memory.h"
@@ -395,14 +396,7 @@ void BuildWanted(X86Context& ctx, Loaded& l) {
 void FreeBodies(X86Context& ctx) {
     for (const Loaded& l : g_meshes) {
         for (const Built& b : l.built) {
-            if (b.vertex_buffer) kernel::CallGuest(ctx, kFreeVertexBuffer, {b.vertex_buffer});
-            if (b.index_buffer) {
-                uint32_t slot = kIndexBuffers + b.index_buffer * 0x1C;
-                if (R32(slot)) kernel::CallGuest(ctx, kRelease, {R32(slot)});
-                W32(kIndexBufferBytes, R32(kIndexBufferBytes) - R32(slot + 8));
-                W32(slot, 0);
-                W32(slot + 8, 0);
-            }
+            game::FreeMeshBuffers(ctx, b.vertex_buffer, b.index_buffer);
             if (b.record) mem::FreeSystem(b.record);
         }
     }
@@ -580,6 +574,21 @@ X86_FUNC(sub_000DE220) {
          unsigned(g_pictures.size()));
 }
 
+uint32_t game::MakePictureSlot(X86Context& ctx, uint32_t width, uint32_t height, const std::vector<uint8_t>& dxt,
+                               uint32_t like) {
+    return PictureSlot(ctx, {width, height, dxt}, like);
+}
+
+void game::FreeMeshBuffers(X86Context& ctx, uint32_t vertex_buffer, uint32_t index_buffer) {
+    if (vertex_buffer) kernel::CallGuest(ctx, kFreeVertexBuffer, {vertex_buffer});
+    if (!index_buffer) return;
+    uint32_t slot = kIndexBuffers + index_buffer * 0x1C;
+    if (R32(slot)) kernel::CallGuest(ctx, kRelease, {R32(slot)});
+    W32(kIndexBufferBytes, R32(kIndexBufferBytes) - R32(slot + 8));
+    W32(slot, 0);
+    W32(slot + 8, 0);
+}
+
 bool game::HasXrayFile(const char* name) {
     std::wstring path = Folder() + std::wstring(name, name + std::strlen(name));
     return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -669,7 +678,11 @@ void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint
 // a mesh drawn (cdecl: an item with the mesh's number at +4, its matrix): what the settings and x-ray make of it
 X86_FUNC(sub_000DDE50) {
     uint32_t item = R32(ctx.esp + 4), mesh = item ? R32(item + 4) : 0;
-    const Loaded* l = g_as_loaded ? nullptr : Find(mesh);
+    if (game::DrawHeldGun(ctx, item)) {
+        kernel::Return(ctx, ctx.eax, 0);
+        return;
+    }
+    const Loaded* l = g_as_loaded ? nullptr : Find(mesh);
     if (!l) {
         __imp__sub_000DDE50(ctx, base);
         return;
@@ -740,11 +753,13 @@ X86_FUNC(sub_000E7370) {
     for (Loaded& l : g_meshes)
         for (Built& b : l.built) b.vertex_buffer = b.index_buffer = 0;
     for (Picture& p : g_pictures) p.number = 0;
+    game::ForgetPcGunBuffers();
 }
 
 // the mesh and texture tables emptied for a level
 X86_EXTERN_FUNC(__imp__sub_000E02E0);
 X86_FUNC(sub_000E02E0) {
+    game::FreePcGuns(ctx);
     FreeBodies(ctx);
     __imp__sub_000E02E0(ctx, base);
 }
