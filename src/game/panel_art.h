@@ -12,7 +12,8 @@ constexpr int kPauseFoot = 42;  // up from its bottom, the band the legend is on
 const KeyPicture* NoticePanel();  // a round picture's place at its left, a band for a heading along its top
 const KeyPicture* PauseFrame();
 const KeyPicture* SelectedCard(int wide, int tall);  // goes behind a list's row
-const KeyPicture* RowCard(int wide, int tall, bool lit);  // under a row: dark, or green for what is there or on
+const KeyPicture* RowCard(int wide, int tall, bool lit);  // under a row: dark, or golden for what is there or on
+const KeyPicture* SelectedOutline(int wide, int tall);    // over a RowCard
 const KeyPicture* HeadingLine(int wide, int tall);       // under a heading among the rows
 const KeyPicture* BarTrack(int wide, int tall);
 const KeyPicture* BarThumb(int wide, int tall);
