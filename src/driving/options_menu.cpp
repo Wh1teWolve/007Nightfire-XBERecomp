@@ -1,7 +1,7 @@
-// RECOMP in Driving.xbe's pause menu: a tab after SCORE whose page lists the categories, then a category's sections,
+// OPTIONS in Driving.xbe's pause menu: a tab after SCORE whose page lists the categories, then a category's sections,
 // then a section's rows, with the F10 panel's rows, values and wording (src/common/recomp_pages.cpp). The pause draws
 // its tabs and pages itself each frame (0xDD340) and takes its keys as messages (0xDCC10): the tab strip is drawn
-// here with RECOMP added, the page is drawn where the stock pages are, and the menu's messages drive it while it is
+// here with OPTIONS added, the page is drawn where the stock pages are, and the menu's messages drive it while it is
 // shown. Up and down move in the list, A opens, binds or steps a row, B goes back, left and right change a value.
 #include <algorithm>
 #include <atomic>
@@ -118,7 +118,7 @@ constexpr uint32_t kLegendPictures = 0x58;
 constexpr uint32_t kLegendLabels = 0x74;
 constexpr uint32_t kMaxLegend = 7;
 
-constexpr char kRecompLabel[] = "RECOMP";
+constexpr char kRecompLabel[] = "OPTIONS";
 constexpr char kChangeLabel[] = "Change";
 constexpr uint32_t kMaxText = 128;
 constexpr uint32_t kMaxLines = 16;  // shown at once; the text draw may keep the pointers to the frame's end
@@ -228,7 +228,7 @@ float ValueX(X86Context& ctx, const Pen& pen, uint32_t text) {
     return kLinesRight - RightEdge(ctx, pen, text) * narrow;
 }
 
-// The tab strip: the stock labels and RECOMP spread over the stock span, the selected one lit.
+// The tab strip: the stock labels and OPTIONS spread over the stock span, the selected one lit.
 
 struct TabLabel {
     uint32_t text;
@@ -380,7 +380,7 @@ void Cancel(X86Context& ctx) {
     PlayToggle(ctx);
 }
 
-// a message on the RECOMP page; every one stops there, the stock pages' handling has nothing for it
+// a message on the OPTIONS page; every one stops there, the stock pages' handling has nothing for it
 void TakeRecompMessage(X86Context& ctx, uint32_t menu, uint32_t message) {
     if (app::BindingHeld()) return;
     if (message == kUp || message == kDown) MoveLine(ctx, message == kUp ? -1 : 1);
@@ -389,7 +389,7 @@ void TakeRecompMessage(X86Context& ctx, uint32_t menu, uint32_t message) {
     if (message == kCancel) Cancel(ctx);
 }
 
-// true when the message was taken: on RECOMP, or moving onto it from MISSION or SCORE
+// true when the message was taken: on OPTIONS, or moving onto it from MISSION or SCORE
 bool TakeMessage(X86Context& ctx, uint32_t menu, uint32_t message) {
     if (!TabsShown(menu)) return false;
     uint32_t tab = R32(menu + kTab);
@@ -403,7 +403,7 @@ bool TakeMessage(X86Context& ctx, uint32_t menu, uint32_t message) {
     return true;
 }
 
-// The mouse: the pointer picks the line under it (a mission line, the YES or NO a RESTART or QUIT asks, or a RECOMP
+// The mouse: the pointer picks the line under it (a mission line, the YES or NO a RESTART or QUIT asks, or an OPTIONS
 // row) as the dpad would and a click on a tab shows its page. A click on a line presses A and the right button
 // presses B (keyboard.cpp). Each line is hit where the text draw puts its text.
 
@@ -632,7 +632,7 @@ void PointMissionLine(X86Context& ctx, uint32_t menu, const Pointer& p) {
     PlayToggle(ctx);
 }
 
-// a RECOMP row's label and value, as DrawPage lays them
+// an OPTIONS row's label and value, as DrawPage lays them
 Box RowBox(X86Context& ctx, const Pen& pen, const app::RecompPages::Line& line, uint32_t slot, float y) {
     Box box = TextBox(ctx, pen, GuestText(slot, line.label), kLinesLeft, y);
     if (line.value.empty()) return box;
@@ -640,7 +640,7 @@ Box RowBox(X86Context& ctx, const Pen& pen, const app::RecompPages::Line& line, 
     return Joined(box, TextBox(ctx, pen, value, ValueX(ctx, pen, value), y));
 }
 
-// the RECOMP row under the pointer, -1 when none is
+// the OPTIONS row under the pointer, -1 when none is
 int RecompLineAt(X86Context& ctx, uint32_t menu, const Pointer& p) {
     std::vector<app::RecompPages::Line> lines = g_page.pages.Lines();
     Lines layout = LinesFor(menu);
@@ -682,7 +682,7 @@ bool driving::PauseShown() { return NowMs() - g_drawn_ms < kShownMs; }
 
 bool driving::ClickAccepts() { return g_accepting; }
 
-// at 0xDE9E0, after the pages are drawn: RECOMP's page and its legend
+// at 0xDE9E0, after the pages are drawn: OPTIONS' page and its legend
 void DrivingRecompPage(X86Context& ctx, uint8_t*) {
     uint32_t menu = ctx.ebp;
     UpdatePauseMouse(ctx, menu);

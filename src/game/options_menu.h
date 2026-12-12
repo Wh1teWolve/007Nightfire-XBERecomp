@@ -3,7 +3,7 @@
 
 #include "xdk/hle.h"
 
-// the pause menu's RECOMP tab, from options_menu.cpp; the menu loader's hooks in exit_menu.cpp call these
+// the pause menu's OPTIONS tab, from options_menu.cpp; the menu loader's hooks in exit_menu.cpp call these
 namespace game {
 
 void LatchScoreTab(uint32_t record, uint32_t def, uint32_t widget);  // a widget was made from its definition
