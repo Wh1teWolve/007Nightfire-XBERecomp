@@ -42,7 +42,11 @@ constexpr uint32_t kPosition = 0x30;
 // rooms: the one a point is in, cdecl (point, scene), 0 outside them all
 constexpr uint32_t kRoomAt = 0x20C30;
 constexpr uint32_t kScene = 0x1F6674;
-constexpr uint32_t kDrawAllRooms = 0x1DFA18;
+// a ray through them, cdecl (from, to, room, object to pass, 0, contacts out, 1, what to pass, 0), and what gives its
+// contacts back (contacts), as blood.cpp has them; nothing passed, doors stop it too
+constexpr uint32_t kRay = 0x2C4E0;
+constexpr uint32_t kFreeContacts = 0x294D0;
+constexpr uint32_t kContactPosition = 0x38;
 
 // objects
 constexpr uint32_t kPlayers = 0x1F6654;
@@ -83,6 +87,10 @@ constexpr float kStickPitch = 1.5f;
 constexpr float kSteepest = 0.97f;  // of straight up or down
 constexpr float kStickDeadZone = 0.15f;
 constexpr float kStartBehind = 3.0f;  // where it starts, from the eyes
+constexpr float kStartEnough = 1.5f;  // with a wall nearer than this another side is tried
+constexpr int kStartSides = 8;
+constexpr float kStartFromWall = 0.25f;
+constexpr float kStartStep = 0.25f;
 constexpr float kStartAbove = 0.4f;
 constexpr float kStartAimBelow = 0.6f;
 constexpr float kMostStep = 0.1f;  // seconds
@@ -154,6 +162,7 @@ bool g_press_start = false;
 
 struct Camera {
     bool placed = false;
+    uint32_t room = 0;  // the last it was in
     V3 position;
     V3 forward;
     float right_sign = 1;  // the game's rows against the cross products
@@ -317,7 +326,6 @@ void Move(const input::Pad& pad, float seconds) {
 struct Kept {
     uint32_t view = 0;
     uint32_t room = 0;
-    uint32_t all_rooms = 0;
     float zoom = 1;
     float angle = 1;
     float world[kMatrixFloats] = {};
@@ -332,8 +340,39 @@ struct Kept {
 };
 Kept g_kept;
 
-// behind Bond, on his back
-void PlaceCamera(uint32_t view) {
+uint32_t RoomAt(X86Context& ctx, V3 at) {
+    static const uint32_t scratch = mem::AllocSystem(sizeof(V3));
+    G<V3>(scratch) = at;
+    X86Context saved = ctx;
+    uint32_t room = kernel::CallGuest(ctx, kRoomAt, {scratch, R32(kScene)});
+    ctx = saved;
+    return room;
+}
+
+// how far it is clear from a point along a way, up to the start's distance
+float Clear(X86Context& ctx, uint32_t room, V3 from, V3 way) {
+    static const uint32_t scratch = mem::AllocSystem(sizeof(V3) * 2 + 4);
+    constexpr uint32_t kTo = sizeof(V3);
+    constexpr uint32_t kOut = sizeof(V3) * 2;
+    G<V3>(scratch) = from;
+    G<V3>(scratch + kTo) = from + way * (kStartBehind + kStartFromWall);
+    kernel::W32(scratch + kOut, 0);
+    X86Context saved = ctx;
+    kernel::CallGuest(ctx, kRay, {scratch, scratch + kTo, room, R32(kPlayers), 0, scratch + kOut, 1, 0, 0});
+    float clear = kStartBehind;
+    if (uint32_t contact = R32(scratch + kOut)) {
+        clear = std::max(Dot(ReadRow(contact + kContactPosition) - from, way) - kStartFromWall, 0.0f);
+        kernel::CallGuest(ctx, kFreeContacts, {scratch + kOut});
+    }
+    ctx = saved;
+    clear = std::min(clear, kStartBehind);
+    // a level can end without a wall, behind where a mission starts
+    while (clear > 0 && !RoomAt(ctx, from + way * clear)) clear -= kStartStep;
+    return std::max(clear, 0.0f);
+}
+
+// behind Bond, or where a wall is in the way on the nearest side that is clear, and looking at him
+void PlaceCamera(X86Context& ctx, uint32_t view) {
     V3 right = ReadRow(view + kViewWorld);
     V3 up = ReadRow(view + kViewWorld + 0x10);
     V3 forward = Unit(ReadRow(view + kViewWorld + 0x20));
@@ -341,8 +380,19 @@ void PlaceCamera(uint32_t view) {
     V3 across = Unit(Cross(kUp, forward));
     g_camera.right_sign = Dot(right, across) < 0 ? -1.0f : 1.0f;
     g_camera.up_sign = Dot(up, Cross(forward, across)) < 0 ? -1.0f : 1.0f;
-    g_camera.position = eyes - Unit(V3{forward.x, 0, forward.z}) * kStartBehind + kUp * kStartAbove;
+    V3 back = Unit(V3{-forward.x, 0, -forward.z});
+    V3 aside = Cross(kUp, back);
+    float best = -1;
+    for (int i = 0; i < kStartSides && best < kStartEnough; i++) {
+        float turn = float((i + 1) / 2 * (i % 2 ? 1 : -1)) * 2 * kPi / kStartSides;  // 0, then to each side in turn
+        V3 way = Unit(back * std::cos(turn) + aside * std::sin(turn) + kUp * (kStartAbove / kStartBehind));
+        float clear = Clear(ctx, R32(view + kViewRoom), eyes, way);
+        if (clear <= best) continue;
+        best = clear;
+        g_camera.position = eyes + way * clear;
+    }
     g_camera.forward = Unit(eyes - kUp * kStartAimBelow - g_camera.position);
+    g_camera.room = R32(view + kViewRoom);
     g_camera.placed = true;
 }
 
@@ -366,16 +416,10 @@ void WriteCamera(uint32_t view, float angle) {
     G<float>(view + kViewZoom) = 1.0f;
 }
 
-// the rooms draw from the one the view is in; outside them all every room does
+// the rooms draw from the one the view is in; past them all, from the last it was in
 void FindRoom(X86Context& ctx, uint32_t view) {
-    X86Context saved = ctx;
-    uint32_t room = kernel::CallGuest(ctx, kRoomAt, {view + kViewWorld + kPosition, R32(kScene)});
-    ctx = saved;
-    if (room) {
-        kernel::W32(view + kViewRoom, room);
-    } else {
-        kernel::W32(kDrawAllRooms, 1);
-    }
+    if (uint32_t room = RoomAt(ctx, g_camera.position)) g_camera.room = room;
+    if (g_camera.room) kernel::W32(view + kViewRoom, g_camera.room);
 }
 
 void ShowCharacter(bool show) {
@@ -476,7 +520,7 @@ void PhotoBeforeViews(X86Context& ctx) {
     g_kept.view = 0;
     if (g_state != State::On || !OneView()) return;
     uint32_t view = R32(kViews);
-    if (!g_camera.placed) PlaceCamera(view);
+    if (!g_camera.placed) PlaceCamera(ctx, view);
     Settings s;
     {
         std::lock_guard lock(g_lock);
@@ -484,7 +528,6 @@ void PhotoBeforeViews(X86Context& ctx) {
     }
     g_kept.view = view;
     g_kept.room = R32(view + kViewRoom);
-    g_kept.all_rooms = R32(kDrawAllRooms);
     g_kept.zoom = G<float>(view + kViewZoom);
     g_kept.angle = G<float>(view + kViewAngle);
     std::memcpy(g_kept.world, kernel::HostPtr(view + kViewWorld), sizeof(g_kept.world));
@@ -505,7 +548,6 @@ void PhotoAfterViews() {
     G<float>(view + kViewZoom) = g_kept.zoom;
     G<float>(view + kViewAngle) = g_kept.angle;
     kernel::W32(view + kViewRoom, g_kept.room);
-    kernel::W32(kDrawAllRooms, g_kept.all_rooms);
     if (g_kept.instance) {
         kernel::W32(g_kept.instance + kInstanceFrame, g_kept.instance_frame);
         kernel::W32(g_kept.instance + kInstanceFlags, g_kept.instance_flags);
