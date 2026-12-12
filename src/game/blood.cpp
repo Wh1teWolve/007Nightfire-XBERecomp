@@ -152,25 +152,24 @@ struct Textures {
     std::vector<game::Picture> splat_pictures;
 };
 
-// begun at the level's first particle, so they are there before the first shot
-std::future<game::BloodPictures>& Pictures() {
-    static std::future<game::BloodPictures> pictures = std::async(std::launch::async, game::MakeBloodPictures);
-    return pictures;
+Textures MakeTextures() {
+    game::BloodPictures pictures = game::MakeBloodPictures();
+    Textures out;
+    for (game::Picture& p : pictures.burst) out.burst.push_back(game::MakeGreyTexture(std::move(p)));
+    for (game::Picture& p : pictures.jet) out.jet.push_back(game::MakeGreyTexture(std::move(p)));
+    for (game::Picture& p : pictures.splat) out.splat.push_back(game::MakeGreyTexture(p));
+    out.splat_pictures = std::move(pictures.splat);
+    out.drop = game::MakeGreyTexture(std::move(pictures.drop));
+    return out;
 }
 
-const Textures& TheTextures() {
-    static const Textures textures = [] {
-        game::BloodPictures pictures = Pictures().get();
-        Textures out;
-        for (game::Picture& p : pictures.burst) out.burst.push_back(game::MakeGreyTexture(std::move(p)));
-        for (game::Picture& p : pictures.jet) out.jet.push_back(game::MakeGreyTexture(std::move(p)));
-        for (game::Picture& p : pictures.splat) out.splat.push_back(game::MakeGreyTexture(p));
-        out.splat_pictures = std::move(pictures.splat);
-        out.drop = game::MakeGreyTexture(std::move(pictures.drop));
-        return out;
-    }();
+// begun on a thread at the level's first particle, so they are there before the first shot
+const std::shared_future<Textures>& TexturesToCome() {
+    static const std::shared_future<Textures> textures = std::async(std::launch::async, MakeTextures).share();
     return textures;
 }
+
+const Textures& TheTextures() { return TexturesToCome().get(); }
 
 // what the material asked for while blood is drawn
 struct Drawing {
@@ -454,6 +453,7 @@ void game::UpdateBlood(X86Context& ctx) {
         ForgetAllStains();
         return;
     }
+    UpdateStains(ctx);
     if (g_throws.empty()) return;
     std::vector<Throw> throws = std::move(g_throws);
     g_throws.clear();
@@ -463,7 +463,7 @@ void game::UpdateBlood(X86Context& ctx) {
 // makes a particle: whatever was at its address is gone
 X86_EXTERN_FUNC(__imp__sub_000CD140);
 X86_FUNC(sub_000CD140) {
-    Pictures();
+    TexturesToCome();
     __imp__sub_000CD140(ctx, base);
     if (!g_blood.empty() && g_blood.erase(ctx.eax)) std::erase(g_splats, ctx.eax);
 }

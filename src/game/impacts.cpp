@@ -28,12 +28,14 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <vector>
 
 #include "common/guest_call.h"
 #include "game/blood.h"
 #include "game/character_hit.h"
+#include "game/impacts.h"
 #include "game/stains.h"
 #include "common/options.h"
 #include "core/log.h"
@@ -303,9 +305,6 @@ bool ParseWav(HitVoice& v) {
 
 HitVoice* OpenHitVoice() {
     static HitVoice v;
-    static bool tried = false;
-    if (tried) return v.audio ? &v : nullptr;
-    tried = true;
     v.wav = LoadHitSound();
     if (!ParseWav(v)) {
         LOGR("impacts: hit sound file is not 16 bit PCM, using the tick");
@@ -327,8 +326,14 @@ HitVoice* OpenHitVoice() {
     return &v;
 }
 
+// opened on a thread, as it takes longer than a frame; null if it can't be
+const std::shared_future<HitVoice*>& HitVoiceToCome() {
+    static const std::shared_future<HitVoice*> voice = std::async(std::launch::async, OpenHitVoice).share();
+    return voice;
+}
+
 void PlayHitSound() {
-    HitVoice* v = OpenHitVoice();
+    HitVoice* v = HitVoiceToCome().get();
     if (!v) return;
     IXAudio2SourceVoice* voice = v->voices[v->next];
     v->next = (v->next + 1) % v->voices.size();
@@ -366,6 +371,10 @@ bool GadgetShot(uint32_t shot) {
 }
 
 }  // namespace
+
+void game::PrepareHitSound() {
+    if (Opt().hit_sound) HitVoiceToCome();
+}
 
 namespace game {
 void NpcLogHit(uint32_t object, uint32_t shot);  // TEMPORARY, npc_log.cpp

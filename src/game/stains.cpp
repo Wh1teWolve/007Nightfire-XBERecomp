@@ -10,14 +10,18 @@
 #include "game/stains.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <deque>
+#include <future>
 #include <list>
 #include <map>
 #include <utility>
 #include <vector>
 
 #include "common/guest_call.h"
+#include "common/options.h"
 #include "core/log.h"
 #include "game/blood_texture.h"
 #include "game/character_hit.h"
@@ -29,6 +33,8 @@ namespace {
 using kernel::G;
 using kernel::R32;
 
+constexpr uint32_t kObjectType = 0xDB;  // byte
+constexpr uint8_t kCharacter = 2;
 constexpr uint32_t kMeshGroups = 0x10;  // in the mesh's record
 constexpr uint32_t kMeshRecords = 0x2A0E68;
 constexpr uint32_t kFromCharacterDraw = 0x16E7E;  // 0xE0960's return address in 0x16C20
@@ -61,8 +67,9 @@ struct Stain {
     uint32_t object, mesh, group;
     uint8_t layer;
     Texture texture;
-    game::Picture picture;
-    bool changed;
+    std::vector<game::Picture> levels;
+    game::Rect changed;  // not in the texture yet
+    bool filled;         // the texture is this stain's, not the last owner's
     std::vector<bool> drawn;  // by the triangle's number
     uint32_t triangles;
 };
@@ -70,15 +77,15 @@ std::list<Stain> g_stains;  // the last wounded first
 std::vector<Texture> g_free;  // textures without a stain
 size_t g_made = 0;
 
-void Clear(game::Picture& p) {
-    p.width = p.height = kSize;
-    p.alpha.assign(kSize * kSize, 0);
-    p.grey.assign(kSize * kSize, 150);
-}
+constexpr int kMostFills = 2;  // textures redrawn a frame: a wound's are there a few frames on, behind its spray
+int g_fills = 0;
 
-Texture TakeTexture(const game::Picture& clean) {
+constexpr game::Rect kNothing{kSize, kSize, 0, 0};
+constexpr game::Rect kAll{0, 0, kSize - 1, kSize - 1};
+
+Texture TakeTexture() {
     if (g_free.empty() && g_made < kMostStains) {
-        Texture made{game::MakeBloodTexture(clean), mem::AllocSystem(kMostTriangles * kStripStep * 2)};
+        Texture made{game::MakeBloodTexture(kSize, kSize), mem::AllocSystem(kMostTriangles * kStripStep * 2)};
         if (made.header && made.indices) {
             g_made++;
             return made;
@@ -129,8 +136,6 @@ constexpr uint8_t kNoLayer = 0xFF;  // over too many others: never stained
 
 // a mesh's group: its triangles' layers, by number
 using Layers = std::vector<uint8_t>;
-std::map<std::pair<uint32_t, uint32_t>, Layers> g_layers;  // by mesh and group
-std::map<uint32_t, float> g_outwards;  // by mesh: 1 if its triangles' normals, as they are wound, point out of it
 
 // the texels a triangle has the middle of
 void AddTexels(const game::SkinTriangle& t, std::vector<uint32_t>& out) {
@@ -217,31 +222,42 @@ Layers MakeLayers(const std::vector<const game::SkinTriangle*>& triangles) {
     return out;
 }
 
-void LearnMeshes(X86Context& ctx, uint32_t character, V at) {
-    constexpr float kAll = 100.0f;
-    float middle[3] = {at.x, at.y, at.z};
-    static std::vector<game::SkinTriangle> triangles;
-    triangles.clear();
-    game::TrianglesNear(ctx, character, middle, kAll, [](const game::SkinTriangle& t) {
-        if (!g_layers.contains({t.mesh, t.group})) triangles.push_back(t);
-    });
-    std::map<std::pair<uint32_t, uint32_t>, std::vector<const game::SkinTriangle*>> groups;
-    std::map<uint32_t, float> volumes;
+// what is worked out of a mesh once: each group's layers, and which way is out
+struct Mesh {
+    std::vector<Layers> groups;
+    float outwards = 1.0f;  // 1 if its triangles' normals, as they are wound, point out of it
+};
+std::map<uint32_t, std::shared_future<Mesh>> g_meshes;
+std::vector<uint32_t> g_to_learn;  // characters drawn with a mesh not there
+
+Mesh MakeMesh(const std::vector<game::SkinTriangle>& triangles) {
+    Mesh out;
+    std::vector<std::vector<const game::SkinTriangle*>> groups;
+    V middle = From(triangles[0].at[0]);
+    float volume = 0.0f;
     for (const game::SkinTriangle& t : triangles) {
-        groups[{t.mesh, t.group}].push_back(&t);
-        volumes[t.mesh] += Dot(From(t.at[0]) - at, Cross(From(t.at[1]) - at, From(t.at[2]) - at));
+        if (t.group >= groups.size()) groups.resize(t.group + 1);
+        groups[t.group].push_back(&t);
+        volume += Dot(From(t.at[0]) - middle, Cross(From(t.at[1]) - middle, From(t.at[2]) - middle));
     }
-    for (const auto& [mesh, volume] : volumes) g_outwards.try_emplace(mesh, volume < 0.0f ? -1.0f : 1.0f);
-    for (const auto& [key, group] : groups) {
-        Layers layers = MakeLayers(group);
-        int most = 0, none = 0;
-        for (uint8_t l : layers) {
-            if (l == kNoLayer) none++;
-            else most = std::max(most, l + 1);
-        }
-        LOGR("stains: mesh %08X group %u: %zu triangles on %d layers, %d on none", key.first, key.second,
-             layers.size(), most, none);
-        g_layers.emplace(key, std::move(layers));
+    for (const auto& group : groups) out.groups.push_back(group.empty() ? Layers{} : MakeLayers(group));
+    out.outwards = volume < 0.0f ? -1.0f : 1.0f;
+    return out;
+}
+
+void LearnMeshes(X86Context& ctx, uint32_t character) {
+    constexpr float kEverywhere = 1e6f;
+    const float middle[3] = {0.0f, 0.0f, 0.0f};
+    std::map<uint32_t, std::vector<game::SkinTriangle>> fresh;
+    uint32_t last = 0;
+    std::vector<game::SkinTriangle>* into = nullptr;
+    game::TrianglesNear(ctx, character, middle, kEverywhere, [&](const game::SkinTriangle& t) {
+        if (t.mesh != last) into = g_meshes.contains(t.mesh) ? nullptr : &fresh[t.mesh];
+        last = t.mesh;
+        if (into) into->push_back(t);
+    });
+    for (auto& [mesh, triangles] : fresh) {
+        g_meshes[mesh] = std::async(std::launch::async, MakeMesh, std::move(triangles)).share();
     }
 }
 
@@ -251,11 +267,11 @@ Stain* StainOf(uint32_t object, uint32_t mesh, uint32_t group, uint8_t layer) {
         g_stains.splice(g_stains.begin(), g_stains, it);
         return &g_stains.front();
     }
-    Stain made{.object = object, .mesh = mesh, .group = group, .layer = layer, .texture = {}, .picture = {},
-               .changed = true, .drawn = {}, .triangles = 0};
-    Clear(made.picture);
-    made.texture = TakeTexture(made.picture);
+    Stain made{.object = object, .mesh = mesh, .group = group, .layer = layer, .texture = TakeTexture(),
+               .levels = {}, .changed = kAll, .filled = false, .drawn = {}, .triangles = 0};
     if (!made.texture.header) return nullptr;
+    made.levels = game::Levels({kSize, kSize, std::vector<uint8_t>(kSize * kSize, 0),
+                                std::vector<uint8_t>(kSize * kSize, 150)});
     g_stains.push_front(std::move(made));
     return &g_stains.front();
 }
@@ -289,15 +305,16 @@ float Sample(const std::vector<uint8_t>& from, const game::Picture& p, float u, 
     return (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy;
 }
 
-bool PaintTexel(game::Picture& p, uint32_t i, const Patch& patch, V at) {
+// the blood at a place on the body, false for none
+bool BloodAt(const Patch& patch, V at, float& alpha, float& grey) {
     V off = at - patch.at;
     float deep = std::abs(Dot(off, patch.out)) / patch.reach;
     if (deep > 0.7f) return false;  // another limb
     float u = Dot(off, patch.side) / patch.reach, v = Dot(off, patch.other) / patch.reach;
     if (std::abs(u) >= 1.0f || std::abs(v) >= 1.0f) return false;
     float su = u * 0.5f + 0.5f, sv = v * 0.5f + 0.5f;
-    float alpha = Sample(patch.splat->alpha, *patch.splat, su, sv);
-    float grey = Sample(patch.splat->grey, *patch.splat, su, sv) * 0.62f;
+    alpha = Sample(patch.splat->alpha, *patch.splat, su, sv);
+    grey = Sample(patch.splat->grey, *patch.splat, su, sv) * 0.62f;
     // the hole, and the cloth soaked round it
     float far = std::sqrt(u * u + v * v + deep * deep) * patch.reach;
     constexpr float kHole = 0.011f, kSoaked = 0.042f;
@@ -305,23 +322,27 @@ bool PaintTexel(game::Picture& p, uint32_t i, const Patch& patch, V at) {
     alpha = std::max(alpha, 255.0f * std::min(soaked * 2.2f, 1.0f));
     if (far < kHole * 1.5f) grey *= 0.25f + 0.75f * std::clamp(far / kHole - 0.5f, 0.0f, 1.0f);
     alpha *= std::clamp((0.7f - deep) / 0.25f, 0.0f, 1.0f);
-    if (alpha < 8.0f) return false;
+    return alpha >= 8.0f;
+}
+
+void PaintTexel(game::Picture& p, uint32_t i, float alpha, float grey) {
     float old_alpha = float(p.alpha[i]), old_grey = float(p.grey[i]);
     float share = alpha / std::max(alpha + old_alpha * (1.0f - alpha / 255.0f), 1.0f);
     p.alpha[i] = uint8_t(std::min(alpha + old_alpha * (1.0f - alpha / 255.0f), 255.0f));
     p.grey[i] = uint8_t(std::clamp(std::min(old_grey + (grey - old_grey) * share, 255.0f), 0.0f, 255.0f));
-    return true;
 }
 
 void PaintTriangle(const game::SkinTriangle& t, uint32_t object, const Patch& patch) {
     V a = From(t.at[0]), ab = From(t.at[1]) - a, ac = From(t.at[2]) - a;
-    auto layers = g_layers.find({t.mesh, t.group});
-    if (layers == g_layers.end() || t.number >= layers->second.size()) return;
-    uint8_t layer = layers->second[t.number];
+    auto found = g_meshes.find(t.mesh);
+    if (found == g_meshes.end()) return;
+    const Mesh& mesh = found->second.get();
+    if (t.group >= mesh.groups.size() || t.number >= mesh.groups[t.group].size()) return;
+    uint8_t layer = mesh.groups[t.group][t.number];
     if (layer == kNoLayer) return;
     // not the far side of a thin limb, which would look hit twice
     constexpr float kAway = -0.3f;
-    if (Dot(Unit(Cross(ab, ac)), patch.out) * g_outwards[t.mesh] < kAway) return;
+    if (Dot(Unit(Cross(ab, ac)), patch.out) * mesh.outwards < kAway) return;
     constexpr float kMargin = 1.0f;  // past the edges, for the filter
     Texels x;
     if (!TexelsOf(t, kMargin, x)) return;
@@ -331,23 +352,68 @@ void PaintTriangle(const game::SkinTriangle& t, uint32_t object, const Patch& pa
     };
     float slack_s = slack(0, 2), slack_t = slack(0, 1), slack_r = slack(1, 2);
     Stain* stain = nullptr;
-    bool painted = false;
+    float ds = (x.v[2] - x.v[0]) / x.det, dw = (x.v[0] - x.v[1]) / x.det;  // a texel across
     for (int py = x.y0; py <= x.y1; py++) {
-        for (int px = x.x0; px <= x.x1; px++) {
+        // the part of the row within all three edges
+        float s0, w0, from = 0.0f, to = float(x.x1 - x.x0);
+        Place(x, x.x0, py, s0, w0);
+        auto within = [&](float value, float step, float least) {  // value + step * n >= least
+            if (std::abs(step) < 1e-9f) {
+                if (value < least) to = -1.0f;
+            } else if (step > 0.0f) {
+                from = std::max(from, (least - value) / step);
+            } else {
+                to = std::min(to, (least - value) / step);
+            }
+        };
+        within(s0, ds, -slack_s);
+        within(w0, dw, -slack_t);
+        within(1.0f - s0 - w0, -ds - dw, -slack_r);
+        if (to < from) continue;
+        for (int px = x.x0 + int(from); px <= x.x0 + int(to) + 1; px++) {
             float s, w;
             Place(x, px, py, s, w);
             if (s < -slack_s || w < -slack_t || 1.0f - s - w < -slack_r) continue;
             V at = a + ab * s + ac * w;
             V off = at - patch.at;
             if (Dot(off, off) > 2.5f * patch.reach * patch.reach) continue;
+            float alpha, grey;
+            if (!BloodAt(patch, at, alpha, grey)) continue;
             if (!stain) stain = StainOf(object, t.mesh, t.group, layer);
             if (!stain) return;
-            if (PaintTexel(stain->picture, TexelAt(px, py), patch, at)) painted = true;
+            PaintTexel(stain->levels[0], TexelAt(px, py), alpha, grey);
+            uint32_t tx = uint32_t(px) & (kSize - 1), ty = uint32_t(py) & (kSize - 1);
+            game::Rect& c = stain->changed;
+            c = {std::min(c.x0, tx), std::min(c.y0, ty), std::max(c.x1, tx), std::max(c.y1, ty)};
         }
     }
-    if (!painted) return;
-    stain->changed = true;
+    if (!stain) return;
     DrawWith(*stain, t);
+}
+
+// A wound's triangles, as they stood then, still to be painted. It takes longer than a frame has to spare, so a part is
+// done each; the spray hides it.
+struct Painting {
+    uint32_t object;
+    Patch patch;
+    std::vector<game::SkinTriangle> triangles;
+};
+std::deque<Painting> g_paintings;
+
+void PaintSome() {
+    using Clock = std::chrono::steady_clock;
+    constexpr auto kSpare = std::chrono::microseconds(1000);
+    constexpr size_t kMostWaiting = 24;  // wounds: past these the oldest are done at once
+    auto end = Clock::now() + kSpare;
+    while (!g_paintings.empty() && (Clock::now() < end || g_paintings.size() > kMostWaiting)) {
+        Painting& p = g_paintings.front();
+        if (p.triangles.empty()) {
+            g_paintings.pop_front();
+            continue;
+        }
+        PaintTriangle(p.triangles.back(), p.object, p.patch);
+        p.triangles.pop_back();
+    }
 }
 
 void Paint(X86Context& ctx, uint32_t character, V at, V out, float reach) {
@@ -360,10 +426,11 @@ void Paint(X86Context& ctx, uint32_t character, V at, V out, float reach) {
                 .side = side * std::cos(turn) + other * std::sin(turn),
                 .other = other * std::cos(turn) - side * std::sin(turn), .reach = reach,
                 .splat = &game::SplatPicture(int(seed >> 28) % game::kSplats)};
-    LearnMeshes(ctx, character, at);
-    float middle[3] = {at.x, at.y, at.z};
+    const float middle[3] = {at.x, at.y, at.z};
+    Painting painting{.object = character, .patch = patch, .triangles = {}};
     game::TrianglesNear(ctx, character, middle, reach,
-                        [&](const game::SkinTriangle& t) { PaintTriangle(t, character, patch); });
+                        [&](const game::SkinTriangle& t) { painting.triangles.push_back(t); });
+    g_paintings.push_back(std::move(painting));
 }
 
 // a level's start frees the last one's characters and counts its frames from 1
@@ -372,8 +439,8 @@ void ForgetLastLevel() {
     uint32_t frame = R32(game::kFrameCount);
     if (frame < last_frame) {
         game::ForgetAllStains();
-        g_layers.clear();
-        g_outwards.clear();
+        g_meshes.clear();
+        g_to_learn.clear();
     }
     last_frame = frame;
 }
@@ -384,16 +451,30 @@ void game::StainCharacter(X86Context& ctx, uint32_t character, const Wound& woun
     constexpr float kEntry = 0.15f, kExit = 0.22f;
     if (!character) return;
     ForgetLastLevel();
+    LearnMeshes(ctx, character);
     Paint(ctx, character, From(wound.at), Unit(From(wound.normal)), kEntry);
     if (wound.through) Paint(ctx, character, From(wound.exit), Unit(From(wound.shot)), kExit);
+}
+
+void game::UpdateStains(X86Context& ctx) {
+    ForgetLastLevel();
+    g_fills = 0;
+    PaintSome();
+    if (g_to_learn.empty()) return;
+    uint32_t character = g_to_learn.back();
+    g_to_learn.pop_back();
+    LearnMeshes(ctx, character);
 }
 
 void game::ForgetAllStains() {
     for (const Stain& s : g_stains) g_free.push_back(s.texture);
     g_stains.clear();
+    g_paintings.clear();
 }
 
 void game::ForgetStains(uint32_t object) {
+    std::erase(g_to_learn, object);
+    std::erase_if(g_paintings, [object](const Painting& p) { return p.object == object; });
     std::erase_if(g_stains, [object](const Stain& s) {
         if (s.object == object) g_free.push_back(s.texture);
         return s.object == object;
@@ -405,15 +486,25 @@ X86_EXTERN_FUNC(__imp__sub_000E0960);
 X86_FUNC(sub_000E0960) {
     uint32_t from = R32(ctx.esp), mesh = R32(ctx.esp + 4), object = R32(ctx.esp + 12);
     __imp__sub_000E0960(ctx, base);
-    if (g_stains.empty() || from != kFromCharacterDraw) return;
+    if (from != kFromCharacterDraw) return;
+    if (game::Opt().blood && G<uint8_t>(object + kObjectType) == kCharacter && !g_meshes.contains(mesh) &&
+        std::find(g_to_learn.begin(), g_to_learn.end(), object) == g_to_learn.end()) {
+        g_to_learn.push_back(object);
+    }
+    if (g_stains.empty()) return;
     uint32_t record = R32(kMeshRecords + R32(mesh + 4) * 4);
     static std::vector<std::vector<game::StainDraw>> groups;
     groups.assign(record ? R32(record + kMeshGroups) : 0, {});
     bool any = false;
     for (Stain& s : g_stains) {
         if (s.object != object || s.mesh != mesh || s.group >= groups.size() || !s.triangles) continue;
-        if (s.changed) game::FillBloodTexture(s.texture.header, s.picture);
-        s.changed = false;
+        if (s.changed.x0 <= s.changed.x1 && g_fills < kMostFills) {
+            g_fills++;
+            game::FillBloodTexture(s.texture.header, s.levels, s.changed);
+            s.changed = kNothing;
+            s.filled = true;
+        }
+        if (!s.filled) continue;
         groups[s.group].push_back({s.texture.header, s.texture.indices, s.triangles * kStripStep});
         any = true;
     }

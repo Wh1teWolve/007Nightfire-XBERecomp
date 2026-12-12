@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "game/blood.h"
+#include "game/impacts.h"
 #include "game/stains.h"
 #include "core/log.h"
 #include "kernel/memory.h"
@@ -202,4 +203,5 @@ X86_FUNC(sub_0002DD00) {
         if (model && G<float>(model + kModelShown) == 0.0f) G<float>(model + kModelShown) = 1.0f;
     }
     game::UpdateBlood(ctx);
+    game::PrepareHitSound();
 }
