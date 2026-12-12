@@ -29,18 +29,28 @@ constexpr Swap kSwaps[] = {
     {"Xbox", "PC"},                    {"XBox", "PC"},                    {"XBOX", "PC"},
 };
 // the weapons go by the real guns they were drawn from: a long name wherever it stands, a short one (the HUD's) only
-// as the whole text, since words like "Storm" turn up in the story too
+// as the whole text, since words like "Storm" turn up in the story too. The dossier, the hints and the weapons' own
+// records each spell some of them their own way, and so does each language (the texts are in Latin-1).
 constexpr Swap kGunNames[] = {
-    {"Raptor Magnum .50", "Desert Eagle .50"}, {"Raptor Magnum", "Desert Eagle"}, {"Wolfram PP7", "Walther PPK"},
-    {"Wolfram P2K", "Walther P99"},            {"Gold PP7", "Gold PPK"},          {"Gold P2K", "Gold P99"},
-    {"Kowloon Type 40", "Glock 17"},           {"Deutsche M9K", "MP5K"},          {"Storm M32", "MAC-11"},
-    {"SG5 Commando", "SG 552"},                {"FA1 Clarion", "FAMAS"},          {"Frinesi Special A3", "SPAS-12"},
-    {"Frinesi Auto 12", "SPAS-12"},
+    {"Raptor Magnum", "Desert Eagle"},       {"Magnum Raptor", "Desert Eagle"},
+    {".50 Raptor", ".50 Desert Eagle"},      {"Wolfram PP7", "Walther PPK"},
+    {"Wolfram P2K", "Walther P99"},          {"PP7", "PPK"},
+    {"P2K", "P99"},                          {"Kowloon Type 40", "Glock 17"},
+    {"Kowloon type 40", "Glock 17"},         {"Kowloon Typ 40", "Glock 17"},
+    {"Kowloon Tipo 40", "Glock 17"},         {"Kowloon tipo 40", "Glock 17"},
+    {"Deutsche M9K", "MP5K"},                {"M9K Alemana", "MP5K"},
+    {"Storm M32", "MAC-11"},                 {"Sturm M32", "MAC-11"},
+    {"SG5 Commando", "SG 552"},              {"FA1 Clarion", "FAMAS"},
+    {"Frinesi Special A3", "SPAS-12"},       {"Frinesi Spezial A3", "SPAS-12"},
+    {"Frinesi Auto 12", "SPAS-12"},          {"Frinesi auto 12", "SPAS-12"},
+    {"Frinesi Automatic 12", "SPAS-12"},     {"Frinesi Automatic-12", "SPAS-12"},
+    {"Frinesi Automatique 12", "SPAS-12"},   {"Frinesi Automatik 12", "SPAS-12"},
+    {"Frinesi automatico 12", "SPAS-12"},    {"Frinesi Autom\xE1tica 12", "SPAS-12"},
 };
 constexpr Swap kShortGunNames[] = {
-    {"Raptor", "Desert Eagle"}, {"Raptor .50", "Desert Eagle .50"}, {"K-40", "Glock 17"}, {"M9K", "MP5K"},
-    {"P2K", "P99"},             {"PP7", "PPK"},                     {"Storm", "MAC-11"},  {"SG5", "SG 552"},
-    {"Auto 12", "SPAS-12"},
+    {"Raptor", "Desert Eagle"}, {"Raptor .50", "Desert Eagle .50"}, {"K-40", "Glock 17"},    {"M9K", "MP5K"},
+    {"Storm", "MAC-11"},        {"SG5", "SG 552"},                  {"Auto 12", "SPAS-12"},
+    {"Frinesi ", "SPAS-12"},  // the Dutch dossier's
 };
 constexpr size_t kMaxText = 1024;
 
