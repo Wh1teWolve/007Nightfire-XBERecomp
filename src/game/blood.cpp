@@ -5,18 +5,23 @@
 // A particle is an object of type 0x0E, its update 0xCD560 and its draw 0xDA750 (object, view), which turns its mesh
 // to the view and draws it (0xDDE50). The mesh's material sets the texture (0xE4950), the blend (0xE5060: 0 over what
 // is behind by alpha, 1 added, 2 taken away) and the alpha test's reference (0xE5650). For blood those three are
-// answered with the blood's own texture, 0 and 1, and the mesh is drawn along the drop's path on screen, longer the
-// faster it goes. The colour is the room's light (+0xDC, which 0x21110 fills) on the blood's red.
+// answered with the blood's own texture, 0 and 1, and the mesh is placed here. The colour is the room's light (+0xDC,
+// which 0x21110 fills) on the blood's red.
+//
+// A hit makes a spray, its pictures (blood_pictures.cpp) played through once, loose drops, and splats where rays from
+// the wound (the game's own, 0x2C4E0) meet the floor and walls. The splats are particles too, lying on the surface,
+// the oldest going as new ones come.
 #include "game/blood.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <cstring>
+#include <deque>
+#include <future>
 #include <unordered_map>
 #include <vector>
 
 #include "common/guest_call.h"
+#include "game/blood_pictures.h"
 #include "game/fpsfixes/step.h"
 #include "kernel/memory.h"
 
@@ -58,12 +63,33 @@ constexpr uint32_t kBlendOver = 0;
 constexpr uint32_t kLowAlphaRef = 1;
 constexpr uint32_t kNone = 0xFFFFFFFF;
 
+// a ray through the rooms, cdecl (from, to, room, object to pass, 0, contacts out, 1, what to pass, 0): true if it
+// met anything, the contacts nearest first, given back with 0x294D0 (contacts)
+constexpr uint32_t kRay = 0x2C4E0;
+constexpr uint32_t kFreeContacts = 0x294D0;
+constexpr uint32_t kLevelOnly = 0x90;  // past objects and the rooms' furnishings
+constexpr uint32_t kContactNormal = 0x10;
+constexpr uint32_t kContactPosition = 0x38;
+constexpr uint32_t kContactMaterial = 0x44;  // byte, low six bits
+constexpr uint32_t kContactRoom = 0x48;
+constexpr uint8_t kDeepWater = 13, kShallowWater = 14;
+
+constexpr uint32_t kPlayer1View = 0x1F661C;
+constexpr uint32_t kViewPosition = 0xB8;
+
 struct Vec {
     float x, y, z;
 };
 Vec operator+(Vec a, Vec b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 Vec operator*(Vec a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+Vec operator-(Vec a, Vec b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 float Dot(Vec a, Vec b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+Vec Cross(Vec a, Vec b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+float Length(Vec a) { return std::sqrt(Dot(a, a)); }
+Vec Unit(Vec a) {
+    float l = Length(a);
+    return l > 1e-5f ? a * (1.0f / l) : Vec{0.0f, 1.0f, 0.0f};
+}
 
 uint32_t g_seed = 0x9E3779B9u;
 float Unit() {  // 0 to 1
@@ -79,121 +105,55 @@ constexpr float kGravity = 9.8f;
 constexpr Vec kRed{150.0f, 8.0f, 6.0f};  // in full light
 constexpr float kLeastLight = 0.32f;     // of it, so blood in a dark room still shows against black
 constexpr float kMeshHalf = 1.0f;        // the sprite's mesh, from its middle to its edge
+constexpr float kForever = 1e9f;
 
-enum Picture { kDropPicture, kBurstPicture, kBurstPicture2, kPictures };
+enum class Kind { kBurst, kJet, kDrop, kSplat };
 
 struct Blood {
+    Kind kind;
     Vec velocity;
-    float drag;     // a second
-    float gravity;  // m/s2
-    float start, end;  // half width
-    float trail;    // seconds of its path a drop is long
+    float drag;        // a second
+    float gravity;     // m/s2
+    float size;        // half width
     float life;
-    float age;
-    float roll;     // bursts
+    float age;         // below 0, not there yet
+    float roll;
     float shade;
-    Picture picture;
+    Vec normal;        // a splat's surface; a jet's way
+    int picture;       // which splat
 };
 std::unordered_map<uint32_t, Blood> g_blood;  // by particle
+std::deque<uint32_t> g_splats;                // oldest first
 
-// pictures: alpha the shape, with a hard wet edge, and grey the light on it
-
-using Texels = std::vector<uint32_t>;
+// a ray to look for a splat's place with, after the frame's objects are done
+struct Throw {
+    uint32_t room;
+    Vec from, to;
+    float size;
+    float speed;   // of what lands there, m/s
+};
+std::vector<Throw> g_throws;
 
 float Smooth(float a, float b, float x) {
     float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
 }
 
-uint32_t Texel(float alpha, float grey) {
-    uint32_t a = uint32_t(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
-    uint32_t g = uint32_t(std::clamp(grey, 0.0f, 1.0f) * 255.0f);
-    return a << 24 | g << 16 | g << 8 | g;
-}
-
-// a drop in flight, its head at the top and its tail thinning out behind
-Texels DropTexels(uint32_t w, uint32_t h) {
-    Texels out(w * h);
+// half the size, the grey weighed by alpha
+game::Picture Halve(const game::Picture& in) {
+    uint32_t w = std::max(in.width / 2, 1u), h = std::max(in.height / 2, 1u);
+    game::Picture out{w, h, std::vector<uint8_t>(w * h), std::vector<uint8_t>(w * h)};
     for (uint32_t y = 0; y < h; y++) {
         for (uint32_t x = 0; x < w; x++) {
-            float u = (float(x) + 0.5f) / float(w) * 2.0f - 1.0f;
-            float v = (float(y) + 0.5f) / float(h);
-            constexpr float kHead = 0.2f;
-            float half = v < kHead ? std::sqrt(std::max(0.0f, 1.0f - (1.0f - v / kHead) * (1.0f - v / kHead)))
-                                   : std::pow(1.0f - (v - kHead) / (1.0f - kHead), 0.8f);
-            half *= 0.8f * (1.0f + 0.12f * std::sin(v * 23.0f));
-            float edge = half > 0.02f ? std::abs(u + 0.06f * std::sin(v * 9.0f)) / half : 2.0f;
-            float alpha = 1.0f - Smooth(0.7f, 1.0f, edge);
-            if (v < 0.02f || v > 0.98f) alpha = 0.0f;
-            out[y * w + x] = Texel(alpha, 0.62f + 0.3f * (1.0f - edge));
-        }
-    }
-    return out;
-}
-
-// a splash seen from in front: a small torn middle, threads and spatter
-Texels BurstTexels(uint32_t size, uint32_t seed) {
-    uint32_t kept = g_seed;
-    g_seed = seed;
-    struct Blob {
-        float x, y, r;
-    };
-    std::vector<Blob> blobs;
-    constexpr float kTurn = 6.2831853f;
-    for (int i = 0; i < 12; i++) {
-        float a = Unit() * kTurn, d = Between(0.0f, 0.2f);
-        blobs.push_back({std::cos(a) * d, std::sin(a) * d, Between(0.03f, 0.075f)});
-    }
-    // threads thrown outwards, broken into beads as they thin
-    for (int i = 0; i < 34; i++) {
-        float a = Unit() * kTurn, from = Between(0.08f, 0.35f), r = Between(0.012f, 0.032f);
-        float reach = from + Between(0.12f, 0.6f) * Unit() + 0.05f;
-        for (float d = from; d < std::min(reach, 0.93f); d += r * 0.8f) {
-            float t = (d - from) / (reach - from);
-            float bead = 0.75f + 0.45f * std::sin(d * 60.0f + a * 7.0f);
-            blobs.push_back({std::cos(a) * d, std::sin(a) * d, r * (1.0f - 0.6f * t) * bead});
-        }
-    }
-    for (int i = 0; i < 170; i++) {  // spatter, finer and sparser outwards
-        float a = Unit() * kTurn, d = 0.12f + 0.82f * Unit() * Unit();
-        blobs.push_back({std::cos(a) * d, std::sin(a) * d, Between(0.008f, 0.026f) * (1.15f - d * 0.6f)});
-    }
-    Texels out(size * size);
-    for (uint32_t y = 0; y < size; y++) {
-        for (uint32_t x = 0; x < size; x++) {
-            float u = (float(x) + 0.5f) / float(size) * 2.0f - 1.0f;
-            float v = (float(y) + 0.5f) / float(size) * 2.0f - 1.0f;
-            float field = 0.0f;
-            for (const Blob& b : blobs) {
-                float d2 = ((u - b.x) * (u - b.x) + (v - b.y) * (v - b.y)) / (b.r * b.r);
-                if (d2 < 4.0f) field += (1.0f - d2 / 4.0f) * (1.0f - d2 / 4.0f);
-            }
-            float alpha = Smooth(0.42f, 0.72f, field);
-            if (u * u + v * v > 0.96f) alpha = 0.0f;
-            // thin at its edge, dark where it is thick, with a broken sheen
-            float sheen = 0.5f + 0.5f * std::sin(u * 17.0f + 3.0f * std::sin(v * 11.0f)) * std::sin(v * 19.0f);
-            out[y * size + x] = Texel(alpha, 0.92f - 0.3f * Smooth(0.6f, 2.6f, field) + 0.14f * sheen * sheen);
-        }
-    }
-    g_seed = kept;
-    return out;
-}
-
-// half the size, the grey weighed by alpha
-Texels Halve(const Texels& in, uint32_t w, uint32_t h) {
-    uint32_t ow = std::max(w / 2, 1u), oh = std::max(h / 2, 1u);
-    Texels out(ow * oh);
-    for (uint32_t y = 0; y < oh; y++) {
-        for (uint32_t x = 0; x < ow; x++) {
             uint32_t alpha = 0, grey = 0, plain = 0;
             for (uint32_t i = 0; i < 4; i++) {
-                uint32_t t = in[std::min(y * 2 + i / 2, h - 1) * w + std::min(x * 2 + i % 2, w - 1)];
-                alpha += t >> 24;
-                grey += (t >> 24) * (t & 0xFF);
-                plain += t & 0xFF;
+                uint32_t t = std::min(y * 2 + i / 2, in.height - 1) * in.width + std::min(x * 2 + i % 2, in.width - 1);
+                alpha += in.alpha[t];
+                grey += in.alpha[t] * in.grey[t];
+                plain += in.grey[t];
             }
-            uint32_t g = alpha ? grey / alpha : plain / 4;
-            out[y * ow + x] = alpha / 4 << 24 | g << 16 | g << 8 | g;
+            out.alpha[y * w + x] = uint8_t(alpha / 4);
+            out.grey[y * w + x] = uint8_t(alpha ? grey / alpha : plain / 4);
         }
     }
     return out;
@@ -217,41 +177,59 @@ uint32_t Log2(uint32_t v) {
 }
 
 // a D3DTexture of the console's: Common, Data, Lock, Format, Size
-uint32_t MakeTexture(Texels texels, uint32_t w, uint32_t h) {
+uint32_t MakeTexture(game::Picture picture) {
     constexpr uint32_t kOwnedTexture = 0x00040001;  // a texture, one reference
-    constexpr uint32_t kArgb2D = 0x00000629;        // A8R8G8B8, two dimensions
+    constexpr uint32_t kA8L8 = 0x00001A29;          // and two dimensions
     constexpr uint32_t kPageSize = 0x1000;
+    uint32_t w = picture.width, h = picture.height;
     uint32_t levels = Log2(std::max(w, h)) + 1;
     uint32_t bytes = 0;
-    for (uint32_t l = 0; l < levels; l++) bytes += std::max(w >> l, 1u) * std::max(h >> l, 1u) * 4;
+    for (uint32_t l = 0; l < levels; l++) bytes += std::max(w >> l, 1u) * std::max(h >> l, 1u) * 2;
     uint32_t data = mem::AllocContiguous(bytes, 0, 0xFFFFFFFF, kPageSize);
     if (!data) return 0;
     uint32_t header = mem::AllocSystem(20);
     kernel::W32(header, kOwnedTexture);
     kernel::W32(header + 4, mem::PhysicalFromVirtual(data));
     kernel::W32(header + 8, 0);
-    kernel::W32(header + 12, kArgb2D | levels << 16 | Log2(w) << 20 | Log2(h) << 24);
+    kernel::W32(header + 12, kA8L8 | levels << 16 | Log2(w) << 20 | Log2(h) << 24);
     kernel::W32(header + 16, 0);
     uint32_t at = data;
     for (uint32_t l = 0; l < levels; l++) {
-        for (uint32_t y = 0; y < h; y++) {
-            for (uint32_t x = 0; x < w; x++) kernel::W32(at + Swizzled(x, y, w, h) * 4, texels[y * w + x]);
+        for (uint32_t y = 0; y < picture.height; y++) {
+            for (uint32_t x = 0; x < picture.width; x++) {
+                uint32_t i = y * picture.width + x;
+                G<uint16_t>(at + Swizzled(x, y, picture.width, picture.height) * 2) =
+                    uint16_t(picture.alpha[i] << 8 | picture.grey[i]);
+            }
         }
-        at += w * h * 4;
-        texels = Halve(texels, w, h);
-        w = std::max(w / 2, 1u);
-        h = std::max(h / 2, 1u);
+        at += picture.width * picture.height * 2;
+        picture = Halve(picture);
     }
     return header;
 }
 
-uint32_t TextureOf(Picture picture) {
-    static const std::array<uint32_t, kPictures> textures = {
-        MakeTexture(DropTexels(32, 128), 32, 128),
-        MakeTexture(BurstTexels(256, 0x1234567u), 256, 256),
-        MakeTexture(BurstTexels(256, 0x89ABCDEu), 256, 256),
-    };
-    return textures[picture];
+struct Textures {
+    std::vector<uint32_t> burst, jet, splat;
+    uint32_t drop = 0;
+};
+
+// begun at the level's first particle, so they are there before the first shot
+std::future<game::BloodPictures>& Pictures() {
+    static std::future<game::BloodPictures> pictures = std::async(std::launch::async, game::MakeBloodPictures);
+    return pictures;
+}
+
+const Textures& TheTextures() {
+    static const Textures textures = [] {
+        game::BloodPictures pictures = Pictures().get();
+        Textures out;
+        for (game::Picture& p : pictures.burst) out.burst.push_back(MakeTexture(std::move(p)));
+        for (game::Picture& p : pictures.jet) out.jet.push_back(MakeTexture(std::move(p)));
+        for (game::Picture& p : pictures.splat) out.splat.push_back(MakeTexture(std::move(p)));
+        out.drop = MakeTexture(std::move(pictures.drop));
+        return out;
+    }();
+    return textures;
 }
 
 // what the material asked for while blood is drawn
@@ -262,23 +240,30 @@ struct Drawing {
 };
 Drawing g_drawing;
 
-void Spawn(X86Context& ctx, uint32_t room, Vec at, const Blood& blood) {
+uint32_t Spawn(X86Context& ctx, uint32_t room, Vec at, const Blood& blood) {
+    constexpr uint32_t kLongLife = 0x7FFF;  // its end is ours
     static const uint32_t scratch = mem::AllocSystem(sizeof(Vec) * 2);
     G<Vec>(scratch) = at;
     G<Vec>(scratch + uint32_t(sizeof(Vec))) = {0.0f, 0.0f, 0.0f};
-    uint32_t size = game::Bits(blood.end / kMeshHalf);
+    uint32_t size = game::Bits(blood.size / kMeshHalf);
     uint32_t particle =
         kernel::CallGuest(ctx, kMakeParticle,
                           {room, scratch, scratch + uint32_t(sizeof(Vec)), 0, size, size, kSprite, kStill, kWhite,
-                           kWhite, uint32_t(blood.life)});
+                           kWhite, kLongLife});
     if (particle) g_blood[particle] = blood;
+    return particle;
 }
 
-void SpawnBurst(X86Context& ctx, uint32_t room, Vec at, Vec velocity, float end, float life) {
+void SpawnSpray(X86Context& ctx, uint32_t room, Vec at, Vec way, float size, float life) {
+    // seen nearly along its way it is a burst towards the eye, from the side a jet
+    uint32_t view = R32(kPlayer1View);
+    Vec sight = view ? Unit(G<Vec>(view + kViewPosition) - at) : way;
+    bool jet = std::abs(Dot(sight, way)) < 0.78f;
     Spawn(ctx, room, at,
-          {.velocity = velocity, .drag = 7.0f, .gravity = 2.0f, .start = end * 0.3f, .end = end, .trail = 0.0f,
-           .life = life, .age = 0.0f, .roll = Unit() * 6.2831853f, .shade = Between(0.75f, 0.95f),
-           .picture = Unit() < 0.5f ? kBurstPicture : kBurstPicture2});
+          {.kind = jet ? Kind::kJet : Kind::kBurst, .velocity = way * (jet ? 0.3f : 0.8f), .drag = 5.0f,
+           .gravity = 1.5f, .size = jet ? size * 1.25f : size, .life = life, .age = 0.0f,
+           .roll = jet ? Signed() * 0.2f : Unit() * 6.2831853f, .shade = Between(0.8f, 1.0f), .normal = way,
+           .picture = 0});
 }
 
 void SpawnDrops(X86Context& ctx, uint32_t room, Vec at, Vec along, int count, float slow, float fast, float spread,
@@ -286,43 +271,138 @@ void SpawnDrops(X86Context& ctx, uint32_t room, Vec at, Vec along, int count, fl
     for (int i = 0; i < count; i++) {
         float speed = Between(slow, fast);
         Vec aside{Signed(), Signed(), Signed()};
-        float width = 0.004f + 0.008f * Unit() * Unit();
         Spawn(ctx, room, at,
-              {.velocity = along * speed + aside * (spread * speed) + Vec{0.0f, lift * Unit(), 0.0f}, .drag = 2.2f,
-               .gravity = kGravity, .start = width, .end = width * 0.6f, .trail = 0.022f, .life = Between(14.0f, 26.0f),
-               .age = 0.0f, .roll = 0.0f, .shade = Between(0.7f, 1.0f), .picture = kDropPicture});
+              {.kind = Kind::kDrop, .velocity = along * speed + aside * (spread * speed) + Vec{0.0f, lift * Unit(), 0.0f},
+               .drag = 1.6f, .gravity = kGravity, .size = 0.0018f + 0.0042f * Unit() * Unit(),
+               .life = Between(16.0f, 34.0f), .age = 0.0f, .roll = 0.0f, .shade = Between(0.7f, 1.0f), .normal = {},
+               .picture = 0});
+    }
+}
+
+struct Contact {
+    Vec at, normal;
+    uint32_t room;
+    uint8_t material;
+};
+
+bool Ray(X86Context& ctx, uint32_t room, Vec from, Vec to, Contact& out) {
+    static const uint32_t scratch = mem::AllocSystem(sizeof(Vec) * 2 + 4);
+    constexpr uint32_t kTo = sizeof(Vec), kOut = sizeof(Vec) * 2;
+    G<Vec>(scratch) = from;
+    G<Vec>(scratch + kTo) = to;
+    kernel::W32(scratch + kOut, 0);
+    kernel::CallGuest(ctx, kRay, {scratch, scratch + kTo, room, 0, 0, scratch + kOut, 1, kLevelOnly, 0});
+    uint32_t contact = R32(scratch + kOut);
+    if (!contact) return false;
+    out = {G<Vec>(contact + kContactPosition), G<Vec>(contact + kContactNormal), R32(contact + kContactRoom),
+           uint8_t(G<uint8_t>(contact + kContactMaterial) & 0x3F)};
+    kernel::CallGuest(ctx, kFreeContacts, {scratch + kOut});
+    return true;
+}
+
+// whether the surface goes on under all of a splat: none hangs over a step's edge
+bool Lies(X86Context& ctx, const Contact& c, float size) {
+    Vec side = Unit(Cross(c.normal, std::abs(c.normal.y) < 0.9f ? Vec{0.0f, 1.0f, 0.0f} : Vec{1.0f, 0.0f, 0.0f}));
+    Vec other = Cross(c.normal, side);
+    float r = size * 0.6f;
+    for (Vec off : {side * r, side * -r, other * r, other * -r}) {
+        Contact under;
+        Vec above = c.at + off + c.normal * 0.08f;
+        if (!Ray(ctx, c.room, above, above - c.normal * 0.16f, under)) return false;
+        if (Dot(under.normal, c.normal) < 0.97f || std::abs(Dot(under.at - c.at, c.normal)) > 0.02f) return false;
+    }
+    return true;
+}
+
+void SpawnSplat(X86Context& ctx, const Throw& t) {
+    constexpr size_t kMostSplats = 60;
+    constexpr float kLeaves = 45.0f;  // how long an old one takes to go
+    Contact c;
+    bool met = Ray(ctx, t.room, t.from, t.to, c);
+    if (!met || !c.room || c.material == kDeepWater || c.material == kShallowWater) return;
+    constexpr float kLeastSplat = 0.04f;
+    float size = t.size;
+    while (!Lies(ctx, c, size)) {
+        size *= 0.6f;
+        if (size < kLeastSplat) return;
+    }
+    float flight = Length(c.at - t.from) / std::max(t.speed, 0.5f) * 60.0f;
+    uint32_t splat = Spawn(ctx, c.room, c.at + c.normal * 0.014f,
+                           {.kind = Kind::kSplat, .velocity = {}, .drag = 0.0f, .gravity = 0.0f, .size = size,
+                            .life = kForever, .age = -flight, .roll = Unit() * 6.2831853f,
+                            .shade = Between(0.62f, 0.8f), .normal = c.normal,
+                            .picture = int(Unit() * float(game::kSplats) * 0.999f)});
+    if (!splat) return;
+    g_splats.push_back(splat);
+    if (g_splats.size() > kMostSplats) {
+        auto it = g_blood.find(g_splats.front());
+        if (it != g_blood.end()) it->second.life = std::max(it->second.age, 0.0f) + kLeaves;
+        g_splats.pop_front();
     }
 }
 
 void DrawBlood(X86Context& ctx, uint32_t object, uint32_t view, const Blood& b) {
-    uint32_t texture = TextureOf(b.picture);
-    if (!texture) return;
+    if (b.age < 0.0f) return;
     Vec right = G<Vec>(view + kViewAxes);
     Vec up = G<Vec>(view + kViewAxes + 0x10);
     Vec forward = G<Vec>(view + kViewAxes + 0x20);
+    Vec at = G<Vec>(object + kDrawnPosition);
+    const Textures& textures = TheTextures();
     float t = std::clamp(b.age / b.life, 0.0f, 1.0f);
-    // out at once, then slower
-    float width = b.start + (b.end - b.start) * (1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t));
-    float length = width;
+    uint32_t texture = textures.drop;
+    float alpha = 1.0f;
     float c = std::cos(b.roll), s = std::sin(b.roll);
-    if (b.trail > 0.0f) {
-        float x = Dot(b.velocity, right), y = Dot(b.velocity, up);
-        float speed = std::sqrt(x * x + y * y);
-        if (speed > 1e-3f) {
-            c = y / speed;
-            s = -x / speed;
-        }
-        length = width + speed * b.trail * 0.5f;
+    Vec across = right * c + up * s, along = up * c + right * -s;
+    float width = b.size, length = b.size;
+    int frame = std::min(int(t * float(game::kSprayFrames)), game::kSprayFrames - 1);
+    switch (b.kind) {
+    case Kind::kBurst:
+        texture = textures.burst[size_t(frame)];
+        break;
+    case Kind::kJet: {
+        texture = textures.jet[size_t(frame)];
+        float x = Dot(b.normal, right), y = Dot(b.normal, up), flat = std::max(std::sqrt(x * x + y * y), 1e-3f);
+        along = up * (y / flat) + right * (x / flat);
+        across = right * (y / flat) + up * (-x / flat);
+        length *= std::max(flat, 0.6f);
+        at = at + along * (length * 0.9f);  // its foot at the wound
+        break;
     }
-    Vec across = (right * c + up * s) * (width / kMeshHalf);
-    Vec along = (up * c + right * -s) * (length / kMeshHalf);
+    case Kind::kDrop: {
+        constexpr float kShutter = 0.013f;  // seconds of its path the eye runs together
+        float x = Dot(b.velocity, right), y = Dot(b.velocity, up), speed = std::sqrt(x * x + y * y);
+        if (speed > 1e-3f) {
+            along = up * (y / speed) + right * (x / speed);
+            across = right * (y / speed) + up * (-x / speed);
+        }
+        length = width * 1.5f + speed * std::min(kShutter, b.age / 60.0f) * 0.5f;
+        alpha = Smooth(0.0f, 3.0f, b.age) * (1.0f - Smooth(0.75f, 1.0f, t));  // out of the spray
+        break;
+    }
+    case Kind::kSplat: {
+        texture = textures.splat[size_t(b.picture)];
+        // turned as the view's axes are, so the mesh's face is towards the eye
+        float hand = Dot(Cross(right, up), forward) < 0.0f ? -1.0f : 1.0f;
+        Vec into = b.normal * -1.0f;
+        Vec side = Unit(Cross(into, std::abs(into.y) < 0.9f ? Vec{0.0f, 1.0f, 0.0f} : Vec{1.0f, 0.0f, 0.0f}));
+        Vec other = Cross(into, side) * hand;
+        across = side * c + other * s;
+        along = other * c + side * -s;
+        forward = into;
+        width = length = b.size * (0.55f + 0.45f * Smooth(0.0f, 7.0f, b.age));  // it spreads as it lands
+        alpha = Smooth(0.0f, 2.0f, b.age) * (1.0f - Smooth(b.life - 45.0f, b.life, b.age)) * 0.96f;
+        // and stays over the surface at a distance, where depths run together
+        at = at + (G<Vec>(view + kViewPosition) - at) * 0.008f;
+        break;
+    }
+    }
+    if (!texture || alpha < 0.004f) return;
     static const uint32_t matrix = mem::AllocSystem(0x40);
-    G<Vec>(matrix) = across;
-    G<Vec>(matrix + 0x10) = along;
+    G<Vec>(matrix) = across * (width / kMeshHalf);
+    G<Vec>(matrix + 0x10) = along * (length / kMeshHalf);
     G<Vec>(matrix + 0x20) = forward * (width / kMeshHalf);
-    G<Vec>(matrix + 0x30) = G<Vec>(object + kDrawnPosition);
+    G<Vec>(matrix + 0x30) = at;
 
-    float alpha = 1.0f - Smooth(0.7f, 1.0f, t);
     // how bright the room is, not its tint: a blue night would leave the red black
     float light = float(G<uint8_t>(object + kLight) + G<uint8_t>(object + kLight + 1) + G<uint8_t>(object + kLight + 2));
     Vec lit = kRed * (std::max(light / (3.0f * 255.0f), kLeastLight) * b.shade);
@@ -342,34 +422,74 @@ void DrawBlood(X86Context& ctx, uint32_t object, uint32_t view, const Blood& b) 
     kernel::W32(kTextureSet, kNone);
 }
 
-}  // namespace
-
-void game::SprayBlood(X86Context& ctx, uint32_t room, const float at[3], const float n[3], bool body) {
-    constexpr size_t kPlenty = 110;  // on screen at once: a shotgun's pellets share them
-    if (!room) return;
-    // a level's start frees the last one's particles and counts its frames from 1
+// a level's start frees the last one's particles and counts its frames from 1
+void ForgetLastLevel() {
     static uint32_t last_frame = 0;
     uint32_t frame = R32(game::kFrameCount);
-    if (frame < last_frame) g_blood.clear();
+    if (frame < last_frame) {
+        g_blood.clear();
+        g_splats.clear();
+        g_throws.clear();
+    }
     last_frame = frame;
-    Vec p{at[0], at[1], at[2]}, out{n[0], n[1], n[2]};
-    int share = g_blood.size() > kPlenty ? 3 : 1;
-    SpawnBurst(ctx, room, p + out * 0.04f, out * 1.6f, Between(0.13f, 0.18f), 9.0f);
-    if (body) {
-        SpawnDrops(ctx, room, p, out, 18 / share, 1.5f, 5.5f, 0.4f, 0.6f);
+}
+
+void ThrowDown(uint32_t room, Vec from, float size) {
+    g_throws.push_back({room, from, from - Vec{0.0f, 2.6f, 0.0f}, size, 4.0f});
+}
+
+}  // namespace
+
+void game::SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound) {
+    constexpr size_t kPlenty = 110;  // in the air at once: a shotgun's pellets share them
+    constexpr size_t kThrowsAtOnce = 5;
+    if (!room) return;
+    ForgetLastLevel();
+    auto vec = [](const float v[3]) { return Vec{v[0], v[1], v[2]}; };
+    Vec at = vec(wound.at), shot = Unit(vec(wound.shot));
+    // out of the wound, a little back the way the shot came
+    Vec out = Unit(vec(wound.normal) - shot * 0.35f);
+    bool crowded = g_blood.size() - std::min(g_splats.size(), g_blood.size()) > kPlenty;
+    int share = crowded ? 3 : 1;
+    bool land = g_throws.size() < kThrowsAtOnce;
+    if (wound.body) {
+        SpawnSpray(ctx, room, at, out, Between(0.17f, 0.23f), 15.0f);
+        SpawnDrops(ctx, room, at, out, 14 / share, 0.8f, 3.4f, 0.45f, 0.8f);
+        if (land) {
+            Vec beside = Unit(Vec{out.x + Signed() * 0.6f, 0.0f, out.z + Signed() * 0.6f});
+            ThrowDown(room, at + beside * Between(0.22f, 0.5f) + Vec{0.0f, 0.15f, 0.0f}, Between(0.13f, 0.24f));
+        }
         return;
     }
-    SpawnDrops(ctx, room, p, out, 12 / share, 1.5f, 5.5f, 0.55f, 1.0f);
-    Vec in = out * -1.0f;
-    SpawnBurst(ctx, room, p + in * 0.3f, in * 3.0f, Between(0.17f, 0.23f), 11.0f);
-    SpawnDrops(ctx, room, p + in * 0.25f, in, 11 / share, 3.5f, 9.0f, 0.3f, 1.0f);
+    SpawnSpray(ctx, room, at, out, Between(0.17f, 0.23f), 14.0f);
+    SpawnDrops(ctx, room, at, out, 12 / share, 1.0f, 4.5f, 0.5f, 1.0f);
+    Vec exit = wound.through ? vec(wound.exit) : at + shot * 0.25f;
+    SpawnSpray(ctx, room, exit, shot, Between(0.2f, 0.29f), 16.0f);
+    SpawnDrops(ctx, room, exit, shot, 14 / share, 2.5f, 8.0f, 0.28f, 1.0f);
+    if (!land) return;
+    // what left by the far side reaches a wall near enough, and the floor on its way
+    constexpr float kWallReach = 3.2f;
+    Vec wide = Unit(shot + Vec{Signed() * 0.12f, Signed() * 0.1f - 0.06f, Signed() * 0.12f});
+    g_throws.push_back({room, exit, exit + wide * kWallReach, Between(0.22f, 0.4f), 9.0f});
+    Vec level = Unit(Vec{shot.x, 0.0f, shot.z});
+    ThrowDown(room, exit + level * Between(0.15f, 0.9f), Between(0.16f, 0.32f));
+    if (Unit() < 0.5f) ThrowDown(room, at + out * Between(0.1f, 0.35f), Between(0.07f, 0.14f));
+}
+
+void game::UpdateBlood(X86Context& ctx) {
+    ForgetLastLevel();
+    if (g_throws.empty()) return;
+    std::vector<Throw> throws = std::move(g_throws);
+    g_throws.clear();
+    for (const Throw& t : throws) SpawnSplat(ctx, t);
 }
 
 // makes a particle: whatever was at its address is gone
 X86_EXTERN_FUNC(__imp__sub_000CD140);
 X86_FUNC(sub_000CD140) {
+    Pictures();
     __imp__sub_000CD140(ctx, base);
-    if (!g_blood.empty()) g_blood.erase(ctx.eax);
+    if (!g_blood.empty() && g_blood.erase(ctx.eax)) std::erase(g_splats, ctx.eax);
 }
 
 // a particle's update, cdecl (object)
@@ -382,6 +502,7 @@ X86_FUNC(sub_000CD560) {
     Blood& b = it->second;
     float dt = G<float>(game::kFrameTime);
     b.age += G<float>(game::kStepScale);
+    if (b.kind == Kind::kSplat && b.age < b.life) return;
     if (b.age >= b.life) {
         G<uint32_t>(object + kFlags) |= kHidden;
         G<uint8_t>(object + kState) |= kRemove;

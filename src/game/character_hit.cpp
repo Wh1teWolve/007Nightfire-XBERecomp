@@ -1,0 +1,267 @@
+// Where bullets meet characters. A character's model is posed here as the game draws it (0x16C20) and the bullet's
+// path tried against its triangles.
+//
+// The object's instance (+0xB8, +0x58 in) has the pose: a matrix a bone (+0x40, 0x3C apart, rows 0x10 apart), which
+// 0xDD290 brings up to date. The model (+0x1C) has the bones' parents (+0x20, a byte a bone, its top bit set if the
+// bone is used), their places at rest (+0x24) and the meshes (+4, count +0x28; the instance's +0x30 in the first's
+// place). A mesh's record (from 0x2A0E68) has vertices of 32 bytes, a triangle strip for each of its groups, and the
+// bones each group's vertices mean by their two numbers, which are places in the vertex shader's constants.
+#include "game/character_hit.h"
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "common/guest_call.h"
+#include "core/log.h"
+#include "kernel/memory.h"
+
+namespace {
+
+using kernel::G;
+using kernel::R32;
+
+constexpr uint32_t kObjects = 0x1DF34C;
+constexpr uint32_t kNext = 0x14;
+constexpr uint32_t kRoom = 0x20;
+constexpr uint32_t kPosition = 0x24;  // the character's middle
+constexpr uint32_t kInstanceHolder = 0xB8;
+constexpr uint32_t kInstance = 0x58;  // in the holder
+constexpr uint32_t kObjectData = 0xBC;
+constexpr uint32_t kObjectType = 0xDB;
+constexpr uint8_t kCharacter = 2;
+constexpr uint32_t kHealth = 0x90;   // float, in the character's data
+constexpr uint32_t kShooter = 0x24;  // in the shot's data
+constexpr uint32_t kPlayer1 = 0x1F6654;
+constexpr uint32_t kPlayer1View = 0x1F661C;
+constexpr uint32_t kViewPosition = 0xB8;
+constexpr uint32_t kContactNormal = 0x10;
+constexpr uint32_t kContactPosition = 0x38;
+constexpr float kEyeHeight = 0.7f;  // over the middle
+
+constexpr uint32_t kPose = 0xDD290;  // cdecl (object, instance, the skin's matrices too)
+constexpr uint32_t kSkeletons = 0x1D7578;
+constexpr uint32_t kMeshRecords = 0x2A0E68;
+constexpr uint32_t kBoneConstants = 0x1B5208;  // the shader constant of each place in a group's bones
+constexpr uint32_t kFirstConstant = 0x60;
+constexpr uint32_t kPlaces = 53;
+constexpr uint32_t kPaletteSize = 0x36;
+constexpr uint32_t kVertices = 0x60;
+constexpr uint32_t kVertexSize = 32;
+constexpr uint32_t kMatrixSize = 0x3C;
+constexpr uint32_t kMostBones = 128;
+
+struct V {
+    float x, y, z;
+};
+V operator-(V a, V b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+V operator+(V a, V b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+V operator*(V a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+float Dot(V a, V b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+V Cross(V a, V b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+float Length(V a) { return std::sqrt(Dot(a, a)); }
+void Put(float out[3], V v) { out[0] = v.x, out[1] = v.y, out[2] = v.z; }
+
+struct Path {
+    V from, way;  // way is unit
+    float length;
+};
+
+struct Crossing {
+    float first = 1e9f, last = -1.0f;  // along the path
+    V normal{};                        // where it goes in
+};
+
+// a vertex's first or second bone, as a number of the shader's, to its place in the group's bones; 0xFF for none
+const uint8_t* PlaceOfConstant() {
+    static uint8_t places[256];
+    static const bool made = [] {
+        std::fill(std::begin(places), std::end(places), uint8_t(0xFF));
+        for (uint32_t i = 0; i < kPlaces; i++) places[uint8_t(R32(kBoneConstants + i * 4) + kFirstConstant)] = uint8_t(i);
+        return true;
+    }();
+    (void)made;
+    return places;
+}
+
+void TryTriangle(const Path& p, V a, V b, V c, Crossing& out) {
+    V ab = b - a, ac = c - a;
+    V h = Cross(p.way, ac);
+    float det = Dot(ab, h);
+    if (std::abs(det) < 1e-12f) return;
+    V s = p.from - a;
+    float u = Dot(s, h) / det;
+    if (u < 0.0f || u > 1.0f) return;
+    V q = Cross(s, ab);
+    float v = Dot(p.way, q) / det;
+    if (v < 0.0f || u + v > 1.0f) return;
+    float t = Dot(ac, q) / det;
+    if (t < 0.0f || t > p.length) return;
+    out.last = std::max(out.last, t);
+    if (t >= out.first) return;
+    out.first = t;
+    V n = Cross(ab, ac);
+    n = n * (1.0f / std::max(Length(n), 1e-12f));
+    out.normal = Dot(n, p.way) > 0.0f ? n * -1.0f : n;
+}
+
+// false if the mesh isn't laid out as characters' are
+bool TryMesh(const Path& path, uint32_t record, uint32_t world, uint32_t rest, uint32_t bones, Crossing& out) {
+    uint32_t count = R32(record + 8), indices = R32(record + 0xC), groups = R32(record + 0x10);
+    uint32_t group_table = R32(record + 0x54), palettes = R32(record + 0x58);
+    uint32_t index_at = record + kVertices + count * kVertexSize;
+    if (!count || count > 0x10000 || !groups || groups > 256 || !palettes) return false;
+    if (group_table - (index_at + indices * 2) > 64) return false;
+    const uint8_t* place = PlaceOfConstant();
+    static std::vector<V> posed;
+    uint32_t palette = 0, at = 0;
+    for (uint32_t g = 0; g < groups; g++) {
+        uint32_t group = group_table + g * 12;
+        uint32_t strip = R32(group + 4) + 2;  // triangles and two
+        if (uint8_t which = G<uint8_t>(group + 11)) palette = palettes + (which - 1u) * kPaletteSize;
+        if (!palette || at + strip > indices) return false;
+        posed.clear();
+        for (uint32_t i = 0; i < strip; i++) {
+            uint32_t v = G<uint16_t>(index_at + (at + i) * 2);
+            if (v >= count) return false;
+            uint32_t vertex = record + kVertices + v * kVertexSize;
+            V local = G<V>(vertex), sum{};
+            float first = float(G<uint16_t>(vertex + 30)) / 65535.0f;
+            for (uint32_t b = 0; b < 2; b++) {
+                float weight = b ? 1.0f - first : first;
+                if (weight <= 0.0f) continue;
+                uint8_t slot = place[G<uint8_t>(vertex + 28 + b)];
+                uint32_t bone = slot < kPlaces ? G<uint8_t>(palette + slot) : 0xFFu;
+                if (bone >= bones) return false;
+                uint32_t m = world + bone * kMatrixSize;
+                V q = local + G<V>(rest + bone * kMatrixSize + 0x30);
+                sum = sum + (G<V>(m) * q.x + G<V>(m + 0x10) * q.y + G<V>(m + 0x20) * q.z + G<V>(m + 0x30)) * weight;
+            }
+            posed.push_back(sum);
+        }
+        for (uint32_t i = 0; i + 2 < strip; i++) TryTriangle(path, posed[i], posed[i + 1], posed[i + 2], out);
+        at += strip;
+    }
+    return true;
+}
+
+// the bones as rods, for a model the triangles couldn't be had from
+void TryBones(const Path& p, uint32_t world, uint32_t parents, uint32_t bones, Crossing& out) {
+    constexpr float kThick = 0.11f;
+    for (uint32_t i = 0; i < bones; i++) {
+        uint8_t parent = G<uint8_t>(parents + i);
+        if (!(parent & 0x80) || (parent & 0x7F) >= bones) continue;
+        V a = G<V>(world + i * kMatrixSize + 0x30), b = G<V>(world + (parent & 0x7Fu) * kMatrixSize + 0x30);
+        for (int k = 0; k <= 4; k++) {
+            V middle = a + (b - a) * (float(k) / 4.0f);
+            float t = Dot(middle - p.from, p.way);
+            V off = p.from + p.way * t - middle;
+            float d2 = Dot(off, off);
+            if (d2 > kThick * kThick) continue;
+            float half = std::sqrt(kThick * kThick - d2);
+            if (t - half < 0.0f || t - half > p.length) continue;
+            out.last = std::max(out.last, t + half);
+            if (t - half >= out.first) continue;
+            out.first = t - half;
+            out.normal = (p.from + p.way * out.first - middle) * (1.0f / kThick);
+        }
+    }
+}
+
+bool TryCharacter(X86Context& ctx, uint32_t object, const Path& path, Crossing& out) {
+    uint32_t holder = R32(object + kInstanceHolder);
+    if (!holder) return false;
+    uint32_t instance = holder + kInstance;
+    if (!(G<uint8_t>(instance + 0x50) & 1)) return false;
+    uint32_t model = R32(instance + 0x1C), world = R32(instance + 0x40);
+    uint32_t skeleton = model ? R32(kSkeletons + G<uint8_t>(model + 0x2C) * 4u) : 0;
+    uint32_t bones = skeleton ? G<uint8_t>(skeleton + 2) : 0;
+    if (!world || !bones || bones > kMostBones) return false;
+    kernel::CallGuest(ctx, kPose, {object, instance, 0});
+    bool meshes = false;
+    for (uint32_t i = 0; i < G<uint8_t>(model + 0x28); i++) {
+        uint32_t mesh = R32(R32(model + 4) + i * 4);
+        if (i == 0 && R32(instance + 0x30)) mesh = R32(instance + 0x30);
+        uint32_t record = mesh ? R32(kMeshRecords + R32(mesh + 4) * 4) : 0;
+        if (record && TryMesh(path, record, world, R32(model + 0x24), bones, out)) meshes = true;
+    }
+    if (!meshes) {
+        static int logged = 0;
+        if (logged++ < 4) LOGR("character hit: model %08X has no triangles to try, its bones are used", model);
+        TryBones(path, world, R32(model + 0x20), bones, out);
+    }
+    return out.last >= 0.0f;
+}
+
+bool Dead(uint32_t object) {
+    uint32_t data = R32(object + kObjectData);
+    return G<uint8_t>(object + kObjectType) == kCharacter && data && G<float>(data + kHealth) <= 0.0f;
+}
+
+// from the shooter's eye to the contact; false if who shot isn't known
+bool PathOf(uint32_t shot, uint32_t contact, Path& path, uint32_t& shooter) {
+    uint32_t data = shot ? R32(shot + kObjectData) : 0;
+    shooter = data ? R32(data + kShooter) : 0;
+    if (!shooter) return false;
+    uint32_t view = shooter == R32(kPlayer1) ? R32(kPlayer1View) : 0;
+    path.from = view ? G<V>(view + kViewPosition) : G<V>(shooter + kPosition) + V{0.0f, kEyeHeight, 0.0f};
+    V way = G<V>(contact + kContactPosition) - path.from;
+    path.length = Length(way);
+    if (path.length < 0.01f) return false;
+    path.way = way * (1.0f / path.length);
+    return true;
+}
+
+void Fill(game::Wound& wound, const Path& path, const Crossing& c) {
+    Put(wound.at, path.from + path.way * c.first);
+    Put(wound.normal, c.normal);
+    Put(wound.shot, path.way);
+    wound.through = c.last > c.first + 0.02f;
+    Put(wound.exit, path.from + path.way * c.last);
+}
+
+}  // namespace
+
+game::Wound game::WoundOf(X86Context& ctx, uint32_t shot, uint32_t contact, uint32_t character) {
+    constexpr float kPast = 0.9f;  // the contact may be short of the model
+    V normal = G<V>(contact + kContactNormal);
+    Wound wound{};
+    Put(wound.at, G<V>(contact + kContactPosition));
+    Put(wound.normal, normal);
+    Put(wound.shot, normal * -1.0f);
+    Path path;
+    uint32_t shooter;
+    if (!PathOf(shot, contact, path, shooter)) return wound;
+    Put(wound.shot, path.way);
+    path.length += kPast;
+    Crossing c;
+    if (TryCharacter(ctx, character, path, c)) Fill(wound, path, c);
+    return wound;
+}
+
+bool game::ShotThroughBody(X86Context& ctx, uint32_t shot, uint32_t contact, Wound& wound, uint32_t& room) {
+    constexpr float kReach = 1.5f;   // a body's furthest from its middle
+    constexpr float kSunk = 0.04f;   // a body lies a little into the floor
+    Path path;
+    uint32_t shooter;
+    if (!PathOf(shot, contact, path, shooter)) return false;
+    path.length += kSunk;
+    Crossing best;
+    uint32_t body = 0;
+    for (uint32_t object = R32(kObjects); object; object = R32(object + kNext)) {
+        if (object == shooter || !Dead(object)) continue;
+        V middle = G<V>(object + kPosition) - path.from;
+        V off = middle - path.way * std::clamp(Dot(middle, path.way), 0.0f, path.length);
+        if (Dot(off, off) > kReach * kReach) continue;
+        Crossing c;
+        if (!TryCharacter(ctx, object, path, c) || c.first >= best.first) continue;
+        best = c;
+        body = object;
+    }
+    if (!body) return false;
+    wound = {};
+    Fill(wound, path, best);
+    wound.body = true;
+    room = R32(body + kRoom);
+    return true;
+}

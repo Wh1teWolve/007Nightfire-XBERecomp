@@ -5,9 +5,21 @@
 
 namespace game {
 
-// A bullet's blood: a short burst and fast drops. n is the hit surface's normal (unit). Through a living character it
-// leaves by the far side too; a body on the ground bleeds along n alone, which its far side would lead into the floor.
-void SprayBlood(X86Context& ctx, uint32_t room, const float at[3], const float n[3], bool body);
+// where a bullet went into a character, and out
+struct Wound {
+    float at[3];
+    float normal[3];  // the surface's there (unit)
+    float shot[3];    // the bullet's way
+    bool through;     // exit is known
+    float exit[3];
+    bool body;        // dead on the ground: it bleeds from this side alone, the other being against the floor
+};
+
+// a wound's blood: a spray, loose drops, and splats on the floor and walls it reaches
+void SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound);
+
+// once a frame, after the objects: the new splats find their places
+void UpdateBlood(X86Context& ctx);
 
 // draws the object if it is blood; from the draw of every object (0xDA750, fov.cpp)
 bool DrawBloodParticle(X86Context& ctx, uint32_t object, uint32_t view);

@@ -33,7 +33,7 @@
 
 #include "common/guest_call.h"
 #include "game/blood.h"
-#include "game/bodies.h"
+#include "game/character_hit.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "kernel/memory.h"
@@ -395,14 +395,16 @@ X86_FUNC(sub_00070430) {
     bool bleeds = character && o.blood && (flags & kBullet);
     // a body the shot passed through on its way to what it hit: the game gives bodies no contacts, so the hit is
     // moved onto the body, where it enters, and bleeds there instead of marking what was behind
-    float at[3], dir[3];
-    bool through = !character && contact && o.blood && (flags & kBullet) && game::ShotThroughBody(shot, contact, at, dir);
+    game::Wound wound{};
+    uint32_t room = contact ? RoomOf(contact) : 0;
+    bool through = !character && contact && o.blood && (flags & kBullet) &&
+                   game::ShotThroughBody(ctx, shot, contact, wound, room);
     Vec position{}, normal{};
     if (through) {
         position = G<Vec>(contact + kContactPosition);
         normal = G<Vec>(contact + kContactNormal);
-        G<Vec>(contact + kContactPosition) = {at[0], at[1], at[2]};
-        G<Vec>(contact + kContactNormal) = {-dir[0], -dir[1], -dir[2]};
+        G<Vec>(contact + kContactPosition) = {wound.at[0], wound.at[1], wound.at[2]};
+        G<Vec>(contact + kContactNormal) = {wound.normal[0], wound.normal[1], wound.normal[2]};
     }
     uint8_t material = contact ? G<uint8_t>(contact + kContactMaterial) : 0;
     if (contact && (flags & kBullet)) {
@@ -418,8 +420,8 @@ X86_FUNC(sub_00070430) {
     __imp__sub_00070430(ctx, base);
     if (bleeds || through) {
         uint32_t eax = ctx.eax;
-        game::SprayBlood(ctx, RoomOf(contact), &G<float>(contact + kContactPosition),
-                         &G<float>(contact + kContactNormal), through);
+        if (bleeds) wound = game::WoundOf(ctx, shot, contact, R32(contact + kContactObject));
+        game::SprayBlood(ctx, room, wound);
         ctx.eax = eax;
         G<uint8_t>(contact + kContactMaterial) = material;
         kernel::W32(ctx.esp + 12, flags);
