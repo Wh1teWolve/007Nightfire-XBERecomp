@@ -4,7 +4,9 @@
 #include <initializer_list>
 
 #include "common/game_options.h"
+#include "common/save_keep.h"
 #include "driving/fpsfixes/frame_rate.h"
+#include "driving/save_state.h"
 #include "xdk/hle.h"
 
 // The engine steps on a 16 ms timer (0x10AE50): its callback (0x5B9F0) counts ticks and the main loop's frame (0x5BA80)
@@ -61,6 +63,7 @@ struct Time {
 };
 
 Time g_time;
+save::Keep g_keep{g_time};
 
 double FrameSeconds() {
     using Clock = std::chrono::steady_clock;
@@ -179,6 +182,7 @@ X86_FUNC(sub_0005BA80) {
     if (cutscene && G<uint32_t>(scheduler + kLastTick) == last_tick) DrawAgain(ctx, scheduler);
     game::SaveChangedOptions(ctx);
     game::FollowOutputAspect();
+    driving::StateFrame(ctx);
 }
 
 // the game clock's update, thiscall: counts the console ticks real time crossed

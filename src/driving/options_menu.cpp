@@ -15,6 +15,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/recomp_pages.h"
+#include "common/save_keep.h"
 #include "common/translations.h"
 #include "driving/pause_menu.h"
 #include "kernel/memory.h"
@@ -135,6 +136,7 @@ struct Page {
     int top = 0;  // the first line shown
 };
 Page g_page;
+save::Keep g_keep{g_page};
 
 uint32_t Scratch() {
     static const uint32_t base = [] {

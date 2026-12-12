@@ -2,6 +2,7 @@
 
 #include "common/achievements.h"
 #include "common/photo_mode.h"
+#include "common/save_state.h"
 
 #include <iterator>
 #include <utility>
@@ -15,6 +16,8 @@ using rows::Row;
 
 constexpr char kAchievements[] = "ACHIEVEMENTS";
 constexpr char kPhotoMode[] = "PHOTO MODE";
+// while a mission is played
+constexpr const char* kStateLines[] = {"QUICK SAVE", "QUICK LOAD"};
 constexpr char kRestoreDefaults[] = "RESTORE DEFAULTS";
 // the question, then NO first so a second press keeps the settings
 const char* const kConfirmLines[] = {"RESTORE ALL DEFAULTS?", "NO", "YES"};
@@ -86,6 +89,9 @@ std::vector<RecompPages::Line> RecompPages::Lines() const {
     std::vector<Line> lines;
     if (level_ == Level::Categories) {
         if (!extra_label_.empty()) lines.push_back({extra_label_, {}});
+        if (game::CanSave()) {
+            for (const char* line : kStateLines) lines.push_back({line, {}});
+        }
         for (int page : Categories()) lines.push_back({kCategories[page], {}});
         if (game::HasPhotoMode()) lines.push_back({kPhotoMode, {}});
         lines.push_back({kAchievements, {}});
@@ -156,6 +162,12 @@ RecompPages::Pressed RecompPages::Press(int line) {
             return Pressed::Opened;
         }
         line--;
+    }
+    if (game::CanSave()) {
+        if (line == 0) game::RequestSave();
+        if (line == 1) game::RequestLoad();
+        line -= int(std::size(kStateLines));
+        if (line < 0) return Pressed::Nothing;
     }
     std::vector<int> pages = Categories();
     if (line < int(pages.size())) {

@@ -3,6 +3,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "common/save_keep.h"
 #include "driving/fpsfixes/frame_rate.h"
 #include "xdk/hle.h"
 
@@ -112,6 +113,7 @@ std::unordered_map<uint32_t, Moving> g_moving;  // by frame address
 std::unordered_map<uint32_t, Camera> g_cameras;
 std::unordered_map<uint32_t, Character> g_characters;
 std::vector<uint32_t> g_shown;  // frames drawn between ticks, put back after the draw
+save::Keep g_keep{g_tick, g_last_tick, g_drawing, g_draw, g_moving, g_cameras, g_characters, g_shown};
 
 Frame ReadFrame(uint32_t address) {
     Frame frame;

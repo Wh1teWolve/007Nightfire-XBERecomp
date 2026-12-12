@@ -22,6 +22,7 @@
 #include "app/app.h"
 #include "common/aspect.h"
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "core/diag.h"
 #include "d3d/d3d8.h"
 #include "d3d/occlusion.h"
@@ -139,6 +140,7 @@ uint32_t g_buffer_count = 2;
 uint32_t g_depth = 0;
 uint32_t g_scratch_push = 0, g_scratch_size = 0;
 uint32_t g_walk = 0;  // first scratch command not read yet
+save::Keep g_keep{g_state, g_vs, g_ps, g_buffers, g_buffer_count, g_depth, g_scratch_push, g_scratch_size, g_walk};
 
 uint32_t Dev(uint32_t off) { return R32(kDevice + off); }
 void SetDev(uint32_t off, uint32_t v) { W32(kDevice + off, v); }
@@ -229,6 +231,7 @@ float ZScale(const gpu::Surface& zs) {
 }
 
 bool g_own_constants = false;  // D3DSCM_NORESERVEDCONSTANTS: c-38 and c-37 are the title's
+save::Keep g_keep_constants{g_own_constants};
 
 // c-38 and c-37 hold the viewport scale and offset, as D3D_GetViewportOffsetAndScale computes them
 void UpdateViewportConstants() {
@@ -334,6 +337,7 @@ void VerticalBlank(X86Context& ctx) {
     for (;;) {
         next = std::max(next + std::chrono::microseconds(16667), clock::now());
         std::this_thread::sleep_until(next);
+        std::unique_lock<std::recursive_mutex> gate(save::Gate());  // a state is not put back half way through
         uint32_t count = Dev(XDK_CDevice_VBlankCount) + 1, swaps = Dev(kDevSwapCount);
         SetDev(XDK_CDevice_VBlankCount, count);
         ObjectRef event = FromPointer(kDevice + XDK_CDevice_VBlankEvent);
@@ -346,9 +350,11 @@ void VerticalBlank(X86Context& ctx) {
             CallGuest(ctx, callback, {info});
         }
         shown = swaps;
+        gate.unlock();
         // the title clears the event in its own memory before a wait, which the host object does not see
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        ResetEvent(*event);
+        gate.lock();
+        ResetEvent(*FromPointer(kDevice + XDK_CDevice_VBlankEvent));
     }
 }
 
@@ -356,6 +362,11 @@ void VerticalBlank(X86Context& ctx) {
 
 gpu::State& State() { return g_state; }
 std::recursive_mutex& Lock() { return g_lock; }
+
+void Settle() {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_backend) g_backend->Flush();
+}
 
 void Occlusion(const float* p, uint32_t rects) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -897,7 +908,7 @@ HLE_FASTCALL(D3DDevice_SwitchTexture, 1) {
     // texture methods from 0x1B00, 0x40 per stage
     uint32_t stage = (((a[0] & 0x1FFC) - 0x1B00) >> 6) & 3, cur = g_state.textures[stage];
     uint32_t& h = headers[stage];
-    if (!h) h = mem::AllocSystem(20);
+    if (!h) h = mem::AllocHost(20);
     if (cur && cur != h) std::memcpy(HostPtr(h), HostPtr(cur), 20);
     W32(h + 4, a[1]);
     W32(h + 12, a[2]);
@@ -1046,6 +1057,7 @@ constexpr uint32_t kTypeNone = 0x02;  // D3DVSDT_NONE
 
 std::array<uint32_t, kProgramSlots * kInstructionDwords> g_program_memory{};
 std::map<uint64_t, std::shared_ptr<gpu::VertexShader>> g_selected;  // kept alive, the render thread keys by pointer
+save::Keep g_keep_programs{g_program_memory};
 
 // bytes of one D3DVSDT element: kind in the low nibble, count in the next
 uint32_t ElementBytes(uint32_t type) {
@@ -1262,6 +1274,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
 namespace {
 constexpr uint32_t kUpRing = 4u << 20, kUpHalf = kUpRing / 2;
 uint32_t g_up_ring = 0, g_up_pos = 0, g_up_header = 0, g_up_fence[2] = {};
+save::Keep g_keep_ring{g_up_ring, g_up_pos, g_up_header};
 
 uint32_t UpVertices(const void* src, uint32_t bytes) {
     if (!g_up_ring) {

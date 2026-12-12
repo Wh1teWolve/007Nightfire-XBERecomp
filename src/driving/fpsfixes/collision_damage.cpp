@@ -1,5 +1,6 @@
 #include <unordered_map>
 
+#include "common/save_keep.h"
 #include "driving/fpsfixes/frame_rate.h"
 #include "xdk/hle.h"
 
@@ -15,6 +16,7 @@ constexpr uint32_t kObjects = 0x2342A0;  // a body's owner, by its index
 constexpr uint32_t kIndex = 0x6F;  // signed byte
 
 std::unordered_map<uint32_t, uint32_t> g_hit_update;  // owner, update it last took collision damage
+save::Keep g_keep{g_hit_update};
 
 uint32_t Owner(uint32_t body) { return G<uint32_t>(kObjects + int8_t(G<uint8_t>(body + kIndex)) * 4); }
 

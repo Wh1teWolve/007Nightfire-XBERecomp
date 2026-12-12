@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <mutex>
 
 // What the game code hands the renderer past the title's own calls: TAA's scene, sent as Clears so it keeps its
 // place among the draws on the render thread
@@ -32,5 +33,8 @@ void SceneEnd();
 // the viewport just set is seen as x-ray film once XrayApply says the scene is drawn
 void XrayView();
 void XrayApply();
+// every draw sent so far is done and has read what it needs of the guest's memory
+void Settle();
+std::recursive_mutex& Lock();
 
 }  // namespace d3d

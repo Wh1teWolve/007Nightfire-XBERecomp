@@ -22,6 +22,7 @@
 
 #include "common/guest_call.h"
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "core/log.h"
 #include "game/blood_texture.h"
 #include "game/character_hit.h"
@@ -398,6 +399,7 @@ struct Painting {
     std::vector<game::SkinTriangle> triangles;
 };
 std::deque<Painting> g_paintings;
+save::Keep g_keep{g_stains, g_free, g_made, g_meshes, g_to_learn, g_paintings};
 
 void PaintSome() {
     using Clock = std::chrono::steady_clock;

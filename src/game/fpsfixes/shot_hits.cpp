@@ -3,6 +3,7 @@
 #include <cmath>
 #include <unordered_map>
 
+#include "common/save_keep.h"
 #include "game/fpsfixes/step.h"
 #include "xdk/hle.h"
 
@@ -57,6 +58,7 @@ constexpr double kSlack = 1e-4;  // the steps' rounding
 
 std::unordered_map<uint32_t, Flight> g_flights;       // by shot
 std::unordered_map<uint32_t, Vector> g_console_ends;  // shot -> where its 60 fps step from its last test ends
+save::Keep g_keep{g_flights, g_console_ends};
 
 float TravelledBefore(X86Context& ctx) { return G<float>(ctx.esi + kTravelled) - G<float>(ctx.esp + kMove); }
 

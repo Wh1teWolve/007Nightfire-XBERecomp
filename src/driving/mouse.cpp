@@ -7,6 +7,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "driving/fpsfixes/frame_rate.h"
 #include "xdk/hle.h"
 
@@ -252,6 +253,7 @@ struct SubStick {
 };
 
 SubStick g_sub;
+save::Keep g_keep{g_sub};
 
 bool InPlayerSub() {
     uint32_t player = R32(kPlayer);

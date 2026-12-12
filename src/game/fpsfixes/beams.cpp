@@ -1,6 +1,7 @@
 #include <array>
 #include <unordered_map>
 
+#include "common/save_keep.h"
 #include "game/fpsfixes/step.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -121,6 +122,7 @@ struct TurretPiece {
 };
 std::unordered_map<uint32_t, TurretPiece> g_turret_pieces;  // beam or glow object -> its shot
 std::unordered_map<uint32_t, uint32_t> g_turret_shots;      // turret -> its shots so far
+save::Keep g_keep{g_shots, g_turret_pieces, g_turret_shots};
 
 void AddTurretPiece(uint32_t turret, uint32_t piece) {
     g_turret_pieces[piece] = {.turret = turret, .shot = g_turret_shots[turret], .frame = R32(game::kFrameCount)};

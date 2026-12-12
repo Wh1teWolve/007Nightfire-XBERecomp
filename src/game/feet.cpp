@@ -5,6 +5,7 @@
 #include <unordered_map>
 
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "game/bones.h"
 #include "game/fpsfixes/step.h"
 #include "game/scene_pass.h"
@@ -32,6 +33,7 @@ struct Feet {
     uint32_t seen = 0;
 };
 std::unordered_map<uint32_t, Feet> g_feet;  // by object
+save::Keep g_keep{g_feet};
 
 Hit Floor(X86Context& ctx, uint32_t object, V from, float up, float down) {
     Hit hit = Ray(ctx, object, from + kUp * up, from - kUp * down);
@@ -95,6 +97,7 @@ struct Steps {
     V left[2];  // where the last print is
 };
 std::unordered_map<uint32_t, Steps> g_steps;  // by object
+save::Keep g_keep_steps{g_steps};
 constexpr size_t kMostWalkers = 256;
 constexpr float kBelow = 0.03f;
 constexpr float kStride = 0.75f;

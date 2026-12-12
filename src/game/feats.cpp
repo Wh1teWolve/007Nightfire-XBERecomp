@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "common/achievements.h"
+#include "common/save_keep.h"
 #include "common/screenshot.h"
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
@@ -92,6 +93,7 @@ struct Blast {
     int kills = 0;
 };
 Blast g_blast;
+save::Keep g_keep{g_hits, g_blast};
 
 uint32_t Record(int weapon) { return kRecords + uint32_t(weapon) * kRecordSize; }
 

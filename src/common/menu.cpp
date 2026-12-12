@@ -32,6 +32,7 @@
 #include "common/options.h"
 #include "common/pad_binds.h"
 #include "common/photo_mode.h"
+#include "common/save_state.h"
 #include "common/screenshot.h"
 #include "common/translations.h"
 #include "common/weapon_wheel.h"
@@ -1800,6 +1801,7 @@ void DrawNotice(const char* id, ImVec2 at, const std::string& text) {
 }
 
 void DrawNotices() {
+    if (const char* state = game::StateNotice()) DrawNotice("##state", ImVec2(0, 0), game::PanelText(state));
     if (game::ScreenshotJustSaved()) DrawNotice("##screenshot", ImVec2(0.5f, 0), game::PanelText("SCREENSHOT SAVED"));
 }
 

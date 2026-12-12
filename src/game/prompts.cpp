@@ -10,6 +10,7 @@
 #include "game/prompts.h"
 #include "common/key_pictures.h"
 #include "common/mouse_keyboard.h"
+#include "common/save_keep.h"
 #include "common/translations.h"
 #include "game/main_menu.h"
 #include "game/match_end.h"
@@ -108,6 +109,7 @@ struct Texture {
     uint32_t number = 0;
 };
 std::vector<Texture> g_textures;  // by id, less kOurIds
+save::Keep g_keep{g_textures};
 
 uint32_t D3DEntry(uint32_t number) { return kD3DTextures + number * kD3DTextureSize; }
 

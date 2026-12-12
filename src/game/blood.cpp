@@ -25,6 +25,7 @@
 #include "game/blood_pictures.h"
 #include "game/blood_texture.h"
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "game/fpsfixes/step.h"
 #include "game/level_start.h"
 #include "game/stains.h"
@@ -146,6 +147,7 @@ struct Throw {
     uint32_t of;   // whose blood
 };
 std::vector<Throw> g_throws;
+save::Keep g_keep{g_blood, g_splats, g_throws};
 
 float Smooth(float a, float b, float x) {
     float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);

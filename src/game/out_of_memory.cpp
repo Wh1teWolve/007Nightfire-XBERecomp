@@ -3,6 +3,7 @@
 #include <chrono>
 
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "core/log.h"
 #include "xdk/hle.h"
 
@@ -73,6 +74,7 @@ struct BatchList {
 std::array<BatchList, kBatchSlots> g_batch_lists;  // the list each slot was last given
 uint32_t g_list_space = 0;
 uint32_t g_list_next = 0;  // offset in the space
+save::Keep g_keep{g_batch_lists, g_list_space, g_list_next};
 
 // a slot draws its batch, so reads its list, until its frames run out (0xDCC60)
 bool SlotDrawn(uint32_t slot) { return kernel::R32(kBatchEntries + slot * kBatchEntry) != 0; }

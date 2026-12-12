@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "game/bones.h"
 #include "game/scene_pass.h"
 #include "kernel/memory.h"
@@ -52,6 +53,7 @@ constexpr float kPrintLasts = 150;  // seconds until the snow has filled it
 constexpr float kPrintNear = 0.3f;
 std::vector<Print> g_prints;
 size_t g_next_print = 0;
+save::Keep g_keep{g_prints, g_next_print};
 
 float Seconds() {
     using Clock = std::chrono::steady_clock;
