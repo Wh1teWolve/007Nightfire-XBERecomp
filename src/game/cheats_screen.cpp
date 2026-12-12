@@ -461,7 +461,7 @@ bool Build(X86Context& ctx, uint32_t record) {
     MakeMenuImage(ctx, record, kPlainId, {434, 34, 156, 43, 26}, kLogo);
     for (int i = 0; i < kRows; i++)
         s.cards[i] = MakeImage(ctx, record, kPlainId, {kCardX, CardY(i), kCardW, kCardH, 41}, game::RowCard(kCardW, kCardH, false));
-    s.selected_card = MakeImage(ctx, record, kPlainId, {kCardX, CardY(1), kCardW, kCardH, 40}, game::SelectedCard(kCardW, kCardH));
+    s.selected_card = MakeImage(ctx, record, kPlainId, {kCardX, CardY(1), kCardW, kCardH, 40}, game::SelectedOutline(kCardW, kCardH));
     s.bar.Make(ctx, record, kBarX, kBarY, kBarW, kBarH, kRows, kCount);
     s.list = Make(ctx, record, kListId, kList, {kListX, kListY, kListW, kListH, 25}, 3, 1);
     Post(ctx, s.list, kColumnWidth, 0, 100);

@@ -11,5 +11,6 @@ void OpenAchievementsScreen(X86Context& ctx, uint32_t player);  // over the page
 void UpdateAchievementsScreen(X86Context& ctx, uint32_t page);  // each frame, the page that takes input
 // the mouse at x, y of the page, its button down or just pressed: true while it is on the scrollbar or drags it
 bool PointAtAchievementsBar(X86Context& ctx, uint32_t page, int x, int y, bool down, bool click);
+bool AchievementsList(uint32_t widget);
 
 }  // namespace game

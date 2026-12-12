@@ -30,9 +30,10 @@ constexpr Colour kCardLeft{0.93f, 0.50f, 0.14f, 0.62f};
 constexpr Colour kCardRight{0.50f, 0.14f, 0.06f, 0.42f};
 constexpr Colour kTrack{0.10f, 0.03f, 0.02f, 0.65f};
 constexpr Colour kRowDark{0.10f, 0.03f, 0.02f, 0.72f};
-constexpr Colour kLitLeft{0.10f, 0.46f, 0.17f, 0.88f};
-constexpr Colour kLitRight{0.05f, 0.28f, 0.11f, 0.88f};
-constexpr Colour kLitRim{0.36f, 0.74f, 0.38f, 0.90f};
+constexpr Colour kLitLeft{0.80f, 0.55f, 0.16f, 0.92f};
+constexpr Colour kLitRight{0.50f, 0.31f, 0.08f, 0.92f};
+constexpr Colour kOutline{1.0f, 0.93f, 0.74f, 1.0f};
+constexpr Colour kOutlined{1.0f, 0.86f, 0.60f, 0.14f};
 constexpr Colour kOrange{0.94f, 0.56f, 0.12f, 1.0f};
 constexpr Colour kOrangeDark{0.74f, 0.36f, 0.07f, 1.0f};
 
@@ -117,13 +118,17 @@ const game::KeyPicture* game::SelectedCard(int wide, int tall) {
 }
 
 const game::KeyPicture* game::RowCard(int wide, int tall, bool lit) {
-    constexpr float kEdge = 1.0f;
     static std::map<std::pair<int, int>, KeyPicture> made[2];
     float w = float(wide);
-    return Kept(made[lit], wide, tall, CardRound(tall), [w, lit](float x, float, float inside) {
-        if (!lit) return kRowDark;
-        return inside < kEdge ? kLitRim : Mix(kLitLeft, kLitRight, x / w);
-    });
+    return Kept(made[lit], wide, tall, CardRound(tall),
+                [w, lit](float x, float, float) { return lit ? Mix(kLitLeft, kLitRight, x / w) : kRowDark; });
+}
+
+const game::KeyPicture* game::SelectedOutline(int wide, int tall) {
+    constexpr float kEdge = 1.8f;
+    static std::map<std::pair<int, int>, KeyPicture> made;
+    return Kept(made, wide, tall, CardRound(tall),
+                [](float, float, float inside) { return inside < kEdge ? kOutline : kOutlined; });
 }
 
 const game::KeyPicture* game::HeadingLine(int wide, int tall) {

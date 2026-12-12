@@ -12,12 +12,10 @@
 #include "common/achievements.h"
 #include "common/translations.h"
 #include "core/log.h"
-#include "game/cheats_screen.h"
 #include "game/menu_images.h"
 #include "game/menu_scrollbar.h"
 #include "game/menu_widgets.h"
 #include "game/panel_art.h"
-#include "game/paris_drive.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -367,13 +365,6 @@ bool game::PointAtAchievementsBar(X86Context& ctx, uint32_t page, int x, int y, 
 
 bool game::HasAchievementsScreen() { return true; }
 
-// a widget's box in its style, cdecl (widget, pictures, x, y, width, height): a light one behind a list, which this
-// page and the cheats' do without, and the choice of Paris Prelude's version too, with the scrollbar's; no pictures hides them
-X86_EXTERN_FUNC(__imp__sub_00071E00);
-X86_FUNC(sub_00071E00) {
-    uint32_t widget = R32(ctx.esp + 4);
-    bool ours = widget && widget == g_screen.list && R32(widget + kId) == kListId;
-    if (ours || game::CheatsList(widget)) return kernel::Return(ctx, 0, 0);
-    if (game::ParisDriveBox(widget)) kernel::W32(ctx.esp + 8, 0);
-    __imp__sub_00071E00(ctx, base);
+bool game::AchievementsList(uint32_t widget) {
+    return widget && widget == g_screen.list && R32(widget + kId) == kListId;
 }
