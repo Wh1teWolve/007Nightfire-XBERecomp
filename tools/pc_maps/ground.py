@@ -1,0 +1,167 @@
+"""Where a player can walk, worked out from what is solid, and the lines round it."""
+import collections
+import numpy as np
+
+CELL = 0.2     # metres
+HIGH = 0.1     # height of a layer
+STEP = 0.5     # what a player walks up
+KNEE, HEAD = 0.55, 1.6
+FLOOR = 0.6    # least upward part of a floor's normal
+
+
+def samples(tris, spacing):
+    """Points all over the triangles, with the triangle of each."""
+    longest = np.linalg.norm(tris - np.roll(tris, 1, 1), axis=2).max(1)
+    parts = np.maximum(np.ceil(longest / spacing), 1).astype(int)
+    parts = np.where(parts > 8, (np.ceil(parts / 8) * 8).astype(int), parts)
+    out, owner = [], []
+    for n in np.unique(parts):
+        u, v = np.meshgrid(np.arange(n + 1), np.arange(n + 1))
+        k = u + v <= n
+        u, v = u[k] / n, v[k] / n
+        w = np.stack([1 - u - v, u, v], 1)
+        for some in np.array_split(np.nonzero(parts == n)[0], max(1, (parts == n).sum() * len(w) // 2000000)):
+            out.append(np.einsum("kc,tcd->tkd", w, tris[some]).reshape(-1, 3).astype(np.float32))
+            owner.append(np.repeat(some, len(w)))
+    return np.concatenate(out), np.concatenate(owner)
+
+
+class Ground:
+    def __init__(self, tris, normals, seeds):
+        pts, owner = samples(tris, CELL / 2)
+        self.lo = pts.min(0) - [CELL, 1, CELL]
+        cell = ((pts - self.lo) / [CELL, HIGH, CELL]).astype(int)
+        nx, ny, nz = cell.max(0) + [2, 25, 2]
+        full = np.zeros((nx, nz, ny), bool)
+        full[cell[:, 0], cell[:, 2], cell[:, 1]] = True
+        # a cell's width from a wall is too near
+        near = full.copy()
+        near[1:] |= full[:-1]
+        near[:-1] |= full[1:]
+        near[:, 1:] |= full[:, :-1]
+        near[:, :-1] |= full[:, 1:]
+        a, b = int(round(KNEE / HIGH)), int(round(HEAD / HIGH))
+        up = normals[owner, 1] > FLOOR
+        c, y = cell[up], pts[up, 1]
+        order = np.lexsort((-y, c[:, 2], c[:, 0]))
+        self.floors = collections.defaultdict(list)  # (x, z): heights a player can stand at
+        for i in order:
+            x, l, z = c[i]
+            have = self.floors[x, z]
+            if have and have[-1] - y[i] < 0.3:
+                continue
+            if near[x, z, l + a:l + b].any():
+                continue
+            have.append(float(y[i]))
+        self.reached = self.fill(seeds)
+
+    def at(self, p):
+        x, _, z = ((np.asarray(p) - self.lo) / [CELL, HIGH, CELL]).astype(int)
+        return int(x), int(z)
+
+    def level(self, x, z, y, reach=STEP):
+        """The floor of a cell that is a step from y, or None."""
+        best = min(self.floors.get((x, z), ()), key=lambda f: abs(f - y), default=None)
+        return best if best is not None and abs(best - y) <= reach else None
+
+    def fill(self, seeds):
+        todo, seen = [], set()
+        for p in seeds:
+            x, z = self.at(p)
+            for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (0, 2), (0, -2)):
+                y = self.level(x + dx, z + dz, p[1], 0.6)
+                if y is not None:
+                    todo.append((x + dx, z + dz, y))
+                    break
+        seen.update(todo)
+        while todo:
+            x, z, y = todo.pop()
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                f = self.level(x + dx, z + dz, y)
+                if f is not None and (x + dx, z + dz, f) not in seen:
+                    seen.add((x + dx, z + dz, f))
+                    todo.append((x + dx, z + dz, f))
+        return seen
+
+    def clear(self, a, b):
+        """A player can walk straight from a to b."""
+        n = int(np.linalg.norm(np.subtract(b, a)[[0, 2]]) / (CELL / 2)) + 1
+        y = a[1]
+        for i in range(n + 1):
+            f = self.level(*self.at(a + (b - a) * i / n), y, 0.6)
+            if f is None:
+                return False
+            y = f
+        return abs(y - b[1]) < 0.6
+
+    def outline(self, loose=0.2, least=1.5):
+        """The lines round where a player can walk: (points, pairs of point numbers)."""
+        corners = collections.defaultdict(list)  # (x, z): [height, sum, count, id]
+        ids = []
+
+        def corner(x, z, y):
+            for c in corners[x, z]:
+                if abs(c[0] - y) < STEP:
+                    c[1] += y
+                    c[2] += 1
+                    return c[3]
+            c = [y, y, 1, len(ids)]
+            corners[x, z].append(c)
+            ids.append((x, z, c))
+            return c[3]
+
+        links = collections.defaultdict(set)
+        for x, z, y in self.reached:
+            for dx, dz, a, b in ((1, 0, (1, 0), (1, 1)), (-1, 0, (0, 0), (0, 1)), (0, 1, (0, 1), (1, 1)), (0, -1, (0, 0), (1, 0))):
+                f = self.level(x + dx, z + dz, y)
+                if f is not None and (x + dx, z + dz, f) in self.reached:
+                    continue
+                i, j = corner(x + a[0], z + a[1], y), corner(x + b[0], z + b[1], y)
+                links[i].add(j)
+                links[j].add(i)
+        where = np.array([[self.lo[0] + x * CELL, c[1] / c[2], self.lo[2] + z * CELL] for x, z, c in ids])
+        points, lines, number = [], [], {}
+
+        def keep(i):
+            if i not in number:
+                number[i] = len(points)
+                points.append(where[i])
+            return number[i]
+
+        def simple(run):
+            """The run without the points that are near the straight line."""
+            a, b = where[run[0]], where[run[-1]]
+            if len(run) < 3:
+                return [run[0], run[-1]]
+            d, p = b - a, where[run[1:-1]] - a
+            t = np.clip(p @ d / max(d @ d, 1e-9), 0, 1)
+            off = np.linalg.norm(p - t[:, None] * d, axis=1)
+            k = int(off.argmax())
+            if off[k] <= loose:
+                return [run[0], run[-1]]
+            return simple(run[:k + 2])[:-1] + simple(run[k + 1:])
+
+        done = set()
+        ends = [i for i in links if len(links[i]) != 2] + list(links)
+        for i in ends:
+            for j in list(links[i]):
+                if (i, j) in done:
+                    continue
+                run = [i, j]
+                done |= {(i, j), (j, i)}
+                while len(links[run[-1]]) == 2 and run[-1] != i:
+                    k = next(k for k in links[run[-1]] if k != run[-2])
+                    if (run[-1], k) in done:
+                        break
+                    done |= {(run[-1], k), (k, run[-1])}
+                    run.append(k)
+                if run[0] == run[-1]:
+                    if len(run) * CELL < least:
+                        continue
+                    h = len(run) // 2
+                    s = simple(run[:h + 1])[:-1] + simple(run[h:])
+                else:
+                    s = simple(run)
+                n = [keep(k) for k in s]
+                lines += [(a, b) for a, b in zip(n, n[1:]) if a != b]
+        return np.array(points), lines

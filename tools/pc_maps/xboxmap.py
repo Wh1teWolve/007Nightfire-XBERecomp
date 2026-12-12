@@ -150,6 +150,22 @@ def instance(model, ident, kind, pos, rot, props, rest=None):
     return struct.pack("<HHiI6f", model & 0xffff, 0, ident, kind, *pos, *rot) + rest + struct.pack("<I", len(props)) + b"".join(struct.pack("<2I", *p) for p in props)
 
 
+def paths(points, links, corners, walls):
+    """The computer players' network, points 8 cm above the floor with links that go both ways, and the lines they do not
+    cross when they walk straight."""
+    d = struct.pack("<II", 8, 2)
+    for name, flags, at, pairs, node, link in (
+            (b"Default Navigation", 0x80000002, points, links, "4567ab89ded6fc3dded6fc3dded6fc3dce8a4602df9b57136745230110325476", "ded6fc3d"),
+            (b"Level Boundary", 1, corners, walls, "", "6745230167452301")):
+        d += name.ljust(0x80, b"\0") + struct.pack("<I32xII", flags, len(at), 8) + bytes(range(8))
+        for i, p in enumerate(at):
+            d += struct.pack("<IIII4f", i, 0, 0x87654321, 0x9abcdef0, *p, 1) + bytes.fromhex(node)
+        d += struct.pack("<I", len(pairs))
+        for i, (a, b) in enumerate(pairs):
+            d += struct.pack("<IIHH", i, 0, a, b) + bytes.fromhex(link)
+    return chunk(0x05, d)
+
+
 def to565(c):
     c = np.clip(np.rint(c), 0, 255).astype(np.int32)
     return ((c[..., 0] * 31 + 127) // 255 << 11) | ((c[..., 1] * 63 + 127) // 255 << 5) | ((c[..., 2] * 31 + 127) // 255)

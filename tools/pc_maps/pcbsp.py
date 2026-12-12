@@ -79,3 +79,18 @@ def clip(poly, n, d):
         if (a > 0.01 and b < -0.01) or (a < -0.01 and b > 0.01):
             out.append(p + (q - p) * (a / (a - b)))
     return out if len(out) > 2 else []
+
+
+def waypoints(path):
+    """The computer players' points of a .wpt file: (points, links as pairs of point numbers)."""
+    d = open(path, "rb").read()
+    if d[:7] != b"Bondbot":
+        raise SystemExit(f"{path}: not a PC Nightfire route file")
+    count, = struct.unpack_from("<I", d, 16)
+    points = [struct.unpack_from("<3f", d, 52 + 16 * i + 4) for i in range(count)]
+    links, at = set(), 52 + 16 * count
+    for i in range(count):
+        n, = struct.unpack_from("<H", d, at)
+        links |= {(min(i, j), max(i, j)) for j in struct.unpack_from(f"<{n}H", d, at + 2) if i != j}
+        at += 2 + 2 * n
+    return points, sorted(links)

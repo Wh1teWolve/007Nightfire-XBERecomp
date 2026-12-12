@@ -1,6 +1,7 @@
 """Turns a multiplayer level of the PC version into one the Xbox version loads.
 
-python convert.py LEVEL.bsp TEXTURES DONOR OUT
+python convert.py LEVEL.bsp ROUTES.wpt TEXTURES DONOR OUT
+  ROUTES    the computer players' routes of the level
   TEXTURES  folder with the PC version's textures
   DONOR     a level of the Xbox version, for its pickups and start points
 The result holds the game's own material: it is for your own copies of both games, not to be passed on."""
@@ -9,6 +10,7 @@ import struct
 import sys
 import numpy as np
 from PIL import Image
+import ground
 import pcbsp
 import xboxmap as xb
 
@@ -16,6 +18,7 @@ ROOM, STILL, START, PICKUP, ITEM = 0xc047, 0x8019, 0x25, 0xf0, 0x26
 PLAIN, CUT = 0x1e0, 0x1e8
 EDGE = 96.0  # the longest wall edge, in PC units: the light is kept per corner
 PIECE = 8000  # triangles in one mesh
+STEP = 4.0  # metres between route points
 LIGHT = 1.0  # the PC version's light as corner colour
 
 turn = lambda v: np.asarray(v, float)[..., [0, 2, 1]] * [1, 1, -1]  # up is y in the Xbox version
@@ -57,7 +60,7 @@ def sample(light, p):
     return (pic[y, x] * (1 - fx) + pic[y, x1] * fx) * (1 - fy) + (pic[y1, x] * (1 - fx) + pic[y1, x1] * fx) * fy
 
 
-def convert(bsp, textures, donor, out):
+def convert(bsp, routes, textures, donor, out):
     lv = pcbsp.Level(bsp)
     pics = find_textures(textures)
     old = open(donor, "rb").read()
@@ -157,9 +160,36 @@ def convert(bsp, textures, donor, out):
     spots = [e for e in lv.entities if e.get("classname") == "info_player_deathmatch"] or [e for e in lv.entities if e.get("classname") == "info_player_start"]
     origin = lambda e: [float(x) for x in e["origin"].split()]
     starts = [(floor(origin(e)) + [0, 1.15, 0], np.pi / 2 + np.radians(float(e.get("angles", "0 0 0").split()[1]))) for e in spots]
+    import os
+    r = int(os.environ.get("ROT", 0)); starts = starts[r:] + starts[:r]
     items = [floor(origin(e)) for e in lv.entities if "origin" in e and e.get("classname", "").startswith(("weapon_", "ammo_", "item_"))
              and not e["classname"].startswith("item_generic")]
     print(len(starts), "starts", len(items), "items")
+
+    def network(where):
+        """The PC routes, with a point every few metres and one at every start: the Xbox version's players look for a
+        point near them, and one that finds none stands still."""
+        points, links = pcbsp.waypoints(routes)
+        points, out = [floor(p) + [0, 0.08, 0] for p in points], []
+        for a, b in links:
+            p, q = points[a], points[b]
+            parts, last = int(np.ceil(np.linalg.norm(q - p) / STEP)), a
+            for i in range(1, parts):
+                m = p + (q - p) * i / parts
+                points.append(floor(m / pcbsp.UNIT @ [[1, 0, 0], [0, 0, 1], [0, -1, 0]] + [0, 0, 24]) + [0, 0.08, 0])
+                out.append((last, len(points) - 1))
+                last = len(points) - 1
+            out.append((last, b))
+        known, alone = len(points), 0
+        for s, _ in starts:
+            s = s - [0, 1.07, 0]
+            d = np.linalg.norm(np.array(points[:known]) - s, axis=1)
+            near = [i for i in np.argsort(d)[:30] if d[i] < 12 and where.clear(s, points[i])][:2]
+            alone += not near
+            points.append(s)
+            out += [(len(points) - 1, int(i)) for i in near]
+        print(f"{len(points)} route points, {len(out)} links, {alone} starts without one")
+        return points, out
 
     # the donor's start points and pickups, on the new spots
     inst, at, taken, begun = b"", 0, 0, 0
@@ -203,7 +233,11 @@ def convert(bsp, textures, donor, out):
             room_done = t == 0x04
             continue
         elif t == 0x05:
-            continue
+            where = ground.Ground(solid, solid_n, [floor(p) for p in pcbsp.waypoints(routes)[0]] + [s - [0, 1.15, 0] for s, _ in starts])
+            points, links = network(where)
+            corners, walls = where.outline()
+            print(f"{len(where.reached) * ground.CELL ** 2:.0f} square metres to walk on, {len(walls)} lines round them")
+            raw = xb.paths(points, links, corners, walls)
         elif t == 0x1c:
             new += more  # after the donor's models
         elif t == 0x27:
@@ -222,6 +256,6 @@ def convert(bsp, textures, donor, out):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5:
+    if len(sys.argv) != 6:
         raise SystemExit(__doc__)
     convert(*sys.argv[1:])
