@@ -25,6 +25,7 @@
 #include "common/aspect.h"
 #include "common/menu.h"
 #include "common/options.h"
+#include "common/pad_binds.h"
 
 namespace input {
 
@@ -332,6 +333,30 @@ bool HostKeyBound(size_t action, int vk) {
     std::lock_guard lock(g_bind_lock);
     const auto& b = g_binds[action];
     return std::find(b.begin(), b.end(), PositionVk(vk)) != b.end();
+}
+
+// a key or mouse button, but not the wheel, Alt and what is pressed with it, or a key the host acts on
+bool AnyKeyDown() {
+    if (Down(VK_MENU)) return false;
+    std::lock_guard lock(g_bind_lock);
+    auto host = [](int vk) {
+        for (size_t i = 0; i < kCount; i++) {
+            const auto& b = g_binds[i];
+            if (kActions[i].value == kHostKey && std::find(b.begin(), b.end(), vk) != b.end()) return true;
+        }
+        return false;
+    };
+    return std::any_of(std::begin(kNames), std::end(kNames),
+                       [&](const Name& n) { return !Wheel(n.vk) && Down(n.vk) && !host(n.vk); });
+}
+
+bool AnyPadButtonDown() {
+    constexpr uint16_t kStartButton = 0x10;  // not bindable, so PressedPadButton leaves it out
+    for (int slot = 0; slot < game::kPlayers; slot++) {
+        Pad pad = game::ControllerPad(slot);
+        if (pad.connected && (pad.buttons & kStartButton)) return true;
+    }
+    return PressedPadButton() >= 0;
 }
 
 // keys held from before the game had the input wait for release; true once none is held
@@ -702,6 +727,18 @@ int PressedKey() {
     for (const Name& n : kNames)
         if (Down(n.vk)) return n.vk;
     return 0;
+}
+
+bool NewPress() {
+    static uint64_t asked = 0;
+    static bool held = true;
+    uint64_t now = NowMs();
+    if (now - std::exchange(asked, now) >= kPlayMs) held = true;
+    bool active = Active();
+    bool down = AnyKeyDown() || AnyPadButtonDown();
+    bool pressed = active && down && !held;
+    held = down || !active;
+    return pressed;
 }
 
 bool PanelKey(int vk) { return HostKeyBound(kPanelAction, vk); }

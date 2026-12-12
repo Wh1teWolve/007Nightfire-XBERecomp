@@ -65,6 +65,9 @@ void Bind(size_t action, int vk, int slot = 0);
 void ResetBindings();
 void LoadBindings();     // after the settings load
 int PressedKey();        // a bindable key or mouse button held now, 0 for none
+// any key, mouse button or controller button went down since the last call, asked every frame: one held from before the
+// first call or before the game had the input does not count, nor do Alt with its combinations and the host's own keys
+bool NewPress();
 bool PanelKey(int vk);   // the settings panel is bound to this key and no key capture wants it
 bool HudKey(int vk);     // the same for the toggle HUD key
 bool ScreenshotKey(int vk);  // the screenshot key
