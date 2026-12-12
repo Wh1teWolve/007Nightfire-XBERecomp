@@ -12,6 +12,7 @@
 // the wound (the game's own, 0x2C4E0) meet the floor and walls. The splats are particles too, lying on the surface;
 // the oldest fade as new ones come, sooner where many land together.
 #include "game/blood.h"
+#include "game/pc_maps.h"
 
 #include <algorithm>
 #include <cmath>
@@ -246,7 +247,8 @@ bool Ray(X86Context& ctx, uint32_t room, Vec from, Vec to, Contact& out) {
     kernel::CallGuest(ctx, kRay, {scratch, scratch + kTo, room, 0, 0, scratch + kOut, 1, kLevelOnly, 0});
     uint32_t contact = R32(scratch + kOut);
     if (!contact) return false;
-    out = {G<Vec>(contact + kContactPosition), G<Vec>(contact + kContactNormal), R32(contact + kContactRoom),
+    uint32_t wall = game::PcMapWallRoom(contact);
+    out = {G<Vec>(contact + kContactPosition), G<Vec>(contact + kContactNormal), wall ? wall : R32(contact + kContactRoom),
            uint8_t(G<uint8_t>(contact + kContactMaterial) & 0x3F)};
     kernel::CallGuest(ctx, kFreeContacts, {scratch + kOut});
     return true;

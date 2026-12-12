@@ -9,6 +9,8 @@
 //
 // maps\<name>.bin: "NFPM", version, the replaced map's id and size, then the map.
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -20,6 +22,7 @@
 
 #include "core/log.h"
 #include "game/pc_maps.h"
+#include "game/pc_sight.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -107,7 +110,7 @@ constexpr uint32_t kRate = 0x17C0F4;  // frames a second
 constexpr float kCrushed = 0.8f;  // of its way: from here it leaves no room
 constexpr float kCrushReach = 0.45f;
 constexpr uint32_t kModel = 0xB4, kModelLow = 0x1C, kModelHigh = 0x28;
-constexpr uint8_t kDoorKind = 0x1C;
+constexpr uint8_t kDoorKind = 0x1C, kStill = 1;  // up to it: what just stands there
 constexpr uint32_t kPlayer = 0x1F6654;
 constexpr uint32_t kBots = 0x262814, kBotSize = 48, kBotCount = 0x260048;
 
@@ -115,11 +118,11 @@ std::string g_name;
 std::vector<uint8_t> g_file;
 uint32_t g_extra = 0;  // bytes the package being read is to grow by
 
-std::wstring Path(const std::string& name) {
+std::wstring Path(const std::string& name, const wchar_t* ending = L".bin") {
     wchar_t path[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     std::wstring s = path;
-    return s.substr(0, s.find_last_of(L"\\/") + 1) + L"maps\\" + std::wstring(name.begin(), name.end()) + L".bin";
+    return s.substr(0, s.find_last_of(L"\\/") + 1) + L"maps\\" + std::wstring(name.begin(), name.end()) + ending;
 }
 
 const Header& Head() { return *reinterpret_cast<const Header*>(g_file.data()); }
@@ -135,19 +138,20 @@ bool Read(const std::string& name) {
 }
 
 // the package's own map makes way
-void Replace() {
+bool Replace() {
     uint32_t package = R32(kPackage), count = package ? R32(package + 4) : 0;
-    if (!count) return;
+    if (!count) return false;
     uint32_t at = kEntries + R32(package);  // its first word leaves out the 32 bytes before the entries
     for (uint32_t i = 0; i + 1 < count; i++) at += R32(package + kEntries + i * kEntrySize);
     uint32_t last = package + kEntries + (count - 1) * kEntrySize;
     if (G<uint8_t>(last + 4) != kMapEntry || R32(last) != Head().replaced_size) {
         LOGR("pc maps: %s is not made for this level", g_name.c_str());
-        return;
+        return false;
     }
     std::memcpy(&G<uint8_t>(package + at), g_file.data() + sizeof(Header), MapSize());
     W32(last, MapSize());
     LOGR("pc maps: %s, %u bytes for the level's own %u", g_name.c_str(), MapSize(), Head().replaced_size);
+    return true;
 }
 
 // the maps whose files are there
@@ -308,6 +312,36 @@ void StopLift(uint32_t door, float before) {
     G<uint16_t>(door + kDoorState) = kOpen;
 }
 
+constexpr uint32_t kRay = 0x2C4E0, kFreeContacts = 0x294D0;
+constexpr uint32_t kContactPlace = 0x38, kContactMaterial = 0x44, kContactRoom = 0x48, kContactThing = 0x4C, kThingRoom = 0x20;
+constexpr uint8_t kLetsShotsThrough = 0x40;
+
+// Whether nothing but what only stops players is between two places.
+bool Sees(X86Context& ctx, uint32_t room, uint32_t ignore, std::array<float, 3> from, const std::array<float, 3>& to, uint32_t mask) {
+    static const uint32_t own = mem::AllocSystem(32);
+    for (int i = 0; i < 8; i++) {
+        for (uint32_t a = 0; a < 3; a++) {
+            G<float>(own + a * 4) = from[a];
+            G<float>(own + 12 + a * 4) = to[a];
+        }
+        kernel::W32(own + 24, 0);
+        kernel::CallGuest(ctx, kRay, {own, own + 12, room, ignore, 0, own + 24, 0, mask, 0x10});
+        uint32_t contact = R32(own + 24);
+        if (!contact) return true;
+        bool through = G<uint8_t>(contact + kContactMaterial) & kLetsShotsThrough;
+        float gap = 0;
+        for (uint32_t a = 0; a < 3; a++) {
+            float d = to[a] - from[a];
+            gap += d * d;
+        }
+        gap = std::sqrt(gap);
+        for (uint32_t a = 0; a < 3; a++) from[a] = G<float>(contact + kContactPlace + a * 4) + (to[a] - from[a]) / (std::max)(gap, 0.01f) * 0.03f;
+        kernel::CallGuest(ctx, kFreeContacts, {own + 24});
+        if (!through || gap < 0.05f) return false;
+    }
+    return false;
+}
+
 // the picked one's row number, 0 for none of ours
 uint32_t Picked() {
     for (uint32_t i = 0; i < Offered().size(); i++)
@@ -316,6 +350,14 @@ uint32_t Picked() {
 }
 
 }  // namespace
+
+// Bullet holes hang on what was hit and are drawn along with it. A converted map's walls are in several things, most of
+// them without a picture of their own, so nothing would be seen: they go to the room, like those on its own walls.
+uint32_t game::PcMapWallRoom(uint32_t contact) {
+    if (g_name.empty() || !contact || R32(contact + kContactRoom)) return 0;
+    uint32_t thing = R32(contact + kContactThing);
+    return thing && G<uint8_t>(thing + kThingKind) <= kStill ? R32(thing + kThingRoom) : 0;
+}
 
 void game::SetPcMap(const std::string& name) { g_name = name; }
 
@@ -405,7 +447,7 @@ X86_FUNC(sub_000E04A0) {
     if (replace && MapSize() > Head().replaced_size) g_extra = MapSize() - Head().replaced_size;
     __imp__sub_000E04A0(ctx, base);
     g_extra = 0;
-    if (replace) Replace();
+    game::LoadPcSight(replace && Replace() ? Path(g_name, L".vis") : std::wstring());
     g_file = {};
 }
 
@@ -450,4 +492,20 @@ X86_FUNC(sub_0002F070) {
         return;
     }
     __imp__sub_0002F070(ctx, base);
+}
+
+// Whether one place can be seen from another, cdecl (from, to, room, ignore, 0, what counts). A pickup asks before it goes to
+// who is near, and the PC's shelves and tables have walls round them that only stop players: those do not count, and the
+// eyes do as well as the middle.
+X86_EXTERN_FUNC(__imp__sub_0002C5B0);
+X86_FUNC(sub_0002C5B0) {
+    uint32_t back = R32(ctx.esp), from = R32(ctx.esp + 4), to = R32(ctx.esp + 8), room = R32(ctx.esp + 12), ignore = R32(ctx.esp + 16);
+    constexpr uint32_t kPickup = 0xA84D0, kPickupEnd = 0xA88D0, kSolid = 0x725;
+    __imp__sub_0002C5B0(ctx, base);
+    if (g_name.empty() || back < kPickup || back >= kPickupEnd || (ctx.eax & 0xFF)) return;
+    auto at = [](uint32_t p, float up) { return std::array<float, 3>{G<float>(p), G<float>(p + 4) + up, G<float>(p + 8)}; };
+    const X86Context after = ctx;
+    bool sees = Sees(ctx, room, ignore, at(from, 0), at(to, 0.1f), kSolid) || Sees(ctx, room, ignore, at(from, 0.6f), at(to, 0.15f), kSolid);
+    ctx = after;
+    if (sees) ctx.eax |= 1;
 }

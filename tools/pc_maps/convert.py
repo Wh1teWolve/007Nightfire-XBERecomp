@@ -5,6 +5,7 @@ python convert.py LEVEL.bsp ROUTES.wpt PCFILES DONOR OUT
   PCFILES   folder with the PC version's textures\ and models\
   DONOR     a level of the Xbox version, for its pickups and start points
 The result holds the game's own material: it is for your own copies of both games, not to be passed on."""
+import collections
 import os
 import re
 import struct
@@ -23,13 +24,18 @@ GLASS, LADDER, DEATH, SKY, DOOR = 0x20, 0x22, 0xe4, 0x2a, 0xdb
 TURNS, SLIDES = (0, 0, 0, 0, 1, 285, 284, 65535, 1, 2, 0, 0), (2, 0, 0, 0, 1, 23, 24, 65535, 1, 2, 0, 0)
 STEP_OFF = 0.45  # a ladder goes on this far above its own top: the game lets go of it below the floor there
 PLAIN, CUT = 0x1e0, 0x1e8
+CUTOUT_FLAG = 1  # drawn after what is solid
 EDGE = 96.0  # the longest wall edge, in PC units: the light is kept per corner
+SOLID_LEAF = 2  # inside a wall
 PIECE = 8000  # triangles in one mesh
 STARTS = 32  # the most the game's own levels have
+FEWEST = 16
 STEP = 4.0  # metres between route points
-TOUCH = 1.3  # metres from a player's middle to what they can still pick up
+TOUCH = 1.25  # metres from a player's middle to what they can still pick up
 GLOW = 1.5  # the light on players over the floors'
 LIGHT = 1.0  # the PC version's light as corner colour
+
+SNOW, STONE = 12, 10
 
 CLIP = 0x10000  # a brush that stops players
 SEE_THROUGH = 0x40  # with a material: stops players, not shots
@@ -169,6 +175,27 @@ def sample(light, p):
     return (pic[y, x] * (1 - fx) + pic[y, x1] * fx) * (1 - fy) + (pic[y1, x] * (1 - fx) + pic[y1, x1] * fx) * fy
 
 
+def sight(lv, seen_in, meshes, out):
+    """What can be seen from where, as the PC version has it: its planes, a row of bits for each leaf, and whose each run of
+    a mesh's indices is."""
+    row = lv.rows()
+    starts = np.unique(lv.leaves["seen"][lv.leaves["seen"] >= 0])
+    at = {int(s): i for i, s in enumerate(starts)}
+    planes = lv.planes[lv.nodes["plane"]]
+    nodes = np.zeros(len(lv.nodes), np.dtype([("n", "<f4", 3), ("d", "<f4"), ("sides", "<i4", 2)]))
+    nodes["n"], nodes["d"], nodes["sides"] = turn(planes["n"]), planes["d"] * pcbsp.UNIT, lv.nodes["sides"]
+    lists = sorted(seen_in, key=seen_in.get)
+    ends = np.cumsum([len(x) for x in lists])
+    data = struct.pack("<4s7I", b"NFPV", 1, len(nodes), len(lv.leaves), len(starts), row, len(lists), len(meshes)) + nodes.tobytes()
+    data += np.array([-1 if kind == SOLID_LEAF else at.get(int(s), -1) for kind, s in zip(lv.leaves["kind"], lv.leaves["seen"])], "<i4").tobytes()
+    data += b"".join(lv.seen[s:s + row].ljust(row, b"\0") for s in starts)
+    data += b"\0" * (-len(data) % 4) + ends.astype("<u4").tobytes() + np.array([i for x in lists for i in x], "<u4").tobytes()
+    for name, corners, indices, runs in meshes:
+        data += name.encode().ljust(32, b"\0") + struct.pack("<3I", corners, indices, len(runs)) + np.array(runs, "<u4").tobytes()
+    open(out, "wb").write(data)
+    print(len(lists), "groups of faces seen together,", len(starts), "places to see them from,", len(data), "bytes")
+
+
 def convert(bsp, routes, textures, donor, out):
     lv = pcbsp.Level(bsp)
     pics = find_textures(os.path.join(textures, "textures"))
@@ -230,17 +257,22 @@ def convert(bsp, routes, textures, donor, out):
     verts, flags, pos, nrm, col, uvs, tris = {}, [], [], [], [], [], []
     solids = {}  # by model: triangles, normals, what they are made of
     size = {}
-    # the pictures with holes; others keep something else in their alpha
-    masked = {lv.textures[f[6]] for f in lv.faces if "{" in lv.textures[f[6]] or lv.materials[f[7]] == "wld_masked"} | {k for k in pics if k.startswith("models/") and not k.startswith("models/sky_dome")}
+    # A face's material says whether its picture has holes: the same picture is a wall with a painted window elsewhere, and
+    # some keep something else in their alpha.
+    with_holes = {k for k in pics if k.startswith("models/") and not k.startswith("models/sky_dome")}
 
-    def surface_of(name):
-        if name not in size:
+    surfaces = {}
+
+    def surface_of(name, masked=False):
+        key = (name, masked)
+        if key not in surfaces:
+            surfaces[key] = len(names)
             if name in pics:
                 im = Image.open(pics[name])
                 size[name] = im.size
                 a = np.asarray(im.convert("RGBA"))
-                hole = a[..., 3] < 128 if im.mode == "RGBA" and name in masked and (a[..., 3] < 128).any() else None
-                c, r = xb.texture(name.split("/")[-1], a[..., :3], hole)
+                hole = a if im.mode == "RGBA" and (masked or name in with_holes) and (a[..., 3] < 128).any() else None
+                c, r = xb.texture(name.split("/")[-1], a[..., :3]) if hole is None else xb.cutout(name.split("/")[-1], a)
             else:
                 print("no picture for", name)
                 size[name] = (64, 64)
@@ -250,7 +282,7 @@ def convert(bsp, routes, textures, donor, out):
             flags.append(CUT if hole is not None else PLAIN)
             tex_chunks.append(c)
             rows.append(r)
-        return names.index(name)
+        return surfaces[key]
 
     def corner(v, n, uv, c, alpha=255):
         """A corner's number, by its place in the Xbox version; c is red, green, blue."""
@@ -261,11 +293,20 @@ def convert(bsp, routes, textures, donor, out):
         return verts[key]
 
     part_of, parts_made = [], {}
+    # What the PC version draws depends on where one stands: its leaves list what can be seen from them. Each triangle has
+    # the number of the leaves it lies in, 0 for what is always drawn.
+    seen_in, leaves_of, whose, at_face = {(): 0}, [[] for _ in lv.faces], [], 0
+    for leaf, (first_face, count) in enumerate(lv.leaves["faces"]):
+        if lv.leaves["seen"][leaf] >= 0:
+            for i in lv.leaf_faces[first_face:first_face + count]:
+                leaves_of[i].append(leaf)
+    number_of = lambda leaves: seen_in.setdefault(tuple(leaves), len(seen_in))
     near_to = np.array(pcbsp.waypoints(routes)[0])
 
     def edge(p):
         """Fine where players go, coarse far from it."""
         return max(EDGE, np.sqrt(((near_to - p) ** 2).sum(1).min()) * 0.35)
+    level_faces = lv.model_faces(0)
     for part_name, kind, place, ids_of_faces, alpha, hard in jobs:
         for fi in ids_of_faces:
             f = lv.faces[fi]
@@ -274,10 +315,15 @@ def convert(bsp, routes, textures, donor, out):
             n = lv.planes[f[0]]["n"].astype(float)
 
             name = lv.textures[f[6]]
-            light, surface = lv.lightmap(f), surface_of(name)
+            light, surface = lv.lightmap(f), surface_of(name, lv.materials[f[7]] == "wld_masked")
             st = lv.axes[f[8]]
             parts_made.setdefault(part_name, kind)
             s_tris, s_n, s_of = solids.setdefault(part_name, ([], [], []))
+            if kind in (ROOM, STILL) or part_name.startswith("glass"):
+                at = lv.verts[f[1]:f[1] + f[2]] + place
+                at_face = number_of(leaves_of[fi] if fi in level_faces else lv.leaves_in(at.min(0) - 1, at.max(0) + 1))
+            else:
+                at_face = 0
             for t in lv.indices[f[3]:f[3] + f[4]].reshape(-1, 3) + f[1]:
                 p = lv.verts[t]
                 if np.linalg.norm(np.cross(p[1] - p[0], p[2] - p[0])) < 1e-3:
@@ -285,7 +331,8 @@ def convert(bsp, routes, textures, donor, out):
                 if hard:
                     s_tris.append(to_xbox(p + place))
                     s_n.append(turn(n))
-                    s_of.append(material(name) if alpha == 255 else 16)
+                    made = material(name) if alpha == 255 else 16
+                    s_of.append(STONE if made == SNOW and n[2] < 0.7 else made)  # snow shows no bullet holes
                 for q in split(p + place, edge):
                     ids = []
                     for v in q:
@@ -295,6 +342,7 @@ def convert(bsp, routes, textures, donor, out):
                     if len(set(ids)) == 3:
                         tris.append((surface, *ids))
                         part_of.append(part_name)
+                        whose.append(at_face)
 
     # water: its surface is a model, made on its side like all of the PC version's
     upright = lambda v: np.c_[-v[:, 1], v[:, 0], v[:, 2]]
@@ -312,6 +360,7 @@ def convert(bsp, routes, textures, donor, out):
                 for t in some:
                     tris.append((surface, *[corner(p[k], turn(np.array([0, 0, 1.0])), water["U"][k], np.full(3, 150.0), 170) for k in t]))
                     part_of.append("water")
+                    whose.append(0)
 
     # the sky: models the PC version draws round the player
     for order, kind in enumerate(("skydome", "skyterrain")):
@@ -338,12 +387,15 @@ def convert(bsp, routes, textures, donor, out):
                     n = n / np.linalg.norm(n) * (-1 if n @ q.mean(0) > 0 else 1)  # towards the middle
                     tris.append((surface, *[corner(q[k], n, sky["U"][t[k]], np.full(3, glow)) for k in range(3)]))
                     part_of.append(kind)
+                    whose.append(0)
     pos, nrm = np.array(pos), -np.array(nrm)  # a mesh's normals and the order of its corners point into the wall
     col, uvs, tris = np.clip(col, 0, 255), np.array(uvs), np.array(tris)
-    p = pos[tris[:, 1:]]
+    p = pos[tris[:, 1:4]]
     back = (np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]) * nrm[tris[:, 1]]).sum(1) < 0
     tris[back] = tris[back][:, [0, 1, 3, 2]]
-    part_of = np.array(part_of)
+    part_of, whose = np.array(part_of), np.array(whose)
+    tris = np.c_[tris, whose]
+    mesh_runs = []  # (mesh, corners, indices, runs)
 
     def wound(t, n):
         t, n = np.array(t).reshape(-1, 3, 3), np.array(n).reshape(-1, 3)
@@ -368,19 +420,28 @@ def convert(bsp, routes, textures, donor, out):
     clip, clip_n = np.array(clip).reshape(-1, 3, 3), np.array(clip_n).reshape(-1, 3)
     def piece(name, kind, t):
         through = (col[t[0, 1], 3] < 255)
-        used, at = np.unique(t[:, 1:], return_inverse=True)
-        at = at.reshape(-1, 3)
-        groups = [(donor_tex + k, CUT if through else flags[k], at[t[:, 0] == k].tolist()) for k in sorted(np.unique(t[:, 0]), key=lambda k: flags[k])]
-        return xb.mesh(name, kind, pos[used], nrm[used], col[used], uvs[used], groups)
+        used, at = np.unique(t[:, 1:4], return_inverse=True)
+        at, groups, runs = at.reshape(-1, 3), [], []
+        for k in sorted(np.unique(t[:, 0]), key=lambda k: flags[k]):
+            some = [(w, at[(t[:, 0] == k) & (t[:, 4] == w)].tolist()) for w in np.unique(t[t[:, 0] == k, 4])]
+            groups.append((donor_tex + k, CUT if through else flags[k], some))
+        made = xb.mesh(name, kind, pos[used], nrm[used], col[used], uvs[used], groups, runs)
+        mesh_runs.append((name, len(used), struct.unpack_from("<I", made, 16)[0], runs))
+        return made
 
     def cut(t):
         """Pieces a mesh's 16-bit counts can hold, near to each other."""
         if len(t) <= PIECE:
             return [t]
-        c = pos[t[:, 1:]].mean(1)
+        c = pos[t[:, 1:4]].mean(1)
         o = np.argsort(c[:, np.ptp(c, axis=0).argmax()], kind="stable")
         return cut(t[o[:len(t) // 2]]) + cut(t[o[len(t) // 2:]])
 
+    # what has holes is drawn after all that is solid: its soft edges let through what is there already
+    holed = np.array([f == CUT for f in flags])[tris[:, 0]] & (part_of == "room")
+    part_of = np.where(holed, "cutout", part_of)
+    if holed.any():
+        parts_made["cutout"] = STILL
     pieces = cut(tris[part_of == "room"])
     walls_of = np.array(made_of)
     halves = [np.arange(len(solid))]  # parts of the walls a collision model's 16-bit counts can hold
@@ -400,7 +461,7 @@ def convert(bsp, routes, textures, donor, out):
             tracks.append(xb.track(keys))
     hollow = lambda name, kind: xb.mesh(name, kind, np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 4)), np.zeros((0, 2)), [])
     for i, t in enumerate(pieces[1:], 1):
-        add(piece(f"room{i}", STILL, t) + xb.bounds(f"room{i}", 0, pos[np.unique(t[:, 1:])]))
+        add(piece(f"room{i}", STILL, t) + xb.bounds(f"room{i}", 0, pos[np.unique(t[:, 1:4])]))
     for h in halves[1:]:
         add(xb.collision(solid[h], solid_n[h], walls_of[h]) + hollow("walls", STILL) + xb.bounds("walls", 0x10, solid[h].reshape(-1, 3)))
     if len(clip):
@@ -410,8 +471,8 @@ def convert(bsp, routes, textures, donor, out):
             continue
         for i, t in enumerate(cut(tris[part_of == name])):
             hard = xb.collision(*wound(*solids[name][:2]), solids[name][2]) if i == 0 and len(solids.get(name, ([],))[0]) else b""
-            flag = 0 if kind == SKY else 0x201 if name != "water" else 0x41  # 1: drawn after what is solid
-            add(hard + piece(name, kind, t) + xb.bounds(name, flag, pos[np.unique(t[:, 1:])]), kind,
+            flag = 0 if kind == SKY else CUTOUT_FLAG if name == "cutout" else 0x201 if name != "water" else 0x41
+            add(hard + piece(name, kind, t) + xb.bounds(name, flag, pos[np.unique(t[:, 1:4])]), kind,
                 props=(2, 0, 0) if kind == GLASS else (2 * SKY_ORDER.index(name), 0, 0, 0, int(name != "skydome")) if kind == SKY else ())
     for name, (props, slides, wide, lo_hi, hinge) in doors.items():
         # its own axes: x from the hinge along it, or the way it slides, y up
@@ -422,7 +483,7 @@ def convert(bsp, routes, textures, donor, out):
         base = np.array([hinge[0], lo[1], hinge[2]]) if slides is None else np.where(x < 0, hi, lo) * np.abs(x) + (lo + hi) / 2 * (1 - np.abs(x)) * [1, 0, 1] + [0, lo[1], 0]
         to_own = np.array([x, [0, 1, 0], np.cross(x, [0, 1, 0])])
         t, (walls, walls_n, walls_of_door) = tris[part_of == name], solids[name]
-        used, at = np.unique(t[:, 1:], return_inverse=True)
+        used, at = np.unique(t[:, 1:4], return_inverse=True)
         at, own = at.reshape(-1, 3), (pos[used] - base) @ to_own.T
         yaw = float(np.arctan2(-x[2], x[0]))
         groups = [(donor_tex + k, flags[k], at[t[:, 0] == k].tolist()) for k in sorted(np.unique(t[:, 0]), key=lambda k: flags[k])]
@@ -443,7 +504,7 @@ def convert(bsp, routes, textures, donor, out):
             chunks = hollow(name, DOOR) + xb.bounds(name, 0x10, own)
         else:
             t, (walls, walls_n, made) = tris[part_of == name], solids[name]
-            used, at = np.unique(t[:, 1:], return_inverse=True)
+            used, at = np.unique(t[:, 1:4], return_inverse=True)
             at, own = at.reshape(-1, 3), pos[used] - base
             groups = [(donor_tex + k, flags[k], at[t[:, 0] == k].tolist()) for k in sorted(np.unique(t[:, 0]), key=lambda k: flags[k])]
             chunks = xb.collision(*wound(np.array(walls) - base, np.array(walls_n)), made) + xb.mesh(name, DOOR, own, nrm[used], col[used], uvs[used], groups) + xb.bounds(name, 0, own)
@@ -468,7 +529,6 @@ def convert(bsp, routes, textures, donor, out):
         place, t, n = (lo + hi) / 2, *box((hi - lo) / 2)
         add(xb.collision(t, n, [SEE_THROUGH] * len(t)) + hollow("death", DEATH) + xb.bounds("death", 0x10, t.reshape(-1, 3)), DEATH, place,
             props=(6, 1000, 0, 65535, 0, 0))
-    extra = len(placed_things)
     print(f"{len(pos)} corners, {len(tris)} triangles in {len(pieces)} pieces, {len(solid)} solid, {len(clip)} of clip, {len(names)} textures")
 
     def floor(p):
@@ -497,49 +557,110 @@ def convert(bsp, routes, textures, donor, out):
     def network(where):
         """The PC routes, with a point every few metres and one at every start: the Xbox version's players look for a
         point near them, and one that finds none stands still."""
-        points, links = pcbsp.waypoints(routes)
-        points, out = [floor(p) + [0, 0.08, 0] for p in points], []
+        marks, links = pcbsp.waypoints(routes)
+        part, spots, points, out = where.regions(), [where.near(floor(p)) for p in marks], [], []
+        number = {}
+
+        def add_point(c):
+            if c not in number:
+                number[c] = len(points)
+                points.append(where.middle(c) + [0, 0.08, 0])
+            return number[c]
+
+        def join(way):
+            n = [add_point(c) for c in where.corners(way, STEP)]
+            out.extend((i, j) for i, j in zip(n, n[1:]) if i != j and (i, j) not in out and (j, i) not in out)
+
+        # A link of the PC's may be a jump, a drop, a ladder or a shot of the grapple: none of these do here. Where one can
+        # walk round, the link does.
+        lost = 0
         for a, b in links:
-            p, q = points[a], points[b]
-            parts, last = int(np.ceil(np.linalg.norm(q - p) / STEP)), a
-            for i in range(1, parts):
-                m = p + (q - p) * i / parts
-                points.append(floor(m / pcbsp.UNIT @ [[1, 0, 0], [0, 0, 1], [0, -1, 0]] + [0, 0, 24]) + [0, 0.08, 0])
-                out.append((last, len(points) - 1))
-                last = len(points) - 1
-            out.append((last, b))
-        known, alone = len(points), 0
-        for s, _ in starts:
-            s = s - [0, 1.07, 0]
-            d = np.linalg.norm(np.array(points[:known]) - s, axis=1)
-            near = [i for i in np.argsort(d)[:30] if d[i] < 12 and where.clear(s, points[i])][:2]
-            alone += not near
-            points.append(s)
-            out += [(len(points) - 1, int(i)) for i in near]
+            a, b = spots[a], spots[b]
+            if a is None or b is None or part[a] != part[b]:
+                lost += 1
+                continue
+            flat = np.hypot(a[0] - b[0], a[1] - b[1]) * ground.CELL
+            way = where.route(a, {b}, flat * 1.5 + 4)
+            if way:
+                join(way)
+            else:
+                lost += 1
+        # what is still apart, though one can walk there
+        begins = [where.near(s - [0, 1.15, 0]) for s, _ in starts]
+        goals = [where.near(p) for p, _ in pickups]
+        for c in [c for c in spots + begins + goals if c is not None] + list(number):
+            group = {}
+            for i, j in out:
+                group.setdefault(i, set()).add(j)
+                group.setdefault(j, set()).add(i)
+            seen, todo = {number.get(c)}, [number.get(c)]
+            while todo:
+                for j in group.get(todo.pop(), ()):
+                    if j not in seen:
+                        seen.add(j)
+                        todo.append(j)
+            rest = {n for n, i in number.items() if i not in seen and part[n] == part[c]}
+            if rest:
+                way = where.route(c, rest, 1000)
+                if way:
+                    join(way)
+        known = len(points)
+        sizes = collections.Counter(part.values())
+        print(f"{lost} of {len(links)} links are no way to walk; parts of", [round(n * ground.CELL ** 2) for _, n in sizes.most_common(6)], "square metres")
+        print("route points in each part", sorted(collections.Counter(part[c] for c in number).items())[:12])
+        print("starts in each part", sorted(collections.Counter(-1 if c is None else part[c] for c in begins).items()))
+        print("pickups in each part", sorted(collections.Counter(-1 if c is None else part[c] for c in goals).items()))
         # what lies on a crate or a table is inside the lines round it, which no way crosses, and nobody would go for it:
-        # a point right there, as long as one standing beside it can touch it
+        # a point right there, next to where one can touch it
         raised, far = 0, 0
+        cells = sorted(part)
+        stand = np.array([where.middle(c) for c in cells]) + [0, 1.1, 0]
         for p, _ in pickups:
             p = p + [0, 0.1, 0]
-            d = np.array(points[:known]) - p
-            flat, up = np.hypot(d[:, 0], d[:, 2]), d[:, 1]
-            near = [i for i in np.argsort(flat)[:40] if flat[i] < 12]
-            if any(where.clear(p, points[i]) for i in near):
-                continue
-            near = [i for i in near if flat[i] < TOUCH and -1.5 < up[i] < 0.5]
-            if not near:
+            d = np.linalg.norm(stand - p, axis=1)
+            best = cells[int(d.argmin())]
+            if d.min() > TOUCH:
                 far += 1
+                print("out of reach: pickup at", np.round(p, 1), "%.1f metres" % d.min())
+                continue
+            if best not in number:
+                way = where.route(best, set(number), 60)
+                if not way:
+                    far += 1
+                    continue
+                join(way)
+            if where.clear(p - [0, 0.1, 0], points[number[best]]):
                 continue
             raised += 1
             points.append(p)
-            out.append((len(points) - 1, int(near[0])))
+            out.append((len(points) - 1, number[best]))
         print(f"{raised} pickups got a point of their own, {far} are out of the computer players' reach")
-        print(f"{len(points)} route points, {len(out)} links, {alone} starts without one")
+        print(f"{len(points)} route points, {len(out)} links")
         return points, out
 
     where = ground.Ground(np.concatenate([solid, clip]), np.concatenate([solid_n, clip_n]),
                           [floor(p) for p in pcbsp.waypoints(routes)[0]] + [s - [0, 1.15, 0] for s, _ in starts])
+    # a start on a roof or behind a ledge, where one only gets by a jump or the grapple, keeps the computer's players there
+    # for good. Others take its place, between the routes' points far from the rest
+    areas = where.regions()
+    size_of = collections.Counter(areas.values())
+    roomy = lambda c: c is not None and size_of[areas[c]] * 4 > size_of[0]
+    kept = [i for i, (s, _) in enumerate(starts) if roomy(where.near(s - [0, 1.15, 0]))]
+    print(f"{len(starts) - len(kept)} starts with no way out")
+    starts, sides = [starts[i] for i in kept], [sides[i] for i in kept]
+    others = [c for c in (where.near(floor(p)) for p in pcbsp.waypoints(routes)[0]) if c is not None and areas[c] == 0 and where.tight(c) <= 1.5]
+    while len(starts) < FEWEST and others:
+        away = [min([np.linalg.norm(where.middle(c) - s + [0, 1.15, 0]) for s, _ in starts] or [0]) for c in others]
+        c = others[int(np.argmax(away))]
+        if starts and max(away) < 4:
+            break
+        # it looks where there is most room
+        views = [2 * np.pi * k / 8 for k in range(8)]
+        ahead = [next((r for r in range(1, 13) if not where.clear(where.middle(c), where.middle(c) + [np.sin(v) * r, 0, np.cos(v) * r])), 13) for v in views]
+        starts.append((where.middle(c) + [0, 1.15, 0], views[int(np.argmax(ahead))]))
+        sides.append(len(starts) % 2)
     points, links = network(where)
+    extra = len(placed_things)
 
     # the things a level holds: the donor's, on new spots. What the game's modes are played with keeps together as it is
     # in the donor, its groups as far from each other as they go
@@ -625,6 +746,7 @@ def convert(bsp, routes, textures, donor, out):
     new += b"\xff" * (-len(new) % 32)
     # what the game checks before it puts the map in: the level it is made for
     open(out, "wb").write(struct.pack("<4s3I", b"NFPM", 1, map_id, len(old)) + new)
+    sight(lv, seen_in, mesh_runs, out[:-4] + ".vis")
     print(out, len(new), "bytes, the donor", len(old))
 
 

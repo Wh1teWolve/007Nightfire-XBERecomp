@@ -37,6 +37,7 @@
 #include "game/bones.h"
 #include "game/character_hit.h"
 #include "game/impacts.h"
+#include "game/pc_maps.h"
 #include "game/stains.h"
 #include "common/options.h"
 #include "core/log.h"
@@ -77,6 +78,7 @@ constexpr uint32_t kSmokeKind = 10;
 // the contact
 constexpr uint32_t kContactMaterial = 0x44;  // byte, low six bits
 constexpr uint8_t kMaterialBits = 0x3F;
+constexpr uint32_t kContactRoom = 0x48;    // the room hit, 0 if a thing was
 constexpr uint32_t kContactObject = 0x4C;  // what was hit
 constexpr uint32_t kObjectType = 0xDB;     // byte
 constexpr uint8_t kCharacter = 2;
@@ -91,6 +93,7 @@ constexpr uint32_t kBullet = 1;      // the flags' puff bit
 constexpr uint32_t kDebrisAndSound = 0x20;  // the material's debris and its +0x84 sound; LAST has neither
 constexpr uint32_t kMaterialSound = 0x40;   // its +0x14 sound, 0xFFFF for LAST as for NONE
 constexpr uint32_t kPlayer1 = 0x1F6654;
+constexpr uint32_t kMultiplayer = 0x260018;  // not 0 in a match
 constexpr uint8_t kBlood = 22;  // LAST, which no surface uses
 
 struct Particle {
@@ -394,6 +397,7 @@ X86_FUNC(sub_00070430) {
     uint32_t contact = R32(ctx.esp + 4);
     uint32_t shot = R32(ctx.esp + 8);
     uint32_t flags = R32(ctx.esp + 12);
+    if (uint32_t wall = game::PcMapWallRoom(contact)) kernel::W32(contact + kContactRoom, wall);
     ApplyTable();
     const game::Options& o = game::Opt();
     bool character = contact && HitsCharacter(contact);
@@ -419,7 +423,11 @@ X86_FUNC(sub_00070430) {
         G<uint8_t>(contact + kContactMaterial) = uint8_t((material & ~kMaterialBits) | kBlood);
         kernel::W32(ctx.esp + 12, flags & ~(kDebrisAndSound | kMaterialSound));
     }
+    // the game leaves the puffs and the marks out of a multiplayer match, which the console had no time for
+    uint32_t multiplayer = R32(kMultiplayer);
+    if (o.impact_effects) kernel::W32(kMultiplayer, 0);
     __imp__sub_00070430(ctx, base);
+    kernel::W32(kMultiplayer, multiplayer);
     if (bleeds || through) {
         uint32_t eax = ctx.eax;
         if (bleeds) wound = game::WoundOf(ctx, shot, contact, struck);
