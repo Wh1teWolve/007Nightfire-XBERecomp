@@ -129,6 +129,8 @@ struct Options {
     uint32_t radar_colour = 0;  // of either: red, green, blue, black, gold
     uint32_t radar_size = 100;  // percent of the game's, 100 to 150, either look
     uint32_t radar_dots = 0;  // the others on the radar without teams: 0 white, 1 red
+    // the Custom weapon set (src/game/weapon_sets.cpp): the starting weapon, then four to find; its numbers
+    std::array<uint32_t, 5> custom_weapons = {0x06, 0x14, 0x1A, 0x1C, 0x1E};
     uint32_t score_edge = 0;  // round the multiplayer score: 0 an outline in the team's colour, 1 a dark shadow
 };
 Options& Opt();

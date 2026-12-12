@@ -5,7 +5,6 @@
 // the host's while the game picks what to load and makes the character, and ours again after. Who wears the PC's body
 // is told by the number in the character's record.
 #include "game/pc_fighters.h"
-#include "game/pc_guns.h"
 
 #include <cstring>
 #include <iterator>
@@ -14,6 +13,7 @@
 
 #include "game/pc_maps.h"
 #include "game/prompts.h"
+#include "game/weapon_sets.h"
 #include "game/xray.h"
 #include "kernel/memory.h"
 

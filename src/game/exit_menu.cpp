@@ -25,7 +25,7 @@
 #include "game/main_menu.h"
 #include "game/options_menu.h"
 #include "game/pc_fighters.h"
-#include "game/pc_guns.h"
+#include "game/weapon_sets.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 

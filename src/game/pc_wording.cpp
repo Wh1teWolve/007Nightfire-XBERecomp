@@ -3,6 +3,7 @@
 #include "game/pc_fighters.h"
 #include "game/pc_guns.h"
 #include "game/pc_maps.h"
+#include "game/weapon_sets.h"
 #include "xdk/hle.h"
 
 // a text by its id, cdecl (id, ...): see src/common/pc_wording.cpp
@@ -12,7 +13,8 @@ X86_FUNC(sub_0006D460) {
     __imp__sub_0006D460(ctx, base);
     ctx.eax = game::PcWording(ctx.eax);
     if (uint32_t custom = game::CustomLayoutText(id)) ctx.eax = custom;
-    if (uint32_t gun = game::PcGunTextAt(id, from)) ctx.eax = gun;
+    if (uint32_t gun = game::PcGunText(id)) ctx.eax = gun;
+    if (uint32_t set = game::WeaponSetText(id, from)) ctx.eax = set;
     if (uint32_t fighter = game::PcFighterText(id)) ctx.eax = fighter;
     if (uint32_t map = game::PcMapText(id)) ctx.eax = map;
 }

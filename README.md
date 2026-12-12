@@ -72,6 +72,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Feet On Slopes And Steps** - Characters bend their legs so that both feet rest on the ground under them.
 - **Q and Zoe** - two of the PC version's multiplayer characters, after the Xbox's own in the player and bot lists, where the `xray` folder has them.
 - **PC Weapons** - one more weapon set for multiplayer: the PC version's P90, silenced MP9 and minigun, with their own sounds, beside the P2K and the sniper rifle, where the `xray` folder has them. The P90 also lies in The Nightshift, Chain Reaction, Phoenix Fire and Countdown, where some of Drake's guards carry it.
+- **Custom weapon set** - pick a multiplayer match's five weapons yourself, from all of the console's and the PC guns: choose Custom under Player Mods and confirm. The choice is kept.
 - **X-Ray Skeletons** - The x-ray glasses show guards see-through with a skeleton inside. Off, guards stay as they are and only their hidden guns show.
 - **X-Ray Filter** - X-ray vision looks like x-ray film: black and white with hard contrast. Off, the scene keeps its own colours.
 
