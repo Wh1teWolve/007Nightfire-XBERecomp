@@ -642,8 +642,11 @@ std::string StepNameColours(Settings&, int step) {
 
 std::string StepRadar(Settings&, int step) {
     uint32_t& radar = game::Opt().radar;
-    if (step) radar = radar ? 0 : 1;
-    return radar ? "MODERN" : "ORIGINAL (DEFAULT)";
+    constexpr const char* kStyles[] = {"ORIGINAL (DEFAULT)", "MODERN 1", "MODERN 2"};
+    constexpr int count = int(std::size(kStyles));
+    if (radar >= uint32_t(count)) radar = 0;
+    if (step) radar = uint32_t(StepIndex(int(radar), step, count));
+    return kStyles[radar];
 }
 
 constexpr const char* kRadarColours[] = {"RED (DEFAULT)", "GREEN", "BLUE", "BLACK", "GOLD"};
@@ -988,6 +991,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kColourBlindRow, "COLOUR BLIND MODE"},
     {Kind::Heading, -1, "GRAPHICS"},
     {Kind::Value, kRendererRow, "RENDERER"},
+    {Kind::Value, kTextureReplacementRow, "HD TEXTURES"},
     {Kind::Value, kAoRow, "AMBIENT OCCLUSION"},
     {Kind::Value, kContactShadowsRow, "CONTACT SHADOWS"},
     {Kind::Value, kShotLightsRow, "SHOT AND EXPLOSION LIGHTS"},
@@ -1016,10 +1020,10 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kImpactSizeRow, "IMPACT SIZE"},
     {Kind::Value, kBloodRow, "BLOOD"},
     {Kind::Value, kRagdollsRow, "RAGDOLLS"},
-    {Kind::Value, kFeetRow, "FEET ON SLOPES AND STEPS"},
     {Kind::Value, kHitSoundRow, "HIT SOUND"},
     {Kind::Heading, -1, "CHARACTERS"},
     {Kind::Value, kCharacterModelsRow, "CHARACTER MODELS"},
+    {Kind::Value, kFeetRow, "FEET ON SLOPES AND STEPS"},
     {Kind::Value, kXraySkeletonsRow, "X-RAY SKELETONS"},
     {Kind::Value, kXrayFilterRow, "X-RAY FILTER"},
     {Kind::Heading, -1, "GENERAL"},
@@ -1034,7 +1038,6 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kPlayer3Row, "PLAYER 3"},
     {Kind::Value, kPlayer4Row, "PLAYER 4"},
     {Kind::Heading, -1, "TEXTURES"},
-    {Kind::Value, kTextureReplacementRow, "TEXTURE REPLACEMENT"},
     {Kind::Value, kTextureDumpingRow, "TEXTURE DUMPING"},
     {Kind::Value, kDumpFormatRow, "DUMP FORMAT"},
 };

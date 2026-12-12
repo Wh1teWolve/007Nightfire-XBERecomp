@@ -4,7 +4,7 @@
 
 It reads every texture in the game's files (assets/ by default), on foot and driving, enlarges each four times with
 Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the ncnn-vulkan download for Windows, unpacked into DIR),
-and saves it compressed under the name the game's Texture Replacement looks for. Run again it makes only what is
+and saves it compressed under the name the game's HD Textures setting looks for. Run again it makes only what is
 missing. The pack is the game's art: it stays on your PC and out of git. Needs numpy and Pillow, and Visual Studio's
 C++ tools for the unpacker.
 """

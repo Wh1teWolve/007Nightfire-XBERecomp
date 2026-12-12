@@ -35,6 +35,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 
 ### Graphics
 - **Renderer** - Choose between DirectX 12, DirectX 11 and Vulkan, which can be switched while the game is running.
+- **HD Textures** - Replaces the game's textures with the `.dds` or `.png` images in the `textures\replacement` folder beside the exe, where an HD texture pack goes. TOGGLE HD TEXTURES in the key bindings switches it as you play.
 - **Ambient Occlusion** - Adds screen space ambient occlusion, creating soft contact shadows where surfaces meet. Choose between SSAO and GTAO.
 - **Multisample Antialiasing (MSAA)** - Enables 2x, 4x or 8x MSAA to smooth jagged edges while preserving a sharp image, or Temporal Antialiasing (TAA).
 - **Contact Shadows** - Adds small shadows right under and beside things, on foot and while driving.
@@ -51,7 +52,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Crosshair Stroke Colour** - Black (the default), white, red, green, cyan, blue, yellow, orange or pink.
 - **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses, with its original art read from your game files. It is for the missions on foot.
 - **Multiplayer Name Colours** - Team (the original) gives the names over players their team's colour. Friend or Enemy makes enemies Phoenix red and the players on your side MI6 blue, on the radar too; without teams everyone else is an enemy.
-- **Multiplayer Radar Style** - Original or Modern, a see-through disc with sections in the style of the weapon wheel and round dots for the players.
+- **Multiplayer Radar Style** - Original, Modern 1 or Modern 2. The last two are see-through with a beam ahead and round dots for the players: Modern 1 has a thin rim and two circles, Modern 2 a rim in four parts over a dial of ticks.
 - **Multiplayer Radar Colour** - Red (the original), green, blue, black or gold, for either style.
 - **Multiplayer Radar Size** - From 100% (the original) to 150%, for either radar.
 - **Multiplayer Score Style** - Team Outline (the original) draws your score with an outline in your team's colour. Shadow gives it the dark shadow the ammo has.
@@ -61,12 +62,12 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Impact Effects** - Bullets kick up dust and smoke in the surface's colour on every solid material, where most of them only flashed.
 - **Impact Size** - Sizes the dust and smoke at a bullet's hit, from 100% (the original) to 400%.
 - **Ragdolls** - A character who dies goes limp and falls with the shot that killed them, over steps, railings and down stairs, in place of the death animations, or after them (AFTER). Bodies move when they are shot or walked into. The bodies of multiplayer players keep the animations.
-- **Feet On Slopes And Steps** - Characters bend their legs so that both feet rest on the ground under them.
 - **Blood** - A bullet's hit on a character sprays blood, splashes the floor and walls and stains the character where it went in and out. The oldest splashes fade as new ones land. In multiplayer players bleed too, and a body and its blood stay until the same player or bot dies again. Turning it off also removes the blood already there.
 - **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` beside the exe to replace it.
 
 ### Characters
 - **Character Models** - Xbox or PC. PC draws the PC version's characters, with their heads and clothes, where the `xray` folder beside the exe has them.
+- **Feet On Slopes And Steps** - Characters bend their legs so that both feet rest on the ground under them.
 - **Q and Zoe** - two of the PC version's multiplayer characters, after the Xbox's own in the player and bot lists, where the `xray` folder has them.
 - **PC Weapons** - one more weapon set for multiplayer: the PC version's P90, silenced MP9 and minigun, with their own sounds, beside the P2K and the sniper rifle, where the `xray` folder has them. The P90 also lies in The Nightshift, Chain Reaction, Phoenix Fire and Countdown, where some of Drake's guards carry it.
 - **X-Ray Skeletons** - The x-ray glasses show guards see-through with a skeleton inside. Off, guards stay as they are and only their hidden guns show.
@@ -76,10 +77,9 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - Hold **Tab** (rebindable as WEAPON WHEEL) and point the mouse at a weapon on the outer ring or a gadget on the inner ring, then let go to take it out. The game's own switching rules apply, so the wheel doesn't open where the game wouldn't let you switch. Icons from [game-icons.net](https://game-icons.net) (CC BY 3.0) by Skoll, Delapouite and Lorc; see [tools/wheel_icons](tools/wheel_icons).
 
 ### Textures
-- **Texture Replacement** - Replaces the game's textures with the `.dds` or `.png` images in the `textures\replacement` folder beside the exe.
 - **Texture Dumping** - Saves every texture the game uses into the `textures\dumps` folder beside the exe as you play.
 - **Dump Format** - Choose between PNG or DDS, which keeps the original compression and mipmaps.
-- **HD Textures** - [tools/hd_textures](tools/hd_textures/make_pack.py) makes a pack for Texture Replacement out of your own copy of the game: every texture, on foot and driving, four times as large through [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN).
+- **HD texture pack** - [tools/hd_textures](tools/hd_textures/make_pack.py) makes a pack for HD Textures out of your own copy of the game: every texture, on foot and driving, four times as large through [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN).
 
 ### Input
 - **Mouse and Keyboard** - Full keyboard and mouse support with raw input.

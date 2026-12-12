@@ -69,6 +69,6 @@ bool PanelKey(int vk);   // the settings panel is bound to this key and no key c
 bool HudKey(int vk);     // the same for the toggle HUD key
 bool ScreenshotKey(int vk);  // the screenshot key
 bool PhotoKey(int vk);       // the photo mode key
-bool TexturesKey(int vk);  // and the toggle texture replacement key
+bool TexturesKey(int vk);  // and the toggle HD textures key
 
 }  // namespace input

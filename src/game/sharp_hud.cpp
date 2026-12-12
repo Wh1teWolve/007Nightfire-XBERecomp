@@ -209,62 +209,68 @@ Picture DrawGrapplePoint(float k) {
     return p;
 }
 
-// The modern radar is a small weapon wheel: rings of slots with gaps between them, the ones ahead of the player lit, in
-// a rim with ticks. Its picture has four parts, each with a colour of its own: the disc behind, to its right the slots;
-// below those the lines and the mark of the player, which points ahead. Others are drawn up to 0.45 of the side off the
-// middle.
-Picture DrawRadar(uint32_t side) {
+// The modern radars, see-through discs with a beam a quarter wide ahead: the first has a thin rim with ticks and two circles;
+// the second has four arcs for a rim, the one ahead brighter, over a dial of ticks, a circle and a cross. The picture has three
+// parts, each with a colour of its own: the disc, to its right the lines, and below it the mark of the player, which
+// points ahead. Others are drawn up to 0.45 of the side off the middle.
+Picture DrawRadar(uint32_t side, bool arcs) {
     constexpr float kReach = 0.49f;  // the rim's outer side, in sides; the rest in that
-    struct Ring {
-        float in, out;
-        int slots;
-    };
-    constexpr Ring kRings[] = {{0.23f, 0.55f, 6}, {0.585f, 0.90f, 8}};
-    constexpr float kHub = 0.19f;
-    constexpr int kTicks = 24, kLongTicks = 8;
-    constexpr float kTick = 0.04f, kLongTick = 0.065f;
+    constexpr float kCircles[] = {0.33f, 0.66f};
+    constexpr int kTicks = 48, kLongTicks = 8;
+    constexpr float kTick = 0.045f, kLongTick = 0.10f;
+    constexpr float kBeamIn = 0.12f, kBeamOut = 0.97f;
     constexpr float kTwoPi = 6.2831853f;
-    constexpr float kDisc = 0.38f, kSlot = 0.42f, kRim = 0.95f, kEdge = 0.5f, kTickMark = 0.7f;  // how much of each shows
-    constexpr float kAhead[] = {0.34f, 0.22f};  // the lit slots, by ring
+    constexpr float kBeamHalf = kTwoPi / 8;  // to either side of straight ahead
+    constexpr int kArcs = 4, kDialTicks = 36;
+    constexpr float kArcGap = 0.26f, kDial = 0.91f, kDialTick = 0.05f, kDialCircle = 0.45f;
+    constexpr float kCrossIn = 0.20f, kCrossOut = 0.84f;
+    // how much of each shows
+    constexpr float kDisc = 0.38f, kRim = 0.95f, kCircle = 0.38f, kTickMark = 0.45f, kLongMark = 0.9f, kBeam = 0.3f;
+    constexpr float kArc = 0.75f, kDialMark = 0.55f, kThin = 0.3f, kCross = 0.24f;
     Picture p = Blank(side * 2);
     float middle = float(side) / 2, reach = float(side) * kReach;
-    float line = std::max(1.0f, float(side) / 110), gap = std::max(1.5f, float(side) / 52);
+    float line = std::max(1.0f, float(side) / 110);
     float tall = float(side) * 0.05f, half = float(side) * 0.04f;  // the mark's, from the middle
-    // off the nearest of a circle's even marks, the first at the top, in pixels along the circle there
-    auto off = [&](float angle, float r, int marks) {
-        float step = kTwoPi / float(marks);
-        return std::fabs(angle - std::round(angle / step) * step) * r;
-    };
     for (uint32_t y = 0; y < side; y++) {
         for (uint32_t x = 0; x < side; x++) {
             float dx = float(x) + 0.5f - middle, dy = float(y) + 0.5f - middle;
             float r = std::hypot(dx, dy), angle = std::atan2(dx, -dy);
-            float slots = 0, lines = kRim * In(line / 2 - std::fabs(r - reach + line / 2));
-            lines = std::max(lines, kEdge * In(line / 2 - std::fabs(r - kHub * reach)));
-            for (int i = 0; i < 2; i++) {
-                const Ring& ring = kRings[i];
-                float slice = kTwoPi / float(ring.slots);
-                float from_middle = angle - std::round(angle / slice) * slice;
-                float side_in = r * std::sin(slice / 2 - std::fabs(from_middle)) - gap / 2;
-                float in = std::min({r - ring.in * reach, ring.out * reach - r, side_in});
-                bool ahead = std::fabs(angle) < slice / 2;
-                slots = std::max(slots, kSlot * In(in));
-                lines = std::max({lines, kEdge * In(line / 2 - std::fabs(in - line / 2)), ahead ? kAhead[i] * In(in) : 0});
+            float lines = 0;
+            auto circle = [&](float at, float shows) {
+                lines = std::max(lines, shows * In(line / 2 - std::fabs(r - at)));
+            };
+            // off the nearest of a circle's even marks, the first at the top, along the circle there
+            auto off = [&](int marks) {
+                float step = kTwoPi / float(marks);
+                return std::fabs(angle - std::round(angle / step) * step) * r;
+            };
+            auto ticks = [&](int marks, float in, float out, float shows) {
+                float tick = std::min({In(line / 2 - off(marks)), In(out * reach - r), In(r - in * reach)});
+                lines = std::max(lines, shows * tick);
+            };
+            if (arcs) {
+                float within = In(kTwoPi / (2 * kArcs) * r - off(kArcs) - kArcGap / 2 * reach);
+                bool ahead = std::fabs(angle) < kTwoPi / (2 * kArcs);
+                circle(reach - line / 2, (ahead ? kRim : kArc) * within);
+                ticks(kDialTicks, kDial - kDialTick, kDial, kDialMark);
+                circle(kDialCircle * reach, kThin);
+                ticks(4, kCrossIn, kCrossOut, kCross);
+            } else {
+                circle(reach - line / 2, kRim);
+                for (float at : kCircles) circle(at * reach, kCircle);
+                ticks(kTicks, 1 - kTick, 1, kTickMark);
+                ticks(kLongTicks, 1 - kLongTick, 1, kLongMark);
             }
-            for (int marks : {kTicks, kLongTicks}) {
-                float length = (marks == kTicks ? kTick : kLongTick) * reach;
-                float tick = std::min(In(line / 2 - off(angle, r, marks)), std::min(In(reach - r), In(r - reach + length)));
-                lines = std::max(lines, kTickMark * tick);
-            }
+            // brighter away from the player
+            float beam = std::min(In((kBeamHalf - std::fabs(angle)) * r), In(kBeamOut * reach - r));
+            if (r > kBeamIn * reach) lines = std::max(lines, kBeam * r / (kBeamOut * reach) * beam);
             // an arrowhead notched at its back
             float side_edge = (dy + tall) * half / (2 * tall) - std::fabs(dx);
             float back = tall - dy - (half - std::fabs(dx)) * 0.6f;
             uint8_t* top = p.alpha.data() + size_t(y) * p.width + x;
-            uint8_t* low = top + size_t(side) * p.width;
             top[0] = Byte(kDisc * In(reach - r));
-            top[side] = Byte(slots);
-            low[0] = Byte(lines);
-            low[side] = Byte(std::min(In(side_edge), In(back)));
+            top[side] = Byte(lines);
+            top[size_t(side) * p.width] = Byte(std::min(In(side_edge), In(back)));
         }
     }
     return p;
@@ -571,17 +577,17 @@ bool DrawGrappleSprite(X86Context& ctx, const game::SharpSprite& s) {
     return true;
 }
 
-// by game::Options::radar_colour: the modern radar's slots, lines and the mark in the middle, full at half; and how the
+// by game::Options::radar_colour: the modern radar's lines and the mark in the middle, full at half; and how the
 // game's red one is coloured, what is red in it and what is white, full at 255
 struct RadarColour {
-    uint32_t slots, lines, mark;
+    uint32_t lines, mark;
     uint32_t red, white;
 };
-constexpr RadarColour kRadarColours[] = {{0xFF260806, 0xFF781E18, 0xFF7F6A66, 0xFF0000, 0xFFFFFF},
-                                         {0xFF08200C, 0xFF246E30, 0xFF687F6A, 0x00D840, 0xFFFFFF},
-                                         {0xFF081826, 0xFF28527C, 0xFF66767F, 0x2080FF, 0xFFFFFF},
-                                         {0xFF0C0C0C, 0xFF4A4A4A, 0xFF7F7F7F, 0x505050, 0xC0C0C0},
-                                         {0xFF1C150C, 0xFF765630, 0xFF7F6E4A, 0xF0A030, 0xFFF4D8}};
+constexpr RadarColour kRadarColours[] = {{0xFF781E18, 0xFF7F6A66, 0xFF0000, 0xFFFFFF},
+                                         {0xFF246E30, 0xFF687F6A, 0x00D840, 0xFFFFFF},
+                                         {0xFF28527C, 0xFF66767F, 0x2080FF, 0xFFFFFF},
+                                         {0xFF4A4A4A, 0xFF7F7F7F, 0x505050, 0xC0C0C0},
+                                         {0xFF765630, 0xFF7F6E4A, 0xF0A030, 0xFFF4D8}};
 
 const RadarColour& TheRadarColour() {
     uint32_t colour = game::Opt().radar_colour;
@@ -594,14 +600,15 @@ bool DrawRadarSprite(X86Context& ctx, const game::SharpSprite& s) {
     float down = screen.h / kFrameHeight;
     uint32_t side = uint32_t(std::lround(s.h * down));
     if (side < 16) return false;
-    Made* made = Find({5, int(side), 0, 0, false}, [&] { return DrawRadar(side); });
+    bool arcs = game::Opt().radar == 2;
+    Made* made = Find({5, int(side), 0, 0, arcs}, [&] { return DrawRadar(side, arcs); });
     if (!made) return false;
     kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
     float middle_x = (s.x + s.w / 2) * screen.w / kFrameWidth;
     float q = float(side);
     const RadarColour& c = TheRadarColour();
-    uint32_t colours[] = {kDisc, c.slots, c.lines, c.mark};
-    for (int i = 0; i < 4; i++) {
+    uint32_t colours[] = {kDisc, c.lines, c.mark};
+    for (int i = 0; i < 3; i++) {
         Pixels p{std::round(middle_x - q / 2), std::round(s.y * down), q, q, false, false, i & 1 ? q : 0, i & 2 ? q : 0};
         Queue(ctx, p, screen, float(made->side), s.item, colours[i]);
     }
