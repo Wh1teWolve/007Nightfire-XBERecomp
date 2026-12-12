@@ -47,7 +47,7 @@ bool g_display_held = false;
 Settings g_display;
 std::string g_display_monitor;  // the held monitor, beside g_display
 
-const char* const kPages[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "DEBUG"};
+const char* const kPages[] = {"GAME SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "DEBUG"};
 constexpr int kInputPage = 1;
 constexpr int kPadPage = 2;
 constexpr int kDebugPage = 3;

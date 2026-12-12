@@ -20,7 +20,7 @@ struct Entry {
 };
 constexpr Entry kEntries[] = {
     // pages, sections and the panel's own
-    {"RECOMP SETTINGS", {u"Paramètres Recomp", u"Recomp-Einstellungen", u"Impostazioni Recomp", u"Configuración de Recomp", u"Recomp-instellingen", u"Recomp-inställningar"}},
+    {"GAME SETTINGS", {u"Paramètres du jeu", u"Spieleinstellungen", u"Impostazioni di gioco", u"Configuración del juego", u"Spelinstellingen", u"Spelinställningar"}},
     {"MOUSE AND KEYBOARD", {u"Souris et clavier", u"Maus und Tastatur", u"Mouse e tastiera", u"Ratón y teclado", u"Muis en toetsenbord", u"Mus och tangentbord"}},
     {"CONTROLLER", {u"Manette", u"Controller", u"Controller", u"Controlador", u"Controller", u"Handkontroll"}},
     {"DISPLAY", {u"Affichage", u"Anzeige", u"Video", u"Pantalla", u"Weergave", u"Bild"}},
@@ -49,7 +49,7 @@ constexpr Entry kEntries[] = {
     {"Press a controller button to bind, Escape cancels", {u"Appuyez sur un bouton de la manette, Échap pour annuler", u"Controller-Taste drücken, Escape bricht ab", u"Premi un pulsante del controller, Esc per annullare", u"Pulsa un botón del controlador, Escape cancela", u"Druk op een controllerknop, Escape annuleert", u"Tryck på en knapp på handkontrollen, Escape avbryter"}},
     {"Right click or Delete clears the key", {u"Clic droit ou Suppr pour effacer la touche", u"Rechtsklick oder Entf löscht die Taste", u"Clic destro o Canc per cancellare il tasto", u"Clic derecho o Supr borra la tecla", u"Rechtsklik of Delete wist de toets", u"Högerklicka eller Delete rensar tangenten"}},
 
-    // RECOMP SETTINGS rows
+    // GAME SETTINGS rows
     {"MONITOR", {u"Écran", u"Monitor", u"Monitor", u"Monitor", u"Monitor", u"Bildskärm"}},
     {"DISPLAY MODE", {u"Mode d'affichage", u"Anzeigemodus", u"Modalità schermo", u"Modo de pantalla", u"Weergavemodus", u"Visningsläge"}},
     {"RESOLUTION", {u"Résolution", u"Auflösung", u"Risoluzione", u"Resolución", u"Resolutie", u"Upplösning"}},
