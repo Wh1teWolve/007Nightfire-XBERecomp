@@ -611,6 +611,15 @@ std::string StepCrosshairSize(Settings&, int step) {
     return std::to_string(size) + "%";
 }
 
+std::string StepCrosshairWidth(Settings&, int step) {
+    uint32_t& width = game::Opt().crosshair_width;
+    constexpr int most = int(game::kMaxCrosshairWidth);
+    int value = int(std::min(width, game::kMaxCrosshairWidth));
+    if (step) value = std::clamp(value + step, 0, most);
+    width = uint32_t(value);
+    return width ? std::to_string(width) + " PX" : "AUTOMATIC";
+}
+
 std::string StepCrosshairStroke(Settings&, int step) {
     bool& stroke = game::Opt().crosshair_stroke;
     if (step) stroke = !stroke;
@@ -801,6 +810,7 @@ enum RowId {
     kCrosshairTypeRow,
     kCrosshairColourRow,
     kCrosshairSizeRow,
+    kCrosshairWidthRow,
     kCrosshairStrokeRow,
     kStrokeColourRow,
     kHealthBarRow,
@@ -886,6 +896,7 @@ constexpr StepFn kSteps[] = {
     StepCrosshairType,
     StepCrosshairColour,
     StepCrosshairSize,
+    StepCrosshairWidth,
     StepCrosshairStroke,
     StepStrokeColour,
     StepHealthBar,
@@ -995,6 +1006,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kCrosshairTypeRow, "CROSSHAIR TYPE"},
     {Kind::Value, kCrosshairColourRow, "CROSSHAIR COLOUR"},
     {Kind::Value, kCrosshairSizeRow, "CROSSHAIR SIZE"},
+    {Kind::Value, kCrosshairWidthRow, "CROSSHAIR WIDTH"},
     {Kind::Value, kCrosshairStrokeRow, "CROSSHAIR STROKE"},
     {Kind::Value, kStrokeColourRow, "CROSSHAIR STROKE COLOUR"},
     {Kind::Value, kHealthBarRow, "SINGLE PLAYER HEALTH BAR"},
@@ -1288,6 +1300,7 @@ void RestoreDefaults(int page) {
     game::Opt().crosshair_type = game::Options{}.crosshair_type;
     game::Opt().crosshair_colour = game::Options{}.crosshair_colour;
     game::Opt().crosshair_size = game::Options{}.crosshair_size;
+    game::Opt().crosshair_width = game::Options{}.crosshair_width;
     game::Opt().crosshair_stroke = game::Options{}.crosshair_stroke;
     game::Opt().crosshair_stroke_colour = game::Options{}.crosshair_stroke_colour;
     game::Opt().health_bar = game::Options{}.health_bar;

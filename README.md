@@ -48,6 +48,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Crosshair Type** - Cross (the original), dot, ring, or cross and dot.
 - **Crosshair Colour** - Red (the original), green, cyan, blue, yellow, orange, pink, white or black.
 - **Crosshair Size** - From 50% to 300% of the original. The crosshair settings apply in single player on foot and in multiplayer; the driving missions keep their own.
+- **Crosshair Width** - How thick the lines are, from 1 to 12 pixels whatever the size, or Automatic (the default), which follows the size. The dot has no lines, so it follows the size alone.
 - **Crosshair Stroke** - A line one pixel wide around the crosshair, so that it stands out on any background. Off by default.
 - **Crosshair Stroke Colour** - Black (the default), white, red, green, cyan, blue, yellow, orange or pink.
 - **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses, with its original art read from your game files. It is for the missions on foot.

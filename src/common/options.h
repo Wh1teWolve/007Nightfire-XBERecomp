@@ -26,6 +26,7 @@ inline constexpr uint32_t kMinImpactSize = 100;  // percent, of dust and smoke a
 inline constexpr uint32_t kMaxImpactSize = 400;
 inline constexpr uint32_t kMinCrosshair = 50;  // percent of the game's size
 inline constexpr uint32_t kMaxCrosshair = 300;
+inline constexpr uint32_t kMaxCrosshairWidth = 12;  // pixels
 inline constexpr uint32_t kMinRadar = 100;  // percent of the game's size
 inline constexpr uint32_t kMaxRadar = 150;
 // crosshair_type
@@ -118,6 +119,7 @@ struct Options {
     // the HUD (src/game/sharp_hud.cpp, src/game/health_bar.cpp, src/game/name_colours.cpp)
     uint32_t crosshair_colour = 0;  // 0 the game's red, then green, cyan, blue, yellow, orange, pink, white, black
     uint32_t crosshair_size = 100;  // percent of the game's, 50 to 300
+    uint32_t crosshair_width = 0;  // its lines', in pixels; 0 follows the size
     uint32_t health_bar = 0;  // in single player: 0 the game's wheel, 1 the multiplayer's line
     uint32_t crosshair_type = 0;  // kCrosshairCross and on
     bool crosshair_stroke = false;  // a line one pixel wide around it

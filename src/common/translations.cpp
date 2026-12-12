@@ -89,6 +89,7 @@ constexpr Entry kEntries[] = {
     {"CROSS AND DOT", {u"Croix et point", u"Kreuz und Punkt", u"Croce e punto", u"Cruz y punto", u"Kruis en punt", u"Kors och punkt"}},
     {"CROSSHAIR COLOUR", {u"Couleur du viseur", u"Fadenkreuzfarbe", u"Colore del mirino", u"Color de la mira", u"Kleur van richtkruis", u"Siktets färg"}},
     {"CROSSHAIR SIZE", {u"Taille du viseur", u"Fadenkreuzgröße", u"Dimensione del mirino", u"Tamaño de la mira", u"Grootte van richtkruis", u"Siktets storlek"}},
+    {"CROSSHAIR WIDTH", {u"Épaisseur du viseur", u"Fadenkreuzbreite", u"Spessore del mirino", u"Grosor de la mira", u"Dikte van richtkruis", u"Siktets tjocklek"}},
     {"CROSSHAIR STROKE", {u"Contour du viseur", u"Fadenkreuzkontur", u"Contorno del mirino", u"Contorno de la mira", u"Omlijning van richtkruis", u"Siktets kontur"}},
     {"CROSSHAIR STROKE COLOUR", {u"Couleur du contour du viseur", u"Farbe der Fadenkreuzkontur", u"Colore del contorno del mirino", u"Color del contorno de la mira", u"Kleur van omlijning", u"Konturens färg"}},
     {"RED", {u"Rouge", u"Rot", u"Rosso", u"Rojo", u"Rood", u"Röd"}},

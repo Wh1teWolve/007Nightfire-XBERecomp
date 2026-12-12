@@ -356,6 +356,7 @@ const app::GameInfo app::kGame = {
                 {"xbox_button_pictures", &game::Opt().xbox_buttons, nullptr},
                 {"crosshair_colour", nullptr, &game::Opt().crosshair_colour},
                 {"crosshair_size", nullptr, &game::Opt().crosshair_size},
+                {"crosshair_width", nullptr, &game::Opt().crosshair_width},
                 {"crosshair_stroke", &game::Opt().crosshair_stroke, nullptr},
                 {"crosshair_stroke_colour", nullptr, &game::Opt().crosshair_stroke_colour},
                 {"health_bar", nullptr, &game::Opt().health_bar},
