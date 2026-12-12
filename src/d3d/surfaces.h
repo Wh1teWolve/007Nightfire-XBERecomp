@@ -3,8 +3,8 @@
 
 #include "d3d/backend_common.h"
 
-// What a level's textures are pictures of, for the surface pass (surface_hlsl.h): found once for each texture from its
-// pixels, or from a list. Drawn into the scene's stencil beside the character mark.
+// What a level's textures are pictures of, for the surface pass (surface_hlsl.h): looked up once for each texture in a
+// list of the game's own (surface_list.inc). Drawn into the scene's stencil beside the character mark.
 namespace gpu::surfaces {
 
 enum class Kind : uint8_t {

@@ -5,9 +5,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 #include "common/options.h"
+#include "game/bones.h"
 #include "game/scene_pass.h"
 #include "kernel/memory.h"
 
@@ -32,6 +34,13 @@ constexpr int kMostListed = 256;
 constexpr float kFlakes = 0.3f;  // the share of cells with one
 constexpr float kFlakesLit = 0.75f;
 constexpr float kFall[3] = {0.5f, -1.1f, 0.25f};  // metres a second
+
+// under a roof the flakes start this far off: what is seen through a door or a window
+constexpr float kFlakesFrom = 0.4f;
+constexpr float kFlakesFromInside = 14;
+constexpr float kRoof = 15;
+constexpr uint32_t kFirstThing = 0x1DF34C;
+constexpr uint32_t kNextThing = 0x14;
 
 struct Print {
     float at[3];
@@ -94,6 +103,49 @@ void AddNearLights(const float (&eye)[3], float* out) {
     }
 }
 
+uint32_t PlayerAt(const float (&eye)[3]) {
+    constexpr float kItsOwn = 2;
+    uint32_t best = 0;
+    float nearest = kItsOwn * kItsOwn;
+    uint32_t thing = R32(kFirstThing);
+    for (int i = 0; thing && i < 4096; i++, thing = R32(thing + kNextThing)) {
+        if (G<uint8_t>(thing + bones::kObjectType) != bones::kPlayer) continue;
+        bones::V at = G<bones::V>(thing + bones::kPosition);
+        float place[3] = {at.x, at.y, at.z};
+        float away = Squared(place, eye);
+        if (away >= nearest) continue;
+        nearest = away;
+        best = thing;
+    }
+    return best;
+}
+
+// how far from the eye the flakes start, eased as the player goes in or out
+float FlakesFrom(X86Context& ctx, const float (&eye)[3], float now) {
+    struct Cover {
+        float inside = 0;
+        float when = 0;
+    };
+    static std::unordered_map<uint32_t, Cover> covers;
+    uint32_t player = PlayerAt(eye);
+    if (!player) return kFlakesFrom;
+    const bones::V from{eye[0], eye[1], eye[2]};
+    constexpr float kAside = 0.6f;
+    int roofs = 0;
+    for (auto [x, z] : {std::pair{0.0f, 0.0f}, {kAside, 0.0f}, {-kAside, 0.0f}, {0.0f, kAside}, {0.0f, -kAside}}) {
+        roofs += bones::Ray(ctx, player, from, from + bones::V{x, 1, z} * kRoof, bones::kLevelOnly).met;
+    }
+    constexpr int kMostOfThem = 4;
+    constexpr float kEase = 0.6f;  // seconds
+    auto [it, fresh] = covers.try_emplace(player);
+    Cover& c = it->second;
+    float way = roofs >= kMostOfThem ? 1.0f : -1.0f;
+    float step = fresh || now - c.when > kEase ? 1.0f : (now - c.when) / kEase;
+    c.inside = std::clamp(c.inside + way * step, 0.0f, 1.0f);
+    c.when = now;
+    return kFlakesFrom + (kFlakesFromInside - kFlakesFrom) * c.inside;
+}
+
 // the nearest prints, how fresh in whole hundredths and the turn as the fraction
 size_t AddPrints(const float (&eye)[3], float now, float* out) {
     constexpr float kWholeTurn = 0.999f;
@@ -127,7 +179,7 @@ void game::AddFootprint(const float place[3], float turn) {
     g_prints[g_next_print++] = {{place[0], place[1], place[2]}, part - std::floor(part), now};
 }
 
-void game::ApplySurfaces(bool late) {
+void game::ApplySurfaces(X86Context& ctx, bool late) {
     const Options& o = Opt();
     PassParams p = BasePassParams();
     p[9] = gpu::kAoSurface;
@@ -143,7 +195,7 @@ void game::ApplySurfaces(bool late) {
     on[3] = o.bumps;
     // the renderer takes the flakes and the wetness down while the game draws no snow or rain
     float* weather = more + 4 * 4;
-    weather[0] = o.snow;
+    weather[0] = o.snow ? 1 + FlakesFrom(ctx, eye, now) : 0;
     weather[1] = o.snow ? kFlakes : 0;
     weather[2] = o.reflections;
     float* flakes = more + 5 * 4;

@@ -211,10 +211,10 @@ X86_EXTERN_FUNC(__imp__sub_000DA890);
 X86_FUNC(sub_000DA890) {
     uint16_t list = kernel::R16(ctx.esp + 8);
     __imp__sub_000DA890(ctx, base);
-    if (list == kAdditiveList && game::Opt().water && Perspective()) game::ApplySurfaces(true);
+    if (list == kAdditiveList && game::Opt().water && Perspective()) game::ApplySurfaces(ctx, true);
     if (list != kOpaqueList || !Perspective()) return;
     if (game::Opt().ambient_occlusion) ApplyOcclusion();
     if (game::Opt().contact_shadows) ApplyContactShadows();
     if (game::Opt().shot_lights) ApplyLights();
-    if (game::MarksSurfaces()) game::ApplySurfaces(false);
+    if (game::MarksSurfaces()) game::ApplySurfaces(ctx, false);
 }

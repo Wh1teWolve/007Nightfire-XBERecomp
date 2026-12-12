@@ -3,8 +3,8 @@
 // The surface pass, after kAoHlsl: waves, reflections, snow and bumps on what the stencil marks (surfaces.h). The
 // water's waves and shading, the snow's sparkle, prints and flakes come from 007 Nightfire Remastered (MIT,
 // third_party/nightfire_remastered).
-// more[0..2]: the view to the world, rows; [3]: seconds, then water, reflections and bumps on or off; [4]: snow on,
-// flakes, wetness, prints; [5]: how far the flakes have come (metres), their brightness; [6] on: kSurfaceLights
+// more[0..2]: the view to the world, rows; [3]: seconds, then water, reflections and bumps on or off; [4]: none
+// without snow, else 1 and how far off the flakes start, then flakes, wetness, prints; [5]: how far the flakes have come (metres), their brightness; [6] on: kSurfaceLights
 // lights, two each (place in the view and reach, colour); [18] on: the prints (place, whole hundredths of how fresh
 // and the turn in the fraction)
 namespace gpu {
@@ -232,13 +232,13 @@ float Flakes(float3 c) {
     way += (abs(way) < 1e-5) * 2e-5;
     float pixel = 2 * proj.y / vp.w;
     for (int layer = 0; layer < 3; layer++) {
-        float side = kSide[layer], end = min(far, kTo[layer]);
-        if (kFrom[layer] >= end) break;
+        float side = kSide[layer], start = max(kFrom[layer], more[4].x - 1), end = min(far, kTo[layer]);
+        if (start >= end) continue;
         float3 from = eye - more[5].xyz * (1 + 0.15 * layer) + float3(17.3, 5.1, 9.7) * layer * side;
-        float3 at = from + way * kFrom[layer], cell = floor(at / side);
+        float3 at = from + way * start, cell = floor(at / side);
         float3 go = sign(way), across = abs(side / way);
-        float3 next = kFrom[layer] + ((cell + max(go, 0)) * side - at) / way;
-        float t = kFrom[layer];
+        float3 next = start + ((cell + max(go, 0)) * side - at) / way;
+        float t = start;
         for (int k = 0; k < 16 && t < end; k++) {
             float3 h = Hash3(cell + layer * 4099);
             if (h.x < more[4].y) {
@@ -246,7 +246,7 @@ float Flakes(float3 c) {
                 flake.x += sin(more[3].x * (0.6 + h.y) + h.z * 6.28) * 0.1;
                 flake.z += cos(more[3].x * (0.5 + h.z) + h.y * 6.28) * 0.1;
                 float along = dot(flake - from, way);
-                if (along > kFrom[layer] && along < end) {
+                if (along > start && along < end) {
                     float size = 0.01 + 0.01 * h.y, seen = max(size, along * pixel * 1.5);
                     float a = saturate(1.2 - length(from + way * along - flake) / seen);
                     a *= a * min(1, size * size / (seen * seen) * 4) * saturate(1.15 - along / 45);
