@@ -109,7 +109,7 @@ constexpr Panel kPanels[] = {{kHealthRing, kLeft},  // health ring
                              {0x181138, kAuto},   // multiplayer health bar
                              {0x181180, kAuto},
                              {0x1812D4, kAuto},
-                             {0x1806D8, kAuto},   // multiplayer radar
+                             {0x1806D8, kRight},  // multiplayer radar
                              {0x180EC4, kRight}};  // Equinox's missile silos
 
 uint32_t g_view = 0;  // while its 2D layer draws
@@ -325,15 +325,65 @@ constexpr uint32_t kTargetWidth = 0x20;    // from the stack pointer at 0xB5BB9,
 int g_names_view = 0;  // the player whose names 0xB54D0 places
 
 void CenterOnWorld(uint32_t item, float half) {
-    uint32_t view = kernel::R32(kViews + uint32_t(g_names_view) * 4);
-    if (!item || !view) return;
+    if (!item) return;
     int16_t& x = kernel::G<int16_t>(item + kItemX);
-    float left = kernel::G<float>(view + kViewLeft);
-    float center = float(x) - left + half;
-    Unnarrow(center, uint32_t(g_names_view), kCenter);
-    x = int16_t(std::lround(left + center - half));
+    // the panels draw on the whole frame, whichever part of it is the player's view
+    float center = kFrameMiddleX + (float(x) + half - kFrameMiddleX) / game::NarrowShare();
+    x = int16_t(std::lround(center - half));
     std::lock_guard<std::mutex> lock(g_lock);
     g_markers[item] = kCenter;
+}
+
+// The radar's place, kept from when its item was made: its size setting leaves its right and top side there. The game
+// puts the others on it by the item's place and size, so this comes before its frame.
+struct RadarPlace {
+    int16_t x, w, h;
+};
+std::unordered_map<uint32_t, RadarPlace> g_radars;  // by item
+
+constexpr uint32_t kItemW = 0x2C;
+constexpr uint32_t kItemH = 0x2E;
+
+int RadarPercent() { return int(std::clamp(game::Opt().radar_size, game::kMinRadar, game::kMaxRadar)); }
+
+void SizeRadar(uint32_t slot) {
+    uint32_t items = slot ? kernel::R32(slot + kSlotItems) : 0;
+    uint32_t radar = items ? kernel::R32(items) : 0;
+    if (!radar) return;
+    int16_t& x = kernel::G<int16_t>(radar + kItemX);
+    int16_t& w = kernel::G<int16_t>(radar + kItemW);
+    int16_t& h = kernel::G<int16_t>(radar + kItemH);
+    std::lock_guard<std::mutex> lock(g_lock);
+    const RadarPlace& own = g_radars.try_emplace(radar, RadarPlace{x, w, h}).first->second;
+    w = int16_t(own.w * RadarPercent() / 100);
+    h = int16_t(own.h * RadarPercent() / 100);
+    x = int16_t(own.x + own.w - w);
+}
+
+// The radar is the slot's own item. The first half of the added ones are the others on it, by kind from 0x1819A0: the
+// objectives keep their icons, 8 texels wide, and the players' 4 wide squares become dots.
+void MarkRadar(uint32_t slot, uint32_t added, uint32_t count) {
+    constexpr uint32_t kItemUw = 0x34;
+    constexpr uint32_t kItemVh = 0x36;
+    constexpr int16_t kPlayerSquare = 4;
+    uint32_t items = slot ? kernel::R32(slot + kSlotItems) : 0;
+    uint32_t radar = items ? kernel::R32(items) : 0;
+    auto mark = [](uint32_t item, bool minimal, game::Sharp what) {
+        if (!item) return;
+        if (minimal) return game::MarkSharp(item, what);
+        if (game::SharpItem(item) == what) game::ForgetSharp(item);
+    };
+    bool minimal = game::Opt().radar != 0;
+    mark(radar, minimal, game::Sharp::Radar);
+    for (uint32_t i = 0; added && i < count / 2; i++) {
+        uint32_t item = kernel::R32(added + i * 4);
+        if (!item) continue;
+        for (uint32_t side : {0u, 2u}) {  // across and down: a texel is a pixel at 100%
+            int texels = kernel::G<int16_t>(item + kItemUw + side);
+            kernel::G<int16_t>(item + kItemW + side) = int16_t(texels * RadarPercent() / 100);
+        }
+        mark(item, minimal && kernel::G<int16_t>(item + kItemUw) == kPlayerSquare, game::Sharp::RadarDot);
+    }
 }
 
 }  // namespace
@@ -351,8 +401,10 @@ X86_FUNC(sub_000B54D0) {
         for (uint32_t i = 0; i < count; i++) g_markers.erase(kernel::R32(added + i * 4));
     }
     g_names_view = controller ? kernel::G<int8_t>(controller + kControllerPlayer) : 0;
+    SizeRadar(slot);
     __imp__sub_000B54D0(ctx, base);
     game::ColourNames(uint32_t(g_names_view), added, count);
+    MarkRadar(slot, added, count);
 }
 
 void NameOnWorld(X86Context& ctx, uint8_t*) { CenterOnWorld(ctx.ecx, kernel::G<float>(ctx.esp + kNameHalfWidth)); }
@@ -394,6 +446,11 @@ X86_FUNC(sub_000B6AA0) {
     uint32_t hud = kind == 0x02 || kind == 0x11 ? 0 : kernel::R32(player + kPlayerHud);
     if (!hud) return;
     game::PlaceHealthBar(hud);
+    // the panels draw on the whole frame: the right side of a view on its left half is the frame's middle
+    constexpr uint32_t kMultiplayer = 0x260018;
+    uint32_t index = uint32_t(kernel::G<int8_t>(player + kControllerPlayer));
+    uint32_t view = kernel::R32(kMultiplayer) && index < kPlayerViews ? kernel::R32(kViews + index * 4) : 0;
+    float view_right = view ? kernel::G<float>(view + kViewRight) / kFrameWidth : kRight;
     std::lock_guard<std::mutex> lock(g_lock);
     for (uint32_t s = 0; s < kSlotCount; s++) {
         uint32_t slot = hud + kHudSlots + s * kSlotSize;
@@ -407,7 +464,7 @@ X86_FUNC(sub_000B6AA0) {
                 uint32_t item = kernel::R32(items + i * 4);
                 if (!item) continue;
                 bool icon = descriptor == kHealthRing && i == kActionIcon;
-                g_anchors[item] = icon ? kRight : panel.anchor;
+                g_anchors[item] = icon || panel.anchor == kRight ? view_right : panel.anchor;
             }
         }
     }
@@ -420,6 +477,7 @@ X86_FUNC(sub_000CEC90) {
     std::lock_guard<std::mutex> lock(g_lock);
     g_anchors.erase(ctx.eax);
     g_markers.erase(ctx.eax);
+    g_radars.erase(ctx.eax);
     game::ForgetSharp(ctx.eax);
 }
 

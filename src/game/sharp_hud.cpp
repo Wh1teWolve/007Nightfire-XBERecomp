@@ -208,6 +208,45 @@ Picture DrawGrapplePoint(float k) {
     return p;
 }
 
+// The minimal radar, in the weapon wheel's look: a see-through dark disc, then to its right its rings, then the mark of
+// the player in the middle, which points ahead. Others are drawn up to 0.45 of the side off the middle.
+Picture DrawRadar(uint32_t side) {
+    constexpr float kDisc = 0.45f, kRim = 0.85f, kInner = 0.35f;  // how much of each shows
+    Picture p = Blank(side * 3);
+    float middle = float(side) / 2, reach = float(side) * 0.47f;
+    float line = std::max(1.0f, float(side) / 90);
+    float tall = float(side) * 0.05f, half = float(side) * 0.04f;  // the mark's, from the middle
+    for (uint32_t y = 0; y < side; y++) {
+        for (uint32_t x = 0; x < side; x++) {
+            float dx = float(x) + 0.5f - middle, dy = float(y) + 0.5f - middle;
+            float r = std::hypot(dx, dy);
+            float rim = In(line / 2 - std::fabs(r - reach + line / 2)), inner = In(line / 2 - std::fabs(r - reach / 2));
+            // an arrowhead notched at its back
+            float side_edge = (dy + tall) * half / (2 * tall) - std::fabs(dx);
+            float back = tall - dy - (half - std::fabs(dx)) * 0.6f;
+            uint8_t* row = p.alpha.data() + size_t(y) * p.width + x;
+            row[0] = Byte(kDisc * In(reach - r));
+            row[side] = Byte(std::max(kRim * rim, kInner * inner));
+            row[side * 2] = Byte(std::min(In(side_edge), In(back)));
+        }
+    }
+    return p;
+}
+
+// someone on the minimal radar: a dot, and to its right the dark edge around it
+Picture DrawRadarDot(uint32_t side) {
+    Picture p = Blank(side * 2);
+    float middle = float(side) / 2, edge = std::max(1.0f, float(side) / 8), dot = middle - edge;
+    for (uint32_t y = 0; y < side; y++) {
+        for (uint32_t x = 0; x < side; x++) {
+            float r = std::hypot(float(x) + 0.5f - middle, float(y) + 0.5f - middle);
+            p.alpha[size_t(y) * p.width + x] = Byte(In(dot - r));
+            p.alpha[size_t(y) * p.width + side + x] = Byte(0.6f * In(middle - r));
+        }
+    }
+    return p;
+}
+
 // the game's picture of the texture set, as alpha; empty when it is in another form
 Picture GamePicture() {
     constexpr uint32_t kA8R8G8B8 = 0x06;  // swizzled
@@ -494,6 +533,53 @@ bool DrawGrappleSprite(X86Context& ctx, const game::SharpSprite& s) {
     return true;
 }
 
+bool DrawRadarSprite(X86Context& ctx, const game::SharpSprite& s) {
+    // the weapon wheel's dark, edge and mark; a sprite's colour is full at half
+    constexpr uint32_t kDisc = 0xFF080706, kRings = 0xFF645A4E, kPlayer = 0xFF765630;
+    Screen screen = TheScreen();
+    float down = screen.h / kFrameHeight;
+    uint32_t side = uint32_t(std::lround(s.h * down));
+    if (side < 16) return false;
+    Made* made = Find({5, int(side), 0, 0, false}, [&] { return DrawRadar(side); });
+    if (!made) return false;
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    float middle_x = (s.x + s.w / 2) * screen.w / kFrameWidth;
+    float q = float(side), from = 0;
+    for (uint32_t colour : {kDisc, kRings, kPlayer}) {
+        Pixels p{std::round(middle_x - q / 2), std::round(s.y * down), q, q, false, false, from};
+        Queue(ctx, p, screen, float(made->side), s.item, colour);
+        from += q;
+    }
+    return true;
+}
+
+// a sprite's colour is full at half, and the game's two teams go past that, which a small square hides but pales a dot
+uint32_t WithinFull(uint32_t colour) {
+    constexpr uint32_t kFull = 0x7F;
+    uint32_t red = colour >> 16 & 0xFF, green = colour >> 8 & 0xFF, blue = colour & 0xFF;
+    uint32_t most = std::max({red, green, blue, kFull});
+    auto scaled = [most](uint32_t c) { return c * kFull / most; };
+    return (colour & 0xFF000000) | scaled(red) << 16 | scaled(green) << 8 | scaled(blue);
+}
+
+// the game puts the corner of its square where the other player is; the dot has its middle there
+bool DrawRadarDotSprite(X86Context& ctx, const game::SharpSprite& s) {
+    constexpr float kSize = 1.5f;  // of the square, its edge included
+    constexpr uint32_t kEdge = 0xFF080706;
+    Screen screen = TheScreen();
+    float down = screen.h / kFrameHeight;
+    uint32_t side = std::max(4u, uint32_t(std::lround(s.h * kSize * down)));
+    Made* made = Find({6, int(side), 0, 0, false}, [&] { return DrawRadarDot(side); });
+    if (!made) return false;
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    float q = float(side);
+    Pixels p{std::round(s.x * screen.w / kFrameWidth - q / 2), std::round(s.y * down - q / 2), q, q, false, false, q};
+    Queue(ctx, p, screen, float(made->side), s.item, kEdge);
+    p.from = 0;
+    Queue(ctx, p, screen, float(made->side), s.item, WithinFull(s.colour));
+    return true;
+}
+
 }  // namespace
 
 void game::MarkSharp(uint32_t item, Sharp what) {
@@ -517,6 +603,8 @@ bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
         case Sharp::Crosshair: return DrawCrosshairSprite(ctx, sprite);
         case Sharp::Scope: return DrawScopeSprite(ctx, sprite);
         case Sharp::GrapplePoint: return DrawGrappleSprite(ctx, sprite);
+        case Sharp::Radar: return DrawRadarSprite(ctx, sprite);
+        case Sharp::RadarDot: return DrawRadarDotSprite(ctx, sprite);
         default: return DrawBarSprite(ctx, what, sprite);
     }
 }
