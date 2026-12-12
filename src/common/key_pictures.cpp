@@ -104,6 +104,11 @@ game::KeyPicture Make(const std::string& key) {
 
 }  // namespace
 
+game::KeyPicture game::MakePicture(int width, int height, std::vector<uint32_t> bgra) {
+    Level level{uint32_t(width), uint32_t(height), std::move(bgra)};
+    return {MakeTexture(std::move(level)), width, height, width, height};
+}
+
 const game::KeyPicture& game::KeyPictureOf(const std::string& key) {
     static std::unordered_map<std::string, KeyPicture> pictures;
     auto it = pictures.find(key);

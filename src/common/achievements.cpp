@@ -1,5 +1,6 @@
 #include "common/achievements.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <ctime>
@@ -46,21 +47,22 @@ struct Mission {
     const char* name;
     uint32_t level;
     bool bond_moves;  // it has some to find
+    uint32_t image;   // the mission menu's of it
 };
 constexpr int kMissionCount = 12;
 constexpr std::array<Mission, kMissionCount> kMissions = {{
-    {"paris_prelude", "Paris Prelude", 0x09000001, false},
-    {"the_exchange", "The Exchange", 0x07000005, true},
-    {"alpine_escape", "Alpine Escape", 0x09000005, true},
-    {"enemies_vanquished", "Enemies Vanquished", 0x09000006, true},
-    {"double_cross", "Double Cross", 0x07000001, true},
-    {"night_shift", "Night Shift", 0x07000009, true},
-    {"chain_reaction", "Chain Reaction", 0x0700000C, true},
-    {"phoenix_fire", "Phoenix Fire", 0x07000011, true},
-    {"deep_descent", "Deep Descent", 0x09000002, true},
-    {"island_infiltration", "Island Infiltration", 0x09000003, true},
-    {"countdown", "Countdown", 0x07000014, true},
-    {"equinox", "Equinox", 0x0700001B, false},
+    {"paris_prelude", "Paris Prelude", 0x09000001, false, 0x03000085},
+    {"the_exchange", "The Exchange", 0x07000005, true, 0x03000084},
+    {"alpine_escape", "Alpine Escape", 0x09000005, true, 0x030000B0},
+    {"enemies_vanquished", "Enemies Vanquished", 0x09000006, true, 0x030000B2},
+    {"double_cross", "Double Cross", 0x07000001, true, 0x0300008C},
+    {"night_shift", "Night Shift", 0x07000009, true, 0x0300008E},
+    {"chain_reaction", "Chain Reaction", 0x0700000C, true, 0x0300008D},
+    {"phoenix_fire", "Phoenix Fire", 0x07000011, true, 0x0300008F},
+    {"deep_descent", "Deep Descent", 0x09000002, true, 0x030000AE},
+    {"island_infiltration", "Island Infiltration", 0x09000003, true, 0x030000AF},
+    {"countdown", "Countdown", 0x07000014, true, 0x03000151},
+    {"equinox", "Equinox", 0x0700001B, false, 0x03000142},
 }};
 constexpr int kLastMission = kMissionCount - 1;
 constexpr uint32_t kMissionPoints = 10;
@@ -96,18 +98,38 @@ struct Feat {
     const char* title;
     const char* description;
     uint32_t points;
-    bool (*met)(int mission);
+    bool (*met)(int mission);  // null for those won as the game is played (game/feats.cpp)
+    uint32_t image;
     uint32_t medal = 0;  // counted towards every mission's
+    uint32_t goal = 0;   // how many of something it takes
 };
 constexpr Feat kFeats[] = {
-    {"gold_standard", "Gold Standard", "Earn a gold medal on any mission.", 10, Gold},
-    {"platinum_standard", "Platinum Standard", "Earn a platinum medal on any mission.", 25, Platinum},
-    {"golden_service", "Golden Service", "Hold a gold medal on every mission.", 50, AllGold, kGoldTarget},
-    {"platinum_service", "Platinum Service", "Hold a platinum medal on every mission.", 100, AllPlatinum,
+    {"gold_standard", "Gold Standard", "Earn a gold medal on any mission.", 10, Gold, 0x0300013E},
+    {"platinum_standard", "Platinum Standard", "Earn a platinum medal on any mission.", 25, Platinum, 0x0300013F},
+    {"golden_service", "Golden Service", "Hold a gold medal on every mission.", 50, AllGold, 0x030000ED, kGoldTarget},
+    {"platinum_service", "Platinum Service", "Hold a platinum medal on every mission.", 100, AllPlatinum, 0x0300019C,
      kPlatinumTarget},
-    {"double_o", "Double-O Status", "Complete any mission on 00 Agent.", 10, As00Agent},
-    {"licensed_to_thrill", "Licensed to Thrill", "Complete Equinox on 00 Agent.", 50, LastAs00Agent},
-    {"bond_moves", "Shaken, Not Stirred", "Find every Bond Move in a mission.", 10, AllBondMoves},
+    {"double_o", "Double-O Status", "Complete any mission on 00 Agent.", 10, As00Agent, 0x030000A7},
+    {"licensed_to_thrill", "Licensed to Thrill", "Complete Equinox on 00 Agent.", 50, LastAs00Agent, 0x03000194},
+    {"bond_moves", "Shaken, Not Stirred", "Find every Bond Move in a mission.", 10, AllBondMoves, 0x03000147},
+    {"golden_gun", "The Man with the Golden Gun", "Take down an enemy with the Golden Gun.", 15, nullptr, 0x0300011A},
+    {"view_to_a_kill", "A View to a Kill", "Take down an enemy more than 60 meters away.", 15, nullptr, 0x030000FE},
+    {"live_and_let_die", "Live and Let Die", "Take down three enemies with one explosion.", 25, nullptr, 0x03000108},
+    {"living_daylights", "The Living Daylights", "Take down 25 enemies with silenced weapons.", 15, nullptr, 0x030000F3,
+     0, 25},
+    {"jaws", "Nothing Up My Sleeve", "Take down 10 enemies with your bare hands.", 15, nullptr, 0x03000111, 0, 10},
+    {"last_round", "Make It Count", "Take down an enemy with the last round in the magazine.", 10, nullptr, 0x030000F0},
+    {"stunning", "Stunning Performance", "Use the stunner on an enemy.", 10, nullptr, 0x030000E6},
+    {"for_your_eyes_only", "For Your Eyes Only", "Take down an enemy while looking through the x-ray glasses.", 15,
+     nullptr, 0x030000E3},
+    {"hats_off", "Hats Off", "Take down an opponent with Oddjob's hat.", 15, nullptr, 0x03000116},
+    {"only_live_twice", "You Only Live Twice", "Complete a mission after dying in it.", 10, nullptr, 0x0300011E},
+    {"die_another_day", "Die Another Day", "Complete a mission with 10% health or less.", 25, nullptr, 0x030000C4},
+    {"no_time_to_die", "No Time to Die", "Complete a mission without taking any damage.", 50, nullptr, 0x0300010A},
+    {"say_cheese", "Say Cheese", "Take a picture in photo mode.", 10, nullptr, 0x030000DF},
+    {"world_is_not_enough", "The World Is Not Enough", "Play on 10 different multiplayer maps.", 25, nullptr,
+     0x03000137, 0, 10},
+    {"licence_to_kill", "Licence to Kill", "Take down 500 enemies.", 50, nullptr, 0x030000F2, 0, 500},
 };
 constexpr size_t kCount = kMissionCount + std::size(kFeats);
 
@@ -122,6 +144,8 @@ constexpr auto kShownFor = std::chrono::seconds(5);
 std::mutex g_lock;
 bool g_loaded = false;
 std::array<std::string, kCount> g_when;  // empty while locked
+std::array<uint32_t, kCount> g_progress{};  // towards a feat's goal
+std::array<std::vector<uint32_t>, kCount> g_things;  // what counted, where each counts once
 std::deque<Unlock> g_shown;  // the pop-up's, the first on screen
 Clock::time_point g_shown_since;
 
@@ -142,17 +166,28 @@ void Load() {
     try {
         toml::table t = toml::parse_file(File().string());
         for (size_t i = 0; i < kCount; i++) g_when[i] = t["unlocked"][IdOf(i)].value_or(std::string());
+        for (size_t i = 0; i < kCount; i++) {
+            g_progress[i] = t["progress"][IdOf(i)].value_or(0u);
+            const toml::array* things = t["counted"][IdOf(i)].as_array();
+            if (!things) continue;
+            for (const toml::node& thing : *things) g_things[i].push_back(thing.value_or(0u));
+        }
     } catch (const std::exception& e) {
         LOGE("achievements: the file could not be read: %s", e.what());
     }
 }
 
 void Save() {
-    toml::table unlocked;
+    toml::table unlocked, progress, counted;
     for (size_t i = 0; i < kCount; i++) {
         if (!g_when[i].empty()) unlocked.insert(IdOf(i), g_when[i]);
+        if (g_progress[i]) progress.insert(IdOf(i), int64_t(g_progress[i]));
+        if (g_things[i].empty()) continue;
+        toml::array things;
+        for (uint32_t thing : g_things[i]) things.push_back(int64_t(thing));
+        counted.insert(IdOf(i), things);
     }
-    std::ofstream(File()) << toml::table{{"unlocked", unlocked}} << "\n";
+    std::ofstream(File()) << toml::table{{"unlocked", unlocked}, {"progress", progress}, {"counted", counted}} << "\n";
 }
 
 std::string Today() {
@@ -176,11 +211,50 @@ void Award(size_t i) {
     LOGR("achievements: %s unlocked", IdOf(i));
 }
 
+// a locked feat's place in the lists, kCount for none
+size_t LockedFeat(std::string_view id) {
+    Load();
+    for (size_t i = kMissionCount; i < kCount; i++) {
+        if (id == IdOf(i)) return g_when[i].empty() ? i : kCount;
+    }
+    LOGE("achievements: there is no %.*s", int(id.size()), id.data());
+    return kCount;
+}
+
+void Step(size_t i) {
+    if (++g_progress[i] >= kFeats[i - kMissionCount].goal) Award(i);
+    Save();
+}
+
 }  // namespace
+
+bool MissionResultsUp() { return R32(kMenuPage) == kResultsPage && R32(kMissionState) == kSuccess; }
+
+void Achieve(std::string_view id) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    size_t i = LockedFeat(id);
+    if (i == kCount) return;
+    Award(i);
+    Save();
+}
+
+void CountTowards(std::string_view id) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    size_t i = LockedFeat(id);
+    if (i != kCount) Step(i);
+}
+
+void CountOnce(std::string_view id, uint32_t thing) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    size_t i = LockedFeat(id);
+    if (i == kCount || std::ranges::find(g_things[i], thing) != g_things[i].end()) return;
+    g_things[i].push_back(thing);
+    Step(i);
+}
 
 void AchievementsFrame() {
     static bool logged = false;
-    bool done = R32(kMenuPage) == kResultsPage && R32(kMissionState) == kSuccess;
+    bool done = MissionResultsUp();
     if (!done) {
         logged = false;
         return;
@@ -195,7 +269,7 @@ void AchievementsFrame() {
     bool awarded = false;
     for (size_t i = 0; i < kCount; i++) {
         if (!g_when[i].empty()) continue;
-        bool met = i < kMissionCount ? int(i) == mission : kFeats[i - kMissionCount].met(mission);
+        bool met = i < kMissionCount ? int(i) == mission : kFeats[i - kMissionCount].met && kFeats[i - kMissionCount].met(mission);
         if (!met) continue;
         Award(i);
         awarded = true;
@@ -213,11 +287,14 @@ std::vector<Achievement> Achievements() {
         a.title = TitleOf(i);
         a.description = mission ? "Complete " + a.title + "." : kFeats[i - kMissionCount].description;
         a.points = PointsOf(i);
+        a.image = mission ? kMissions[i].image : kFeats[i - kMissionCount].image;
         a.when = g_when[i];
         a.unlocked = !a.when.empty();
         uint32_t medal = mission ? 0 : kFeats[i - kMissionCount].medal;
+        uint32_t goal = mission ? 0 : kFeats[i - kMissionCount].goal;
         if (a.unlocked) a.state = "UNLOCKED";
         else if (medal && ScoresMissions()) a.state = std::to_string(BestMedals(medal)) + " / " + std::to_string(kMissionCount);
+        else if (goal) a.state = std::to_string(g_progress[i]) + " / " + std::to_string(goal);
         else a.state = "LOCKED";
         list.push_back(std::move(a));
     }

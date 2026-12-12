@@ -36,6 +36,7 @@
 #include "game/blood.h"
 #include "game/bones.h"
 #include "game/character_hit.h"
+#include "game/feats.h"
 #include "game/impacts.h"
 #include "game/stains.h"
 #include "common/options.h"
@@ -436,5 +437,6 @@ X86_FUNC(sub_00070430) {
     // not on a body: its death marks it (0x20) a frame after the killing shot
     uint32_t object = contact ? R32(contact + kContactObject) : 0;
     bool body = object && (R32(object + kObjectFlags) & kDeadFlag);
+    if (character && !body && ShotByPlayer1(shot)) game::SawContact(shot);
     if (character && !body && o.hit_sound && ShotByPlayer1(shot) && !GadgetShot(shot)) PlayHitSound();
 }

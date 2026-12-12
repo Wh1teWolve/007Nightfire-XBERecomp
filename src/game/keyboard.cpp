@@ -4,6 +4,7 @@
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "game/custom_layout.h"
+#include "game/options_menu.h"
 #include "game/pc_guns.h"
 #include "game/photo_mode.h"
 #include "game/weapon_wheel.h"
@@ -24,7 +25,8 @@ constexpr uint8_t kHeld = 1;
 constexpr uint8_t kPressed = 4;
 constexpr int64_t kMenuMs = 250;  // a menu reads its keys each frame it is up
 std::atomic<int64_t> g_menu_ms{0};  // the last read
-// menu records, 0x1D8 apart; the pause is the first, and START closes it (0x94720), not back
+// menu records, 0x1D8 apart; the pause is the first, and START closes it (0x94720), not back. The pause key is START on
+// its first level and back below it.
 constexpr uint32_t kRecords = 0x25F1D0;
 constexpr uint32_t kRecordSize = 0x1D8;
 constexpr uint32_t kRecordCount = 5;
@@ -56,7 +58,8 @@ bool MenuUp() {
 }
 
 bool StartCloses() {
-    return kernel::G<uint8_t>(kRecords + kRecordActive) && kernel::R32(kRecords + kRecordClose) == kStart;
+    return kernel::G<uint8_t>(kRecords + kRecordActive) && kernel::R32(kRecords + kRecordClose) == kStart &&
+           !game::PauseGoesBack();
 }
 
 }  // namespace
