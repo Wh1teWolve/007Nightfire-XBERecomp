@@ -1,3 +1,4 @@
+#include "common/achievements.h"
 #include "common/guest_call.h"
 #include "common/options.h"
 #include "xdk/hle.h"
@@ -31,6 +32,8 @@ bool KeepsHealth(uint32_t car) {
 }  // namespace
 
 bool game::HasNoclip() { return false; }
+
+bool game::ScoresMissions() { return false; }
 
 // at 0xBB8F5 and 0xBB92B, in place of the ammo's and the clip's update; the weapons in edi
 bool DrivingKeepAmmo(X86Context& ctx, uint8_t*) {

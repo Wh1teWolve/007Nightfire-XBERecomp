@@ -166,6 +166,7 @@ struct DrawShaders {
     bool quad = false;
     bool fixed_transform = false;  // fixed function on untransformed vertices: the shader reads matrices and lights
     bool sprite = false;           // a program's points drawn as point sprites (SpriteHlsl)
+    bool film = false;             // reads a film's picture, enlarged by FilmHlsl
     SceneOutput output = SceneOutput::None;
     const float* last = nullptr;  // SceneOutput::Motion: last frame's vertex constants of the draw it matched
     FixedKey fk;
@@ -306,6 +307,8 @@ RECT ScaledViewportRect(const Viewport& v, const TargetBase& rt);
 ViewRect ViewportScissorRect(const State& s, uint32_t gw, float w, float h, bool wide, float side);
 
 // shaders and pipeline keys
+// the part of a w x h window the frame fills, as BlitFrame places it
+GuestExtent ScreenshotSize(uint32_t w, uint32_t h);
 DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count);
 void EnsureProgramHash(const State& s);
 uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh);

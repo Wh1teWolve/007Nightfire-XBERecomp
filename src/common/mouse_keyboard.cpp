@@ -129,6 +129,7 @@ constexpr Target kActions[] = {
     {{"menu_y", "MENU BUTTON Y", "Y"}, kMenuY, 1},
     {{"settings_panel", "SETTINGS PANEL", "F10"}, kHostKey, 0},
     {{"toggle_hud", "TOGGLE HUD", "F11"}, kHostKey, 0},
+    {{"screenshot", "SCREENSHOT", "F12"}, kHostKey, 0},
     {{"toggle_textures", "TOGGLE TEXTURE REPLACEMENT", ""}, kHostKey, 0},
     {{"noclip", "NOCLIP KEY", "F1"}, kHostKey, 0},  // on the debug page
     {{"look_up", "LOOK UP", "Up"}, kPitch, 1},
@@ -159,6 +160,7 @@ constexpr size_t HostAction(std::string_view id) {
 }
 constexpr size_t kPanelAction = HostAction("settings_panel");
 constexpr size_t kHudAction = HostAction("toggle_hud");
+constexpr size_t kScreenshotAction = HostAction("screenshot");
 constexpr size_t kTexturesAction = HostAction("toggle_textures");
 constexpr size_t kWalkAction = HostAction("walk");
 // in the game's menus the move keys are the directions too, in kMenuUp's order
@@ -691,6 +693,8 @@ int PressedKey() {
 bool PanelKey(int vk) { return HostKeyBound(kPanelAction, vk); }
 
 bool HudKey(int vk) { return HostKeyBound(kHudAction, vk); }
+
+bool ScreenshotKey(int vk) { return HostKeyBound(kScreenshotAction, vk); }
 
 bool TexturesKey(int vk) { return HostKeyBound(kTexturesAction, vk); }
 

@@ -35,6 +35,7 @@
 #include "common/weapon_wheel.h"
 #include "common/aspect.h"
 #include "common/options.h"
+#include "common/screenshot.h"
 #include "core/diag.h"
 #include "core/log.h"
 #include "gpu/backend.h"
@@ -181,6 +182,7 @@ struct Tex {
 
 // Shrink's settings past the source and the size
 struct ShrinkOptions {
+    bool gamma = false;  // through the gamma lookup
     uint32_t taps = 1;
     // into: a copy from an earlier call to draw over again, in state into_state
     ID3D12Resource* into = nullptr;
@@ -468,6 +470,7 @@ private:
     bool ResizeBackBuffers(uint32_t w, uint32_t h, DXGI_FORMAT fmt, DXGI_COLOR_SPACE_TYPE space);
     void UploadGammaRamp();
     ID3D12Resource* ShownFrame(Target* t);
+    void Screenshot(ID3D12Resource* shown, DXGI_FORMAT fmt);
     void DrawFrame(ID3D12Resource* shown, DXGI_FORMAT fmt, uint32_t bi);
     void DrawSdrFrame(ID3D12Resource* shown, DXGI_FORMAT fmt, D3D12_CPU_DESCRIPTOR_HANDLE bb);
     bool EnsureOutTargets();
@@ -3381,6 +3384,15 @@ void D3D12Backend::CountFps() {
     }
 }
 
+// the frame as the window shows it, without the panel, when the screenshot key asked for it
+void D3D12Backend::Screenshot(ID3D12Resource* shown, DXGI_FORMAT fmt) {
+    GuestExtent size = ScreenshotSize(bb_w_, bb_h_);
+    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;  // as ShownFrame leaves it
+    ComPtr<ID3D12Resource> copy = Shrink(shown, state, fmt, size.w, size.h, {.gamma = gamma_});
+    std::vector<uint8_t> px;
+    if (copy && ReadBack(copy.Get(), size.w, size.h, px)) game::SaveScreenshot(std::move(px), size.w, size.h);
+}
+
 void D3D12Backend::Present(const Surface& front) {
     PerfScope perf_present{g_perf.present};
     if (cap_.file) {
@@ -3402,6 +3414,7 @@ void D3D12Backend::Present(const Surface& front) {
 
     // the resolve draws before the back buffer is bound
     ID3D12Resource* shown = ShownFrame(t);
+    if (shown && game::TakeScreenshotRequest()) Screenshot(shown, t->fmt);
     uint32_t bi = swap_->GetCurrentBackBufferIndex();
     DrawFrame(shown, t ? t->fmt : kBgra, bi);
     Submit(false);
@@ -3632,7 +3645,7 @@ ComPtr<ID3D12Resource> D3D12Backend::Shrink(ID3D12Resource* src, D3D12_RESOURCE_
     Transition(src, st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     SetBlitTarget(rh, w, h);
     float uv[4] = {0, 0, 1, 1};
-    Blit(src, fmt, uv, {.alpha = true, .taps = o.taps, .mul = o.mul});
+    Blit(src, fmt, uv, {.gamma = o.gamma, .alpha = true, .taps = o.taps, .mul = o.mul});
     Transition(down.Get(), down_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
     return down;
 }

@@ -28,6 +28,7 @@
 #include "common/weapon_wheel.h"
 #include "common/aspect.h"
 #include "common/options.h"
+#include "common/screenshot.h"
 #include "core/diag.h"
 #include "core/log.h"
 #include "gpu/fsr.h"
@@ -475,6 +476,7 @@ struct PassKey {
 
 // Shrink's settings past the source and the size
 struct ShrinkOptions {
+    bool gamma = false;  // through the gamma lookup
     uint32_t taps = 1;
     float mul = 1;
 };
@@ -803,6 +805,7 @@ private:
     void UploadGammaRamp();
     bool Acquire(VkSemaphore acquired, uint32_t& index);
     Image* ShownFrame(Target* t);
+    void Screenshot(Image& shown);
     Image* Smaa(Image& src, DXGI_FORMAT fmt);
     bool EnsureSmaaLookups();
     bool EnsureSmaaTargets(DXGI_FORMAT fmt, uint32_t w, uint32_t h);
@@ -3941,6 +3944,17 @@ void VulkanBackend::UpscaleDepth(Target& ds, Target& out) {
     out.drawn = true;
 }
 
+// the frame as the window shows it, without the panel, when the screenshot key asked for it
+void VulkanBackend::Screenshot(Image& shown) {
+    GuestExtent size = ScreenshotSize(bb_w_, bb_h_);
+    Image copy;
+    std::vector<uint8_t> px;
+    if (Shrink(shown, copy, size.w, size.h, {.gamma = gamma_}) && ReadBack(copy, size.w, size.h, px)) {
+        game::SaveScreenshot(std::move(px), size.w, size.h);
+    }
+    Retire(copy);
+}
+
 void VulkanBackend::Present(const Surface& front) {
     PerfScope perf_present{g_perf.present};
     if (cap_.file) {
@@ -3957,6 +3971,9 @@ void VulkanBackend::Present(const Surface& front) {
     Target* t = EnsureTarget(front, false);
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     if (ramp_dirty_) UploadGammaRamp();
+    if (game::TakeScreenshotRequest()) {
+        if (Image* shown = ShownFrame(t)) Screenshot(*shown);
+    }
     Frame& f = CurrentFrame();
     uint32_t index = 0;
     auto perf_swap = PerfClock::now();
@@ -4010,7 +4027,7 @@ bool VulkanBackend::Shrink(Image& src, Image& down, uint32_t w, uint32_t h, cons
     Transition(src, kReadOnly);
     SetBlitTarget(down);
     float uv[4] = {0, 0, 1, 1};
-    Blit(src.view, uv, {.alpha = true, .taps = o.taps, .mul = o.mul});
+    Blit(src.view, uv, {.gamma = o.gamma, .alpha = true, .taps = o.taps, .mul = o.mul});
     Transition(down, kCopySource);
     return true;
 }

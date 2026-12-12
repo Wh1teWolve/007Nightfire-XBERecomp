@@ -12,8 +12,8 @@ namespace app {
 
 class RecompPages {
 public:
-    // Confirm: RESTORE DEFAULTS asks first; Extra: the lines of an image's own page
-    enum class Level { Categories, Sections, Rows, Confirm, Extra };
+    // Confirm: RESTORE DEFAULTS asks first; Extra: the lines of an image's own page; Achievements: the list, to read
+    enum class Level { Categories, Sections, Rows, Confirm, Extra, Achievements };
     enum class Pressed { Nothing, Opened, Stepped, Binding, Restored, Picked };  // Picked: an Extra line
     struct Line {
         std::string label;
@@ -29,6 +29,7 @@ public:
     Level level() const { return level_; }
     int line() const { return lines_[size_t(level_)]; }  // the line to select as the level shows
     std::vector<Line> Lines() const;
+    std::string Description(int line) const;  // the achievement's on the line, empty off their list
     const rows::Row* RowAt(int line) const;  // null off the rows level
     // A on a line: opens a category or section, asks to restore the defaults and restores them on YES, waits for a
     // key or steps a value on
@@ -43,7 +44,7 @@ private:
     Level level_ = Level::Categories;
     int category_ = 0;    // rows::Page
     size_t section_ = 0;  // its heading's index in the page
-    std::array<int, 5> lines_{};  // by level
+    std::array<int, 6> lines_{};  // by level
     std::string extra_label_;
     std::vector<Line> extra_lines_;
     int picked_ = -1;

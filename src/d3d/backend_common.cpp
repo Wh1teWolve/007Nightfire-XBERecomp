@@ -45,6 +45,8 @@ constexpr uint64_t kPretransformedSalt = 0x5A5A;  // screen space fixed function
 constexpr uint64_t kQuadSalt = 0xC3C30000;        // the QuadHlsl variant, apart from the plain shader
 constexpr uint64_t kSpriteSalt = 0x3C3C0000;      // the SpriteSizeHlsl variant
 constexpr uint64_t kMotionSalt = 0x3C3C00000000;  // the MotionVertexHlsl variant
+constexpr uint64_t kFilmSalt = 0xF11A0000F11Aull;
+constexpr uint32_t kFormatYuy2 = 0x24;
 constexpr uint64_t kSceneOutputSalt = 0xA5A50000;  // pixel shaders by SceneOutput
 
 // a point sprite's program hands its point size to SpriteHlsl in tc3, whose coordinates the sprite makes
@@ -457,6 +459,18 @@ ViewRect ViewportScissorRect(const State& s, uint32_t gw, float w, float h, bool
     return vp;
 }
 
+GuestExtent ScreenshotSize(uint32_t w, uint32_t h) {
+    float aspect = game::OutputAspect();
+    float shown = std::min(float(w), float(h) * aspect);
+    return {std::max(uint32_t(std::lround(shown)), 1u), std::max(uint32_t(std::lround(shown / aspect)), 1u)};
+}
+
+// the films are the one thing the game draws from YUY2
+bool ReadsFilm(const State& s) {
+    TextureDesc d;
+    return s.textures[0] && Describe(s.textures[0], d) && d.format == kFormatYuy2 && d.width > 1 && d.height > 1;
+}
+
 DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count) {
     DrawShaders sh;
     // a shader made from a declaration alone (no program) is the fixed function pipeline on those inputs
@@ -467,6 +481,7 @@ DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count) 
     sh.fixed_transform = !sh.prog && !a.pretransformed;
     sh.sprite = points && sh.prog && s.rs[kRsPointSpriteEnable];
     if (!sh.prog) sh.fk = MakeFixedKey(s);
+    sh.film = game::Opt().sharp_movies && ReadsFilm(s);
     return sh;
 }
 
@@ -495,12 +510,79 @@ std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh
     return FixedVertexHlsl(a.regs, a.pretransformed, a.decode, sh.fk);
 }
 
+// A film's picture enlarged as 007 Nightfire Remastered does (third_party/nightfire_remastered/LICENSE), in the draw
+// itself: Lanczos 2 over 4x4 texels kept within the nearest 2x2's range, so hard edges don't ring, then contrast
+// adaptive sharpening as AMD's RCAS, each pixel pushed from its four neighbours as far as their range allows.
+constexpr char kFilmTapHlsl[] = R"(float lanczos2(float x) {
+    x = abs(x);
+    if (x < 1e-4) return 1;
+    if (x >= 2) return 0;
+    float a = 3.14159265 * x;
+    return 2 * sin(a) * sin(a * 0.5) / (a * a);
+}
+float3 filmup(Texture2D t, float2 uv, float2 size) {
+    float2 pos = uv * size - 0.5;
+    float2 base = floor(pos);
+    float2 f = pos - base;
+    float3 sum = 0;
+    float3 mn = 1e9;
+    float3 mx = -1e9;
+    float ws = 0;
+    [unroll] for (int y = -1; y <= 2; y++) {
+        float wy = lanczos2(y - f.y);
+        [unroll] for (int x = -1; x <= 2; x++) {
+            float3 c = t.Load(int3(clamp(base + float2(x, y), 0, size - 1), 0)).rgb;
+            float w = lanczos2(x - f.x) * wy;
+            sum += c * w;
+            ws += w;
+            if (x >= 0 && x <= 1 && y >= 0 && y <= 1) {
+                mn = min(mn, c);
+                mx = max(mx, c);
+            }
+        }
+    }
+    return clamp(sum / ws, mn, mx);
+}
+float4 filmtap(Texture2D t, SamplerState s, float2 uv) {
+    float2 size;
+    t.GetDimensions(size.x, size.y);
+    float2 dx = ddx(uv);
+    float2 dy = ddy(uv);
+    float4 plain = t.Sample(s, uv);
+    float3 e = filmup(t, uv, size);
+    if (max(length(dx * size), length(dy * size)) >= 1) return plain;  // not enlarged
+    float3 b = filmup(t, uv - dy, size);
+    float3 h = filmup(t, uv + dy, size);
+    float3 l = filmup(t, uv - dx, size);
+    float3 r = filmup(t, uv + dx, size);
+    float3 mn = min(min(b, h), min(l, r));
+    float3 mx = max(max(b, h), max(l, r));
+    float3 hit_min = mn / (4 * mx + 1e-4);
+    float3 hit_max = (1 - mx) / (4 * mn - 4 - 1e-4);
+    float3 lobes = max(-hit_min, hit_max);
+    float lobe = max(-0.1875, min(max(lobes.r, max(lobes.g, lobes.b)), 0)) * 0.8;
+    return float4(saturate((lobe * (b + h + l + r) + e) / (4 * lobe + 1)), plain.a);
+}
+)";
+
+std::string FilmHlsl(std::string s) {
+    constexpr std::string_view kTap = "tex0.Sample(smp0, ";
+    constexpr std::string_view kFilmTap = "filmtap(tex0, smp0, ";
+    size_t at = s.find(kTap);
+    if (at == std::string::npos) return s;
+    s.replace(at, kTap.size(), kFilmTap);
+    s.insert(s.find("float4 main(VOut i, bool front"), kFilmTapHlsl);
+    return s;
+}
+
 std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
-    return ScenePixelHlsl(PixelHlsl(pk), sh.output);
+    std::string src = PixelHlsl(pk);
+    if (sh.film) src = FilmHlsl(std::move(src));
+    return ScenePixelHlsl(std::move(src), sh.output);
 }
 
 uint64_t PixelShaderKey(const PixelKey& pk, const DrawShaders& sh) {
-    return Hash(&pk, sizeof(pk)) ^ kSceneOutputSalt * uint64_t(sh.output);
+    return Hash(&pk, sizeof(pk)) ^ kSceneOutputSalt * uint64_t(sh.output) ^ (sh.film ? kFilmSalt : 0);
 }
 
 std::string InsertReversedClip(std::string s) {

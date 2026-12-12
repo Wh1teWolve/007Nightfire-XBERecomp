@@ -35,6 +35,7 @@
 #include "common/weapon_wheel.h"
 #include "common/aspect.h"
 #include "common/options.h"
+#include "common/screenshot.h"
 #include "core/diag.h"
 #include "core/log.h"
 #include "gpu/fsr.h"
@@ -224,6 +225,7 @@ struct DrawTextures : StageInfo {
 
 // Shrink's settings past the source and the size; into: a copy from an earlier call to draw over again
 struct ShrinkOptions {
+    bool gamma = false;  // through the gamma lookup
     uint32_t taps = 1;
     ID3D11Texture2D* into = nullptr;
     float mul = 1;
@@ -471,6 +473,7 @@ private:
     bool ResizeBackBuffers(uint32_t w, uint32_t h, DXGI_FORMAT fmt, DXGI_COLOR_SPACE_TYPE space);
     void UploadGammaRamp();
     ID3D11ShaderResourceView* ShownFrame(Target* t);
+    void Screenshot(ID3D11ShaderResourceView* shown);
     ID3D11ShaderResourceView* Smaa(ID3D11ShaderResourceView* src, DXGI_FORMAT fmt, uint32_t w, uint32_t h);
     bool EnsureSmaaLookups();
     ComPtr<ID3D11ShaderResourceView> CreateLookupTexture(const SmaaLookup& l);
@@ -2712,6 +2715,14 @@ void D3D11Backend::Sharpen(Target& rt) {
     rt.resolved = false;
 }
 
+// the frame as the window shows it, without the panel, when the screenshot key asked for it
+void D3D11Backend::Screenshot(ID3D11ShaderResourceView* shown) {
+    GuestExtent size = ScreenshotSize(bb_w_, bb_h_);
+    ComPtr<ID3D11Texture2D> copy = Shrink(shown, size.w, size.h, {.gamma = gamma_});
+    std::vector<uint8_t> px;
+    if (copy && ReadBack(copy.Get(), size.w, size.h, px)) game::SaveScreenshot(std::move(px), size.w, size.h);
+}
+
 void D3D11Backend::Present(const Surface& front) {
     PerfScope perf_present{g_perf.present};
     if (cap_.file) {
@@ -2727,7 +2738,9 @@ void D3D11Backend::Present(const Surface& front) {
     Target* t = EnsureTarget(front, false);
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     if (ramp_dirty_) UploadGammaRamp();
-    DrawFrame(ShownFrame(t));
+    ID3D11ShaderResourceView* shown = ShownFrame(t);
+    if (shown && game::TakeScreenshotRequest()) Screenshot(shown);
+    DrawFrame(shown);
     bool vsync = app::Get().vsync;
     auto perf_swap = PerfClock::now();
     swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
@@ -2787,7 +2800,7 @@ ComPtr<ID3D11Texture2D> D3D11Backend::Shrink(ID3D11ShaderResourceView* src, uint
     if (FAILED(dev_->CreateRenderTargetView(down.Get(), nullptr, &rtv))) return nullptr;
     SetBlitTarget(rtv.Get(), w, h);
     float uv[4] = {0, 0, 1, 1};
-    Blit(src, uv, {.alpha = true, .taps = o.taps, .mul = o.mul});
+    Blit(src, uv, {.gamma = o.gamma, .alpha = true, .taps = o.taps, .mul = o.mul});
     // the next draw binds its own targets; down must not stay bound while it is copied from
     ctx_->OMSetRenderTargets(0, nullptr, nullptr);
     return down;
