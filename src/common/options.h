@@ -106,11 +106,12 @@ struct Options {
     bool infinite_ammo = false;
     bool noclip = false;
     uint32_t debug_level = 0;  // the level the debug page asked for, default.xbe's id, until default.xbe starts it
-    // the HUD (src/game/sharp_hud.cpp, src/game/health_bar.cpp)
+    // the HUD (src/game/sharp_hud.cpp, src/game/health_bar.cpp, src/game/name_colours.cpp)
     uint32_t crosshair_colour = 0;  // 0 the game's red, then green, cyan, blue, yellow, orange, pink, white, black
     uint32_t crosshair_size = 100;  // percent of the game's, 50 to 300
     uint32_t health_bar = 0;  // in single player: 0 the game's wheel, 1 the multiplayer's line
     uint32_t crosshair_type = 0;  // kCrosshairCross and on
+    uint32_t name_colours = 0;  // over players in multiplayer: 0 the team's, 1 enemies red and friends blue
 };
 Options& Opt();
 bool ControllerPlugged(int slot);  // game_info.cpp
