@@ -358,8 +358,7 @@ uint64_t Fnv1a(std::span<const uint8_t> bytes) {
     return hash;
 }
 
-// The sheet with the health wheel, whose blades are shaded pictures cut out along smooth curves: their shading next to
-// the cut would pull the edges Enlarge finds about, so the outline and the colours are enlarged apart.
+// The sheet with the health wheel, on foot. Its shaded blades stay the game's own, only its circles are drawn anew.
 bool WheelSheet(const Job& job) {
     constexpr uint32_t kSide = 256;
     constexpr uint64_t kBytes = 0x9E757989A817FDEEull;
@@ -376,17 +375,20 @@ bool AmmoSheet(const Job& job) {
            job.bytes.size() >= kCompared && Fnv1a(std::span(job.bytes).first(kCompared)) == kBytes;
 }
 
-// the wheel's sheet has one more row of rounds, at its right side: drawn over out as the game shows its own texels,
-// each channel straight from one to the next
-void KeepRounds(const Picture& p, uint32_t scale, Picture& out) {
-    constexpr uint32_t kFrom = 215;  // the sheet is empty there
+// a part of a sheet, in texels
+struct Part {
+    uint32_t x, y, w, h;
+};
+
+// a part that isn't enlarged: drawn over out as the game shows its own texels, each channel straight from one to the next
+void Keep(const Picture& p, const Part& part, uint32_t scale, Picture& out) {
     auto place = [&](uint32_t at, uint32_t size) {
         return std::clamp((float(at) + 0.5f) / float(scale) - 0.5f, 0.0f, float(size - 1));
     };
-    for (uint32_t y = 0; y < out.h; y++) {
+    for (uint32_t y = part.y * scale; y < (part.y + part.h) * scale; y++) {
         float v = place(y, p.h);
         uint32_t y0 = uint32_t(v), y1 = std::min(y0 + 1, p.h - 1);
-        for (uint32_t x = kFrom * scale; x < out.w; x++) {
+        for (uint32_t x = part.x * scale; x < (part.x + part.w) * scale; x++) {
             float u = place(x, p.w);
             uint32_t x0 = uint32_t(u), x1 = std::min(x0 + 1, p.w - 1);
             uint32_t mixed = 0;
@@ -420,13 +422,16 @@ constexpr float kRingShownWide = 87;  // the HUD draws it wider than it is
 // all its circles have one middle, the ring's
 constexpr float kWheelX = 97.37f, kWheelY = 392.0f;
 
-// draws the wheel's parts over out, the sheet enlarged as any picture
-void EnlargeWheel(const Picture& p, uint32_t scale, Picture& out) {
+// the wheel's sheet has one more row of rounds, at its right side; the sheet is empty left of them
+constexpr Part kRounds = {215, 0, 41, 256};
+
+// draws the wheel's parts over out: the game's own texels, neither cut firm nor smoothed, inside true circles
+void DrawWheel(const Picture& p, uint32_t scale, Picture& out) {
     // the parts are left of the bullets and the bar
     auto wheel = [](uint32_t x, uint32_t y) { return x < 188 && (x < 184 || y >= 112); };
     // how covered a pixel is at the outline; the golden parts reach a little further, so that no gap shows between them
     constexpr float kCut = 0.5f, kGoldenCut = 0.35f;
-    constexpr float kSolid = 0.95f, kOutlineBlur = 0.45f, kColourBlur = 0.3f, kSlope = 0.9f;
+    constexpr float kSolid = 0.95f, kSlope = 0.9f;
 
     // the colours of solid texels alone, spread out past the outline: those on it are mixed with the sheet's ground
     size_t count = p.px.size();
@@ -452,12 +457,16 @@ void EnlargeWheel(const Picture& p, uint32_t scale, Picture& out) {
 
     std::vector<Texel> in(count);
     for (size_t i = 0; i < count; i++) in[i] = {colour[0][i], colour[1][i], colour[2][i], float(p.px[i] >> 24) / 255};
-    std::vector<Texel> large = Resample(in, p.w, p.h, scale, Curve::CatmullRom);
-    std::vector<float> channel[4];
-    for (size_t c = 0; c < 4; c++) {
+    std::vector<Texel> large = Resample(in, p.w, p.h, scale, Curve::Straight);
+    // and the colours as they are, which draw thin lines between the golden blades
+    for (size_t i = 0; i < count; i++) {
+        for (int c = 0; c < 3; c++) in[i][size_t(c)] = float(p.px[i] >> (8 * c) & 0xFF);
+    }
+    std::vector<Texel> plain = Resample(in, p.w, p.h, scale, Curve::Straight);
+    std::vector<float> channel[7];  // colours, how solid, the plain colours
+    for (size_t c = 0; c < std::size(channel); c++) {
         channel[c].resize(large.size());
-        for (size_t i = 0; i < large.size(); i++) channel[c][i] = large[i][c];
-        Smooth(channel[c], int(out.w), int(out.h), (c == 3 ? kOutlineBlur : kColourBlur) * float(scale));
+        for (size_t i = 0; i < large.size(); i++) channel[c][i] = c < 4 ? large[i][c] : plain[i][c - 4];
     }
     // at a place on the sheet, between the pixels
     auto at = [&](size_t c, float u, float v) {
@@ -473,8 +482,9 @@ void EnlargeWheel(const Picture& p, uint32_t scale, Picture& out) {
         bool inside = u >= 0 && v >= 0 && u < float(part.w) && v < float(part.h);
         return inside ? at(3, float(part.u) + u, float(part.v) + v) : 0.0f;
     };
-    auto put = [&](uint32_t x, uint32_t y, float u, float v, float a) {
-        float c[] = {at(0, u, v), at(1, u, v), at(2, u, v)};
+    auto put = [&](uint32_t x, uint32_t y, float u, float v, float a, float own = 0) {
+        float c[3];
+        for (size_t i = 0; i < 3; i++) c[i] = std::lerp(at(i, u, v), at(4 + i, u, v), own);
         out.px[size_t(y) * out.w + x] = Pack({c[0] * a, c[1] * a, c[2] * a, a, c[0], c[1], c[2]}, 1.0f);
     };
     // how much of a pixel is on the inner side of an edge, by its distance in texels
@@ -525,9 +535,14 @@ void EnlargeWheel(const Picture& p, uint32_t scale, Picture& out) {
                         from = std::lerp(end(last), rim - kReach, (stop - r) / (kReach + kPast));
                     }
                     float sx = kWheelX + dx * from / r, sy = kWheelY + dy * from / r;
-                    float a = std::clamp((covered(part, sx, sy) - cut) * float(scale) * kSlope + 0.5f, 0.0f, 1.0f);
+                    // next to a circle its edge alone counts, elsewhere the texels are the game's own
+                    constexpr float kNear = 1, kFading = 1.5f;
+                    float shown = covered(part, sx, sy);
+                    float firm = std::clamp((shown - cut) * float(scale) * kSlope + 0.5f, 0.0f, 1.0f);
+                    float own = std::clamp((std::min(r - hole, rim - r) - kNear) / kFading, 0.0f, 1.0f);
+                    float a = std::lerp(firm, shown, own);
                     put(x, y, sx - part.x + float(part.u), sy - part.y + float(part.v),
-                        a * edge(r - hole) * edge(rim - r));
+                        a * edge(r - hole) * edge(rim - r), own);
                 }
             }
         }
@@ -561,14 +576,17 @@ void EnlargeWheel(const Picture& p, uint32_t scale, Picture& out) {
     });
 }
 
-// The driving missions' HUD sheet. Their health meter's ring is a quarter of a circle there, drawn four times, whose
-// rim its cell cuts straight on the outside; enlarged, the cut shows as a flat on every side.
+// The driving missions' HUD sheet, with a health meter of its own: seven blades and a ring. The ring is a quarter of a
+// circle, drawn four times, whose rim its cell cuts straight on the outside; enlarged, the cut shows as a flat on every side.
 bool DrivingSheet(const Job& job) {
     constexpr uint32_t kP8 = 0x0B;
     constexpr uint32_t kSide = 256;
     constexpr uint64_t kBytes = 0x2411895481507DB8ull;
     return job.d.format == kP8 && job.d.width == kSide && job.d.height == kSide && Fnv1a(job.bytes) == kBytes;
 }
+
+constexpr Part kMeterBlades[] = {{216, 0, 36, 51},   {222, 92, 32, 52},  {202, 168, 39, 52}, {123, 152, 40, 39},
+                                 {117, 193, 52, 33}, {65, 194, 52, 38},  {0, 193, 48, 41}};
 
 // the ring as a true circle that fits its cell, in texels
 void DrawMeterRing(uint32_t scale, Picture& out) {
@@ -655,10 +673,13 @@ Image Make(const Job& job) {
         if (Letters(job.d)) DrawLetters(texels.px, texels.w, scale, p.px);
         DrawIcon(job.d, job.bytes, texels.px, scale, p.px);
         if (WheelSheet(job)) {
-            EnlargeWheel(texels, scale, p);
-            KeepRounds(texels, scale, p);
+            DrawWheel(texels, scale, p);
+            Keep(texels, kRounds, scale, p);
         }
-        if (DrivingSheet(job)) DrawMeterRing(scale, p);
+        if (DrivingSheet(job)) {
+            for (const Part& blade : kMeterBlades) Keep(texels, blade, scale, p);
+            DrawMeterRing(scale, p);
+        }
     } else {
         p = Repeat(texels, scale);
     }
