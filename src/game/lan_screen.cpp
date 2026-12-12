@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "common/lan.h"
+#include "common/menu.h"
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/menu_images.h"
@@ -20,7 +21,7 @@ using kernel::G;
 using kernel::R32;
 using namespace game::widgets;
 
-constexpr uint32_t kJoinPage = 0x40000019;
+constexpr uint32_t kJoinPage = 0x40000019;  // the multiplayer screen: four places, each player joins one
 
 // menu records and pages
 constexpr uint32_t kRecordPages = 0x98;  // the first page's link, which is at the page's +0xA4
@@ -56,8 +57,13 @@ constexpr int kRowTall = 24;
 constexpr size_t kMostGames = 8;
 constexpr Place kListAt = {50, 84, 540, 232, 25};
 
+// on the multiplayer screen, under the four places
+constexpr uint32_t kOptionId = 0x10000A41;
+constexpr Place kOptionAt = {220, 388, 200, 21, 26};
+constexpr uint32_t kPointedAt = 0x7F7F7FFF;
+
 constexpr uint32_t kTextSize = 160;
-enum Slot { kTitle, kSubtitle, kLegend, kStatus, kHow, kCell, kSlots };
+enum Slot { kOption, kTitle, kSubtitle, kLegend, kStatus, kHow, kCell, kSlots };
 
 struct Screen {
     uint32_t page = 0;
@@ -66,6 +72,7 @@ struct Screen {
     std::vector<lan::Game> games;  // by row, from the second
 };
 Screen g_screen;
+bool g_option_gone = false, g_option_pointed = false;
 
 uint32_t Put(int slot, const std::string& text) {
     static const uint32_t base = mem::AllocSystem(kTextSize * kSlots);
@@ -170,10 +177,8 @@ void Fill(X86Context& ctx) {
          Put(kStatus, game::GameText(s.games.empty() ? "Looking for games..." : "Choose a game to join it.")));
 }
 
-}  // namespace
-
-void game::OpenLanScreen(X86Context& ctx, uint32_t record) {
-    LoadMenuImages(ctx, {kLogo, kCorner});
+void Open(X86Context& ctx, uint32_t record) {
+    game::LoadMenuImages(ctx, {kLogo, kCorner});
     uint32_t page = Find(record);
     if (!page || page != g_screen.page) {
         if (!Build(ctx, record)) return;
@@ -182,13 +187,59 @@ void game::OpenLanScreen(X86Context& ctx, uint32_t record) {
     g_screen.games.clear();
     Fill(ctx);
     Post(ctx, g_screen.list, kSelectRow, 0);
-    kernel::CallGuest(ctx, kRecordMessage, {record, kShowPage, kLanPage, 0});
+    kernel::CallGuest(ctx, kRecordMessage, {record, kShowPage, game::kLanPage, 0});
+}
+
+uint32_t FindOption(uint32_t page) {
+    constexpr uint32_t kPageWidgets = 0x94, kWidgetLink = 0xA0;
+    uint32_t w = R32(page + kPageWidgets);
+    if (w) w -= R32(page + kWidgetLink) * 4;
+    while (w && R32(w + kId) != kOptionId) w = R32(w);
+    return w;
+}
+
+bool Offered(uint32_t page) { return R32(page + kId) == kJoinPage && !lan::On() && !app::MenuOpen(); }
+
+// LAN GAME on the multiplayer screen, which is for local players until it is picked
+void UpdateOption(X86Context& ctx, uint32_t record, uint32_t page) {
+    constexpr uint32_t kRecordPort = 0x1CC;   // u16
+    constexpr uint32_t kReadAction = 0x72E20;  // (port, action, state bits)
+    constexpr uint32_t kMenuY = 32, kPressedNow = 4;
+    uint32_t option = FindOption(page);
+    bool on = lan::On();
+    if (!option || on != g_option_gone) {
+        uint32_t text = Put(kOption, on ? " " : "~Y " + game::GameText("LAN Game"));
+        if (option) Post(ctx, option, kSetLabel, text);
+        if (!option) MakeText(ctx, record, kOptionId, kOptionAt, text, true);
+        g_option_gone = on;
+        g_option_pointed = false;
+    }
+    if (!Offered(page)) return;
+    if (kernel::CallGuest(ctx, kReadAction, {G<uint16_t>(record + kRecordPort), kMenuY, kPressedNow}) & 0xFFFF) {
+        Open(ctx, record);
+    }
+}
+
+}  // namespace
+
+bool game::PointAtLanOption(X86Context& ctx, uint32_t page, int x, int y, bool click) {
+    if (!page || !Offered(page)) return false;
+    uint32_t option = FindOption(page);
+    if (!option) return false;
+    bool over = x >= kOptionAt.x && x < kOptionAt.x + kOptionAt.w && y >= kOptionAt.y && y < kOptionAt.y + kOptionAt.h;
+    if (over != g_option_pointed) Colour(ctx, option, over ? kPointedAt : kSand);
+    g_option_pointed = over;
+    constexpr uint32_t kParent = 0x0C;
+    if (over && click) Open(ctx, R32(page + kParent));
+    return over;
 }
 
 void game::UpdateLanScreen(X86Context& ctx, uint32_t record) {
     uint32_t page = R32(record + kRecordPage);
     bool up = page && page == g_screen.page && R32(page + kId) == kLanPage;
+    if (up && lan::On()) lan::Leave();  // back from its match's pages, to begin another or none
     lan::Search(up);
+    if (page && R32(page + kId) == kJoinPage) UpdateOption(ctx, record, page);
     if (!up) return;
     std::vector<lan::Game> games = lan::Games();
     if (games.size() > kMostGames) games.resize(kMostGames);

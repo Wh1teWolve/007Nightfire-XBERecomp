@@ -12,9 +12,10 @@ public:
     // on the page the record shows; rows are those the list shows at a time, of count
     void Make(X86Context& ctx, uint32_t record, int x, int y, int wide, int tall, int rows, int count);
     void Show(int top) const;
-    // the mouse at x, y of the page, its button down or just pressed: true while it is on the bar or drags it
+    // the mouse at x, y of the page, its button down or just pressed: true while it is on the bar or its arrows, or
+    // drags it; an arrow goes a row, and on while it is held
     bool Point(X86Context& ctx, uint32_t list, int x, int y, bool down, bool click);
-    bool Dragged() const { return dragged_; }
+    bool Moves() const { return dragged_ || arrow_; }  // the list, by the mouse
 
 private:
     int Length() const;
@@ -25,6 +26,8 @@ private:
     int rows_ = 1, count_ = 1;
     uint32_t thumb_ = 0;
     bool dragged_ = false;
+    int arrow_ = 0;  // held: -1 the upper, 1 the lower
+    uint32_t again_ = 0;  // when it goes the next row, ms
     int held_at_ = 0;  // how far down the part that moves
 };
 

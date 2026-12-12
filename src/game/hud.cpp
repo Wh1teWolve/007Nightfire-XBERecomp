@@ -15,6 +15,7 @@
 #include "game/pc_guns.h"
 #include "game/photo_mode.h"
 #include "game/sharp_hud.h"
+#include "game/weapon_sets.h"
 #include "xdk/hle.h"
 
 // The 2D is laid out on the 640x480 frame, which a wider output shows at its own shape. While a player's view, the
@@ -484,7 +485,13 @@ X86_FUNC(sub_000B54D0) {
     }
     g_names_view = controller ? kernel::G<int8_t>(controller + kControllerPlayer) : 0;
     SizeRadar(slot);
+    // each profile has its own setting, 0 for no radar; the match's stands in for it
+    constexpr uint32_t kOwnRadar = 0x25FE60, kProfileSize = 0x30;
+    uint32_t setting = kOwnRadar + uint32_t(g_names_view) * kProfileSize;
+    uint32_t own = kernel::R32(setting);
+    kernel::W32(setting, game::RadarShown());
     __imp__sub_000B54D0(ctx, base);
+    kernel::W32(setting, own);
     game::ColourNames(uint32_t(g_names_view), added, count);
     MarkRadar(slot, added, count);
 }

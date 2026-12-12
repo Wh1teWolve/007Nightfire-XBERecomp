@@ -37,6 +37,7 @@ struct Rules {
     uint32_t weapon_set;
     std::array<uint32_t, 6> weapons;  // for the sets the game keeps as Random, the last 0 but for Custom
     uint32_t tight_movement;
+    uint32_t radar;
 };
 
 // a match the host has started: who plays stays as it was then

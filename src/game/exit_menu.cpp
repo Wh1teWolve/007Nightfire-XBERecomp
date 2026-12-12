@@ -1,6 +1,6 @@
-// LAN Game, Achievements and Quit on the main menu, under CODENAMES. The first two open their page; QUIT
-// asks with the game's own popup whether to exit, and closes the game on yes. The stock buttons move up and
-// closer together so the six stay clear of the description text below them.
+// Achievements and Quit on the main menu, under CODENAMES. The first opens its page; QUIT asks with the game's
+// own popup whether to exit, and closes the game on yes. The stock buttons move up and closer together so the
+// five stay clear of the description text below them.
 //
 // The menu loader (0x93AF9) makes a widget from its definition, clears its event animation slots, sends it the
 // file's property messages (style, label string, colours), then finishes it. They are made the same way when
@@ -46,7 +46,6 @@ constexpr uint32_t kFirstButtonId = 0x10000002;  // NightFire, Multiplayer, Code
 constexpr uint32_t kLastButtonId = 0x10000004;
 constexpr uint32_t kQuitId = 0x10000005;
 constexpr uint32_t kAchievementsId = 0x10000007;
-constexpr uint32_t kLanId = 0x10000008;
 
 // menu records, one a player: +0x1BC the page taking input, and the one widgets are made for
 constexpr uint32_t kRecords = 0x25F1D0;
@@ -82,7 +81,7 @@ constexpr uint32_t kDefSize = 0x24;
 constexpr uint32_t kDefId = 0x00;
 constexpr uint32_t kDefY = 0x1A;  // s16, from the page's top
 constexpr uint32_t kDefH = 0x1E;  // s16
-constexpr int16_t kRowPitch = 22;  // the game's is 32, too much for six
+constexpr int16_t kRowPitch = 26;  // the game's is 32, too much for five
 // up and down only go to a button clear of the one they leave (0x734D0), so a row ends before the next
 constexpr int16_t kRowHeight = kRowPitch - 1;
 constexpr int16_t kRowCloser = 32 - kRowPitch;
@@ -95,7 +94,6 @@ struct Added {
     const char* description;
 };
 constexpr Added kAdded[] = {
-    {kLanId, "LAN Game", "Play with others on your local network."},
     {kAchievementsId, "Achievements", "See what you have unlocked."},
     {kQuitId, "Quit", "Exit the game."},
 };
@@ -269,7 +267,6 @@ X86_FUNC(sub_00072630) {
     }
     if (id == kQuitId && !g_asking) AskToQuit(ctx, widget);
     if (id == kAchievementsId && !g_asking && !app::MenuOpen()) game::OpenAchievementsScreen(ctx, 0);
-    if (id == kLanId && !g_asking && !app::MenuOpen()) game::OpenLanScreen(ctx, R32(widget + kParent));
 }
 
 // the description box follows the focus; the game's table has no line for the added buttons

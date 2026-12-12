@@ -49,6 +49,7 @@ constexpr uint32_t kFigureParts = 0xA0;   // the objects it carries: the console
 constexpr uint32_t kRigPartCount = 0x29;  // byte
 constexpr uint32_t kAnimationId = 0x70;
 constexpr uint32_t kAnimationFrame = 0x8C;  // float, from 1
+constexpr uint32_t kAnimationSpeed = 0x94;  // float, in 60 frames a second
 constexpr uint32_t kAnimationFrames = 0xAC;
 
 // the figure's instance (bones.h): its arms are one mesh, a character's, which every weapon's skeleton starts with
@@ -141,6 +142,7 @@ struct Traits {
     uint32_t sound;
     uint32_t pause;  // between shots, in 60ths of a second; 0 as the console weapon's
     bool silenced = false;
+    float reload = 0;  // its animation's speed, 0 for the console weapon's
 };
 
 // from where the PC has a gun before the eyes to where the console's are: further aside, its muzzle turned in
@@ -175,12 +177,13 @@ struct Gun {
 
 constexpr uint32_t kAuto = 0x5000006;  // text
 constexpr uint32_t kUntilReleased = 0x3E7;
+constexpr float kMinigunReload = 200 / 60.0f / 6.0f;  // its 200 frames in 6 s, not 2.5; its sound is made for that
 Gun g_guns[] = {
     {L"p90.pcg", 0x14, {0x15, "P90", "P90", kAuto, 3.5f, 12.0f, kUntilReleased, 50, 0x427, 4},
      {3, 1, {-0.03f, -0.01f, 0.03f}}},
     {L"mp9s.pcg", 0x12, {0x12, "MP9 Silenced", "MP9", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 0x426, 5, true},
      {6, 1, {-0.09f, 0, -0.06f}}},
-    {L"minigun.pcg", 0x19, {0x19, "Minigun", "Minigun", kAuto, 6.0f, 24.0f, kUntilReleased, 100, 0x430, 3},
+    {L"minigun.pcg", 0x19, {0x19, "Minigun", "Minigun", kAuto, 6.0f, 24.0f, kUntilReleased, 100, 0x430, 3, false, kMinigunReload},
      {4, 1, {-0.05f, -0.02f, 0}}, true},
 };
 constexpr size_t kGuns = std::size(g_guns);
@@ -658,6 +661,21 @@ int game::PcGunAt(uint32_t record) {
     for (size_t g = 0; record && g < kGuns; g++)
         if (g_guns[g].record == record) return int(g);
     return -1;
+}
+
+void game::SlowPcGunReload(uint32_t player) {
+    constexpr uint32_t kHandState = 0xD0, kRecordReload = 0xA4;
+    constexpr int16_t kLoading = 6;
+    uint32_t character = player ? R32(player + kPlayerCharacter) : 0;
+    uint32_t controller = player ? R32(player + kPlayerController) : 0;
+    uint32_t figure = controller ? R32(controller + kControllerHand) : 0;
+    if (!character || !figure || G<int16_t>(figure + kHandState) != kLoading) return;
+    int record = G<int8_t>(character + kWeaponInHand);
+    int gun = record > 0 ? PcGunAt(uint32_t(record)) : -1;
+    if (gun < 0 || g_guns[gun].traits.reload == 0) return;
+    uint32_t body = R32(figure + kFigure), animation = body ? R32(body + kFigureAnimation) : 0;
+    if (!animation || R32(animation + kAnimationId) != R32(Record(uint32_t(record)) + kRecordReload)) return;
+    G<float>(animation + kAnimationSpeed) = g_guns[gun].traits.reload;
 }
 
 int game::PcGunChanging(bool up) {

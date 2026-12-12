@@ -15,6 +15,7 @@
 #include "core/log.h"
 #include "game/pc_fighters.h"
 #include "game/pc_guns.h"
+#include "game/scene_pass.h"
 #include "game/xray.h"
 #include "gpu/texture.h"
 #include "kernel/memory.h"
@@ -768,6 +769,7 @@ X86_FUNC(sub_000E7370) {
 X86_EXTERN_FUNC(__imp__sub_000E02E0);
 X86_FUNC(sub_000E02E0) {
     game::FreePcGuns(ctx);
+    game::ForgetFootprints();
     FreeBodies(ctx);
     __imp__sub_000E02E0(ctx, base);
 }

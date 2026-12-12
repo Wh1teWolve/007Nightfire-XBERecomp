@@ -20,5 +20,6 @@ void ToView(const float (&world)[3], float w, float* out);
 // surfaces.cpp; late: after the additive list, over the water in it
 void ApplySurfaces(X86Context& ctx, bool late);
 void AddFootprint(const float place[3], float turn);
+void ForgetFootprints();  // the level is about to go
 
 }  // namespace game

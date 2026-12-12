@@ -11,6 +11,7 @@
 // Both run for each player on his own weapon, and in the level's own update: split screen players share one state.
 #include <cstdint>
 
+#include "game/pc_guns.h"
 #include "game/reload_cancel.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -80,4 +81,5 @@ X86_FUNC(sub_000BCAA0) {
         if (!at_once && !kernel::CallGuest(ctx, kAnimationOver, {hand})) G<int16_t>(hand + kHandState) = 0;
     }
     __imp__sub_000BCAA0(ctx, base);
+    game::SlowPcGunReload(player);
 }

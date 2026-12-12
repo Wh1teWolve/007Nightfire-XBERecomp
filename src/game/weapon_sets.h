@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <optional>
 
 #include "xdk/hle.h"
 
@@ -23,6 +24,11 @@ uint32_t WeaponSetText(uint32_t id, uint32_t from);
 void AddSixthRow(X86Context& ctx, uint32_t record, uint32_t finished);
 void ShareWeaponPlaces(uint32_t list, uint32_t size);
 void PutBackWeaponPlaces();
+
+// the radar, on or off for everyone in a match: chosen on the Player Mods page, or by a LAN match's host
+bool MatchRadar();                           // as chosen here
+void SetMatchRadar(std::optional<bool> on);  // the host's, none without
+bool RadarShown();
 
 // for a LAN match, whose weapons everyone has from the host
 using MatchWeapons = std::array<uint32_t, 6>;  // the last 0 but for Custom

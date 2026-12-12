@@ -181,6 +181,11 @@ void game::AddFootprint(const float place[3], float turn) {
     g_prints[g_next_print++] = {{place[0], place[1], place[2]}, part - std::floor(part), now};
 }
 
+void game::ForgetFootprints() {
+    g_prints.clear();
+    g_next_print = 0;
+}
+
 void game::ApplySurfaces(X86Context& ctx, bool late) {
     const Options& o = Opt();
     PassParams p = BasePassParams();

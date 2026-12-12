@@ -307,6 +307,7 @@ void Point(X86Context& ctx, uint32_t record, uint32_t page) {
     int py = y - p.y;
     if (game::PointAtAchievementsBar(ctx, page, px, py, down, click)) return;
     if (game::PointAtCheatsBar(ctx, page, px, py, down, click)) return;
+    if (game::PointAtLanOption(ctx, page, px, py, click)) return;
     if (!moved && !click) return;
     // Coming onto a carousel row brings the item it shows then into the band; the pointer stays. A click accepts the
     // band's.
