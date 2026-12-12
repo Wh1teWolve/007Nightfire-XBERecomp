@@ -5,6 +5,7 @@
 #include "common/options.h"
 #include "d3d/occlusion.h"
 #include "game/blood.h"
+#include "game/pc_guns.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -290,7 +291,9 @@ X86_EXTERN_FUNC(__imp__sub_00016C20);
 X86_FUNC(sub_00016C20) {
     bool marked = game::Opt().ambient_occlusion != 0;
     if (marked) d3d::MarkCharacters(true);
+    game::BeginHeldGun(ctx, R32(ctx.esp + 4));
     DrawModel(ctx, base, __imp__sub_00016C20);
+    game::EndHeldGun();
     if (marked) d3d::MarkCharacters(false);
 }
 
@@ -300,19 +303,25 @@ X86_FUNC(sub_000DA750) {
         kernel::Return(ctx, ctx.eax, 0);
         return;
     }
+    if (game::HidesPart(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
     DrawModel(ctx, base, __imp__sub_000DA750);
 }
 
 X86_EXTERN_FUNC(__imp__sub_00068930);
-X86_FUNC(sub_00068930) { DrawModel(ctx, base, __imp__sub_00068930); }
+X86_FUNC(sub_00068930) {
+    if (game::HidesPart(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
+    DrawModel(ctx, base, __imp__sub_00068930);
+}
 
 // a bone of an animated model (object, bone, part, position out, matrix out or 0), cdecl
 X86_EXTERN_FUNC(__imp__sub_00013070);
 X86_FUNC(sub_00013070) {
     uint32_t object = R32(ctx.esp + 4);
+    uint32_t bone = R32(ctx.esp + 8);
     uint32_t position = R32(ctx.esp + 16);
     uint32_t matrix = R32(ctx.esp + 20);
     __imp__sub_00013070(ctx, base);
+    game::PlaceGunPoint(object, bone, position, matrix);
     int index = g_drawing ? -1 : ModelView(object);
     if (index >= 0) SquashBone(MakeSquash(ctx, index), position, matrix);
 }

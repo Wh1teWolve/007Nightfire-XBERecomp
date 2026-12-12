@@ -6,10 +6,13 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "common/options.h"
 #include "core/log.h"
+#include "game/pc_fighters.h"
+#include "game/pc_guns.h"
 #include "game/xray.h"
 #include "gpu/texture.h"
 #include "kernel/memory.h"
@@ -84,6 +87,7 @@ enum Use : uint32_t {
     kPcBody,
     kPcXray,  // the PC character in underwear
     kBones,   // the skeleton of one who hides nothing
+    kFighter,  // another character altogether, for those in multiplayer who chose them (pc_fighters.cpp)
     kUses,
 };
 
@@ -380,7 +384,7 @@ void Build(X86Context& ctx, Loaded& l, Use use) {
 
 // the bodies the settings call for
 void BuildWanted(X86Context& ctx, Loaded& l) {
-    for (Use use : {kGuardBones, kBones, kHiddenGun}) Build(ctx, l, use);
+    for (Use use : {kGuardBones, kBones, kHiddenGun, kFighter}) Build(ctx, l, use);
     if (game::Opt().pc_characters) {
         Build(ctx, l, kPcBody);
         Build(ctx, l, kPcXray);
@@ -392,14 +396,7 @@ void BuildWanted(X86Context& ctx, Loaded& l) {
 void FreeBodies(X86Context& ctx) {
     for (const Loaded& l : g_meshes) {
         for (const Built& b : l.built) {
-            if (b.vertex_buffer) kernel::CallGuest(ctx, kFreeVertexBuffer, {b.vertex_buffer});
-            if (b.index_buffer) {
-                uint32_t slot = kIndexBuffers + b.index_buffer * 0x1C;
-                if (R32(slot)) kernel::CallGuest(ctx, kRelease, {R32(slot)});
-                W32(kIndexBufferBytes, R32(kIndexBufferBytes) - R32(slot + 8));
-                W32(slot, 0);
-                W32(slot + 8, 0);
-            }
+            game::FreeMeshBuffers(ctx, b.vertex_buffer, b.index_buffer);
             if (b.record) mem::FreeSystem(b.record);
         }
     }
@@ -577,6 +574,50 @@ X86_FUNC(sub_000DE220) {
          unsigned(g_pictures.size()));
 }
 
+uint32_t game::MakePictureSlot(X86Context& ctx, uint32_t width, uint32_t height, const std::vector<uint8_t>& dxt,
+                               uint32_t like) {
+    return PictureSlot(ctx, {width, height, dxt}, like);
+}
+
+void game::FreeMeshBuffers(X86Context& ctx, uint32_t vertex_buffer, uint32_t index_buffer) {
+    if (vertex_buffer) kernel::CallGuest(ctx, kFreeVertexBuffer, {vertex_buffer});
+    if (!index_buffer) return;
+    uint32_t slot = kIndexBuffers + index_buffer * 0x1C;
+    if (R32(slot)) kernel::CallGuest(ctx, kRelease, {R32(slot)});
+    W32(kIndexBufferBytes, R32(kIndexBufferBytes) - R32(slot + 8));
+    W32(slot, 0);
+    W32(slot + 8, 0);
+}
+
+bool game::HasXrayFile(const char* name) {
+    std::wstring path = Folder() + std::wstring(name, name + std::strlen(name));
+    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+// xray\<name>.xrp: "XRP1", width, height, size, then DXT1 levels down to 4 pixels
+uint32_t game::PictureFromFile(X86Context& ctx, const char* name, uint32_t like) {
+    static std::unordered_map<std::string, Body::Texture> files;
+    auto [it, fresh] = files.try_emplace(name);
+    Body::Texture& t = it->second;
+    if (fresh) {
+        std::ifstream in(Folder() + std::wstring(name, name + std::strlen(name)) + L".xrp", std::ios::binary);
+        uint32_t head[4] = {};
+        in.read(reinterpret_cast<char*>(head), sizeof head);
+        if (in && head[0] == 0x31505258 && head[3] <= 0x100000) {
+            t.width = head[1];
+            t.height = head[2];
+            t.dxt.resize(head[3]);
+            in.read(reinterpret_cast<char*>(t.dxt.data()), head[3]);
+            if (!in) t.dxt.clear();
+        }
+    }
+    uint32_t record = like && like < kTableSize ? R32(kTextures + like * 4) : 0;
+    uint32_t slot = t.dxt.empty() || !record ? 0 : PictureSlot(ctx, t, record);
+    for (const Picture& p : g_pictures)
+        if (p.slot == slot) return p.number ? slot : 0;
+    return 0;
+}
+
 uint32_t game::AlphaReference(uint32_t asked) {
     return g_see_through ? uint32_t(float(asked) * g_body_alpha) + kLowAlphaRef : asked;
 }
@@ -625,8 +666,9 @@ void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint
     constexpr float kStainPull = 0.05f;  // the two bodies' skins are about this far apart
     if (const Loaded* l = Find(R32(mesh + 4))) {
         bool pc = Opt().pc_characters;
-        if (g_on && l->built[pc ? kPcXray : kXboxXray].record) return;
-        if (pc && l->built[kPcBody].record) matrix = PulledMatrix(matrix, object, kStainPull);
+        bool fighter = l->built[kFighter].record && IsPcFighter(object);
+        if (!fighter && g_on && l->built[pc ? kPcXray : kXboxXray].record) return;
+        if (fighter || (pc && l->built[kPcBody].record)) matrix = PulledMatrix(matrix, object, kStainPull);
     }
     g_as_loaded = true;
     kernel::CallGuest(ctx, 0xDDE50, {mesh, matrix, 0});
@@ -636,6 +678,10 @@ void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint
 // a mesh drawn (cdecl: an item with the mesh's number at +4, its matrix): what the settings and x-ray make of it
 X86_FUNC(sub_000DDE50) {
     uint32_t item = R32(ctx.esp + 4), mesh = item ? R32(item + 4) : 0;
+    if (game::DrawHeldGun(ctx, item)) {
+        kernel::Return(ctx, ctx.eax, 0);
+        return;
+    }
     const Loaded* l = g_as_loaded ? nullptr : Find(mesh);
     if (!l) {
         __imp__sub_000DDE50(ctx, base);
@@ -651,6 +697,10 @@ X86_FUNC(sub_000DDE50) {
         __imp__sub_000DDE50(ctx, base);
         W32(kMeshes + mesh * 4, l->original);
     };
+    if (l->built[kFighter].record && game::IsPcFighter(g_drawn)) {
+        draw(l->built[kFighter].record, matrix);
+        return;
+    }
     bool pc = game::Opt().pc_characters;
     uint32_t body = pc && l->built[kPcBody].record ? l->built[kPcBody].record : l->original;
     if (!g_on) {
@@ -703,11 +753,13 @@ X86_FUNC(sub_000E7370) {
     for (Loaded& l : g_meshes)
         for (Built& b : l.built) b.vertex_buffer = b.index_buffer = 0;
     for (Picture& p : g_pictures) p.number = 0;
+    game::ForgetPcGunBuffers();
 }
 
 // the mesh and texture tables emptied for a level
 X86_EXTERN_FUNC(__imp__sub_000E02E0);
 X86_FUNC(sub_000E02E0) {
+    game::FreePcGuns(ctx);
     FreeBodies(ctx);
     __imp__sub_000E02E0(ctx, base);
 }

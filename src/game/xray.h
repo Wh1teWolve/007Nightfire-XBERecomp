@@ -18,4 +18,10 @@ uint32_t AlphaReference(uint32_t asked);
 // are gone
 void DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint32_t matrix);
 
+// the slot in the engine's table of textures of a picture in xray\<name>.xrp, like the loaded picture in another slot;
+// 0 without the file or the room
+uint32_t PictureFromFile(X86Context& ctx, const char* name, uint32_t like);
+
+bool HasXrayFile(const char* name);  // there is an xray\<name>
+
 }  // namespace game
