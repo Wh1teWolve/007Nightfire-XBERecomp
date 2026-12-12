@@ -26,6 +26,7 @@
 #include "common/options.h"
 #include "game/fpsfixes/step.h"
 #include "game/stains.h"
+#include "game/xray.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -553,6 +554,7 @@ X86_FUNC(sub_000E5650) {
         kernel::Return(ctx, ctx.eax, 0);
         return;
     }
+    kernel::W32(ctx.esp + 4, game::AlphaReference(R32(ctx.esp + 4)));
     __imp__sub_000E5650(ctx, base);
 }
 

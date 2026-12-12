@@ -28,6 +28,8 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **FPS Counter** - Displays the frame rate on screen.
 - **FMV Scale** - Choose between Fill, which makes the FMVs fill widescreen displays, and 4:3, which shows them in a 4:3 frame as on the original Xbox.
 - **Sharp Movies** - Enlarges the FMVs with a sharper filter than the original's soft stretch.
+- **Sharp Text And HUD** - Enlarges the text, HUD and menu pictures with smooth, sharp edges.
+- **Modern Button Pictures** - Shows the buttons of today's Xbox controllers in prompts and menus: LB and RB for White and Black, Menu and View for Start and Back.
 - **Colour Blind Mode** - Adjusts the colours for Protanopia, Deuteranopia or Tritanopia.
 
 ### Graphics
@@ -42,6 +44,11 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Impact Size** - Sizes the dust and smoke at a bullet's hit, from 100% (the original) to 400%.
 - **Blood** - A bullet's hit on a character sprays blood, splashes the floor and walls and stains the character where it went in and out. The oldest splashes fade as new ones land. In multiplayer players bleed too, and a body and its blood stay until the same player or bot dies again. Turning it off also removes the blood already there.
 - **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` beside the exe to replace it.
+
+### Characters
+- **Character Models** - Xbox or PC. PC draws the PC version's characters, with their heads and clothes, where the `xray` folder beside the exe has them.
+- **X-Ray Skeletons** - The x-ray glasses show guards see-through with a skeleton inside. Off, guards stay as they are and only their hidden guns show.
+- **X-Ray Filter** - X-ray vision looks like x-ray film: black and white with hard contrast. Off, the scene keeps its own colours.
 
 ### Weapon Wheel
 - Hold **Tab** (rebindable as WEAPON WHEEL) and point the mouse at a weapon on the outer ring or a gadget on the inner ring, then let go to take it out. The game's own switching rules apply, so the wheel doesn't open where the game wouldn't let you switch. Icons from [game-icons.net](https://game-icons.net) (CC BY 3.0) by Skoll, Delapouite and Lorc; see [tools/wheel_icons](tools/wheel_icons).
@@ -60,12 +67,13 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Skip Intro** - Skips the intro logos and the intro movie.
 - **Pause On Focus Loss** - Pauses the game and its sound while the window is in the background or minimized.
 - **Audio Output** - Choose between Automatic, which follows your speakers, Mono, 2.0 Stereo and 5.1 Surround. 5.1 Surround places sounds behind you on the rear speakers.
-- **Checkpoints** - The pause menu's RECOMP tab has a CHECKPOINTS page during a mission. LAST CHECKPOINT goes back to the start of the current part of the mission with the health, armour and weapons you had there, as the retry after dying does. The mission's parts are listed below it, and picking one starts the mission from that part with its starting loadout.
+- **Checkpoints** - The pause menu's OPTIONS tab has a CHECKPOINTS page during a mission. LAST CHECKPOINT goes back to the start of the current part of the mission with the health, armour and weapons you had there, as the retry after dying does. The mission's parts are listed below it, and picking one starts the mission from that part with its starting loadout.
 - **Tighter Movement** - Jumps keep their height with a quicker rise and fall, and grenades fly faster and go off sooner. Off by default.
-- **Achievements** - 19 achievements for finishing missions, earning medals, playing on 00 Agent and finding Bond Moves, awarded on the Results screen. They are listed under Achievements on the main menu, in the pause menu's RECOMP tab and in the Settings overlay, and kept in `achievements.toml` beside the exe.
+- **Achievements** - 19 achievements for finishing missions, earning medals, playing on 00 Agent and finding Bond Moves, awarded on the Results screen. They are listed under Achievements on the main menu, in the pause menu's OPTIONS tab and in the Settings overlay, and kept in `achievements.toml` beside the exe.
+- **Photo Mode** - <kbd>F9</kbd> (rebindable), or PHOTO MODE in the pause menu's OPTIONS tab, pauses a mission, takes the HUD away and frees the camera. Fly with the mouse and the move keys or with a controller, and change the field of view, the exposure, the look and whether Bond is in the picture. <kbd>F12</kbd>, or Y on a controller, takes it.
 - **Screenshots** - <kbd>F12</kbd> (rebindable) saves the picture without the Settings overlay to the `Screenshots` folder beside the exe.
 
-Sharp Movies, Tighter Movement and the achievements come from [007 Nightfire Remastered](https://github.com/papand7/007-Nightfire-Remastered) (MIT); see [third_party/nightfire_remastered](third_party/nightfire_remastered).
+Sharp Movies, Sharp Text And HUD, Modern Button Pictures, Photo Mode, Tighter Movement and the achievements come from [007 Nightfire Remastered](https://github.com/papand7/007-Nightfire-Remastered) (MIT); see [third_party/nightfire_remastered](third_party/nightfire_remastered).
 
 ### Miscellaneous
 - **Boot Splash** - Place a `splash.png` (or `.bmp`) beside the exe to display a splash screen at launch.

@@ -6,7 +6,7 @@
 
 #include "common/menu.h"
 
-// The RECOMP pages a pause menu shows: the categories with rows, then a category's sections, then a section's rows,
+// The OPTIONS pages a pause menu shows: the categories with rows, then a category's sections, then a section's rows,
 // with the F10 panel's rows, values and wording. Each image draws them and feeds them its keys.
 namespace app {
 

@@ -26,8 +26,12 @@ float4 psmain(O i) : SV_Target {
     c /= n * n;
     c.rgb *= opts.w;
     if (opts.x > 0) c.rgb = float3(lut.Sample(ps, float2(c.r, 0.5)).r, lut.Sample(ps, float2(c.g, 0.5)).g, lut.Sample(ps, float2(c.b, 0.5)).b);
-    // colour[0].w: the rows hold a colour matrix, applied to linear colour
-    if (colour[0].w > 0) {
+    // colour[0].w 2: x-ray film. Grey alone, the darks crushed and the lights driven to white, cold in between
+    if (colour[0].w > 1.5) {
+        float l = dot(c.rgb, float3(0.3, 0.59, 0.11));
+        float v = smoothstep(0.02, 0.58, l);
+        c.rgb = saturate(float3(0.005, 0.012, 0.022) + v * lerp(float3(0.78, 0.94, 1.08), float3(1, 1, 1), v));
+    } else if (colour[0].w > 0) {  // 1: the rows hold a colour matrix, applied to linear colour
         float3x3 m = float3x3(colour[0].xyz, colour[1].xyz, colour[2].xyz);
         c.rgb = pow(saturate(mul(m, pow(saturate(c.rgb), 2.2))), 1 / 2.2);
     }

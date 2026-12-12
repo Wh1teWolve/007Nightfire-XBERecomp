@@ -97,7 +97,7 @@ constexpr uint32_t kLegendId = 0x10000001;
 // a text widget's label string and its style string, which holds the alignment
 constexpr uint32_t kLabelText = 0xF4;
 constexpr uint32_t kLabelStyle = 0xC0;
-// the pause page's tabs by sub, RECOMP's last (options_menu.cpp)
+// the pause page's tabs by sub, OPTIONS' last (options_menu.cpp)
 constexpr uint32_t kPauseId = 0x4000004B;
 constexpr uint32_t kPauseWidgets = 0x10000028;
 constexpr uint32_t kPauseTabs[] = {0, 1, 3, 4, 0x11};

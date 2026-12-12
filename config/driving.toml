@@ -293,12 +293,12 @@ call = "DrivingLinePictureEdi"
 at = 0xDF0F9
 call = "DrivingLinePictureEsi"
 
-# the pause menu's RECOMP page and legend flags (src/driving/options_menu.cpp)
+# the pause menu's OPTIONS page and legend flags (src/driving/options_menu.cpp)
 [[hook]]
 at = 0xDE9E0
 call = "DrivingRecompPage"
 
-# its tab strip with RECOMP, in place of the stock one
+# its tab strip with OPTIONS, in place of the stock one
 [[hook]]
 at = 0xDEA1C
 call = "DrivingTabStrip"

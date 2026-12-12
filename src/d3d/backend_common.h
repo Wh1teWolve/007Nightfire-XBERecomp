@@ -145,6 +145,7 @@ struct BlitOptions {
     bool over = false;        // premultiplied over the target, which keeps its alpha
     uint32_t samples = 1;     // the target's
     const float* colour = nullptr;  // 3x3 colour matrix by rows, nullptr leaves colours alone
+    bool xray = false;              // as x-ray film, in place of colour
 };
 
 // the last targets EnsureTarget and FindTarget marked used, so target_used_ is written once a frame each
@@ -305,6 +306,8 @@ std::vector<uint8_t> LatchCpuChanges(TargetBase& t);
 uint64_t TargetMapKey(uint32_t data, bool depth);
 RECT ScaledRect(const TargetBase& t, int x0, int y0, int x1, int y1);
 RECT ScaledViewportRect(const Viewport& v, const TargetBase& rt);
+// kClearXray's rect in the target
+RECT XrayRect(const uint8_t* rect, const TargetBase& rt);
 // a w x h target's viewport over it all, the guest viewport being in the shader, and the scissor clipping to it;
 // wide: the draw sits in the largest 16:9 box of the target, at side of its spare width
 ViewRect ViewportScissorRect(const State& s, uint32_t gw, float w, float h, bool wide, float side);

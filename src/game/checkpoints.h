@@ -5,7 +5,7 @@
 #include "common/recomp_pages.h"
 #include "xdk/hle.h"
 
-// the pause menu's CHECKPOINTS page, from checkpoints.cpp; options_menu.cpp shows it among RECOMP's categories
+// the pause menu's CHECKPOINTS page, from checkpoints.cpp; options_menu.cpp shows it among OPTIONS' categories
 namespace game {
 
 // LAST CHECKPOINT, then the mission's parts when it has more than one; none outside a single player mission

@@ -376,10 +376,6 @@ void game::PrepareHitSound() {
     if (Opt().hit_sound) HitVoiceToCome();
 }
 
-namespace game {
-void NpcLogHit(uint32_t object, uint32_t shot);  // TEMPORARY, npc_log.cpp
-}
-
 // a bullet's flash on a character it hurt (eax the shot's data, edx the contact, esi the character): white, drawn
 // over the blood
 X86_EXTERN_FUNC(__imp__sub_00036430);
@@ -415,12 +411,6 @@ X86_FUNC(sub_00070430) {
         G<Vec>(contact + kContactNormal) = {wound.normal[0], wound.normal[1], wound.normal[2]};
     }
     uint8_t material = contact ? G<uint8_t>(contact + kContactMaterial) : 0;
-    if (contact && (flags & kBullet)) {
-        uint32_t object = R32(contact + kContactObject);
-        if (object && (G<uint8_t>(object + kObjectType) == kCharacter || G<uint8_t>(object + kObjectType) == 0x11)) {
-            game::NpcLogHit(object, shot);
-        }
-    }
     if (bleeds || through) {
         G<uint8_t>(contact + kContactMaterial) = uint8_t((material & ~kMaterialBits) | kBlood);
         kernel::W32(ctx.esp + 12, flags & ~(kDebrisAndSound | kMaterialSound));

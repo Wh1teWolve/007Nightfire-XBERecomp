@@ -209,7 +209,7 @@ X86_FUNC(sub_00092C40) {
     bool stock = message == kMakeWidget && a && StockButton(R32(a + kDefId)) && BuildingMainMenu(record);
     if (!stock) {
         __imp__sub_00092C40(ctx, base);
-        // the pause menu's RECOMP tab is made the same way, from SCORE (options_menu.cpp)
+        // the pause menu's OPTIONS tab is made the same way, from SCORE (options_menu.cpp)
         if (message == kMakeWidget && a) game::LatchScoreTab(record, a, ctx.eax);
         if (message == kFinishWidget && a) game::EnsureRecompTab(ctx, record, a);
         return;

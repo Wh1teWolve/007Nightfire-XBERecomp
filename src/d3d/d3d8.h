@@ -7,6 +7,7 @@ namespace gpu {
 
 constexpr uint32_t kClearSceneView = 0x10000000;  // no D3DCLEAR flag: the rects hold a SceneView
 constexpr uint32_t kClearSceneEnd = 0x08000000;   // no rects
+constexpr uint32_t kClearXray = 0x04000000;       // a rect of floats: the viewport that becomes x-ray film
 
 // A view the scene is drawn through, under the viewport just set. Rows of 4: a world point's clip position is
 // projection * camera * point, and the draws' clip coordinates are clip_scale times it.
@@ -28,5 +29,8 @@ namespace d3d {
 void SceneBegin(const gpu::SceneView& v);
 // the scene is drawn: TAA resolves it before the 2D goes over it
 void SceneEnd();
+// the viewport just set is seen as x-ray film once XrayApply says the scene is drawn
+void XrayView();
+void XrayApply();
 
 }  // namespace d3d
