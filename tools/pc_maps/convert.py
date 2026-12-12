@@ -681,6 +681,16 @@ def convert(bsp, routes, textures, donor, out):
                 moved_down += 1
                 break
     print(f"{moved_down} of {len(pickups)} pickups set down where one gets to")
+    # A computer player that took one of two plates side by side goes to the other, has no use for it and stays there
+    vest, apart = ARMOUR["item_armor_vest"], []
+    for p, values in pickups:
+        twin = next((i for i, (q, v) in enumerate(apart) if values[0] == v[0] == vest[0] and np.linalg.norm(p - q) < 5), None)
+        if twin is None:
+            apart.append((p, values))
+        else:
+            apart[twin] = (apart[twin][0], vest)
+    print(len(pickups) - len(apart), "plates beside another made into one vest")
+    pickups = apart
     points, links = network(where)
     extra = len(placed_things)
 
