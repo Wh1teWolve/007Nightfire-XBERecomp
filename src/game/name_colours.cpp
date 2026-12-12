@@ -29,6 +29,7 @@ constexpr uint32_t kItemText = 0x18;
 // the game's own for Phoenix, team 0, and MI6, team 1, on the radar and by the score
 constexpr uint32_t kRed = 0xD22D35FF;
 constexpr uint32_t kBlue = 0x2D61D2FF;
+constexpr uint32_t kWhite = 0x7F7F7FFF;  // on the radar without teams
 
 uint32_t TeamOf(uint32_t player) { return R32(kRecords + player * kRecordSize + kRecordTeam); }
 
@@ -51,8 +52,12 @@ void game::ColourNames(uint32_t player, uint32_t items, uint32_t count) {
 
 // the game has just given it its team's colour, or white without teams
 void game::ColourBlip(uint32_t player, uint32_t item) {
-    if (!Opt().name_colours || player >= kRecordCount || TeamOf(player) != 0) return;
     uint32_t& colour = G<uint32_t>(item + kItemColour);
+    if (!R32(kTeamPlay)) {
+        if (Opt().radar_dots && colour == kWhite) colour = kRed;
+        return;
+    }
+    if (!Opt().name_colours || player >= kRecordCount || TeamOf(player) != 0) return;
     if (colour == kRed) {
         colour = kBlue;
     } else if (colour == kBlue) {

@@ -659,7 +659,7 @@ std::string StepRadarColour(Settings&, int step) {
     return kRadarColours[colour];
 }
 
-constexpr int kRadarSizeStep = 10;
+constexpr int kRadarSizeStep = 5;
 
 std::string StepRadarSize(Settings&, int step) {
     uint32_t& size = game::Opt().radar_size;
@@ -667,6 +667,12 @@ std::string StepRadarSize(Settings&, int step) {
     if (step) value = std::clamp(value + step * kRadarSizeStep, int(game::kMinRadar), int(game::kMaxRadar));
     size = uint32_t(value);
     return std::to_string(size) + "%";
+}
+
+std::string StepRadarDots(Settings&, int step) {
+    uint32_t& dots = game::Opt().radar_dots;
+    if (step) dots = dots ? 0 : 1;
+    return dots ? "RED" : "WHITE (DEFAULT)";
 }
 
 std::string StepScoreEdge(Settings&, int step) {
@@ -808,6 +814,7 @@ enum RowId {
     kRadarRow,
     kRadarColourRow,
     kRadarSizeRow,
+    kRadarDotsRow,
     kScoreEdgeRow,
     kFmvScaleRow,
     kAntiAliasingRow,
@@ -893,6 +900,7 @@ constexpr StepFn kSteps[] = {
     StepRadar,
     StepRadarColour,
     StepRadarSize,
+    StepRadarDots,
     StepScoreEdge,
     StepFmvScale,
     StepAntiAliasing,
@@ -1002,6 +1010,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kRadarRow, "MULTIPLAYER RADAR STYLE"},
     {Kind::Value, kRadarColourRow, "MULTIPLAYER RADAR COLOUR"},
     {Kind::Value, kRadarSizeRow, "MULTIPLAYER RADAR SIZE"},
+    {Kind::Value, kRadarDotsRow, "MULTIPLAYER RADAR DOTS"},
     {Kind::Value, kScoreEdgeRow, "MULTIPLAYER SCORE STYLE"},
     {Kind::Heading, -1, "EFFECTS"},
     {Kind::Value, kImpactEffectsRow, "IMPACT EFFECTS"},
@@ -1295,6 +1304,7 @@ void RestoreDefaults(int page) {
     game::Opt().radar = game::Options{}.radar;
     game::Opt().radar_colour = game::Options{}.radar_colour;
     game::Opt().radar_size = game::Options{}.radar_size;
+    game::Opt().radar_dots = game::Options{}.radar_dots;
     game::Opt().score_edge = game::Options{}.score_edge;
     game::Opt().fps_counter = game::Options{}.fps_counter;
     game::Opt().fmv_scale = game::Options{}.fmv_scale;

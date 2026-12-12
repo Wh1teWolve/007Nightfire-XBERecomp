@@ -126,6 +126,7 @@ struct Options {
     uint32_t radar = 0;  // in multiplayer: 0 the game's, 1 and 2 modern, see-through: two circles, four arcs
     uint32_t radar_colour = 0;  // of either: red, green, blue, black, gold
     uint32_t radar_size = 100;  // percent of the game's, 100 to 150, either look
+    uint32_t radar_dots = 0;  // the others on the radar without teams: 0 white, 1 red
     uint32_t score_edge = 0;  // round the multiplayer score: 0 an outline in the team's colour, 1 a dark shadow
 };
 Options& Opt();

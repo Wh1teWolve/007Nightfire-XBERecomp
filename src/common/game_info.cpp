@@ -363,6 +363,7 @@ const app::GameInfo app::kGame = {
                 {"radar", nullptr, &game::Opt().radar},
                 {"radar_colour", nullptr, &game::Opt().radar_colour},
                 {"radar_size", nullptr, &game::Opt().radar_size},
+                {"radar_dots", nullptr, &game::Opt().radar_dots},
                 {"score_edge", nullptr, &game::Opt().score_edge},
                 {"fmv_scale", nullptr, &game::Opt().fmv_scale},
                 {"hdr_output", &game::Opt().hdr_output, nullptr},

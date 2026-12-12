@@ -111,6 +111,8 @@ constexpr Entry kEntries[] = {
     {"MULTIPLAYER RADAR STYLE", {u"Style du radar en multijoueur", u"Radarstil im Mehrspieler", u"Stile del radar in multigiocatore", u"Estilo del radar en multijugador", u"Radarstijl in multiplayer", u"Radarstil i flerspelarläge"}},
     {"MULTIPLAYER RADAR COLOUR", {u"Couleur du radar en multijoueur", u"Radarfarbe im Mehrspieler", u"Colore del radar in multigiocatore", u"Color del radar en multijugador", u"Radarkleur in multiplayer", u"Radarfärg i flerspelarläge"}},
     {"ORIGINAL (DEFAULT)", {u"Original (par défaut)", u"Original (Standard)", u"Originale (predefinito)", u"Original (por defecto)", u"Origineel (standaard)", u"Original (standard)"}},
+    {"WHITE (DEFAULT)", {u"Blanc (par défaut)", u"Weiß (Standard)", u"Bianco (predefinito)", u"Blanco (por defecto)", u"Wit (standaard)", u"Vit (standard)"}},
+    {"MULTIPLAYER RADAR DOTS", {u"Points du radar en multijoueur", u"Radarpunkte im Mehrspieler", u"Punti del radar in multigiocatore", u"Puntos del radar en multijugador", u"Radarstippen in multiplayer", u"Radarpunkter i flerspelarläge"}},
     {"MULTIPLAYER SCORE STYLE", {u"Style du score en multijoueur", u"Punktestil im Mehrspieler", u"Stile del punteggio in multigiocatore", u"Estilo de la puntuación en multijugador", u"Scorestijl in multiplayer", u"Poängstil i flerspelarläge"}},
     {"TEAM OUTLINE (DEFAULT)", {u"Contour d'équipe (par défaut)", u"Teamkontur (Standard)", u"Contorno squadra (predefinito)", u"Contorno de equipo (por defecto)", u"Teamomlijning (standaard)", u"Lagkontur (standard)"}},
     {"SHADOW", {u"Ombre", u"Schatten", u"Ombra", u"Sombra", u"Schaduw", u"Skugga"}},
