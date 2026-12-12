@@ -33,8 +33,8 @@ NONE = re.compile(r"_bmp|shadow|light|lite|lamp|sign|glass|text|logo|arrow|lines
                   r"screen|monitor|painting|pictureff|poster|label|button|guage|gauge|troop|head|hat\d|trouser|face|arms|"
                   r"legs|truck|lod\d|barrel|bullet|mag_|grip|sight|lens|alpha|carpet|fabric|curtain|sky|missing|"
                   r"^\{|paper|license|danger|hazard|plant|tree|foliage|statue|bust|maiden|fountain|panel_nasa", re.I)
+SNOW = re.compile(r"^(?!.*(wall|column|arch|vent|gutter|_hit|flake|troop|head|hat|trouser)).*snow", re.I)
 RULES = [(kind, re.compile(names, re.I)) for kind, names in (
-    ("Snow", r"^(?!.*(wall|column|arch|vent|gutter|hit_|flake)).*snow"),
     ("Polished", r"marb|polish|granite|ceramicth|floortile|tile_?floor|tileflr|woodfloor|wood_floor|black_?tiles|"
                  r"kitchentiles|subtletiles|helifloor|floorsilver"),
     ("Metal", r"metalth|^metal_(?!.*(grip|tile))|^metal|steel|treadplate"),
@@ -47,7 +47,11 @@ SMALLEST = 32
 
 
 def kind_of(t):
-    if t.flat or min(t.width, t.height) < SMALLEST or NONE.search(t.name):
+    if t.flat or min(t.width, t.height) < SMALLEST:
+        return None
+    if SNOW.search(t.name):  # it lies over other ground too, with soft edges
+        return "Snow"
+    if NONE.search(t.name):
         return None
     kind = next((kind for kind, names in RULES if names.search(t.name)), None)
     return kind if kind and (textures.picture(t)[..., 3] < SOLID).mean() <= MOST_CLEAR else None
