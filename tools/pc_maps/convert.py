@@ -15,15 +15,27 @@ import ground
 import pcbsp
 import xboxmap as xb
 
-ROOM, STILL, START, PICKUP, ITEM = 0xc047, 0x8019, 0x25, 0xf0, 0x26
+ROOM, STILL, START, PICKUP, ITEM, HILL, HOOK = 0xc047, 0x8019, 0x25, 0xf0, 0x26, 0xda, 0x3a
 PLAIN, CUT = 0x1e0, 0x1e8
 EDGE = 96.0  # the longest wall edge, in PC units: the light is kept per corner
 PIECE = 8000  # triangles in one mesh
 STEP = 4.0  # metres between route points
+GLOW = 1.5  # the light on players over the floors'
 LIGHT = 1.0  # the PC version's light as corner colour
 
 CLIP = 0x10000  # a brush that stops players
 SEE_THROUGH = 0x40  # with a material: stops players, not shots
+
+# What lies about. The weapon comes from the set picked in the menu, which has five, weakest to strongest: 7 to 11. The
+# rest of a row is what the Xbox levels have for it: weapon and rounds without a set, model.
+LIGHT_GUN, GUN, MARKSMAN, RIFLE, HEAVY = ((7, 10, 25, 0, 319, 3, 0), (8, 18, 60, 0, 319, 3, 0), (9, 30, 10, 0, 319, 3, 0),
+                                          (10, 24, 30, 0, 319, 3, 0), (11, 44, 5, 0, 319, 3, 0))
+SLOTS = {"weapon_" + n: slot for slot, names in (
+    (LIGHT_GUN, "p99 pp9 kowloon mp9 raptor"), (GUN, "frinesi pdw90"), (MARKSMAN, "l96a1 l96a1_winter"),
+    (RIFLE, "commando minigun"), (HEAVY, "rocketlauncher grenadelauncher ronin")) for n in names.split()}
+AMMO = {"ammo_" + n: slot for slot, names in (
+    (LIGHT_GUN, "p99 pp9 kowloon mp9 raptor"), (GUN, "shotgun pdw90"), (MARKSMAN, "sniper"), (RIFLE, "commando mini")) for n in names.split()}
+ARMOUR = {"item_armor_vest": (3, 71, 100, 0, 321, 4, 0), "item_armor_plate": (3, 71, 50, 0, 321, 4, 0)}
 
 # what a surface is made of, by its texture's name: the first that fits (steps, marks and puffs go by it)
 MATERIALS = [(number, re.compile(words)) for number, words in (
@@ -44,6 +56,18 @@ to_xbox = lambda p: turn(p) * pcbsp.UNIT
 def material(texture):
     folder, name = texture.split("/", 1) if "/" in texture else ("", texture)
     return next((n for n, words in MATERIALS if words.search(name)), 4 if folder == "casino" else 21)
+
+
+def spread(points, most):
+    """Which of the points to keep so that they are far from each other."""
+    if not len(points):
+        return []
+    points, out = np.array(points), [0]
+    far = np.linalg.norm(points - points[0], axis=1)
+    while len(out) < min(most, len(points)) and far.max() > 0.5:
+        out.append(int(far.argmax()))
+        far = np.minimum(far, np.linalg.norm(points - points[out[-1]], axis=1))
+    return out
 
 
 def find_textures(folder):
@@ -200,11 +224,12 @@ def convert(bsp, routes, textures, donor, out):
     spots = [e for e in lv.entities if e.get("classname") == "info_player_deathmatch"] or [e for e in lv.entities if e.get("classname") == "info_player_start"]
     origin = lambda e: [float(x) for x in e["origin"].split()]
     starts = [(floor(origin(e)) + [0, 1.15, 0], np.pi / 2 + np.radians(float(e.get("angles", "0 0 0").split()[1]))) for e in spots]
-    import os
-    r = int(os.environ.get("ROT", 0)); starts = starts[r:] + starts[:r]
-    items = [floor(origin(e)) for e in lv.entities if "origin" in e and e.get("classname", "").startswith(("weapon_", "ammo_", "item_"))
-             and not e["classname"].startswith("item_generic")]
-    print(len(starts), "starts", len(items), "items")
+    pickups = []
+    for kinds, most in ((SLOTS, 20), (AMMO, 8), (ARMOUR, 10)):
+        found = [(floor(origin(e)), kinds[e["classname"]]) for e in lv.entities if e.get("classname") in kinds]
+        pickups += [found[i] for i in spread([p for p, _ in found], most)]
+    hooks = [to_xbox(origin(e)) for e in lv.entities if e.get("classname") == "item_grappletarget"]
+    print(len(starts), "starts,", len(pickups), "pickups,", len(hooks), "grapple points")
 
     def network(where):
         """The PC routes, with a point every few metres and one at every start: the Xbox version's players look for a
@@ -231,29 +256,58 @@ def convert(bsp, routes, textures, donor, out):
         print(f"{len(points)} route points, {len(out)} links, {alone} starts without one")
         return points, out
 
-    # the donor's start points and pickups, on the new spots
-    inst, at, taken, begun = b"", 0, 0, 0
+    where = ground.Ground(np.concatenate([solid, clip]), np.concatenate([solid_n, clip_n]),
+                          [floor(p) for p in pcbsp.waypoints(routes)[0]] + [s - [0, 1.15, 0] for s, _ in starts])
+    points, links = network(where)
+
+    # the things a level holds: the donor's, on new spots. What the game's modes are played with keeps together as it is
+    # in the donor, its groups as far from each other as they go
+    things, at = [], 0
     raw = part(0x1a)
     while at + 76 <= len(raw):
-        model, _, ident, kind = struct.unpack_from("<HHiI", raw, at)
-        p, r = struct.unpack_from("<3f", raw, at + 12), struct.unpack_from("<3f", raw, at + 24)
-        rest, count = raw[at + 36:at + 72], struct.unpack_from("<I", raw, at + 72)[0]
-        props = [struct.unpack_from("<2I", raw, at + 76 + 8 * i) for i in range(count)]
+        count, = struct.unpack_from("<I", raw, at + 72)
+        things.append((*struct.unpack_from("<HxxiI", raw, at), np.array(struct.unpack_from("<3f", raw, at + 12)),
+                       struct.unpack_from("<3f", raw, at + 24), [struct.unpack_from("<2I", raw, at + 76 + 8 * i) for i in range(count)],
+                       raw[at + 36:at + 72]))
         at += 76 + 8 * count
+    groups = []
+    for t in things:
+        if t[2] & 0xffff in (ITEM, HILL):
+            near = next((g for g in groups if np.linalg.norm(g[0][3] - t[3]) < 1.5), None)
+            if near:
+                near.append(t)
+            else:
+                groups.append([t])
+    inst, done = b"", set()
+    for model, ident, kind, p, r, props, rest in things:
         low = kind & 0xffff
+        if low in done:
+            continue
         if low == ROOM and model == 0:
+            # the light on players and weapons: what the floors have
+            lit = np.average(col[nrm[:, 1] < -0.7, :3], axis=0)[::-1] * GLOW
+            print("light", np.rint(lit))
+            props = [(k, int(np.clip(lit[k], 30, 160)) if k < 3 else v) for k, v in props]
             inst += xb.instance(model, ident, kind, p, r, props, rest)
             for i in range(1, extra + 1):
                 inst += xb.instance(models + i - 1, -1, STILL, (0, 0, 0), (0, 0, 0), [])
         elif low == START:
-            if begun == 0:
-                for i, (s, yaw) in enumerate(starts):
-                    yaw = (yaw + np.pi) % (2 * np.pi) - np.pi
-                    inst += xb.instance(model, ident, kind, s, (0, yaw, 0), [(0, i % 2)])
-            begun += 1
-        elif low in (PICKUP, ITEM) and taken < len(items):
-            inst += xb.instance(model, ident, kind, items[taken] + np.subtract([0, 0.1, 0], 0), r, props, rest)
-            taken += 1
+            for i, (s, yaw) in enumerate(starts):
+                yaw = (yaw + np.pi) % (2 * np.pi) - np.pi
+                inst += xb.instance(model, ident, kind, s, (0, yaw, 0), [(0, i % 2)])
+            done.add(low)
+        elif low == PICKUP:
+            for p, values in pickups:
+                inst += xb.instance(model, ident, kind, p + [0, 0.1, 0], r, list(enumerate(values)), rest)
+            done.add(low)
+        elif low == HOOK:
+            for p in hooks:
+                inst += xb.instance(model, ident, kind, p, r, props, rest)
+            done.add(low)
+    routed = [p for p in points if p is not None]
+    for g, i in zip(groups, spread(routed, len(groups))):
+        for model, ident, kind, p, r, props, rest in g:
+            inst += xb.instance(model, ident, kind, routed[i] + (p - g[0][3]), r, props, rest)
 
     new = old[:4]
     placed = room_done = False
@@ -273,8 +327,6 @@ def convert(bsp, routes, textures, donor, out):
             room_done = t == 0x04
             continue
         elif t == 0x05:
-            where = ground.Ground(np.concatenate([solid, clip]), np.concatenate([solid_n, clip_n]), [floor(p) for p in pcbsp.waypoints(routes)[0]] + [s - [0, 1.15, 0] for s, _ in starts])
-            points, links = network(where)
             corners, walls = where.outline()
             print(f"{len(where.reached) * ground.CELL ** 2:.0f} square metres to walk on, {len(walls)} lines round them")
             raw = xb.paths(points, links, corners, walls)
