@@ -4,7 +4,7 @@
 #include "d3d/backend_common.h"
 #include "gpu/texturedumper.h"
 
-// The 2D art (text, HUD and menu pictures) enlarged with sharp edges and drawn in the textures' place, as a texture
+// The 2D art (text, HUD) enlarged with sharp edges and drawn in the textures' place, as a texture
 // pack's images are, and the button pictures as today's Xbox controller has them (button_art.cpp).
 namespace gpu::sharp {
 
@@ -15,6 +15,9 @@ struct Copy {
     bool settled = false;  // it has its copy, or there is none
     bool drawn = false;    // the picture drawn in its place is the copy
 };
+
+// the main menu is up: its pictures stay the game's own, as portraits and photographs turn out badly enlarged
+void InMenus(bool menus);
 
 // the setting changes which textures are copied: every texture is looked up again
 uint32_t Generation();

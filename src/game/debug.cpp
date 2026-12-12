@@ -3,6 +3,7 @@
 #include "common/guest_call.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "d3d/sharp_art.h"
 #include "game/bot_routes.h"
 #include "game/feats.h"
 #include "game/photo_mode.h"
@@ -82,6 +83,8 @@ bool game::ScoresMissions() { return true; }
 void DebugFrame(X86Context& ctx, uint8_t*) {
     game::AchievementsFrame();
     game::FeatsFrame();
+    constexpr uint32_t kLevel = 0x1F658C, kMenusLevel = 0x07000048;
+    gpu::sharp::InMenus(R32(kLevel) == kMenusLevel);
     game::PhotoFrame(ctx);
     game::BotRoutesFrame(ctx);
     game::RavineFrame(ctx);

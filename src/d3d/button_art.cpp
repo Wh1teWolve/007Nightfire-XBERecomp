@@ -208,6 +208,13 @@ bool ButtonAtlasSize(const TextureDesc& d) {
     });
 }
 
+bool ButtonAtlas(const TextureDesc& d, const std::vector<uint8_t>& guest) {
+    if (!ButtonAtlasSize(d)) return false;
+    uint64_t bytes = Fnv(guest);
+    return std::any_of(std::begin(kAtlases), std::end(kAtlases),
+                       [&](const Atlas& a) { return a.bytes == bytes && a.format == d.format; });
+}
+
 bool DrawButtons(const TextureDesc& d, const std::vector<uint8_t>& guest, const std::vector<uint32_t>& texels,
                  uint32_t scale, std::vector<uint32_t>& picture) {
     if (!ButtonAtlasSize(d)) return false;
