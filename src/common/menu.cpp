@@ -610,6 +610,23 @@ std::string StepCrosshairSize(Settings&, int step) {
     return std::to_string(size) + "%";
 }
 
+std::string StepCrosshairStroke(Settings&, int step) {
+    bool& stroke = game::Opt().crosshair_stroke;
+    if (step) stroke = !stroke;
+    return OnOff(stroke);
+}
+
+// in game::Options::crosshair_stroke_colour's order
+constexpr const char* kStrokeColours[] = {"BLACK", "WHITE", "RED", "GREEN", "CYAN", "BLUE", "YELLOW", "ORANGE", "PINK"};
+
+std::string StepStrokeColour(Settings&, int step) {
+    uint32_t& colour = game::Opt().crosshair_stroke_colour;
+    constexpr int count = int(std::size(kStrokeColours));
+    if (colour >= uint32_t(count)) colour = 0;
+    if (step) colour = uint32_t(StepIndex(int(colour), step, count));
+    return kStrokeColours[colour];
+}
+
 std::string StepHealthBar(Settings&, int step) {
     uint32_t& bar = game::Opt().health_bar;
     if (step) bar = bar ? 0 : 1;
@@ -741,6 +758,8 @@ enum RowId {
     kCrosshairTypeRow,
     kCrosshairColourRow,
     kCrosshairSizeRow,
+    kCrosshairStrokeRow,
+    kStrokeColourRow,
     kHealthBarRow,
     kNameColoursRow,
     kFmvScaleRow,
@@ -774,6 +793,8 @@ enum RowId {
     kImpactSizeRow,
     kBloodRow,
     kHitSoundRow,
+    kRagdollsRow,
+    kFeetRow,
     kSharpMoviesRow,
     kTightMovementRow,
     kSharpArtRow,
@@ -815,6 +836,8 @@ constexpr StepFn kSteps[] = {
     StepCrosshairType,
     StepCrosshairColour,
     StepCrosshairSize,
+    StepCrosshairStroke,
+    StepStrokeColour,
     StepHealthBar,
     StepNameColours,
     StepFmvScale,
@@ -848,6 +871,8 @@ constexpr StepFn kSteps[] = {
     StepImpactSize,
     StepToggle<&game::Options::blood>,
     StepToggle<&game::Options::hit_sound>,
+    StepToggle<&game::Options::ragdolls>,
+    StepToggle<&game::Options::feet_on_ground>,
     StepToggle<&game::Options::sharp_movies>,
     StepToggle<&game::Options::tight_movement>,
     StepToggle<&game::Options::sharp_art>,
@@ -909,12 +934,16 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kCrosshairTypeRow, "CROSSHAIR TYPE"},
     {Kind::Value, kCrosshairColourRow, "CROSSHAIR COLOUR"},
     {Kind::Value, kCrosshairSizeRow, "CROSSHAIR SIZE"},
+    {Kind::Value, kCrosshairStrokeRow, "CROSSHAIR STROKE"},
+    {Kind::Value, kStrokeColourRow, "CROSSHAIR STROKE COLOUR"},
     {Kind::Value, kHealthBarRow, "SINGLE PLAYER HEALTH BAR"},
     {Kind::Value, kNameColoursRow, "MULTIPLAYER NAME COLOURS"},
     {Kind::Heading, -1, "EFFECTS"},
     {Kind::Value, kImpactEffectsRow, "IMPACT EFFECTS"},
     {Kind::Value, kImpactSizeRow, "IMPACT SIZE"},
     {Kind::Value, kBloodRow, "BLOOD"},
+    {Kind::Value, kRagdollsRow, "RAGDOLLS"},
+    {Kind::Value, kFeetRow, "FEET ON SLOPES AND STEPS"},
     {Kind::Value, kHitSoundRow, "HIT SOUND"},
     {Kind::Heading, -1, "CHARACTERS"},
     {Kind::Value, kCharacterModelsRow, "CHARACTER MODELS"},
@@ -1195,6 +1224,8 @@ void RestoreDefaults(int page) {
     game::Opt().crosshair_type = game::Options{}.crosshair_type;
     game::Opt().crosshair_colour = game::Options{}.crosshair_colour;
     game::Opt().crosshair_size = game::Options{}.crosshair_size;
+    game::Opt().crosshair_stroke = game::Options{}.crosshair_stroke;
+    game::Opt().crosshair_stroke_colour = game::Options{}.crosshair_stroke_colour;
     game::Opt().health_bar = game::Options{}.health_bar;
     game::Opt().name_colours = game::Options{}.name_colours;
     game::Opt().fps_counter = game::Options{}.fps_counter;
@@ -1215,6 +1246,8 @@ void RestoreDefaults(int page) {
     game::Opt().impact_size = game::Options{}.impact_size;
     game::Opt().blood = game::Options{}.blood;
     game::Opt().hit_sound = game::Options{}.hit_sound;
+    game::Opt().ragdolls = game::Options{}.ragdolls;
+    game::Opt().feet_on_ground = game::Options{}.feet_on_ground;
     game::Opt().pc_characters = game::Options{}.pc_characters;
     game::Opt().xray_skeletons = game::Options{}.xray_skeletons;
     game::Opt().xray_filter = game::Options{}.xray_filter;

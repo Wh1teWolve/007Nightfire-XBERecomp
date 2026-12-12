@@ -25,6 +25,7 @@ uint8_t ActionKey();
 // which keeps the cursor in the window.
 bool TakeMouse(float& dx, float& dy, bool aim = false);
 void SeenPad(const Pad& pad);  // a controller's report before the panel or keys change it
+void SeenKeyboard();           // a key the image reads itself is held
 bool KeyboardActive();         // keyboard or mouse used last, not a controller
 
 // typing into the game's codename keyboard (src/game/name_entry.cpp)
