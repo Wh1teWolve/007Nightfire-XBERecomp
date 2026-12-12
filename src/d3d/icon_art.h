@@ -1,0 +1,14 @@
+#pragma once
+#include <cstdint>
+#include <vector>
+
+#include "gpu/texture.h"
+
+namespace gpu::sharp {
+
+// draws a multiplayer score's skull, pistol or star over picture, the texture scale times its size in B8G8R8A8; false
+// when the guest's bytes are none of theirs. texels: its own size
+bool DrawIcon(const TextureDesc& d, const std::vector<uint8_t>& guest, const std::vector<uint32_t>& texels,
+              uint32_t scale, std::vector<uint32_t>& picture);
+
+}  // namespace gpu::sharp
