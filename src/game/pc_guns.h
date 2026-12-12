@@ -54,6 +54,8 @@ constexpr uint32_t kMissionShot = 0x0FF1;  // its shot, a sound of ours
 uint32_t LendMissionGun(X86Context& ctx);  // the level is loaded: its mesh's resource, 0 if the level cannot have it
 uint32_t MissionGunLender();               // the console weapon whose figure and sounds it uses, 0 while it is not there
 bool MissionGunInHand();
+// the ammo panel was updated: its column of rounds is as long as that gun's clip
+void ShowPcGunRounds(X86Context& ctx, uint32_t panel, uint32_t player);
 
 // the figure's bones have just been posed for its draw: its arms go where the PC's hands are
 bool PosesHeldArms(uint32_t object);
