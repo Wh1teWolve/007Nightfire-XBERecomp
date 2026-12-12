@@ -51,6 +51,10 @@ constexpr uint32_t kItemVh = 0x36;
 // by game::Options::crosshair_colour less one, the first being the game's own
 constexpr uint32_t kColours[] = {0x00FF00, 0x00FFFF, 0x2060FF, 0xFFFF00, 0xFF8000, 0xFF40C0, 0xFFFFFF, 0x000000};
 
+// by game::Options::crosshair_stroke_colour
+constexpr uint32_t kStrokeColours[] = {0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x00FFFF,
+                                       0x2060FF, 0xFFFF00, 0xFF8000, 0xFF40C0};
+
 std::mutex g_lock;
 std::unordered_map<uint32_t, game::Sharp> g_items;
 
@@ -232,13 +236,38 @@ Picture Enlarge(const Picture& from, const Part& part, uint32_t w, uint32_t h) {
     return out;
 }
 
+// A picture w x h with its stroke to its right, one pixel larger on every side: the stroke has what the picture leaves
+// of each pixel, so the two cover the pixel between them. Corners are filled where the picture's are square.
+Picture WithStroke(const Picture& from, uint32_t w, uint32_t h, bool square) {
+    if (!from.width) return {};
+    Picture out = Blank(std::max(2 * w + 4, h + 2));
+    auto at = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= int(w) || y >= int(h)) return 0.0f;
+        return float(from.alpha[size_t(y) * from.width + size_t(x)]) / 255;
+    };
+    for (int y = -1; y <= int(h); y++) {
+        for (int x = -1; x <= int(w); x++) {
+            float own = at(x, y);
+            float around = std::max({own, at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)});
+            for (int corner = 0; corner < 4; corner++) {
+                float a = at(corner & 1 ? x + 1 : x - 1, corner & 2 ? y + 1 : y - 1);
+                around = std::max(around, square && a == 1 ? a : a / 2);
+            }
+            float stroke = own < 1 ? (around - own) / (1 - own) : 0;
+            out.alpha[size_t(y + 1) * out.width + w + 2 + size_t(x + 1)] = Byte(stroke);
+            if (x >= 0 && y >= 0 && x < int(w) && y < int(h)) out.alpha[size_t(y) * out.width + size_t(x)] = Byte(own);
+        }
+    }
+    return out;
+}
+
 // textures made, by what they show; a size's oldest is drawn over once there are many of it
 struct Made {
     uint32_t texture = 0;
     uint32_t side = 0;  // of the texture
     uint64_t used = 0;
 };
-using Key = std::tuple<int, int, int, int>;
+using Key = std::tuple<int, int, int, int, bool>;
 std::map<Key, Made> g_made;
 uint64_t g_uses = 0;
 
@@ -296,6 +325,7 @@ struct Pixels {
     float x, y;
     float w, h;
     bool mirror_x = false, mirror_y = false;
+    float from = 0;  // the texel its left side starts at
 };
 
 constexpr float kQueueShift = 0.03125f;  // what the sprite queue takes from positions (0xE6030)
@@ -310,7 +340,7 @@ void Queue(X86Context& ctx, const Pixels& p, const Screen& screen, float texture
                        p.y * down + kQueueShift,
                        p.w * across,
                        p.h * down,
-                       (p.mirror_x ? p.w : 0) * su,
+                       (p.from + (p.mirror_x ? p.w : 0)) * su,
                        (p.mirror_y ? p.h : 0) * sv,
                        (p.mirror_x ? -p.w : p.w) * su,
                        (p.mirror_y ? -p.h : p.h) * sv};
@@ -374,18 +404,25 @@ bool DrawCrosshairSprite(X86Context& ctx, game::SharpSprite& s) {
     uint32_t w, h;
     Made* made;
     int steps = int(std::lround(scale * 100));
+    bool stroke = options.crosshair_stroke;
     if (part.x < 14 && part.y < 14) {
         CrossShape shape = ShapeCross(scale, part.w > 11, options.crosshair_type);
         w = h = uint32_t(shape.side);
-        made = Find({shape.ring ? 1 : 2, steps, int(shape.type), 0}, [&] { return DrawCross(shape); });
+        made = Find({shape.ring ? 1 : 2, steps, int(shape.type), 0, stroke}, [&] {
+            Picture cross = DrawCross(shape);
+            bool square = shape.type != game::kCrosshairDot && shape.type != game::kCrosshairRing;
+            return stroke ? WithStroke(cross, w, h, square) : cross;
+        });
     } else {
         w = std::max(1u, uint32_t(std::lround(float(part.w) * scale)));
         h = std::max(1u, uint32_t(std::lround(float(part.h) * scale)));
-        made = Find({3, steps, part.x, part.y}, [&] {
+        made = Find({3, steps, part.x, part.y, stroke}, [&] {
             Picture from = GamePicture();
             bool within = part.x >= 0 && part.y >= 0 && uint32_t(part.x + part.w) <= from.width &&
                           uint32_t(part.y + part.h) <= from.height;
-            return within ? Enlarge(from, part, w, h) : Picture{};
+            if (!within) return Picture{};
+            Picture icon = Enlarge(from, part, w, h);
+            return stroke ? WithStroke(icon, w, h, false) : icon;
         });
     }
     if (!made) {
@@ -395,6 +432,11 @@ bool DrawCrosshairSprite(X86Context& ctx, game::SharpSprite& s) {
     }
     kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
     Pixels p{std::round(middle_x - float(w) / 2), std::round(middle_y - float(h) / 2), float(w), float(h)};
+    if (stroke) {
+        uint32_t colour = kStrokeColours[std::min<size_t>(options.crosshair_stroke_colour, std::size(kStrokeColours) - 1)];
+        Pixels around{p.x - 1, p.y - 1, p.w + 2, p.h + 2, false, false, float(w + 2)};
+        Queue(ctx, around, screen, float(made->side), s.item, 0xFF000000 | (colour >> 1 & 0x7F7F7F));
+    }
     Queue(ctx, p, screen, float(made->side), s.item, s.colour);
     return true;
 }
