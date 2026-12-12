@@ -17,4 +17,7 @@ void UpdateStains(X86Context& ctx);
 void ForgetStains(uint32_t object);
 void ForgetAllStains();
 
+// to is as from was: it has its blood from now on
+void MoveStains(uint32_t from, uint32_t to);
+
 }  // namespace game

@@ -34,8 +34,6 @@ namespace {
 using kernel::G;
 using kernel::R32;
 
-constexpr uint32_t kObjectType = 0xDB;  // byte
-constexpr uint8_t kCharacter = 2;
 constexpr uint32_t kMeshGroups = 0x10;  // in the mesh's record
 constexpr uint32_t kMeshRecords = 0x2A0E68;
 constexpr uint32_t kFromCharacterDraw = 0x16E7E;  // 0xE0960's return address in 0x16C20
@@ -473,6 +471,17 @@ void game::ForgetAllStains() {
     g_paintings.clear();
 }
 
+void game::MoveStains(uint32_t from, uint32_t to) {
+    ForgetStains(to);
+    std::erase(g_to_learn, from);
+    for (Painting& p : g_paintings) {
+        if (p.object == from) p.object = to;
+    }
+    for (Stain& s : g_stains) {
+        if (s.object == from) s.object = to;
+    }
+}
+
 void game::ForgetStains(uint32_t object) {
     std::erase(g_to_learn, object);
     std::erase_if(g_paintings, [object](const Painting& p) { return p.object == object; });
@@ -490,7 +499,7 @@ X86_FUNC(sub_000E0960) {
     __imp__sub_000E0960(ctx, base);
     game::SetDrawnCharacter(0);
     if (from != kFromCharacterDraw) return;
-    if (game::Opt().blood && G<uint8_t>(object + kObjectType) == kCharacter && !g_meshes.contains(mesh) &&
+    if (game::Opt().blood && game::IsCharacter(object) && !g_meshes.contains(mesh) &&
         std::find(g_to_learn.begin(), g_to_learn.end(), object) == g_to_learn.end()) {
         g_to_learn.push_back(object);
     }

@@ -18,8 +18,12 @@ struct Wound {
     bool body;        // dead on the ground: it bleeds from this side alone, the other being against the floor
 };
 
-// a wound's blood: a spray, loose drops, and splats on the floor and walls it reaches
-void SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound);
+// a wound's blood: a spray, loose drops, and splats on the floor and walls it reaches; of is whose it is
+void SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound, uint32_t of);
+
+// someone's splats: they go, or are another's from now on
+void ClearBlood(uint32_t of);
+void MoveBlood(uint32_t from, uint32_t to);
 
 // once a frame, after the objects: the new splats find their places
 void UpdateBlood(X86Context& ctx);

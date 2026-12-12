@@ -7,6 +7,10 @@
 
 namespace game {
 
+// someone who bleeds: an NPC, a bot, or in multiplayer a player
+bool IsCharacter(uint32_t object);
+bool IsDeadCharacter(uint32_t object);
+
 // Where a bullet (shot object) that hit contact, a living character, really met its model: the game's contact is on a
 // rougher shape.
 Wound WoundOf(X86Context& ctx, uint32_t shot, uint32_t contact, uint32_t character);
