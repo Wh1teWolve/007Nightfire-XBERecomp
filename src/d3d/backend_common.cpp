@@ -15,6 +15,7 @@
 #include "app/app.h"
 #include "common/aspect.h"
 #include "common/options.h"
+#include "common/photo_mode.h"
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/cas_shader.h"
@@ -949,6 +950,8 @@ float SdrWhiteNits(HMONITOR mon) {
     return kDefaultPaperNits;
 }
 
+namespace {
+
 // mode 1 to 3: identity + shift * (identity - simulate)
 std::array<float, 9> ColourBlindMatrix(uint32_t mode) {
     const float* sim = kColourBlindSimulate[mode - 1];
@@ -962,6 +965,24 @@ std::array<float, 9> ColourBlindMatrix(uint32_t mode) {
         }
     }
     return m;
+}
+
+}  // namespace
+
+std::optional<std::array<float, 9>> FrameColour() {
+    std::array<float, 9> photo{};
+    bool graded = game::PhotoColour(photo);
+    uint32_t mode = game::Opt().colour_blind;
+    if (!mode) return graded ? std::optional(photo) : std::nullopt;
+    std::array<float, 9> blind = ColourBlindMatrix(mode);
+    if (!graded) return blind;
+    std::array<float, 9> both{};
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) {
+            for (int k = 0; k < 3; k++) both[r * 3 + c] += blind[r * 3 + k] * photo[k * 3 + c];
+        }
+    }
+    return both;
 }
 
 namespace {

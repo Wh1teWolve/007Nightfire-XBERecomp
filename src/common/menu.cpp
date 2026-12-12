@@ -31,6 +31,7 @@
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "common/pad_binds.h"
+#include "common/photo_mode.h"
 #include "common/screenshot.h"
 #include "common/translations.h"
 #include "common/weapon_wheel.h"
@@ -720,6 +721,8 @@ enum RowId {
     kHitSoundRow,
     kSharpMoviesRow,
     kTightMovementRow,
+    kSharpArtRow,
+    kXboxButtonsRow,
 };
 
 // in RowId order
@@ -784,6 +787,8 @@ constexpr StepFn kSteps[] = {
     StepToggle<&game::Options::hit_sound>,
     StepToggle<&game::Options::sharp_movies>,
     StepToggle<&game::Options::tight_movement>,
+    StepToggle<&game::Options::sharp_art>,
+    StepToggle<&game::Options::xbox_buttons>,
 };
 
 bool Held(int id) { return id == kMonitorRow || id == kDisplayModeRow || id == kResolutionRow; }
@@ -825,6 +830,8 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kFpsCounterRow, "FPS COUNTER"},
     {Kind::Value, kFmvScaleRow, "FMV SCALE"},
     {Kind::Value, kSharpMoviesRow, "SHARP MOVIES"},
+    {Kind::Value, kSharpArtRow, "SHARP TEXT AND HUD"},
+    {Kind::Value, kXboxButtonsRow, "MODERN BUTTON PICTURES"},
     {Kind::Value, kColourBlindRow, "COLOUR BLIND MODE"},
     {Kind::Heading, -1, "GRAPHICS"},
     {Kind::Value, kRendererRow, "RENDERER"},
@@ -1112,6 +1119,8 @@ void RestoreDefaults(int page) {
     game::Opt().fps_counter = game::Options{}.fps_counter;
     game::Opt().fmv_scale = game::Options{}.fmv_scale;
     game::Opt().sharp_movies = game::Options{}.sharp_movies;
+    game::Opt().sharp_art = game::Options{}.sharp_art;
+    game::Opt().xbox_buttons = game::Options{}.xbox_buttons;
     game::Opt().tight_movement = game::Options{}.tight_movement;
     game::Opt().hdr_output = game::Options{}.hdr_output;
     game::Opt().colour_blind = game::Options{}.colour_blind;
@@ -1543,6 +1552,8 @@ struct PanelStyle {
     }
 };
 
+constexpr float kPhotoScale = 1.2f;
+constexpr float kPhotoValueAt = 16.0f;  // ems across
 constexpr float kNoticeScale = 1.5f;  // the panel's text is small to glance at
 
 // a line of its own over the game, which takes no input: at is the part of the frame across and down it hangs from
@@ -1571,6 +1582,34 @@ void DrawNotices() {
                    title + " (" + std::to_string(points) + ")");
     }
     if (game::ScreenshotJustSaved()) DrawNotice("##screenshot", ImVec2(0.5f, 0), {}, game::PanelText("SCREENSHOT SAVED"));
+}
+
+// photo mode's, at the bottom left: no picture has it
+void DrawPhotoPanel() {
+    game::PhotoPanel panel;
+    if (!game::PhotoPanelToShow(panel) || panel.folded) return;
+    float em = ImGui::GetFontSize();
+    ImVec2 size = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(em, size.y - em), ImGuiCond_Always, ImVec2(0, 1));
+    PanelStyle style;
+    constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                        ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##photo", nullptr, kFlags)) {
+        ImGui::SetWindowFontScale(kPhotoScale);
+        ImGui::TextColored(kHeading, "%s", game::PanelText("PHOTO MODE").c_str());
+        for (size_t i = 0; i < panel.lines.size(); i++) {
+            bool selected = int(i) == panel.selected;
+            if (!selected) ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+            ImGui::TextUnformatted(panel.lines[i].label.c_str());
+            ImGui::SameLine(em * kPhotoValueAt);
+            ImGui::TextUnformatted(selected ? ("< " + panel.lines[i].value + " >").c_str() : panel.lines[i].value.c_str());
+            if (!selected) ImGui::PopStyleColor();
+        }
+        ImGui::Separator();
+        for (const std::string& line : panel.help) ImGui::TextUnformatted(line.c_str());
+    }
+    ImGui::End();
 }
 
 void DrawPanel() {
@@ -1693,6 +1732,7 @@ void DrawUi(double fps) {
     } else {
         wheel::Draw(input::FirstKey("weapon_wheel"));
     }
+    DrawPhotoPanel();
     DrawNotices();
 }
 

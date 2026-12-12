@@ -19,6 +19,7 @@
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "common/pad_binds.h"
+#include "common/photo_mode.h"
 #include "common/screenshot.h"
 #include "core/input.h"
 
@@ -48,6 +49,10 @@ bool PanelKeyDown(uint32_t msg, uintptr_t key, intptr_t lp, intptr_t* result) {
     }
     if (first_press && input::ScreenshotKey(int(key))) {
         RequestScreenshot();
+        return Take(result);
+    }
+    if (first_press && !app::MenuOpen() && HasPhotoMode() && input::PhotoKey(int(key))) {
+        RequestPhotoMode();
         return Take(result);
     }
     if (first_press && !app::MenuOpen() && input::TexturesKey(int(key))) {
@@ -341,6 +346,8 @@ const app::GameInfo app::kGame = {
                 {"viewmodel_fov", nullptr, &game::Opt().viewmodel_fov},
                 {"tight_movement", &game::Opt().tight_movement, nullptr},
                 {"sharp_movies", &game::Opt().sharp_movies, nullptr},
+                {"sharp_text_and_hud", &game::Opt().sharp_art, nullptr},
+                {"xbox_button_pictures", &game::Opt().xbox_buttons, nullptr},
                 {"fmv_scale", nullptr, &game::Opt().fmv_scale},
                 {"hdr_output", &game::Opt().hdr_output, nullptr},
                 {"colour_blind", nullptr, &game::Opt().colour_blind},

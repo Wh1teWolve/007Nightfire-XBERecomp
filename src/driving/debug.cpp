@@ -1,6 +1,7 @@
 #include "common/achievements.h"
 #include "common/guest_call.h"
 #include "common/options.h"
+#include "common/photo_mode.h"
 #include "xdk/hle.h"
 
 // The debug page in Driving.xbe, which has no debug menu of its own. The player's health (+0x49C) is what the car's
@@ -34,6 +35,11 @@ bool KeepsHealth(uint32_t car) {
 bool game::HasNoclip() { return false; }
 
 bool game::ScoresMissions() { return false; }
+
+bool game::HasPhotoMode() { return false; }
+void game::RequestPhotoMode() {}
+bool game::PhotoPanelToShow(PhotoPanel&) { return false; }
+bool game::PhotoColour(std::array<float, 9>&) { return false; }
 
 // at 0xBB8F5 and 0xBB92B, in place of the ammo's and the clip's update; the weapons in edi
 bool DrivingKeepAmmo(X86Context& ctx, uint8_t*) {

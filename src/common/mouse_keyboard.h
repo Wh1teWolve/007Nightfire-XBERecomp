@@ -40,6 +40,7 @@ bool Cursor(float& x, float& y);
 bool LeftButton();  // held in the game window
 // the keys bound to the action with this id are held and the game has the input
 bool Held(std::string_view id);
+bool KeyHeld(int vk);  // the same of a key, whatever it is bound to
 // each image's own: its keys onto the keyboard's port's pad, while the settings panel is closed. default.xbe's keys
 // join its actions instead (src\game\keyboard.cpp), Driving.xbe's are src\driving\keyboard.cpp.
 void ImageKeys(Pad& pad);
@@ -66,6 +67,7 @@ int PressedKey();        // a bindable key or mouse button held now, 0 for none
 bool PanelKey(int vk);   // the settings panel is bound to this key and no key capture wants it
 bool HudKey(int vk);     // the same for the toggle HUD key
 bool ScreenshotKey(int vk);  // the screenshot key
+bool PhotoKey(int vk);       // the photo mode key
 bool TexturesKey(int vk);  // and the toggle texture replacement key
 
 }  // namespace input

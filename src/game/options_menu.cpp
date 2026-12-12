@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "common/menu.h"
+#include "common/photo_mode.h"
 #include "common/recomp_pages.h"
 #include "common/translations.h"
 #include "core/log.h"
@@ -481,6 +482,7 @@ void Press(X86Context& ctx, uint32_t player) {
     Pressed pressed = g_tab.pages.Press(line);
     if (pressed == Pressed::Opened || pressed == Pressed::Restored) ApplyLevel(ctx, player);
     if (pressed == Pressed::Stepped) PlayStep(ctx, 1);
+    if (pressed == Pressed::Photo) game::RequestPhotoMode();
     if (pressed == Pressed::Picked) game::LoadCheckpoint(ctx, player, g_tab.pages.picked());
 }
 

@@ -1,6 +1,7 @@
 #include "common/recomp_pages.h"
 
 #include "common/achievements.h"
+#include "common/photo_mode.h"
 
 #include <iterator>
 #include <utility>
@@ -13,6 +14,7 @@ using rows::Kind;
 using rows::Row;
 
 constexpr char kAchievements[] = "ACHIEVEMENTS";
+constexpr char kPhotoMode[] = "PHOTO MODE";
 constexpr char kRestoreDefaults[] = "RESTORE DEFAULTS";
 // the question, then NO first so a second press keeps the settings
 const char* const kConfirmLines[] = {"RESTORE ALL DEFAULTS?", "NO", "YES"};
@@ -85,6 +87,7 @@ std::vector<RecompPages::Line> RecompPages::Lines() const {
     if (level_ == Level::Categories) {
         if (!extra_label_.empty()) lines.push_back({extra_label_, {}});
         lines.push_back({kAchievements, {}});
+        if (game::HasPhotoMode()) lines.push_back({kPhotoMode, {}});
         for (int page : Categories()) lines.push_back({kCategories[page], {}});
         lines.push_back({kRestoreDefaults, {}});
     } else if (level_ == Level::Sections) {
@@ -160,6 +163,7 @@ RecompPages::Pressed RecompPages::Press(int line) {
         return Pressed::Opened;
     }
     line--;
+    if (game::HasPhotoMode() && line-- == 0) return Pressed::Photo;
     std::vector<int> pages = Categories();
     if (line > int(pages.size())) return Pressed::Nothing;
     if (line == int(pages.size())) {

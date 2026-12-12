@@ -14,7 +14,7 @@ class RecompPages {
 public:
     // Confirm: RESTORE DEFAULTS asks first; Extra: the lines of an image's own page; Achievements: the list, to read
     enum class Level { Categories, Sections, Rows, Confirm, Extra, Achievements };
-    enum class Pressed { Nothing, Opened, Stepped, Binding, Restored, Picked };  // Picked: an Extra line
+    enum class Pressed { Nothing, Opened, Stepped, Binding, Restored, Picked, Photo };  // Picked: an Extra line
     struct Line {
         std::string label;
         std::string value;

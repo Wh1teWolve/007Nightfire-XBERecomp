@@ -3,6 +3,7 @@
 // (0xD9410) of theirs. The scene ends at the first 2D layer, else once the frame's views are drawn.
 #include "common/options.h"
 #include "d3d/d3d8.h"
+#include "game/photo_mode.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -68,6 +69,8 @@ X86_FUNC(sub_000DD950) {
 // the frame's views, each through its passes
 X86_EXTERN_FUNC(__imp__sub_000DAC20);
 X86_FUNC(sub_000DAC20) {
+    game::PhotoBeforeViews(ctx);
     __imp__sub_000DAC20(ctx, base);
+    game::PhotoAfterViews();
     game::EndScene();
 }

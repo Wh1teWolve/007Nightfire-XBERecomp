@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -190,12 +191,14 @@ struct StageInfo {
     bool rt[4] = {};            // stage samples a render target
     float k[4] = {1, 1, 1, 1};  // Extension::Sample's k
     float wide[4] = {};         // host texels per console texel of a target read into a smaller one, 0 otherwise
+    bool sharp[4] = {};         // the texture is a sharpened copy (sharp_art.h): filtered across its mip levels
 };
 
 // a smaller depth surface's console size, above the address bits
 constexpr int kKeyWidthShift = 34;
 constexpr int kKeyHeightShift = 48;
 
+constexpr float kSharpLodBias = -0.5f;  // a sharpened copy's: between two mip levels, more of the finer
 constexpr float kUpscaledMin = 1.01f;  // host texels per console texel past rounding: the target is upscaled
 
 // a P8 texture's palette: its colours, their address (part of the texture's key) and their hash, all 0 without one
@@ -357,7 +360,8 @@ bool FindOutput(IDXGIFactory4* factory, HMONITOR mon, DXGI_OUTPUT_DESC1& desc);
 float SdrWhiteNits(HMONITOR mon);
 
 // colour blind mode 1 to 3 as the frame's colour matrix, by rows
-std::array<float, 9> ColourBlindMatrix(uint32_t mode);
+// the shown picture's colours: photo mode's look, then the colour blind mode; none when they stay as they are
+std::optional<std::array<float, 9>> FrameColour();
 
 // one F3 frame capture: every draw in a text file, each target as the frame leaves it, the textures it read
 struct CaptureLog {
