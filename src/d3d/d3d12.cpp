@@ -48,6 +48,7 @@
 #include "d3d/backend_common.h"
 #include "d3d/sharp_art.h"
 #include "d3d/occlusion.h"
+#include "d3d/pack_budget.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
 #include "d3d/wide_box.h"
@@ -177,6 +178,7 @@ struct Tex {
     uint64_t palette = 0;  // hash of the colours a P8 texture was decoded with
     uint8_t flags = 0;  // Extension::Decoded's
     const Tex* swap = nullptr;  // the texture pack's image drawn in its place
+    size_t pack_bytes = 0;      // a pack image's own size
     uint64_t pack_key = 0;      // its pack image is still loading
     uint32_t pack_gen = 0;      // texturedumper::Generation the key was taken at, 0 after new bytes
     uint32_t sharp_gen = 0;     // sharp::Generation, the same
@@ -599,7 +601,7 @@ private:
     uint32_t recent_used_next_ = 0;
     DrawBinds binds_;
     std::unordered_map<uint64_t, Tex> textures_;  // by data address, a P8 texture's with its palette's above
-    std::unordered_map<uint64_t, Tex> pack_textures_;  // texture pack images by key, kept for the run
+    std::unordered_map<uint64_t, Tex> pack_textures_;  // texture pack images by key
     std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> blit_psos_;
     Extension* ext_ = nullptr;
     CaptureLog cap_;
@@ -1840,6 +1842,7 @@ ID3D12Resource* D3D12Backend::BindGuestTexture(const State& s, int stage, const 
     if (tx.pack_key) LatchPackImage(tx);
     if (!tx.swap && !tx.pack_key && sharp::Wanted(s, d, fi, tx.sharp, presents_)) LatchSharpCopy(tx, d, colours);
     stages.sharp[stage] = tx.swap && tx.sharp.drawn;
+    stages.pack[stage] = tx.swap && !tx.sharp.drawn;
     const Tex& drawn = tx.swap ? *tx.swap : tx;
     FillTextureView(drawn, d, stages.sv[stage]);
     if (fi.depth) info.shadow = ShadowDepthKind(d.format);
@@ -1899,6 +1902,8 @@ void D3D12Backend::LatchSharpCopy(Tex& tx, const TextureDesc& d, const uint32_t*
 }
 
 void D3D12Backend::CreatePackTexture(Tex& r, const texturedumper::Image& img) {
+    r.frame = presents_;
+    r.pack_bytes = PackImageBytes(img);
     r.fmt = img.format;
     r.levels = uint32_t(img.levels.size());
     D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
@@ -1958,6 +1963,7 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
     uint32_t mip = t[kTssMipFilter];
     auto lin = [](uint32_t f) { return f >= kTexfLinear; };
     if (stages.sharp[i]) min = mag = mip = kTexfLinear;
+    if (stages.pack[i]) mip = kTexfLinear;  // larger than the console's, so smaller on screen than its texels
     D3D12_FILTER_TYPE fmin = lin(min) ? D3D12_FILTER_TYPE_LINEAR : D3D12_FILTER_TYPE_POINT;
     D3D12_FILTER_TYPE fmag = lin(mag) ? D3D12_FILTER_TYPE_LINEAR : D3D12_FILTER_TYPE_POINT;
     D3D12_FILTER_TYPE fmip = mip == kTexfLinear ? D3D12_FILTER_TYPE_LINEAR : D3D12_FILTER_TYPE_POINT;
@@ -1974,7 +1980,7 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
     sd.AddressU = Address(clamp && t[kTssAddressU] == kTaddressWrap ? kTaddressClamp : t[kTssAddressU]);
     sd.AddressV = Address(clamp && t[kTssAddressV] == kTaddressWrap ? kTaddressClamp : t[kTssAddressV]);
     sd.AddressW = Address(t[kTssAddressW]);
-    sd.MipLODBias = stages.sharp[i] ? kSharpLodBias : Bits(t[kTssMipLodBias]);
+    sd.MipLODBias = LodBias(stages, i, Bits(t[kTssMipLodBias]));
     sd.MinLOD = float(t[kTssMaxMipLevel]);
     sd.MaxLOD = mip ? D3D12_FLOAT32_MAX : sd.MinLOD;
     Color(t[kTssBorderColor], sd.BorderColor);
@@ -3410,8 +3416,11 @@ void D3D12Backend::ReleaseOldTextures() {
     constexpr uint64_t kSweepEvery = 60;    // presents between sweeps
     constexpr size_t kTexturesKept = 2048;  // no sweep below this many
     constexpr uint64_t kIdleFrames = 600;
+    if (presents_ % kSweepEvery != 0) return;
+    DropIdlePackImages(textures_, pack_textures_, presents_,
+                       [this](Tex& image) { CurrentFrame().garbage.push_back(image.res); });
     // textures unused for ten seconds go, levels stream theirs in and out
-    if (presents_ % kSweepEvery != 0 || textures_.size() <= kTexturesKept) return;
+    if (textures_.size() <= kTexturesKept) return;
     for (auto it = textures_.begin(); it != textures_.end();) {
         if (it->second.frame + kIdleFrames < presents_) {
             CurrentFrame().garbage.push_back(it->second.res);

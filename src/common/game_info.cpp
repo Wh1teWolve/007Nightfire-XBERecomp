@@ -335,7 +335,7 @@ const app::GameInfo app::kGame = {
                 {"impact_effects", &game::Opt().impact_effects, nullptr},
                 {"impact_size", nullptr, &game::Opt().impact_size},
                 {"blood", &game::Opt().blood, nullptr},
-                {"ragdolls", &game::Opt().ragdolls, nullptr},
+                {"ragdolls", nullptr, &game::Opt().ragdolls},
                 {"feet_on_ground", &game::Opt().feet_on_ground, nullptr},
                 {"hit_sound", &game::Opt().hit_sound, nullptr},
                 {"pc_characters", &game::Opt().pc_characters, nullptr},
