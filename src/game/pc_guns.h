@@ -20,6 +20,22 @@ bool HidesPart(uint32_t object);  // a part of the console gun one of them stand
 
 bool DrawHeldGun(X86Context& ctx, uint32_t item);  // a mesh about to draw (0xDDE50, xray.cpp); true if it must not
 
+// the mesh to draw for a console gun's in others' hands or on the ground while a PC gun stands in for it, else 0
+uint32_t WorldGun(X86Context& ctx, uint32_t mesh);
+
+// the text by one of our ids, or asked for at an address where ours belongs, 0 for the game's own
+uint32_t PcGunTextAt(uint32_t id, uint32_t from);
+
+// a menu's widget takes a message (0x72820 as tell: page, widget, message, value, value; pc_fighters.cpp): the weapon
+// sets have one more row, which the game keeps as Random
+void TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, uint8_t*));
+
+// the line that explains a menu's chosen value (0x959E0, exit_menu.cpp), from a table that knows the console's sets only
+bool ExplainWeaponSet(X86Context& ctx, uint32_t page);
+
+// a player's action was read (0x6C9A0, keyboard.cpp): the minigun fires once its barrels are up to speed
+void HoldFire(X86Context& ctx, uint16_t player, uint32_t action, uint32_t which);
+
 void FreePcGuns(X86Context& ctx);  // the level's tables are about to empty
 void ForgetPcGunBuffers();         // the engine let every buffer go
 

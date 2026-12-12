@@ -4,6 +4,7 @@
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "game/custom_layout.h"
+#include "game/pc_guns.h"
 #include "game/weapon_wheel.h"
 #include "xdk/hle.h"
 
@@ -102,6 +103,7 @@ X86_FUNC(sub_0006C9A0) {
     uint32_t value = kernel::R32(ctx.esp + 8);
     uint8_t bits = kernel::G<uint8_t>(ctx.esp + 12);
     __imp__sub_0006C9A0(ctx, base);
+    game::HoldFire(ctx, uint16_t(player), value, bits);
     if (value != kReloadAction || player != input::KeyboardPlayer()) return;
     uint8_t keys = input::ActionKey();
     if (read == kReloadRead) keys |= input::ReloadKey();

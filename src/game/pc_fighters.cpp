@@ -5,6 +5,7 @@
 // the host's while the game picks what to load and makes the character, and ours again after. Who wears the PC's body
 // is told by the number in the character's record.
 #include "game/pc_fighters.h"
+#include "game/pc_guns.h"
 
 #include <cstring>
 #include <iterator>
@@ -219,7 +220,7 @@ X86_FUNC(sub_00072820) {
             W32(ours + i * kRowSize + kRowUnlocked, R32(kShownRows + kTraitsOf * kRowSize + kRowUnlocked));
         W32(ctx.esp + 20, kLast);
     }
-    __imp__sub_00072820(ctx, base);
+    game::TellWeaponSets(ctx, base, __imp__sub_00072820);
 }
 
 // the page of everyone in the match to come, which reads the bots' rows by number: ours where the next table starts
