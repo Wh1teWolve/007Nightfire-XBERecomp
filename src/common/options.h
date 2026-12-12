@@ -58,6 +58,7 @@ struct Options {
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     uint32_t fmv_scale = 0;  // the full screen films on a wider screen: 0 fill it, 1 in a 4:3 frame
     uint32_t voice_volume = 100;  // percent of the level the game gives the spoken lines, 0 to 100
+    bool ask_to_start = false;  // once the game's code is compiled, wait on Start or Exit instead of starting
     bool pause_on_focus_loss = true;  // the game and its sound stop while the window is in the background
     // a shot's hit (src/game/impacts.cpp): dust and smoke on every surface, at this percent of the stock size
     bool impact_effects = true;

@@ -23,6 +23,7 @@
 #include <SDL3/SDL.h>
 
 #include "app/app.h"
+#include "common/options.h"
 #include "core/input.h"
 #include "core/log.h"
 #include "hook_exports.h"
@@ -694,8 +695,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case kBuildDone:
-            if (!wp) {
-                CloseWindowWith(hwnd, false);  // failed or stopped; ready stays up for the player's pick
+            // failed or stopped, or on to the game; the ready page stays up for the player's pick only when asked for
+            if (!wp || !game::Opt().ask_to_start) {
+                CloseWindowWith(hwnd, wp != 0);
                 return 0;
             }
             g_compiler_bytes = CompilerBytes();
