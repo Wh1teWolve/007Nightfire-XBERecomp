@@ -28,7 +28,13 @@ def samples(tris, spacing):
 
 class Ground:
     def __init__(self, tris, normals, seeds):
+        seeds = np.array(seeds)
+        lo, hi = seeds.min(0) - [20, 4, 20], seeds.max(0) + [20, 8, 20]
+        keep = ((tris.min(1) <= hi) & (tris.max(1) >= lo)).all(1)
+        tris, normals = tris[keep], normals[keep]
         pts, owner = samples(tris, CELL / 2)
+        keep = ((pts <= hi) & (pts >= lo)).all(1)
+        pts, owner = pts[keep], owner[keep]
         self.lo = pts.min(0) - [CELL, 1, CELL]
         cell = ((pts - self.lo) / [CELL, HIGH, CELL]).astype(int)
         nx, ny, nz = cell.max(0) + [2, 25, 2]
@@ -43,14 +49,21 @@ class Ground:
         a, b = int(round(KNEE / HIGH)), int(round(HEAD / HIGH))
         up = normals[owner, 1] > FLOOR
         c, y = cell[up], pts[up, 1]
+        # what has room over it, the highest of each cell's layer
+        room = np.zeros((nx, nz, ny + b + 1), np.int16)
+        np.cumsum(near, 2, out=room[..., 1:ny + 1], dtype=np.int16)
+        room[..., ny + 1:] = room[..., ny:ny + 1]
+        free = room[c[:, 0], c[:, 2], c[:, 1] + b] == room[c[:, 0], c[:, 2], c[:, 1] + a]
+        c, y = c[free], y[free]
+        order = np.lexsort((-y, c[:, 1], c[:, 2], c[:, 0]))
+        _, first = np.unique((c[order, 0] * nz + c[order, 2]) * ny + c[order, 1], return_index=True)
+        c, y = c[order[first]], y[order[first]]
         order = np.lexsort((-y, c[:, 2], c[:, 0]))
         self.floors = collections.defaultdict(list)  # (x, z): heights a player can stand at
         for i in order:
             x, l, z = c[i]
             have = self.floors[x, z]
             if have and have[-1] - y[i] < 0.3:
-                continue
-            if near[x, z, l + a:l + b].any():
                 continue
             have.append(float(y[i]))
         self.reached = self.fill(seeds)
