@@ -62,7 +62,7 @@ constexpr uint32_t kImageId = 0x10000A02;
 
 constexpr uint32_t kOrange = 0x73330FC0;  // a choice not selected
 constexpr uint32_t kBright = 0x7F7F7FFF;
-constexpr uint32_t kDim = 0x4A443EFF;
+constexpr uint32_t kDim = 0x544D44FF;
 constexpr uint32_t kInk = 0x1A0A04FF;  // on the pause frame's band
 constexpr uint32_t kShade = 0x90000000;  // ARGB
 constexpr uint32_t kLogo = 0x0300016D;
@@ -193,7 +193,7 @@ bool Build(X86Context& ctx, uint32_t record) {
     Finish(ctx, record, Make(ctx, record, kPageId, kRegion, {0, 0, 640, 480, 0}, 0));
     Screen s;
     s.page = page;
-    MakeText(ctx, record, kPlainId, {50, 40, 376, 17, 26}, PutText(kTitleText, game::GameText("Achievements")), false);
+    uint32_t title = MakeText(ctx, record, kPlainId, {50, 40, 376, 17, 26}, PutText(kTitleText, game::GameText("Achievements")), false);
     s.count = MakeText(ctx, record, kPlainId, {50, 56, 376, 17, 26}, Slot(kCountText), false);
     PutText(kLegendText, "~V " + game::GameText("Scroll") + "  ~B " + game::GameText("Back"));
     s.legend = MakeText(ctx, record, kPlainId, {50, 419, 540, 21, 26}, Slot(kLegendText), true);
@@ -226,6 +226,10 @@ bool Build(X86Context& ctx, uint32_t record) {
         int x = kRewardX[i % 2], y = kRewardsY + i / 2 * kRewardTall;
         s.medals[i] = MakeMenuImage(ctx, record, kPlainId, {x, y + (17 - kMedal) / 2, kMedal, kMedal, 26}, kMedalImages[i]);
         s.rewards[i] = MakeText(ctx, record, kPlainId, {x + kMedal + 6, y, kRewardW, 17, 26}, Slot(kRewardText + i), false);
+    }
+    if (!movie) {  // as the pause menu's own texts, which stand on its dark glass without
+        for (uint32_t text : {title, s.count, s.legend, s.list, s.state, s.points, s.description}) Post(ctx, text, kOutline, 0);
+        for (uint32_t text : s.rewards) Post(ctx, text, kOutline, 0);
     }
     kernel::W32(page + kPageNav, 2);
     kernel::W32(page + kPageFocus, s.list);

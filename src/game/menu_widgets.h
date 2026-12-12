@@ -19,6 +19,7 @@ struct Place {
 constexpr uint32_t kSetLabel = 0x18;
 constexpr uint32_t kTextColour = 0x1B;
 constexpr uint32_t kSelectedColour = 0x1C;
+constexpr uint32_t kOutline = 0x62;  // 0: no dark copies around a text or a list's rows
 constexpr uint32_t kSetFlags = 0x2B;
 constexpr uint32_t kSelectable = 4;
 
