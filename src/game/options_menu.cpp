@@ -2,7 +2,7 @@
 // column list Objectives and Score fill: the categories, then a category's sections, then a section's rows, with the
 // F10 panel's rows, values and wording (src/common/menu.cpp). The tab keeps the focus and the list takes the keys of
 // its id: up and down move in the list, A opens, binds or steps a row, B goes back, left and right change a value.
-// MISSION, the first tab, gets RESTART CHECKPOINT among its choices.
+// MISSION, the first tab, gets RESTART SECTION among its choices.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -151,8 +151,8 @@ constexpr uint32_t kStockChoices = 3;
 constexpr uint32_t kCheckpointChoice = 1;
 constexpr uint32_t kStockRestart = 1;
 constexpr uint32_t kChoiceHeight = 140;  // four rows in the list's height; the handlers send 175, for three
-constexpr char kCheckpointChoiceLabel[] = "RESTART CHECKPOINT";
-constexpr char kCheckpointQuestion[] = "CHECKPOINT: ARE YOU SURE?";  // in the words of RESTART's, as wide as fits
+constexpr char kCheckpointChoiceLabel[] = "RESTART SECTION";
+constexpr char kCheckpointQuestion[] = "RESTART SECTION: ARE YOU SURE?";
 constexpr char kRestartLabel[] = "RESTART";
 constexpr char kLevelChoiceLabel[] = "RESTART LEVEL";
 constexpr char kLevelQuestion[] = "RESTART LEVEL: ARE YOU SURE?";
@@ -207,7 +207,7 @@ struct Tab {
 Tab g_tab;
 
 struct Choices {
-    bool added = false;       // RESTART CHECKPOINT is among them
+    bool added = false;       // RESTART SECTION is among them
     bool checkpoint = false;  // it is what the question asks about
     bool renamed = false;     // RESTART is called RESTART LEVEL
     uint32_t stock_row = kNoRow;  // what the handlers are told is selected, while one takes a press
