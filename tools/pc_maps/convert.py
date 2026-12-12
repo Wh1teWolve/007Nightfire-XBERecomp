@@ -659,6 +659,23 @@ def convert(bsp, routes, textures, donor, out):
         ahead = [next((r for r in range(1, 13) if not where.clear(where.middle(c), where.middle(c) + [np.sin(v) * r, 0, np.cos(v) * r])), 13) for v in views]
         starts.append((where.middle(c) + [0, 1.15, 0], views[int(np.argmax(ahead))]))
         sides.append(len(starts) % 2)
+    # What lies where the PC's players get by the grapple, which a match here only has if its setup says so, or by a longer
+    # jump is set down at the nearest place one gets to without
+    open_to = where.got_to([c for c in (where.near(s - [0, 1.15, 0]) for s, _ in starts) if c is not None], [(b.min(0), b.max(0)) for b in ladders])
+    cells = sorted(open_to)
+    stand, moved_down = np.array([where.middle(c) for c in cells]), 0
+    for i, (p, values) in enumerate(pickups):
+        if np.linalg.norm(stand + [0, 1, 0] - p, axis=1).min() <= TOUCH:
+            continue
+        away = np.linalg.norm((stand - p) * [1, 0.5, 1], axis=1)
+        others_at = np.array([q for j, (q, _) in enumerate(pickups) if j != i]).reshape(-1, 3)
+        for k in np.argsort(away):
+            if cells[k] in where.reached and where.tight(cells[k]) <= 2.5 and (np.linalg.norm(others_at - stand[k], axis=1) > 1.2).all():
+                print("a pickup at", np.round(p, 1), "goes to", np.round(stand[k], 1))
+                pickups[i] = (stand[k], values)
+                moved_down += 1
+                break
+    print(f"{moved_down} of {len(pickups)} pickups set down where one gets to")
     points, links = network(where)
     extra = len(placed_things)
 

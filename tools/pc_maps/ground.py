@@ -7,25 +7,23 @@ CELL = 0.2     # metres
 HIGH = 0.1     # height of a layer
 BESIDE = 6.0, 4.0, 2.5, 1.5  # what a cell at an edge costs on a way, and those next to it
 STEP = 0.5     # what a player walks up
+JUMP = 0.75    # and what one jumps up: the game's jump rises 0.78
 KNEE, HEAD = 0.55, 1.6
 FLOOR = 0.7    # least upward part of a floor's normal
 
 
 def samples(tris, spacing):
-    """Points all over the triangles, with the triangle of each."""
+    """Points all over the triangles, with the triangle of each, a part at a time."""
     longest = np.linalg.norm(tris - np.roll(tris, 1, 1), axis=2).max(1)
     parts = np.maximum(np.ceil(longest / spacing), 1).astype(int)
     parts = np.where(parts > 8, (np.ceil(parts / 8) * 8).astype(int), parts)
-    out, owner = [], []
     for n in np.unique(parts):
         u, v = np.meshgrid(np.arange(n + 1), np.arange(n + 1))
         k = u + v <= n
         u, v = u[k] / n, v[k] / n
         w = np.stack([1 - u - v, u, v], 1)
         for some in np.array_split(np.nonzero(parts == n)[0], max(1, (parts == n).sum() * len(w) // 2000000)):
-            out.append(np.einsum("kc,tcd->tkd", w, tris[some]).reshape(-1, 3).astype(np.float32))
-            owner.append(np.repeat(some, len(w)))
-    return np.concatenate(out), np.concatenate(owner)
+            yield np.einsum("kc,tcd->tkd", w, tris[some]).reshape(-1, 3).astype(np.float32), np.repeat(some, len(w))
 
 
 class Ground:
@@ -34,14 +32,22 @@ class Ground:
         lo, hi = seeds.min(0) - [20, 4, 20], seeds.max(0) + [20, 8, 20]
         keep = ((tris.min(1) <= hi) & (tris.max(1) >= lo)).all(1)
         tris, normals = tris[keep], normals[keep]
-        pts, owner = samples(tris, CELL / 2)
-        keep = ((pts <= hi) & (pts >= lo)).all(1)
-        pts, owner = pts[keep], owner[keep]
-        self.lo = pts.min(0) - [CELL, 1, CELL]
-        cell = ((pts - self.lo) / [CELL, HIGH, CELL]).astype(int)
-        nx, ny, nz = cell.max(0) + [2, 25, 2]
+        self.lo = np.maximum(tris.reshape(-1, 3).min(0), lo) - [CELL, 1, CELL]
+        nx, ny, nz = ((np.minimum(tris.reshape(-1, 3).max(0), hi) - self.lo) / [CELL, HIGH, CELL]).astype(int) + [2, 25, 2]
         full = np.zeros((nx, nz, ny), bool)
-        full[cell[:, 0], cell[:, 2], cell[:, 1]] = True
+        c, y = np.empty((0, 3), np.int32), np.empty(0, np.float32)  # where a floor is, and how high
+        for pts, owner in samples(tris, CELL / 2):
+            keep = ((pts <= hi) & (pts >= lo)).all(1)
+            pts, owner = pts[keep], owner[keep]
+            cell = ((pts - self.lo) / [CELL, HIGH, CELL]).astype(np.int32)
+            full[cell[:, 0], cell[:, 2], cell[:, 1]] = True
+            up = normals[owner, 1] > FLOOR
+            c, y = np.concatenate([c, cell[up]]), np.concatenate([y, pts[up, 1]])
+            if len(c):  # the highest of each cell's layer
+                order = np.lexsort((-y, c[:, 1], c[:, 2], c[:, 0]))
+                c, y = c[order], y[order]
+                first = np.r_[True, (c[1:] != c[:-1]).any(1)]
+                c, y = c[first], y[first]
         # a cell's width from a wall is too near
         near = full.copy()
         near[1:] |= full[:-1]
@@ -49,17 +55,12 @@ class Ground:
         near[:, 1:] |= full[:, :-1]
         near[:, :-1] |= full[:, 1:]
         a, b = int(round(KNEE / HIGH)), int(round(HEAD / HIGH))
-        up = normals[owner, 1] > FLOOR
-        c, y = cell[up], pts[up, 1]
-        # what has room over it, the highest of each cell's layer
+        # what has room over it
         room = np.zeros((nx, nz, ny + b + 1), np.int16)
         np.cumsum(near, 2, out=room[..., 1:ny + 1], dtype=np.int16)
         room[..., ny + 1:] = room[..., ny:ny + 1]
         free = room[c[:, 0], c[:, 2], c[:, 1] + b] == room[c[:, 0], c[:, 2], c[:, 1] + a]
         c, y = c[free], y[free]
-        order = np.lexsort((-y, c[:, 1], c[:, 2], c[:, 0]))
-        _, first = np.unique((c[order, 0] * nz + c[order, 2]) * ny + c[order, 1], return_index=True)
-        c, y = c[order[first]], y[order[first]]
         order = np.lexsort((-y, c[:, 2], c[:, 0]))
         self.floors = collections.defaultdict(list)  # (x, z): heights a player can stand at
         for i in order:
@@ -109,6 +110,28 @@ class Ground:
                 return False
             y = f
         return abs(y - b[1]) < 0.6
+
+    def got_to(self, begins, ladders):
+        """Every cell a player gets to from these, walking, jumping, falling and on ladders (boxes)."""
+        climbs = []
+        for lo, hi in ladders:
+            (x0, z0), (x1, z1) = self.at(lo - 1), self.at(hi + 1)
+            climbs.append({(x, z, f) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1) for f in self.floors.get((x, z), ()) if lo[1] - 1.5 <= f <= hi[1] + 1})
+        seen = set(begins)
+        todo, sides = list(seen), [(i, j) for i in range(-2, 3) for j in range(-2, 3)]
+        while todo:
+            x, z, y = c = todo.pop()
+            for i, j in sides:
+                for f in self.floors.get((x + i, z + j), ()):
+                    if f - y <= JUMP and (n := (x + i, z + j, f)) not in seen:
+                        seen.add(n)
+                        todo.append(n)
+            for climb in climbs:
+                if c in climb:
+                    todo += climb - seen
+                    seen |= climb
+                    climb.clear()
+        return seen
 
     def near(self, p, reach=0.6):
         """The cell that can be reached next to a point: (x, z, height), or None."""
