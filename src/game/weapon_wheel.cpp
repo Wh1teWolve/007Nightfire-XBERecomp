@@ -16,6 +16,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/weapon_wheel.h"
+#include "game/reload_cancel.h"
 #include "game/weapon_wheel.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -70,14 +71,15 @@ constexpr uint32_t kAgentsGrapple = 0x260068;  // its setup's grapple, the one g
 uint32_t Record(int r) { return kRecords + uint32_t(r) * kRecordSize; }
 uint32_t Slot(uint32_t controller, int r) { return controller + kControllerSlots + uint32_t(r) * kSlotSize; }
 
-// the game's own rules for a switch (0xBA280): not in the player's states 2, 10, 12, 13 and 16, not while busy with
-// most things, not with the weapons 0x47, 0x5D and 0x5E in hand, nor in manual aim
+// the rules for a switch (0xBA280, and reload_cancel.cpp for a reload): not in the player's states 2, 10, 12, 13
+// and 16, not while busy with most things, not with the weapons 0x47, 0x5D and 0x5E in hand, nor in manual aim
 bool CanSwitch(uint32_t player, uint32_t controller) {
     uint16_t state = G<uint16_t>(player + kPlayerState);
     if (state == 2 || state == 10 || state == 12 || state == 13 || state == 16) return false;
     if (uint32_t action = R32(controller + kControllerAction)) {
         int16_t busy = G<int16_t>(action + kActionState);
-        if (busy >= 1 && busy <= 16 && busy != 2 && busy != 4 && busy != 10 && busy != 12) return false;
+        bool open = busy == 2 || busy == 4 || busy == 10 || busy == 12 || game::Reloading(busy);
+        if (busy >= 1 && busy <= 16 && !open) return false;
     }
     uint32_t weapon = R32(player + kPlayerWeapon);
     if (!weapon) return false;
