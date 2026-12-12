@@ -12,7 +12,7 @@ P90 = [[(f"p90_fire{i}", 1, 0.8) for i in (1, 2, 3)], [("p90_reload", 2.22 / 2.0
        [("p90_draw", 1, 1)], [("p90_holster", 1, 1)], [], []]
 MP9 = [[(f"mp9_fire_sil{i}", 1, 1.4) for i in (1, 2)], [("mp9_reload", 2.22 / 1.82, 1)], [("mp9_reload_empty", 2.22 / 2.36, 1)],
        [("mp9_draw", 1, 2.5)], [], [], []]
-MINIGUN = [[("mini_fire", 1, 1)], [("mini_reload", 2.48 / 4.73, 1)], [("mini_reload", 2.48 / 4.73, 1)], [("mini_draw", 1, 1)],
+MINIGUN = [[("mini_fire", 1, 1)], [("mini_reload", 6 / 4.73, 1)], [("mini_reload", 6 / 4.73, 1)], [("mini_draw", 1, 1)],
            [("mini_holster", 1, 1)], [("mini_spin_up", 1, 1)], [("mini_spin_down", 1, 1)]]
 
 INDEX = [-1, -1, -1, -1, 2, 4, 6, 8] * 2

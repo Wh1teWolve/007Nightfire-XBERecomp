@@ -65,13 +65,13 @@ struct Options {
     bool fsr = false;  // AMD FSR 3 in place of TAA: the scene drawn at the render resolution and upscaled
     bool smaa = true;  // over the scene before the HUD; combines with msaa, taa and fsr
     uint32_t ambient_occlusion = 0;  // from the scene's depth: 0 off, 1 SSAO, 2 GTAO
-    bool contact_shadows = false;  // small shadows under things, from the scene's depth
-    bool shot_lights = false;  // muzzle flashes and explosions light the level (src/game/ambient_occlusion.cpp)
-    bool bloom = false;  // bright parts of the scene glow, before the HUD
-    bool water = false;  // waves, reflections and depth on the level's water (src/game/surfaces.cpp, as the next three)
-    bool reflections = false;  // ice, polished floors, and wet ground in the rain mirror the scene
-    bool snow = false;  // more flakes where it snows, footprints, and snow that sparkles
-    bool bumps = false;  // ground and walls lit as if their textures were raised
+    bool contact_shadows = true;  // small shadows under things, from the scene's depth
+    bool shot_lights = true;  // muzzle flashes and explosions light the level (src/game/ambient_occlusion.cpp)
+    bool bloom = true;  // bright parts of the scene glow, before the HUD
+    bool water = true;  // waves, reflections and depth on the level's water (src/game/surfaces.cpp, as the next three)
+    bool reflections = true;  // ice, polished floors, and wet ground in the rain mirror the scene
+    bool snow = true;  // more flakes where it snows, footprints, and snow that sparkles
+    bool bumps = true;  // ground and walls lit as if their textures were raised
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     uint32_t fmv_scale = 0;  // the full screen films on a wider screen: 0 fill it, 1 in a 4:3 frame
@@ -79,7 +79,7 @@ struct Options {
     bool hd_textures = true;  // the images in textures\hd (src/gpu/texturedumper.cpp)
     bool sharp_art = true;  // text and HUD enlarged with sharp edges (src/d3d/sharp_art.cpp)
     bool xbox_buttons = true;  // the button pictures as today's Xbox controller has them (src/d3d/button_art.cpp)
-    bool tight_movement = false;  // quicker jumps and falls, faster grenades (src/game/tight_movement.cpp)
+    bool tight_movement = true;  // quicker jumps and falls, faster grenades (src/game/tight_movement.cpp)
     uint32_t voice_volume = 100;  // percent of the level the game gives the spoken lines, 0 to 100
     std::string lan_address;  // a PC to look for a LAN game on besides those that answer by themselves (src/common/lan.cpp)
     bool ask_to_start = false;  // once the game's code is compiled, wait on Start or Exit instead of starting
@@ -133,16 +133,16 @@ struct Options {
     // the HUD (src/game/sharp_hud.cpp, src/game/health_bar.cpp, src/game/name_colours.cpp)
     uint32_t crosshair_colour = 0;  // 0 the game's red, then green, cyan, blue, yellow, orange, pink, white, black
     uint32_t crosshair_size = 100;  // percent of the game's, 50 to 300
-    uint32_t crosshair_width = 0;  // its lines', in pixels; 0 follows the size
+    uint32_t crosshair_width = 2;  // its lines', in pixels; 0 follows the size
     uint32_t health_bar = 0;  // in single player: 0 the game's wheel, 1 the multiplayer's line
     uint32_t crosshair_type = 0;  // kCrosshairCross and on
     bool crosshair_stroke = false;  // a line one pixel wide around it
     uint32_t crosshair_stroke_colour = 0;  // black, white, red, green, cyan, blue, yellow, orange, pink
-    uint32_t name_colours = 0;  // over players in multiplayer: 0 the team's, 1 enemies Phoenix's red and friends MI6's blue
-    uint32_t radar = 0;  // in multiplayer: 0 the game's, 1 and 2 modern, see-through: two circles, four arcs
-    uint32_t radar_colour = 0;  // of either: red, green, blue, black, gold
-    uint32_t radar_size = 100;  // percent of the game's, 100 to 150, either look
-    uint32_t radar_dots = 0;  // the others on the radar without teams: 0 white, 1 red
+    uint32_t name_colours = 1;  // over players in multiplayer: 0 the team's, 1 enemies Phoenix's red and friends MI6's blue
+    uint32_t radar = 1;  // in multiplayer: 0 the game's, 1 and 2 modern, see-through: two circles, four arcs
+    uint32_t radar_colour = 4;  // of either: red, green, blue, black, gold
+    uint32_t radar_size = 130;  // percent of the game's, 100 to 150, either look
+    uint32_t radar_dots = 1;  // the others on the radar without teams: 0 white, 1 red
     // the Custom weapon set (src/game/weapon_sets.cpp): the starting weapon, then five to find; its numbers
     std::array<uint32_t, 6> custom_weapons = {0x06, 0x14, 0x1A, 0x1C, 0x1E, 0x34};
     uint32_t score_edge = 0;  // round the multiplayer score: 0 an outline in the team's colour, 1 a dark shadow

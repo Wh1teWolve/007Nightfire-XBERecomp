@@ -44,7 +44,7 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - **Water Effects** - Waves, reflections, depth, glints and foam on water, on foot.
 - **Floor Reflections** - Marble, polished floors and metal mirror the room, and so does wet ground in the rain, on foot.
 - **Snow Effects** - More flakes where it snows, footprints, and snow that sparkles, on foot.
-- **Bumpy Surfaces** - Stone, metal, ground and snow are lit as if their textures were raised, on foot.
+- **Bumpy Surfaces** - Stone, metal, ground and snow are lit as if their textures were raised, on foot. This and the six effects above it are on by default; turn them off first on a slow graphics card.
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 
@@ -52,15 +52,15 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - **Crosshair Type** - Cross (the original), dot, ring, or cross and dot.
 - **Crosshair Colour** - Red (the original), green, cyan, blue, yellow, orange, pink, white or black. In multiplayer games with teams it is the player's team's colour instead.
 - **Crosshair Size** - From 50% to 300% of the original. The crosshair settings apply in single player on foot and in multiplayer; the driving missions keep their own.
-- **Crosshair Width** - How thick the lines are, from 1 to 12 pixels whatever the size, or Automatic (the default), which follows the size. The dot has no lines, so it follows the size alone.
+- **Crosshair Width** - How thick the lines are, from 1 to 12 pixels whatever the size, or Automatic, which follows the size. 2 by default. The dot has no lines, so it follows the size alone.
 - **Crosshair Stroke** - A line one pixel wide around the crosshair, so that it stands out on any background. Off by default.
 - **Crosshair Stroke Colour** - Black (the default), white, red, green, cyan, blue, yellow, orange or pink.
 - **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses, with its original art read from your game files. It is for the missions on foot.
-- **Multiplayer Name Colours** - Team (the original) gives the names over players their team's colour. Friend or Enemy makes enemies Phoenix red and the players on your side MI6 blue, on the radar too; without teams everyone else is an enemy.
-- **Multiplayer Radar Style** - Original, Modern 1 or Modern 2. The last two are see-through with a beam ahead and round dots for the players: Modern 1 has a thin rim and two circles, Modern 2 a rim in four parts over a dial of ticks.
-- **Multiplayer Radar Colour** - Red (the original), green, blue, black or gold, for either style.
-- **Multiplayer Radar Size** - From 100% (the original) to 150% in steps of 5%, for every radar.
-- **Multiplayer Radar Dots** - White (the original) or red for the other players in matches without teams. With teams they keep the team or the friend and enemy colours.
+- **Multiplayer Name Colours** - Team (the original) gives the names over players their team's colour. Friend or Enemy makes enemies Phoenix red and the players on your side MI6 blue, on the radar too; without teams everyone else is an enemy. Friend or Enemy by default.
+- **Multiplayer Radar Style** - Original, Modern 1 or Modern 2. The last two are see-through with a beam ahead and round dots for the players: Modern 1 has a thin rim and two circles, Modern 2 a rim in four parts over a dial of ticks. Modern 1 by default.
+- **Multiplayer Radar Colour** - Red (the original), green, blue, black or gold (the default), for either style.
+- **Multiplayer Radar Size** - From 100% (the original) to 150% in steps of 5%, for every radar. 130% by default.
+- **Multiplayer Radar Dots** - White (the original) or red (the default) for the other players in matches without teams. With teams they keep the team or the friend and enemy colours.
 - **Multiplayer Score Style** - Team Outline (the original) draws your score with an outline in your team's colour. Shadow gives it the dark shadow the ammo has.
 - The crosshair, the mark on grapple points and the sniper scopes, the opening mission's among them, are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
 
@@ -100,7 +100,7 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - **Pause On Focus Loss** - Pauses the game and its sound while the window is in the background or minimized.
 - **Audio Output** - Choose between Automatic, which follows your speakers, Mono, 2.0 Stereo and 5.1 Surround. 5.1 Surround places sounds behind you on the rear speakers.
 - **Checkpoints** - The pause menu's OPTIONS tab has a CHECKPOINTS page during a mission. LAST CHECKPOINT goes back to the start of the current part of the mission with the health, armour and weapons you had there, as the retry after dying does. The mission's parts are listed below it, and picking one starts the mission from that part with its starting loadout.
-- **Tighter Movement** - Jumps keep their height with a quicker rise and fall, and grenades fly faster and go off sooner. Off by default.
+- **Tighter Movement** - Jumps keep their height with a quicker rise and fall, and grenades fly faster and go off sooner. On by default; off, they are as in the original.
 - **Mission Pistol** - picks the pistol you start missions with, among those your codename has won: the PPK, the gold PPK, the P99 or the gold P99. By default it is the last upgrade, as in the original. GOLD PISTOLS IN MULTIPLAYER, off, keeps both pistols plain in matches. Both take effect as the next level starts.
 - **LAN Game** - Multiplayer on up to seven PCs of one local network, from LAN Game on the main menu. One player hosts, picks the mode, map, rules and computer players as usual, and starts the match once the others are there; the others find the game in the list, choose a team and character and wait. Each PC can bring split-screen players of its own, seven players and computer players in all at most. Hits, kills, scores and the clock are shared, so Arena and Team Arena are the modes it is made for: flags and other objectives are each PC's own. Everyone needs this version of the game, and Windows asks once to let it through the firewall (UDP port 27788). Where a game isn't found by itself, put the host's address in `lan_address` in `settings.toml`.
 - **Achievements** - 36 achievements, each with a picture from the game's own menus. 20 are for finishing missions, earning medals, playing on 00 Agent and finding Bond Moves; the other 16 are for Bond moments and how you play, such as cutting the castle's searchlights, three enemies with one explosion or a picture in photo mode. Winning one shows its picture and plays one of the game's own stings. They have a screen of their own, under Achievements on the main menu and in the pause menu's OPTIONS tab, which also shows what each mission's medals unlock, and are kept in `achievements.toml` beside the exe.
