@@ -1,12 +1,13 @@
 """Makes a pack of sharper textures from your own copy of the game.
 
-    python tools/hd_textures/make_pack.py --esrgan DIR --out "<the game's folder>/textures/replacement"
+    python tools/hd_textures/make_pack.py --esrgan DIR --out "<the game's folder>/textures/hd"
 
-It reads every texture in the game's files (assets/ by default), on foot and driving, enlarges each four times with
-Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the ncnn-vulkan download for Windows, unpacked into DIR),
-and saves it compressed under the name the game's HD Textures setting looks for. Run again it makes only what is
-missing. The pack is the game's art: it stays on your PC and out of git. Needs numpy and Pillow, and Visual Studio's
-C++ tools for the unpacker.
+It reads the textures of the world and all in it from the game's files (assets/ by default), on foot and driving, and
+from the PC maps when --maps names their folder. It leaves out text, HUD, menus, blood and effects. It enlarges each
+four times with Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the ncnn-vulkan download for Windows,
+unpacked into DIR), and saves it compressed under the name the game's HD Textures setting looks for. Run again it makes
+only what is missing, and takes out what it no longer makes. The pack is the game's art: it stays on your PC and out of
+git. Needs numpy and Pillow, and Visual Studio's C++ tools for the unpacker.
 """
 import argparse
 import os
@@ -32,30 +33,26 @@ GRAIN = 0.7
 MISREAD = 24.0  # how far off, out of 255, means it did not see what the picture is
 MARGIN = 16  # texels of the picture's other side around it, so that tiles still meet
 
-# pictures that are read as data, or that the game already has in sharp versions: fonts, glyphs, bars, the crosshair
-PLAIN = re.compile(r"NFont|Medium|SerpLight|AmmoTypes|FLA_ANIM|__final_controls|Scope|Sight_|bars|Axis_bar|Lines|"
-                   r"Square|LaserSpot|Static_|SpaceMap|Hud2Gfx|MPhealth|MParmor|SP_|HitDirection|"
-                   r"MP_|MPradar|640_wallhug|Crouch|T800R|bz$|REC$|ON_light|Corner$|scanlines|Cam_viewfinder|Frame$|"
-                   r"Height_scroll|v20$|ronin_s|thing2|Bottom_Strip|Main_centre|Main_sides|scope2")
-# the driving menus' backgrounds: cut into small squares, which would no longer meet
-CUT_UP = re.compile(r"chop")
-
-# the button pictures, which the game draws its own over (button_art.cpp): shape, and FNV-1a of the texels
-BUTTONS = {(256, 128): 0xF0D6752BB8C56E3B, (256, 256): 0x96C6096C3CB2BF53}
-
-
-def fnv(data):
-    value = 0xCBF29CE484222325
-    for byte in data:
-        value = (value ^ byte) * 0x100000001B3 & 0xFFFFFFFFFFFFFFFF
-    return value
+# blood, flashes, explosions, smoke, sparks and bullet holes: soft shapes seen for a moment, which look wrong sharpened
+EFFECTS = re.compile(r"(Blood|Ruger_Muzz|Laser_muz|muz_quad|n2muz|flash_1|Flash1|burst|Smoke_grenade|Smoke_fire|"
+                     r"Single_frame|Explosion_|\w+_[Dd]ebris|Particle_|partical|Glitter|Laser_|LASER_TR|uv[Ll]|"
+                     r"After_glow|Vert_smoke|AlphaSmoke|[Cc]orona|bubble|BUB2|impact_|glassbullethole|white spark|"
+                     r"brick3|wood_chip|RF_Tracer|tracer|fx_|hit_floor|[Ss]parkler|Foot$|IR_Foot|Taser_|Tesla_|"
+                     r"Snowflake|Snow_hit|t?[Ff]lare|lens flare|Rocket_trail|[Ss]park|Metal_spark|Water_drip|"
+                     r"Water_Splash|steam$|Broken_glass|FIRE|spotlight_beam|Blast_Scorch|GENERIC_Flame|CANDLE_flick|"
+                     r"lightglow|windowglow|Bpitlight)")
+DRIVING_EFFECTS = re.compile(r"(btrc|otrc|wtrc|ytrc|emp\w|fd0\d|fl[23]d|fl[GPT]\w|fla\w|flb\d|fuz\d|glo\w|glw\d|sprk|sunf|"
+                             r"trai|ult\d|las\d|beam|spot)$")
+# the driving game's HUD, font, menus and sheets of effects
+DRIVING_2D = re.compile(r"chop|MAIN|NFLG")
+HUD = re.compile(r"HUD$|Bond_icon")  # on foot
 
 
 def wanted(t):
-    buttons = BUTTONS.get((t.width, t.height))
-    if buttons and fnv(t.texels) == buttons:
+    """The world, the people and the things in it. Text, HUD and menus are SHARP TEXT AND HUD's."""
+    if t.flat or min(t.width, t.height) < SMALLEST:
         return False
-    if min(t.width, t.height) < SMALLEST or (PLAIN if not t.tiles else CUT_UP).match(t.name):
+    if any(names.match(t.name) for names in ((DRIVING_2D, DRIVING_EFFECTS) if t.driving else (HUD, EFFECTS))):
         return False
     px = textures.picture(t)
     return bool((px.max((0, 1)) - px.min((0, 1))).max() > 8)  # more than one flat colour
@@ -83,8 +80,8 @@ def spread(rgb, seen, steps):
     return rgb
 
 
-def padded(a, tiles):
-    return np.pad(a, ((MARGIN, MARGIN), (MARGIN, MARGIN), (0, 0)), "wrap" if tiles else "edge")
+def padded(a):
+    return np.pad(a, ((MARGIN, MARGIN), (MARGIN, MARGIN), (0, 0)), "wrap")
 
 
 def prepare(t, folder):
@@ -93,10 +90,10 @@ def prepare(t, folder):
     rgb, alpha = px[..., :3], px[..., 3]
     if t.fmt == textures.DXT1 and alpha.min() == 0 and alpha.max():
         rgb = spread(rgb, alpha > 0, 8)
-    Image.fromarray(padded(np.rint(rgb).astype(np.uint8), t.tiles)).save(os.path.join(folder, t.stem + ".png"))
+    Image.fromarray(padded(np.rint(rgb).astype(np.uint8))).save(os.path.join(folder, t.stem + ".png"))
     if alpha.min() < 255 and alpha.max() > alpha.min():
         grey = np.repeat(alpha[..., None], 3, -1)
-        Image.fromarray(padded(grey, t.tiles)).save(os.path.join(folder, t.stem + "_a.png"))
+        Image.fromarray(padded(grey)).save(os.path.join(folder, t.stem + "_a.png"))
 
 
 def faithful(big, small):
@@ -195,14 +192,20 @@ def main():
     ap.add_argument("--maps", help="the folder with the PC maps, when you have them")
     ap.add_argument("--esrgan", required=True, help="the folder with realesrgan-ncnn-vulkan.exe")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 4), help="processes; fewer need less memory")
     args = ap.parse_args()
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
     assets, maps = os.path.abspath(args.assets), args.maps and os.path.abspath(args.maps)
     found = [t for which in (textures.on_foot(assets, maps), textures.driving(assets)) for t in textures.once(which)]
-    todo = [t for t in found if wanted(t) and not os.path.exists(os.path.join(out, t.stem + ".dds"))]
-    print(f"{len(found)} textures, {len(todo)} to make")
-    with ProcessPoolExecutor(max(1, (os.cpu_count() or 4) - 4)) as pool:
+    keep = {t.stem: t for t in found if wanted(t)}
+    path = {t.stem: os.path.join(out, t.stem + ".dds") for t in found}
+    dropped = [p for stem, p in path.items() if stem not in keep and os.path.exists(p)]
+    for p in dropped:
+        os.remove(p)
+    todo = [t for stem, t in keep.items() if not os.path.exists(path[stem])]
+    print(f"{len(found)} textures, {len(todo)} to make, {len(dropped)} taken out")
+    with ProcessPoolExecutor(args.jobs) as pool:
         make(todo, os.path.abspath(args.esrgan), out, pool)
 
 
