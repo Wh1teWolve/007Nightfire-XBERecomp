@@ -56,7 +56,7 @@ bool PanelKeyDown(uint32_t msg, uintptr_t key, intptr_t lp, intptr_t* result) {
         return Take(result);
     }
     if (first_press && !app::MenuOpen() && input::TexturesKey(int(key))) {
-        app::ToggleTextureReplacement();
+        app::ToggleHdTextures();
         return Take(result);
     }
     if (msg == WM_KEYDOWN && key == VK_ESCAPE && app::MenuOpen() && !app::Capturing()) {
@@ -358,6 +358,7 @@ const app::GameInfo app::kGame = {
                 {"crosshair_type", nullptr, &game::Opt().crosshair_type},
                 {"tight_movement", &game::Opt().tight_movement, nullptr},
                 {"sharp_movies", &game::Opt().sharp_movies, nullptr},
+                {"hd_textures", &game::Opt().hd_textures, nullptr},
                 {"sharp_text_and_hud", &game::Opt().sharp_art, nullptr},
                 {"xbox_button_pictures", &game::Opt().xbox_buttons, nullptr},
                 {"crosshair_colour", nullptr, &game::Opt().crosshair_colour},

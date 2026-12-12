@@ -197,6 +197,8 @@ constexpr uint32_t kMissionSlot = 0x7F0;                    // of the mesh table
 constexpr uint32_t kResourceSize = 0x60;
 Gun& g_mission_gun = g_guns[0];
 uint32_t g_mission_lender = 0;    // 0 while it is not in the level
+uint32_t g_rounds = 0;            // the mission gun's sheet of rounds, once it was in hand in the level
+uint32_t g_game_rounds = 0;       // the one it is made from
 uint32_t g_mission_resource = 0;  // the lender's mesh resource, with our mesh
 
 // what a player's hands show
@@ -586,6 +588,33 @@ void Sound(X86Context& ctx, uint32_t player, size_t gun, Role before, Role now, 
     }
 }
 
+// A copy of the sheet of rounds, where 36 of the 9 mm ones stand at the top and others follow: the gun's 50 need more of
+// them below. Its slot in the texture table, or 0.
+uint32_t MakeRounds(X86Context& ctx, uint32_t sheet) {
+    constexpr uint32_t kWidth = 64, kHeight = 256, kBytes = kWidth * kHeight / 2;  // DXT1
+    constexpr uint32_t kRound = kWidth * 4 / 2, kRounds = 36;                      // a row of blocks each
+    constexpr uint32_t kOffWidth = 0x0C, kOffHeight = 0x10, kOffNumber = 0x54;     // in a texture's record
+    constexpr uint32_t kD3DTextures = 0x2CC400, kD3DTextureSize = 0x24;            // by number
+    uint32_t record = R32(kTextures + sheet * 4);
+    if (!record || R32(record + kOffWidth) != kWidth || R32(record + kOffHeight) != kHeight) return 0;
+    uint32_t texture = R32(kD3DTextures + R32(record + kOffNumber) * kD3DTextureSize);
+    if (!texture) return 0;
+    const uint8_t* from = &G<uint8_t>(mem::VirtualFromPhysical(R32(texture + 4)));
+    std::vector<uint8_t> dxt(from, from + kBytes);
+    std::copy_n(from, kBytes - kRounds * kRound, dxt.begin() + kRounds * kRound);
+    // the smaller levels a picture here comes with: every other block of the one before
+    uint32_t last = 0;
+    for (uint32_t w = kWidth / 8, h = kHeight / 8; w; w /= 2, h /= 2) {
+        uint32_t level = uint32_t(dxt.size());
+        dxt.resize(level + w * h * 8);
+        for (uint32_t y = 0; y < h; y++)
+            for (uint32_t x = 0; x < w; x++)
+                std::memcpy(&dxt[level + (y * w + x) * 8], &dxt[last + (y * 2 * w * 2 + x * 2) * 8], 8);
+        last = level;
+    }
+    return game::MakePictureSlot(ctx, kWidth, kHeight, dxt, record);
+}
+
 }  // namespace
 
 bool game::HidesPart(uint32_t object) {
@@ -809,6 +838,7 @@ void game::FreePcGuns(X86Context& ctx) {
         gun.world_mesh = 0;
     }
     for (Hands& hands : g_hands) hands.gun = nullptr;
+    g_rounds = 0;
     if (!g_mission_lender) return;
     W32(kMeshes + kMissionSlot * 4, 0);
     TakeBack();
@@ -846,6 +876,26 @@ uint32_t game::LendMissionGun(X86Context& ctx) {
 uint32_t game::MissionGunLender() { return g_mission_lender; }
 
 bool game::MissionGunInHand() { return g_mission_lender && g_hands[0].gun == &g_mission_gun; }
+
+void game::ShowPcGunRounds(X86Context& ctx, uint32_t panel, uint32_t player) {
+    constexpr uint32_t kItemCount = 0x18, kItems = 8;       // in the panel
+    constexpr uint32_t kRoundsLeft = 5, kRoundsOfClip = 6;  // items
+    constexpr uint32_t kItemTexture = 0x0C;                 // in an item: a slot of the texture table
+    if (R32(kMultiplayer) || G<uint16_t>(panel + kItemCount) <= kRoundsOfClip) return;
+    uint32_t character = R32(player + kPlayerCharacter);
+    bool held = g_mission_lender && character && G<uint8_t>(character + kWeaponInHand) == kMissionGun;
+    if (!held && !g_rounds) return;
+    for (uint32_t i : {kRoundsLeft, kRoundsOfClip}) {
+        uint32_t item = R32(R32(panel + kItems) + i * 4), sheet = item ? R32(item + kItemTexture) : 0;
+        if (!sheet || sheet >= kTableSize || held == (sheet == g_rounds)) continue;
+        if (held && !g_rounds) {
+            g_rounds = MakeRounds(ctx, sheet);
+            if (!g_rounds) return;
+            g_game_rounds = sheet;
+        }
+        W32(item + kItemTexture, held ? g_rounds : g_game_rounds);
+    }
+}
 
 // what a resource is loaded as, cdecl (id)
 X86_EXTERN_FUNC(__imp__sub_0006B610);

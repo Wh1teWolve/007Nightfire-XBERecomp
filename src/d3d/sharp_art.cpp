@@ -348,7 +348,7 @@ Picture Enlarge(const Picture& p, uint32_t scale) {
     return out;
 }
 
-uint64_t Fnv1a(const std::vector<uint8_t>& bytes) {
+uint64_t Fnv1a(std::span<const uint8_t> bytes) {
     uint64_t hash = 0xCBF29CE484222325ull;
     for (uint8_t b : bytes) hash = (hash ^ b) * 0x100000001B3ull;
     return hash;
@@ -363,11 +363,13 @@ bool WheelSheet(const Job& job) {
 }
 
 // The sheet of the magazines' rounds, rows of them a few texels high: cut firm they turn into odd shapes, so they stay
-// the game's own.
+// the game's own. The P90's copy of it (game::ShowPcGunRounds) differs below the part compared.
 bool AmmoSheet(const Job& job) {
     constexpr uint32_t kDxt1 = 0x0C, kWidth = 64, kHeight = 256;
-    constexpr uint64_t kBytes = 0xC088029F86A868EFull;
-    return job.d.format == kDxt1 && job.d.width == kWidth && job.d.height == kHeight && Fnv1a(job.bytes) == kBytes;
+    constexpr size_t kCompared = kWidth * 144 / 2;
+    constexpr uint64_t kBytes = 0x9782F4B0DB7CA334ull;
+    return job.d.format == kDxt1 && job.d.width == kWidth && job.d.height == kHeight &&
+           job.bytes.size() >= kCompared && Fnv1a(std::span(job.bytes).first(kCompared)) == kBytes;
 }
 
 // the wheel's sheet has one more row of rounds, at its right side: drawn over out as the game shows its own texels,
