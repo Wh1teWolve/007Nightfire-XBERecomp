@@ -6,6 +6,7 @@ python convert.py LEVEL.bsp ROUTES.wpt TEXTURES DONOR OUT
   DONOR     a level of the Xbox version, for its pickups and start points
 The result holds the game's own material: it is for your own copies of both games, not to be passed on."""
 import os
+import re
 import struct
 import sys
 import numpy as np
@@ -21,8 +22,28 @@ PIECE = 8000  # triangles in one mesh
 STEP = 4.0  # metres between route points
 LIGHT = 1.0  # the PC version's light as corner colour
 
+CLIP = 0x10000  # a brush that stops players
+SEE_THROUGH = 0x40  # with a material: stops players, not shots
+
+# what a surface is made of, by its texture's name: the first that fits (steps, marks and puffs go by it)
+MATERIALS = [(number, re.compile(words)) for number, words in (
+    (12, "snow"), (15, "icicle|fountain_ice"), (1, "carpet"), (20, "drape|curtain"),
+    (6, r"^\{.*(rail|ladder|cat|bars|gate)|gratewall|elevator|vault|metl"),
+    (16, "glass|window|windo_|_mon_|light_(0|box|cei|gel|pan)|^light"), (2, "paper|book|painting|_pin_|mural"),
+    (7, "grass_|isl_grass"), (8, "grassdirt|mulch|^ground|grnd|pond"), (11, "gravel"), (19, "foliage|leaves|bamboo|palm"),
+    (18, "marble|granite|ceramic|kitchenflr|kitchenwall|blacktile|tileflr|pool_dome"),
+    (6, "metal|alumin|steel|iron|pipe|duct|vent|tread|grat|girder|i_beam|truss|grill|fence|cargo|locker|machine|mach_|server|isle_"
+        "(console|equip|comp|slide|door)|electric|fuse|barrel|tank|conveyor|crane|filing|file_|panel|chnlink|nuke|reactor|gondola"),
+    (4, "wood|table|cabinet|crate|cratetop|door|desk|cbox|stair|bar(map|b)|^beam"),
+    (10, "conc|stone|cliff|brick|cinder|rock|shale|cave|road|path|cobble|tarmac|plaster|roof|building|isl|column|pillar"))]
+
 turn = lambda v: np.asarray(v, float)[..., [0, 2, 1]] * [1, 1, -1]  # up is y in the Xbox version
 to_xbox = lambda p: turn(p) * pcbsp.UNIT
+
+
+def material(texture):
+    folder, name = texture.split("/", 1) if "/" in texture else ("", texture)
+    return next((n for n, words in MATERIALS if words.search(name)), 4 if folder == "casino" else 21)
 
 
 def find_textures(folder):
@@ -75,7 +96,7 @@ def convert(bsp, routes, textures, donor, out):
             faces += lv.model_faces(int(e["model"][1:]))
     names, tex_chunks, rows = [], [], []
     verts, flags, pos, nrm, col, uvs, tris = {}, [], [], [], [], [], []
-    solid, solid_n = [], []
+    solid, solid_n, made_of = [], [], []
     size = {}
     for fi in faces:
         f = lv.faces[fi]
@@ -107,6 +128,7 @@ def convert(bsp, routes, textures, donor, out):
                 continue
             solid.append(to_xbox(p))
             solid_n.append(turn(n))
+            made_of.append(material(name))
             for q in split(p, EDGE):
                 ids = []
                 for v in q:
@@ -127,6 +149,20 @@ def convert(bsp, routes, textures, donor, out):
     solid, solid_n = np.array(solid), np.array(solid_n)
     flip = (np.cross(solid[:, 1] - solid[:, 0], solid[:, 2] - solid[:, 0]) * solid_n).sum(1) < 0
     solid[flip] = solid[flip][:, [0, 2, 1]]
+
+    # the brushes that only stop players: an unseen model of its own
+    clip, clip_n = [], []
+    for b, (contents, _, _) in enumerate(lv.brushes):
+        if contents & CLIP:
+            for _, n, p in lv.brush_faces(b):
+                for k in range(1, len(p) - 1):
+                    t = to_xbox(p[[0, k, k + 1]])
+                    c = np.cross(t[1] - t[0], t[2] - t[0])
+                    if np.linalg.norm(c) < 1e-5:
+                        continue
+                    clip.append(t if c @ turn(n) > 0 else t[[0, 2, 1]])
+                    clip_n.append(turn(n))
+    clip, clip_n = np.array(clip).reshape(-1, 3, 3), np.array(clip_n).reshape(-1, 3)
     def piece(name, kind, t):
         used, at = np.unique(t[:, 1:], return_inverse=True)
         at = at.reshape(-1, 3)
@@ -142,9 +178,13 @@ def convert(bsp, routes, textures, donor, out):
         return cut(t[o[:len(t) // 2]]) + cut(t[o[len(t) // 2:]])
 
     pieces = cut(tris)
-    room = xb.collision(solid, solid_n, np.full(len(solid), 5)) + piece("room", ROOM, pieces[0]) + xb.bounds("room", 0, pos)
+    room = xb.collision(solid, solid_n, made_of) + piece("room", ROOM, pieces[0]) + xb.bounds("room", 0, pos)
     more = b"".join(piece(f"room{i}", STILL, t) + xb.bounds(f"room{i}", 0, pos[np.unique(t[:, 1:])]) for i, t in enumerate(pieces) if i)
-    print(f"{len(pos)} corners, {len(tris)} triangles in {len(pieces)} pieces, {len(solid)} solid, {len(names)} textures")
+    extra = len(pieces) - 1
+    if len(clip):
+        more += xb.collision(clip, clip_n, np.full(len(clip), SEE_THROUGH)) + xb.mesh("clip", STILL, np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 4)), np.zeros((0, 2)), []) + xb.bounds("clip", 0x10, clip.reshape(-1, 3))
+        extra += 1
+    print(f"{len(pos)} corners, {len(tris)} triangles in {len(pieces)} pieces, {len(solid)} solid, {len(clip)} of clip, {len(names)} textures")
 
     def floor(p):
         """The floor below a PC point, in metres."""
@@ -203,7 +243,7 @@ def convert(bsp, routes, textures, donor, out):
         low = kind & 0xffff
         if low == ROOM and model == 0:
             inst += xb.instance(model, ident, kind, p, r, props, rest)
-            for i in range(1, len(pieces)):
+            for i in range(1, extra + 1):
                 inst += xb.instance(models + i - 1, -1, STILL, (0, 0, 0), (0, 0, 0), [])
         elif low == START:
             if begun == 0:
@@ -221,7 +261,7 @@ def convert(bsp, routes, textures, donor, out):
         raw = old[o:o + z]
         body = raw[4:]
         if t == 0x0e:
-            raw = xb.chunk(t, struct.pack("<4I", map_id, models + len(pieces) - 1, 0, donor_tex + len(names)))
+            raw = xb.chunk(t, struct.pack("<4I", map_id, models + extra, 0, donor_tex + len(names)))
         elif t == 0x10:
             raw = xb.chunk(t, body[:12 * donor_tex] + b"".join(rows))
         elif t == 0x0f:
@@ -233,7 +273,7 @@ def convert(bsp, routes, textures, donor, out):
             room_done = t == 0x04
             continue
         elif t == 0x05:
-            where = ground.Ground(solid, solid_n, [floor(p) for p in pcbsp.waypoints(routes)[0]] + [s - [0, 1.15, 0] for s, _ in starts])
+            where = ground.Ground(np.concatenate([solid, clip]), np.concatenate([solid_n, clip_n]), [floor(p) for p in pcbsp.waypoints(routes)[0]] + [s - [0, 1.15, 0] for s, _ in starts])
             points, links = network(where)
             corners, walls = where.outline()
             print(f"{len(where.reached) * ground.CELL ** 2:.0f} square metres to walk on, {len(walls)} lines round them")
@@ -241,7 +281,7 @@ def convert(bsp, routes, textures, donor, out):
         elif t == 0x1c:
             new += more  # after the donor's models
         elif t == 0x27:
-            raw = xb.chunk(t, body[:8 * models] + body[8:16] * (len(pieces) - 1))
+            raw = xb.chunk(t, body[:8 * models] + body[8:16] * extra)
         elif t == 0x1a:
             raw = xb.chunk(t, inst)
         elif t == 0x26:
