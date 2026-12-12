@@ -2,6 +2,7 @@
 // column list Objectives and Score fill: the categories, then a category's sections, then a section's rows, with the
 // F10 panel's rows, values and wording (src/common/menu.cpp). The tab keeps the focus and the list takes the keys of
 // its id: up and down move in the list, A opens, binds or steps a row, B goes back, left and right change a value.
+// MISSION, the first tab, gets RESTART CHECKPOINT among its choices.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -132,6 +133,29 @@ constexpr uint32_t kSoundHigher = 4;
 constexpr char kRecompLabel[] = "RECOMP";
 constexpr char kCheckpointsLabel[] = "CHECKPOINTS";  // the page checkpoints.cpp fills, first of RECOMP's
 
+// MISSION, the first tab: its choices are a list the handlers know by row (0x8160E), CONTINUE, RESTART, QUIT. RESTART
+// CHECKPOINT goes in second, and the handlers are told the stock rows. It asks as RESTART does, which is called RESTART
+// LEVEL beside it (in English, the other languages keep the stock text).
+constexpr uint32_t kMissionTab = 0;
+constexpr uint32_t kChoices = 6;
+constexpr uint32_t kQuestion = 0xC;
+constexpr uint32_t kAnswers = 0xD;  // yes, no
+constexpr uint32_t kYes = 0;
+constexpr uint32_t kStockChoices = 3;
+constexpr uint32_t kCheckpointChoice = 1;
+constexpr uint32_t kStockRestart = 1;
+constexpr uint32_t kChoiceHeight = 140;  // four rows in the list's height; the handlers send 175, for three
+constexpr char kCheckpointChoiceLabel[] = "RESTART CHECKPOINT";
+constexpr char kCheckpointQuestion[] = "CHECKPOINT: ARE YOU SURE?";  // in the words of RESTART's, as wide as fits
+constexpr char kRestartLabel[] = "RESTART";
+constexpr char kLevelChoiceLabel[] = "RESTART LEVEL";
+constexpr char kLevelQuestion[] = "RESTART LEVEL: ARE YOU SURE?";
+// a list's rows: the first's link, how far a link is into a row (in words), their count
+constexpr uint32_t kListRows = 0x270;
+constexpr uint32_t kListRowCount = 0x278;
+constexpr uint32_t kListLinkAt = 0x27C;
+constexpr uint32_t kRowText = 8;  // the first column's
+
 constexpr uint32_t kMaxText = 128;  // a list cell holds 0x84 bytes
 // guest memory: RECOMP's definition, a measured size, its label, the legend, then a text on its way to the list
 constexpr uint32_t kDefAt = 0;
@@ -139,7 +163,8 @@ constexpr uint32_t kSizeAt = kDefSize;  // two floats
 constexpr uint32_t kLabelAt = kSizeAt + 8;
 constexpr uint32_t kLegendAt = kLabelAt + sizeof(kRecompLabel);  // the bar keeps the pointer
 constexpr uint32_t kTextAt = kLegendAt + kMaxText;
-constexpr uint32_t kScratchSize = kTextAt + kMaxText;
+constexpr uint32_t kQuestionAt = kTextAt + kMaxText;  // the question keeps the pointer
+constexpr uint32_t kScratchSize = kQuestionAt + kMaxText;
 
 struct Message {
     uint32_t id;
@@ -153,6 +178,8 @@ struct Score {
     std::vector<Message> sent;
 };
 Score g_score;
+
+constexpr uint32_t kNoRow = UINT32_MAX;
 
 using Level = app::RecompPages::Level;
 using Pressed = app::RecompPages::Pressed;
@@ -171,6 +198,14 @@ struct Tab {
     std::vector<std::string> stock_parts;  // the stock legends' "~V Scroll" like parts for other buttons
 };
 Tab g_tab;
+
+struct Choices {
+    bool added = false;       // RESTART CHECKPOINT is among them
+    bool checkpoint = false;  // it is what the question asks about
+    bool renamed = false;     // RESTART is called RESTART LEVEL
+    uint32_t stock_row = kNoRow;  // what the handlers are told is selected, while one takes a press
+};
+Choices g_choices;
 
 uint32_t Scratch() {
     static const uint32_t base = [] {
@@ -479,7 +514,101 @@ void UpdateTab(X86Context& ctx, uint32_t player) {
     UpdateLegend(ctx, player, g_tab.pages.RowAt(line));
 }
 
+// MISSION's choices.
+
+uint32_t SendToChoices(X86Context& ctx, uint32_t player, uint32_t message, uint32_t a = 0, uint32_t b = 0) {
+    return kernel::CallGuest(ctx, kSendToSub, {player, kPauseWidgets, kChoices, message, a, b});
+}
+
+// the handlers set the rows' height as the page opens and as MISSION takes the focus
+void FitChoices(X86Context& ctx, uint32_t player) {
+    if (g_choices.added) SendToChoices(ctx, player, kRowHeight, kChoiceHeight);
+}
+
+// the stock choices are written with a space after each letter
+std::string Spaced(const std::string& text) {
+    std::string spaced;
+    for (char c : text) spaced += spaced.empty() ? std::string(1, c) : std::string{' ', c};
+    return spaced;
+}
+
+// the stock rows' texts, in order
+std::vector<std::string> ChoiceTexts(uint32_t list) {
+    std::vector<std::string> texts;
+    uint32_t link = R32(list + kListRows);
+    uint32_t row = link ? link - R32(list + kListLinkAt) * 4 : 0;
+    for (; row && texts.size() < kStockChoices; row = R32(row)) {
+        const char* text = static_cast<const char*>(kernel::HostPtr(row + kRowText));
+        texts.emplace_back(text, strnlen(text, kMaxText - 1));
+    }
+    return texts;
+}
+
+void SetChoice(X86Context& ctx, uint32_t player, uint32_t row, const std::string& text) {
+    uint32_t at = Scratch() + kTextAt;
+    std::memcpy(kernel::HostPtr(at), text.c_str(), text.size() + 1);
+    SendToChoices(ctx, player, kSetCell, row << 16, at);
+}
+
+// the page opened with the stock choices: one more row, the texts after CONTINUE a row down
+void AddChoice(X86Context& ctx, uint32_t player) {
+    g_choices = {};
+    uint32_t list = PauseWidget(ctx, player, kChoices);
+    if (!list || game::CheckpointLines(ctx).empty()) return;
+    if (R32(list + kListRowCount) == kStockChoices) {
+        std::vector<std::string> texts = ChoiceTexts(list);
+        if (texts.size() != kStockChoices) return;
+        if (texts[kStockRestart] == Spaced(kRestartLabel)) texts[kStockRestart] = Spaced(kLevelChoiceLabel);
+        G<uint8_t>(list + kListWraps) = 0;
+        SendToChoices(ctx, player, kAddRow, 0, 0);
+        for (uint32_t i = kCheckpointChoice; i < kStockChoices; i++) SetChoice(ctx, player, i + 1, texts[i]);
+        SetChoice(ctx, player, kCheckpointChoice, Spaced(game::GameText(kCheckpointChoiceLabel)));
+    }
+    g_choices.added = R32(list + kListRowCount) == kStockChoices + 1;
+    std::vector<std::string> shown = ChoiceTexts(list);
+    g_choices.renamed = g_choices.added && shown[kStockRestart + 1] == Spaced(kLevelChoiceLabel);
+    FitChoices(ctx, player);
+}
+
+// before the handlers take a press on the choices
+void LatchChoice(X86Context& ctx, uint32_t player) {
+    uint32_t row = SendToChoices(ctx, player, kSelectedRow) & 0xFF;
+    g_choices.checkpoint = row == kCheckpointChoice;
+    g_choices.stock_row = row > kCheckpointChoice ? row - 1 : row;
+}
+
+// and after: RESTART's question, about the checkpoint or the level
+void AskChoice(X86Context& ctx, uint32_t player) {
+    bool level = g_choices.renamed && !g_choices.checkpoint && g_choices.stock_row == kStockRestart;
+    g_choices.stock_row = kNoRow;
+    if (!g_choices.checkpoint && !level) return;
+    uint32_t text = GuestText(kQuestionAt, level ? kLevelQuestion : kCheckpointQuestion);
+    kernel::CallGuest(ctx, kSendToSub, {player, kPauseWidgets, kQuestion, kSetLabel, text, 0});
+}
+
+// yes to the checkpoint's question
+bool CheckpointAnswered(X86Context& ctx, uint32_t player) {
+    if (!g_choices.added || !g_choices.checkpoint) return false;
+    uint32_t answer = kernel::CallGuest(ctx, kSendToSub, {player, kPauseWidgets, kAnswers, kSelectedRow, 0, 0});
+    if ((answer & 0xFF) != kYes) return false;
+    g_choices.checkpoint = false;
+    game::LoadCheckpoint(ctx, player, 0);
+    return true;
+}
+
 }  // namespace
+
+// a message to a widget of the page, cdecl (player, id, sub, message, a, b)
+X86_EXTERN_FUNC(__imp__sub_000728F0);
+X86_FUNC(sub_000728F0) {
+    bool asks = g_choices.stock_row != kNoRow && R32(ctx.esp + 8) == kPauseWidgets &&
+                R32(ctx.esp + 12) == kChoices && R32(ctx.esp + 16) == kSelectedRow;
+    if (asks) {
+        kernel::Return(ctx, g_choices.stock_row, 0);
+        return;
+    }
+    __imp__sub_000728F0(ctx, base);
+}
 
 void game::LatchScoreTab(uint32_t record, uint32_t def, uint32_t widget) {
     uint32_t page = R32(record + kRecordPage);
@@ -522,6 +651,7 @@ X86_FUNC(sub_00080030) {
     __imp__sub_00080030(ctx, base);
     uint32_t result = ctx.eax;
     if (message == kOpened) game::AddCustomLayout(ctx, player, custom);
+    if (message == kOpened) AddChoice(ctx, player);
     if (message == kOpened) OpenTab(ctx, player, page);
     if (message == kUpdate) UpdateTab(ctx, player);
     if (message == kUpdate) game::UpdateCustomLayout(ctx, player);
@@ -540,9 +670,17 @@ X86_FUNC(sub_00080590) {
         kernel::Return(ctx, 1, 0);
         return;
     }
+    if (message == kPressed && sub == kAnswers && CheckpointAnswered(ctx, player)) {
+        kernel::Return(ctx, 1, 0);
+        return;
+    }
+    bool chooses = message == kPressed && sub == kChoices && g_choices.added;
+    if (chooses) LatchChoice(ctx, player);
     bool custom = game::CustomLayoutChosen(player);
     __imp__sub_00080590(ctx, base);
     uint32_t result = ctx.eax;
+    if (chooses) AskChoice(ctx, player);
+    if (message == kFocused && sub == kMissionTab) FitChoices(ctx, player);
     if (message == kFocused) ShowTab(ctx, player, sub == kRecompTab);
     if (message == kFocused && sub == kControlsTab) game::ShowCustomLayout(ctx, player, custom);
     bool ours = sub == kRecompTab || sub == kList;

@@ -7,6 +7,7 @@
 // whose +0x04 is 1 is one to step to; its +0x02 is the weapon it is a mode of. The player's controller keeps, 12
 // bytes a record from +0x15C: the rounds in the clip (u16), whether he has it (byte, +2) and the mode in use (byte,
 // +4, added to the record). Its ammo by kind is at +0x114 (u16 each, the kind the record's +0x90).
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -15,6 +16,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/weapon_wheel.h"
+#include "game/reload_cancel.h"
 #include "game/weapon_wheel.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -28,6 +30,7 @@ constexpr uint32_t kRecords = 0x18CFA0;
 constexpr uint32_t kRecordSize = 0x10C;
 constexpr uint32_t kRecordBase = 0x02;   // byte: the record it is a mode of
 constexpr uint32_t kRecordSteps = 0x04;  // byte: 1 when switching steps to it
+constexpr uint32_t kRecordMode = 0x30;   // text id: "Semi", "Silenced"
 constexpr uint32_t kRecordName = 0x38;   // text id, single player's
 constexpr uint32_t kRecordAmmoKind = 0x90;
 constexpr uint32_t kRecordAmmoMost = 0x92;  // u16
@@ -36,6 +39,8 @@ constexpr int kLastWeapon = 0x47;
 constexpr int kFirstGadget = 0x4A;
 constexpr int kLastGadget = 0x5E;
 constexpr int kNoModes = 0x54;  // its mode byte is not added
+constexpr int kScopedSg5 = 0x19;  // the SG5 with a sight, named as the one without
+constexpr uint32_t kSilenced = 0x500000F;  // text id, the mode with the silencer on
 // the ammo kinds the ammo panel shows as a percentage (0xB2203)
 constexpr uint8_t kPercentKinds[] = {0x14, 0x1A, 0x1F};
 
@@ -60,17 +65,21 @@ constexpr uint32_t kUsable = 0xB9EB0;  // cdecl (controller, record): it has the
 
 constexpr int kUnarmed = 1;
 
+constexpr uint32_t kMultiplayer = 0x260018;  // nonzero in a multiplayer game
+constexpr uint32_t kAgentsGrapple = 0x260068;  // its setup's grapple, the one gadget agents start with (0x9D635)
+
 uint32_t Record(int r) { return kRecords + uint32_t(r) * kRecordSize; }
 uint32_t Slot(uint32_t controller, int r) { return controller + kControllerSlots + uint32_t(r) * kSlotSize; }
 
-// the game's own rules for a switch (0xBA280): not in the player's states 2, 10, 12, 13 and 16, not while busy with
-// most things, not with the weapons 0x47, 0x5D and 0x5E in hand, nor in manual aim
+// the rules for a switch (0xBA280, and reload_cancel.cpp for a reload): not in the player's states 2, 10, 12, 13
+// and 16, not while busy with most things, not with the weapons 0x47, 0x5D and 0x5E in hand, nor in manual aim
 bool CanSwitch(uint32_t player, uint32_t controller) {
     uint16_t state = G<uint16_t>(player + kPlayerState);
     if (state == 2 || state == 10 || state == 12 || state == 13 || state == 16) return false;
     if (uint32_t action = R32(controller + kControllerAction)) {
         int16_t busy = G<int16_t>(action + kActionState);
-        if (busy >= 1 && busy <= 16 && busy != 2 && busy != 4 && busy != 10 && busy != 12) return false;
+        bool open = busy == 2 || busy == 4 || busy == 10 || busy == 12 || game::Reloading(busy);
+        if (busy >= 1 && busy <= 16 && !open) return false;
     }
     uint32_t weapon = R32(player + kPlayerWeapon);
     if (!weapon) return false;
@@ -95,6 +104,12 @@ std::string Text(X86Context& ctx, uint32_t id) {
         }
     }
     return out;
+}
+
+// a multiplayer game without the grapple has no gadgets, unless the player has one all the same
+bool ShowGadgets(const std::vector<wheel::Item>& items) {
+    if (!R32(kMultiplayer) || R32(kAgentsGrapple)) return true;
+    return std::any_of(items.begin(), items.end(), [](const wheel::Item& item) { return item.gadget; });
 }
 
 bool Usable(X86Context& ctx, uint32_t controller, int r) {
@@ -137,6 +152,10 @@ void Add(X86Context& ctx, uint32_t controller, int in_hand, int first, int last,
         item.current = in_hand == r || (in_hand > 0 && G<uint8_t>(Record(in_hand) + kRecordBase) == base);
         item.name = Text(ctx, R32(Record(r) + kRecordName));
         if (item.name.empty()) item.name = Text(ctx, R32(Record(base) + kRecordName));
+        item.silenced = R32(Record(r) + kRecordMode) == kSilenced;
+        item.scoped = base == kScopedSg5;
+        if (item.silenced) item.name += " Silenced";
+        if (item.scoped) item.name += " Scoped";
         item.ammo = Ammo(controller, base, r);
         if (base == kUnarmed) {
             item.name = "Melee";  // the first record, which has no name
@@ -173,7 +192,8 @@ bool game::WeaponWheel(X86Context& ctx, uint32_t player, uint32_t controller) {
         Add(ctx, controller, in_hand, kFirstGadget, kLastGadget, items);
         input::TakeMouse(dx, dy);
     }
-    wheel::Update(held, std::move(items), dx, dy);
+    bool gadgets = ShowGadgets(items);
+    wheel::Update(held, std::move(items), gadgets, dx, dy);
     int pick = wheel::TakePick();
     if (pick >= 0 && CanSwitch(player, controller)) Switch(player, controller, pick);
     return held;

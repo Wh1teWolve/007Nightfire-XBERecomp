@@ -71,24 +71,54 @@ def stunner():
 
 def grapple():
     im, d = canvas()
-    cx, top, base = 256, 70, 330
-    rope = [(cx - 30 - 200 * t, top - 10 + 40 * t + 30 * math.sin(t * math.pi * 1.4)) for t in [i / 30 for i in range(31)]]
-    ellipse(d, cx, top, 38)
-    ellipse(d, cx, top, 17, fill=0)  # eye
-    line(d, rope, 16)
-    line(d, [(cx, top + 30), (cx, base + 30)], 38)  # shank
-    def claw(sgn, r, w, tip):
-        # from the shank's foot, down and out, then up into a hooked point
-        c = (cx + sgn * r, base)
-        pts = [(c[0] - sgn * r * math.cos(a), c[1] + r * math.sin(a)) for a in [i * math.radians(200) / 20 for i in range(21)]]
-        line(d, pts, w)
-        x, y = pts[-1]
-        poly(d, [(x - sgn * w * 0.9, y + 4), (x + sgn * w * 0.7, y + 8), (x + sgn * tip * 0.15, y - tip)])
-    claw(-1, 52, 22, 44)  # the claws behind, seen at an angle
-    claw(1, 52, 22, 44)
-    claw(-1, 112, 34, 64)  # the claws to each side
-    claw(1, 112, 34, 64)
-    ellipse(d, cx, base + 34, 34)
+    # the phone it is hidden in
+    rrect(d, 14, 20, 50, 130, 16)  # aerial
+    rrect(d, 14, 80, 190, 492, 34)
+    rrect(d, 40, 114, 164, 244, 12, fill=0)  # screen
+    for row in range(3):
+        for col in range(3):
+            rrect(d, 40 + col * 46, 282 + row * 60, 72 + col * 46, 318 + row * 60, 8, fill=0)
+    # the hook beside it, claws up
+    cx, top, r, w = 358, 150, 46, 34
+    line(d, [(cx, top - 10), (cx, 474)], 38)  # shank
+    for sgn in (-1, 1):  # from the shank's head, up and out, then down to a barb
+        pts = [(cx + sgn * r * (1 - math.cos(a)), top - r * 1.5 * math.sin(a)) for a in [i * math.pi / 20 for i in range(21)]]
+        line(d, pts + [(pts[-1][0], top + 60)], w)
+        x = pts[-1][0]
+        poly(d, [(x - 36, top + 56), (x + 36, top + 56), (x, top + 136)])
+    return im
+
+
+def mine():
+    im, d = canvas()
+    # the remote mine from the front, its light, and the signal that sets it off
+    cx, cy = 216, 300
+    for k in range(8):  # what it grips by
+        t = math.radians(22.5 + 45 * k)
+        line(d, [(cx + 150 * math.cos(t), cy + 150 * math.sin(t)), (cx + 184 * math.cos(t), cy + 184 * math.sin(t))], 34)
+    ellipse(d, cx, cy, 160)
+    ellipse(d, cx, cy, 112, fill=0)
+    ellipse(d, cx, cy, 92)
+    ellipse(d, cx, cy, 44, fill=0)
+    ellipse(d, cx, cy, 24)
+    for r in (70, 130):
+        d.arc([(370 - r) * S, (146 - r) * S, (370 + r) * S, (146 + r) * S], 272, 358, fill=255, width=int(30 * S))
+    ellipse(d, 376, 140, 22)
+    return im
+
+
+def suitcase():
+    im, d = canvas()
+    # the Ronin: a case, its gun up
+    rrect(d, 70, 270, 442, 480, 28)
+    rrect(d, 70, 356, 442, 368, 0, fill=0)  # where it opens
+    for x in (150, 330):
+        rrect(d, x, 340, x + 32, 386, 6)
+        rrect(d, x + 8, 350, x + 24, 376, 4, fill=0)  # catches
+    rrect(d, 200, 180, 250, 280, 8)  # post
+    rrect(d, 130, 90, 300, 200, 30)  # gun
+    for y in (104, 152):
+        rrect(d, 280, y, 460, y + 34, 8)  # its two barrels
     return im
 
 
@@ -224,7 +254,7 @@ def watch_laser():
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-GADGETS = {"Melee": open_hand, "Watch": watch_laser, "CarKey": stunner, "Grapple": grapple, "Shaver": shaver, "Card": decryptor, "Worm": qworm, "Pen": qpen,
+GADGETS = {"Melee": open_hand, "Mine": mine, "Suitcase": suitcase, "Watch": watch_laser, "CarKey": stunner, "Grapple": grapple, "Shaver": shaver, "Card": decryptor, "Worm": qworm, "Pen": qpen,
            "Specs": qspecs}
 
 if __name__ == "__main__":

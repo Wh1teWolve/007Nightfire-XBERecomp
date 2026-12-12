@@ -575,7 +575,7 @@ std::string StepFov(Settings&, int step) {
 
 constexpr int kImpactSizeStep = 25;
 
-// the dust and smoke at a shot's hit, in percent of the stock size; it stops at either end
+// the dust and smoke at a shot's hit, in percent; it stops at either end
 std::string StepImpactSize(Settings&, int step) {
     uint32_t& size = game::Opt().impact_size;
     int value = std::clamp(int(size), int(game::kMinImpactSize), int(game::kMaxImpactSize));

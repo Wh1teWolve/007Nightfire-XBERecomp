@@ -2,14 +2,14 @@
 // asks for the object's removal (+0xDA bit 0), and the frame's object loop (0x2DD00) frees each object so marked
 // with 0x2D080. That call, from the loop, is passed over for a dead character, so the body stays where it fell; past
 // kMaxBodies the oldest goes as before, so the object pool and the NPC spawners keep room.
-#include <cmath>
 #include <cstdint>
 #include <algorithm>
 #include <deque>
 #include <vector>
 
-#include "game/bodies.h"
-
+#include "game/blood.h"
+#include "game/impacts.h"
+#include "game/stains.h"
 #include "core/log.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -103,106 +103,6 @@ X86_FUNC(sub_0006FBA0) {
     __imp__sub_0006FBA0(ctx, base);
 }
 
-namespace {
-
-// Shots through bodies: the shot's path, from where it was fired to what it hit, against each body as a capsule
-// along the ground in the way it faces, which is how a body lies. Positions are +0x24 (x, y up, z), the facing the
-// angle at +0x40 (sin to x, cos to z, as the character update moves along it).
-
-constexpr uint32_t kObjects = 0x1DF34C;
-constexpr uint32_t kNext = 0x14;
-constexpr uint32_t kPosition = 0x24;
-constexpr uint32_t kFacing = 0x40;
-constexpr uint32_t kShooter = 0x24;  // in the shot's data
-constexpr uint32_t kContactPosition = 0x38;
-constexpr float kEyeHeight = 1.55f;
-constexpr float kBodyHalfLength = 0.85f;
-constexpr float kBodyHeight = 0.22f;
-constexpr float kBodyRadius = 0.38f;
-
-struct V {
-    float x, y, z;
-};
-V operator-(V a, V b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-V operator+(V a, V b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-V operator*(V a, float s) { return {a.x * s, a.y * s, a.z * s}; }
-float Dot(V a, V b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-
-// the closest points of segments p0-p1 and q0-q1: s and t along them
-float SegmentDistance(V p0, V p1, V q0, V q1, float& s, float& t) {
-    V d1 = p1 - p0, d2 = q1 - q0, r = p0 - q0;
-    float a = Dot(d1, d1), e = Dot(d2, d2), f = Dot(d2, r);
-    float c = Dot(d1, r), b = Dot(d1, d2), den = a * e - b * b;
-    s = den > 1e-6f ? std::fmin(std::fmax((b * f - c * e) / den, 0.0f), 1.0f) : 0.0f;
-    t = e > 1e-6f ? (b * s + f) / e : 0.0f;
-    if (t < 0.0f) {
-        t = 0.0f;
-        s = a > 1e-6f ? std::fmin(std::fmax(-c / a, 0.0f), 1.0f) : 0.0f;
-    } else if (t > 1.0f) {
-        t = 1.0f;
-        s = a > 1e-6f ? std::fmin(std::fmax((b - c) / a, 0.0f), 1.0f) : 0.0f;
-    }
-    V gap = (p0 + d1 * s) - (q0 + d2 * t);
-    return std::sqrt(Dot(gap, gap));
-}
-
-}  // namespace
-
-bool game::ShotThroughBody(uint32_t shot, uint32_t contact, float at[3], float dir[3]) {
-    uint32_t data = shot ? R32(shot + kObjectData) : 0;
-    uint32_t shooter = data ? R32(data + kShooter) : 0;
-    if (!shooter) return false;
-    V from = G<V>(shooter + kPosition) + V{0.0f, kEyeHeight, 0.0f};
-    V to = G<V>(contact + kContactPosition);
-    float length = std::sqrt(Dot(to - from, to - from));
-    if (length < 0.01f) return false;
-    uint32_t best = 0;
-    float best_s = 2.0f;
-    float best_d = 0.0f;
-    V best_axis0{}, best_axis1{};
-    float nearest = 1e9f;
-    int bodies = 0;
-    for (uint32_t object = R32(kObjects); object; object = R32(object + kNext)) {
-        if (object == shooter || !Dead(object)) continue;
-        V root = G<V>(object + kPosition);
-        float facing = G<float>(object + kFacing);
-        V along{std::sin(facing) * kBodyHalfLength, 0.0f, std::cos(facing) * kBodyHalfLength};
-        V lift{0.0f, kBodyHeight, 0.0f};
-        float s, t;
-        float d = SegmentDistance(from, to, root + lift - along, root + lift + along, s, t);
-        bodies++;
-        nearest = std::fmin(nearest, d);
-        if (d < kBodyRadius && s < best_s) {
-            best_axis0 = root + lift - along;
-            best_axis1 = root + lift + along;
-            best = object;
-            best_s = s;
-            best_d = d;
-        }
-    }
-    static int logged = 0;
-    if (bodies && logged++ < 60) {
-        V p = G<V>(shooter + kPosition);
-        LOGR("bodies: shot from %.2f %.2f %.2f to %.2f %.2f %.2f, %d bodies, nearest %.2f away, %s", p.x, p.y, p.z,
-             to.x, to.y, to.z, bodies, nearest,
-             best ? "through a body" : "no body");
-    }
-    if (!best) return false;
-    V d = (to - from) * (1.0f / length);
-    // where the shot enters the body: back from its nearest pass by what the body's round leaves
-    V hit = from + (to - from) * best_s - d * std::sqrt(kBodyRadius * kBodyRadius - best_d * best_d);
-    at[0] = hit.x, at[1] = hit.y, at[2] = hit.z;
-    // the body's own surface there, out from its middle line: the blood leaves along it, not along the floor's.
-    // dir is handed back pointing into the body, as a shot's would.
-    V axis = best_axis1 - best_axis0;
-    float along_t = std::fmin(std::fmax(Dot(hit - best_axis0, axis) / Dot(axis, axis), 0.0f), 1.0f);
-    V out = hit - (best_axis0 + axis * along_t);
-    float out_length = std::sqrt(Dot(out, out));
-    V n = out_length > 1e-4f ? out * (1.0f / out_length) : d * -1.0f;
-    dir[0] = -n.x, dir[1] = -n.y, dir[2] = -n.z;
-    return true;
-}
-
 // shows or hides a character, cdecl (show, its data): the removal (0x31970 and others) hides a body before it asks
 // for the free, and the game hides bodies out of view; a body stays shown
 X86_EXTERN_FUNC(__imp__sub_000376B0);
@@ -228,7 +128,10 @@ X86_FUNC(sub_0002D080) {
         kernel::Return(ctx, 0, 0);
         return;
     }
-    if (object) Forget(object);
+    if (object) {
+        Forget(object);
+        game::ForgetStains(object);
+    }
     __imp__sub_0002D080(ctx, base);
 }
 
@@ -244,6 +147,20 @@ X86_FUNC(sub_0002DC10) {
     if (failed <= 10 || failed % 200 == 0) {
         LOGR("bodies: no room for a new object (from %08X), %d so far, %zu bodies kept", from, failed, g_bodies.size());
     }
+}
+
+// a body's fade, cdecl (actor: its object, its data), true once it is gone. Ten seconds or so after a death (AI state
+// 0x48, or 0x49 sooner when more than six are dead) the body on screen fades by its alpha (the object's +0xE2) and is
+// then removed. A body kept would stay at alpha 0, solid but not seen; it doesn't fade.
+X86_EXTERN_FUNC(__imp__sub_00038D30);
+X86_FUNC(sub_00038D30) {
+    uint32_t actor = R32(ctx.esp + 4);
+    uint32_t object = actor ? R32(actor) : 0;
+    if (object && Dead(object)) {
+        kernel::Return(ctx, 0, 0);
+        return;
+    }
+    __imp__sub_00038D30(ctx, base);
 }
 
 // the frame's objects (0x2DD00): after it, each kept body is made to show again. Something still turns bodies
@@ -285,4 +202,6 @@ X86_FUNC(sub_0002DD00) {
         G<uint32_t>(object + kObjectFlags) &= ~kHiddenFlag;
         if (model && G<float>(model + kModelShown) == 0.0f) G<float>(model + kModelShown) = 1.0f;
     }
+    game::UpdateBlood(ctx);
+    game::PrepareHitSound();
 }

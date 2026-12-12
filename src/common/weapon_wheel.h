@@ -12,13 +12,15 @@ struct Item {
     std::string ammo;  // empty for none
     int record = 0;    // the weapon record to switch to
     bool gadget = false;
+    bool silenced = false;  // its silencer is on
+    bool scoped = false;    // the SG5 with the sight, which shares its name with the one without
     bool usable = false;   // has the ammo to be taken out
     bool current = false;  // in hand
 };
 
-// game thread, each frame of play: the key, what the player carries and the mouse's counts this frame. The pointer
-// starts in the middle each time the wheel opens.
-void Update(bool held, std::vector<Item> items, float dx, float dy);
+// game thread, each frame of play: the key, what the player carries, whether the gadget ring is shown and the mouse's
+// counts this frame. The pointer starts in the middle each time the wheel opens.
+void Update(bool held, std::vector<Item> items, bool gadgets, float dx, float dy);
 bool IsOpen();
 // game thread: the record picked when the key was let go, -1 for none
 int TakePick();

@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ICONS_DIR = os.path.dirname(HERE)
@@ -28,24 +28,41 @@ CACHE = os.path.join(REPO, ".local", "game_icons")
 PNG_OUT = os.path.join(ICONS_DIR, "png_game")
 
 # the wheel's icon: the model it is drawn from (its name and vertex count, as one name is used by many), how many
-# records from it make up the whole (its parts follow it in the file), parts left out, and a turn in degrees
+# records from it make up the whole (its parts follow it in the file), parts left out, and a turn in degrees. The _3rd
+# models are the ones a weapon's record names (+0x80), a silenced one with the silencer in its place.
 MODELS = {
     "Pistol": ("Grip", 641, 7, ("Suppressor",), 0),  # Wolfram PP7, first person
-    "Glock": ("Glock_3rd_LOD0", 508, 1, (), 0),  # Kowloon Type 40 (Glock 17)
+    "PistolSilenced": ("Ppks_3rd_LOD0", 751, 1, (), 0),
+    "P99": ("Handgun_3rd_LOD0", 844, 1, (), 0),  # Wolfram P2K
+    "P99Silenced": ("P99s_3rd_LOD0", 914, 1, (), 0),
+    "Glock": ("Glock_3rd_LOD0", 508, 1, (), 0),  # Kowloon Type 40 and 80
     "Magnum": ("Deagle_3rd_LOD0", 569, 1, (), 0),
-    "Smg": ("Case", 1688, 7, ("Suppressor",), 0),  # MP5K, first person
+    "GoldenGun": ("Goldengun_3rd_LOD0", 1355, 1, (), 0),
+    "Dart": ("P11", 914, 3, (), 0),  # Korsakov K5
+    "Smg": ("Case", 1688, 7, ("Suppressor",), 0),  # Deutsche M9K, first person
+    "SmgSilenced": ("Mp5ks_3rd_LOD0", 1101, 1, (), 0),
     "Uzi": ("Case", 1696, 5, (), 0),  # Storm M32, first person
-    "Rifle": ("Main_case", 1834, 5, (), 0),
-    "Bullpup": ("Sg5commando_nosight_3rd_LOD0", 870, 1, (), 0),
+    "Rifle": ("Main_case", 1834, 5, (), 0),  # SG5 Commando with its sight
+    "Bullpup": ("Sg5commando_nosight_3rd_LOD0", 870, 1, (), 0),  # and without
+    "Aims": ("Case", 2036, 6, (), 0),  # AIMS-20, first person
+    "Samurai": ("Beamlaser", 1946, 4, (), 0),
+    "Crossbow": ("Case", 1629, 3, (), 0),  # Delta Repeater, first person
     "Sniper": ("SniperRifle", 1780, 1, (), 0),
-    "Shotgun": ("Case", 1656, 5, (), 0),  # Frinesi, first person
-    "Launcher": ("Launcher", 1429, 1, (), 0),
+    "CovertSniper": ("Case", 1658, 4, (), 0),  # first person
+    "Shotgun": ("Case", 1656, 5, (), 0),  # Frinesi Auto 12, first person
+    "Mgl": ("Grenade_launcher", 1309, 2, (), 0),
+    "Launcher": ("Launcher", 1429, 1, (), 0),  # AT-420 and AT-600
+    "Torpedo": ("Launcher1", 1343, 3, (), 0),
     "Grenade": ("Frag", 1883, 4, (), 90),
     "Flash": ("Grenade", 349, 4, (), 90),
     "Explosive": ("Explosive", 636, 2, (), 0),
+    "Tripbomb": ("Tripbomb_3rd", 1794, 1, (), 0),
+    "Hat": ("Hat", 479, 1, (), 0),
     "Lighter": ("Lighter_Case", 1030, 5, (), 0),
     "Phone": ("CellPhoneBase", 526, 3, (), 0),
 }
+BOLD = {"Crossbow"}  # its bow is too thin to see at the wheel's size
+THIN_UP = {"Hat"}  # seen with the thinnest side up, not toward the viewer
 
 # --- the game's unpacking code, from default.xbe ------------------------------------------------------------------
 
@@ -230,12 +247,12 @@ def level(v, r):
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ r
 
 
-def side_on(v, turn):
+def side_on(v, turn, thin_up=False):
     """Longest extent across, next longest up, the thinnest toward the viewer; a gun laid level, the rest turned."""
     order = np.argsort(-(v.max(0) - v.min(0)))
     r = np.zeros((3, 3))
     r[0, order[0]] = 1
-    r[1, order[1]] = 1
+    r[1, order[2 if thin_up else 1]] = 1
     r[2] = np.cross(r[0], r[1])
     if turn == 0:
         return level(v, r)
@@ -288,10 +305,10 @@ def draw(v, t, rot, size=512, pad=0.03):
     return cover, shade
 
 
-def icon(v, t, turn, size=256):
+def icon(v, t, turn, thin_up=False, size=256):
     """White, its alpha the model: half for the darkest face, whole for the lightest."""
     big = size * 2
-    cover, shade = draw(v, t, side_on(v, turn), big)
+    cover, shade = draw(v, t, side_on(v, turn, thin_up), big)
     a = np.zeros((big, big))
     if cover.any():
         lo, hi = shade[cover].min(), shade[cover].max()
@@ -313,7 +330,10 @@ def main():
             continue
         path, offset = found[name][:2]
         v, t = model(path, offset, count, skip)
-        icon(v, t, turn).save(os.path.join(PNG_OUT, name + ".png"))
+        im = icon(v, t, turn, name in THIN_UP)
+        if name in BOLD:
+            im.putalpha(im.getchannel("A").filter(ImageFilter.MaxFilter(5)))
+        im.save(os.path.join(PNG_OUT, name + ".png"))
         print("drew", name)
     sys.path.insert(0, ICONS_DIR)
     import make_icons

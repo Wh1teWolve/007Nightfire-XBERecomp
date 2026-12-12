@@ -1,0 +1,549 @@
+// Blood. The game has no blood sprite: its smoke (0x2000039) is drawn by adding light and the explosions' dark smoke
+// (0x200001F) by taking it away, so no colour makes either look like blood. The blood is therefore made of the game's
+// particles (0xCD140, which keeps their room, life and place in the draw order) but moved, lit and drawn here.
+//
+// A particle is an object of type 0x0E, its update 0xCD560 and its draw 0xDA750 (object, view), which turns its mesh
+// to the view and draws it (0xDDE50). The mesh's material sets the texture (0xE4950), the blend (0xE5060: 0 over what
+// is behind by alpha, 1 added, 2 taken away) and the alpha test's reference (0xE5650). For blood those three are
+// answered with the blood's own texture, 0 and 1, and the mesh is placed here. The colour is the room's light (+0xDC,
+// which 0x21110 fills) on the blood's red.
+//
+// A hit makes a spray, its pictures (blood_pictures.cpp) played through once, loose drops, and splats where rays from
+// the wound (the game's own, 0x2C4E0) meet the floor and walls. The splats are particles too, lying on the surface;
+// the oldest fade as new ones come, sooner where many land together.
+#include "game/blood.h"
+
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <future>
+#include <unordered_map>
+#include <vector>
+
+#include "common/guest_call.h"
+#include "game/blood_pictures.h"
+#include "game/blood_texture.h"
+#include "common/options.h"
+#include "game/fpsfixes/step.h"
+#include "game/stains.h"
+#include "game/xray.h"
+#include "kernel/memory.h"
+
+namespace {
+
+using kernel::G;
+using kernel::R32;
+
+constexpr uint32_t kMakeParticle = 0xCD140;  // cdecl (room, position, velocity, 0, start, end, sprite, kind, colour,
+                                             // end colour, life)
+constexpr uint32_t kSprite = 0x2000039;
+constexpr uint32_t kStill = 2;  // the kind the game only ages
+constexpr uint32_t kWhite = 0xFFFFFFFF;
+
+// the particle object
+constexpr uint32_t kPosition = 0x24;
+constexpr uint32_t kDrawnPosition = 0xA0;
+constexpr uint32_t kMesh = 0xB4;
+constexpr uint32_t kMeshArgument = 0xC8;
+constexpr uint32_t kFlags = 0xCC;
+constexpr uint32_t kHidden = 0x10;
+constexpr uint32_t kState = 0xDA;  // byte
+constexpr uint8_t kRemove = 1;     // freed on the next frame
+constexpr uint32_t kType = 0xDB;   // byte
+constexpr uint8_t kParticle = 0x0E;
+constexpr uint32_t kLight = 0xDC;  // three bytes
+
+constexpr uint32_t kViewAxes = 0x180;       // in the view: its right, up and forward, 0x10 apart
+constexpr uint32_t kDrawMesh = 0xDDE50;     // cdecl (mesh, matrix, 0xC8's)
+constexpr uint32_t kSetColour = 0xDDF00;    // cdecl (alpha, red, green, blue)
+constexpr uint32_t kSetSecondTexture = 0xE3C10;  // cdecl (texture or 0, how)
+constexpr uint32_t kSetTexture = 0xE4950;   // cdecl (texture)
+constexpr uint32_t kDrawStrip = 0xE4B80;    // cdecl (first index, triangles)
+constexpr uint32_t kMeshIndices = 0x1117C8;  // where the first index is
+constexpr uint32_t kSetBlend = 0xE5060;     // cdecl (blend)
+constexpr uint32_t kSetAlphaRef = 0xE5650;  // cdecl (reference)
+constexpr uint32_t kTextureSet = 0x2C6F84;  // what each last set
+constexpr uint32_t kBlendSet = 0x2C6F90;
+constexpr uint32_t kAlphaRefSet = 0x2C6FA0;
+constexpr uint32_t kDeviceSetTexture = 0x103EB0;  // D3DDevice_SetTexture (stage, texture)
+constexpr uint32_t kBlendOver = 0;
+constexpr uint32_t kLowAlphaRef = 1;
+constexpr uint32_t kNone = 0xFFFFFFFF;
+
+// a ray through the rooms, cdecl (from, to, room, object to pass, 0, contacts out, 1, what to pass, 0): true if it
+// met anything, the contacts nearest first, given back with 0x294D0 (contacts)
+constexpr uint32_t kRay = 0x2C4E0;
+constexpr uint32_t kFreeContacts = 0x294D0;
+constexpr uint32_t kLevelOnly = 0x90;  // past objects and the rooms' furnishings
+constexpr uint32_t kContactNormal = 0x10;
+constexpr uint32_t kContactPosition = 0x38;
+constexpr uint32_t kContactMaterial = 0x44;  // byte, low six bits
+constexpr uint32_t kContactRoom = 0x48;
+constexpr uint8_t kDeepWater = 13, kShallowWater = 14;
+
+constexpr uint32_t kPlayer1View = 0x1F661C;
+constexpr uint32_t kViewPosition = 0xB8;
+
+struct Vec {
+    float x, y, z;
+};
+Vec operator+(Vec a, Vec b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+Vec operator*(Vec a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+Vec operator-(Vec a, Vec b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+float Dot(Vec a, Vec b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+Vec Cross(Vec a, Vec b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+float Length(Vec a) { return std::sqrt(Dot(a, a)); }
+Vec Unit(Vec a) {
+    float l = Length(a);
+    return l > 1e-5f ? a * (1.0f / l) : Vec{0.0f, 1.0f, 0.0f};
+}
+
+uint32_t g_seed = 0x9E3779B9u;
+float Unit() {  // 0 to 1
+    g_seed = g_seed * 1664525u + 1013904223u;
+    return float(g_seed >> 8) / float(1u << 24);
+}
+float Signed() { return Unit() * 2.0f - 1.0f; }
+float Between(float a, float b) { return a + (b - a) * Unit(); }
+
+// The look. Sizes are in metres, speeds in metres a second, lives in sixtieths.
+
+constexpr float kGravity = 9.8f;
+constexpr Vec kRed{150.0f, 8.0f, 6.0f};  // in full light
+constexpr float kLeastLight = 0.32f;     // of it, so blood in a dark room still shows against black
+constexpr float kMeshHalf = 1.0f;        // the sprite's mesh, from its middle to its edge
+constexpr float kForever = 1e9f;
+constexpr float kLeaves = 80.0f;        // how long an old splat takes to go
+
+enum class Kind { kBurst, kJet, kDrop, kSplat };
+
+struct Blood {
+    Kind kind;
+    Vec velocity;
+    float drag;        // a second
+    float gravity;     // m/s2
+    float size;        // half width
+    float life;
+    float age;         // below 0, not there yet
+    float roll;
+    float shade;
+    Vec normal;        // a splat's surface; a jet's way
+    int picture;       // which splat
+};
+std::unordered_map<uint32_t, Blood> g_blood;  // by particle
+std::deque<uint32_t> g_splats;                // oldest first
+
+// a ray to look for a splat's place with, after the frame's objects are done
+struct Throw {
+    uint32_t room;
+    Vec from, to;
+    float size;
+    float speed;   // of what lands there, m/s
+};
+std::vector<Throw> g_throws;
+
+float Smooth(float a, float b, float x) {
+    float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+struct Textures {
+    std::vector<uint32_t> burst, jet, splat;
+    uint32_t drop = 0;
+    std::vector<game::Picture> splat_pictures;
+};
+
+Textures MakeTextures() {
+    game::BloodPictures pictures = game::MakeBloodPictures();
+    Textures out;
+    for (game::Picture& p : pictures.burst) out.burst.push_back(game::MakeGreyTexture(std::move(p)));
+    for (game::Picture& p : pictures.jet) out.jet.push_back(game::MakeGreyTexture(std::move(p)));
+    for (game::Picture& p : pictures.splat) out.splat.push_back(game::MakeGreyTexture(p));
+    out.splat_pictures = std::move(pictures.splat);
+    out.drop = game::MakeGreyTexture(std::move(pictures.drop));
+    return out;
+}
+
+// begun on a thread at the level's first particle, so they are there before the first shot
+const std::shared_future<Textures>& TexturesToCome() {
+    static const std::shared_future<Textures> textures = std::async(std::launch::async, MakeTextures).share();
+    return textures;
+}
+
+const Textures& TheTextures() { return TexturesToCome().get(); }
+
+// what the material asked for while blood is drawn
+struct Drawing {
+    uint32_t texture = 0;  // the blood's, 0 when none is drawn
+    uint32_t blend = kNone;
+    uint32_t alpha_ref = kNone;
+    const std::vector<std::vector<game::StainDraw>>* groups = nullptr;  // a mesh's stains
+    uint32_t group = 0;                                                 // the next
+    bool On() const { return texture || groups; }
+};
+Drawing g_drawing;
+
+uint32_t Spawn(X86Context& ctx, uint32_t room, Vec at, const Blood& blood) {
+    constexpr uint32_t kLongLife = 0x7FFF;  // its end is ours
+    static const uint32_t scratch = mem::AllocSystem(sizeof(Vec) * 2);
+    G<Vec>(scratch) = at;
+    G<Vec>(scratch + uint32_t(sizeof(Vec))) = {0.0f, 0.0f, 0.0f};
+    uint32_t size = game::Bits(blood.size / kMeshHalf);
+    uint32_t particle =
+        kernel::CallGuest(ctx, kMakeParticle,
+                          {room, scratch, scratch + uint32_t(sizeof(Vec)), 0, size, size, kSprite, kStill, kWhite,
+                           kWhite, kLongLife});
+    if (particle) g_blood[particle] = blood;
+    return particle;
+}
+
+void SpawnSpray(X86Context& ctx, uint32_t room, Vec at, Vec way, float size, float life) {
+    // seen nearly along its way it is a burst towards the eye, from the side a jet
+    uint32_t view = R32(kPlayer1View);
+    Vec sight = view ? Unit(G<Vec>(view + kViewPosition) - at) : way;
+    bool jet = std::abs(Dot(sight, way)) < 0.78f;
+    Spawn(ctx, room, at,
+          {.kind = jet ? Kind::kJet : Kind::kBurst, .velocity = way * (jet ? 0.3f : 0.8f), .drag = 5.0f,
+           .gravity = 1.5f, .size = jet ? size * 1.25f : size, .life = life, .age = 0.0f,
+           .roll = jet ? Signed() * 0.2f : Unit() * 6.2831853f, .shade = Between(0.8f, 1.0f), .normal = way,
+           .picture = 0});
+}
+
+void SpawnDrops(X86Context& ctx, uint32_t room, Vec at, Vec along, int count, float slow, float fast, float spread,
+                float lift) {
+    for (int i = 0; i < count; i++) {
+        float speed = Between(slow, fast);
+        Vec aside{Signed(), Signed(), Signed()};
+        Spawn(ctx, room, at,
+              {.kind = Kind::kDrop, .velocity = along * speed + aside * (spread * speed) + Vec{0.0f, lift * Unit(), 0.0f},
+               .drag = 1.6f, .gravity = kGravity, .size = 0.0018f + 0.0042f * Unit() * Unit(),
+               .life = Between(16.0f, 34.0f), .age = 0.0f, .roll = 0.0f, .shade = Between(0.7f, 1.0f), .normal = {},
+               .picture = 0});
+    }
+}
+
+struct Contact {
+    Vec at, normal;
+    uint32_t room;
+    uint8_t material;
+};
+
+bool Ray(X86Context& ctx, uint32_t room, Vec from, Vec to, Contact& out) {
+    static const uint32_t scratch = mem::AllocSystem(sizeof(Vec) * 2 + 4);
+    constexpr uint32_t kTo = sizeof(Vec), kOut = sizeof(Vec) * 2;
+    G<Vec>(scratch) = from;
+    G<Vec>(scratch + kTo) = to;
+    kernel::W32(scratch + kOut, 0);
+    kernel::CallGuest(ctx, kRay, {scratch, scratch + kTo, room, 0, 0, scratch + kOut, 1, kLevelOnly, 0});
+    uint32_t contact = R32(scratch + kOut);
+    if (!contact) return false;
+    out = {G<Vec>(contact + kContactPosition), G<Vec>(contact + kContactNormal), R32(contact + kContactRoom),
+           uint8_t(G<uint8_t>(contact + kContactMaterial) & 0x3F)};
+    kernel::CallGuest(ctx, kFreeContacts, {scratch + kOut});
+    return true;
+}
+
+// whether the surface goes on under all of a splat: none hangs over a step's edge
+bool Lies(X86Context& ctx, const Contact& c, float size) {
+    Vec side = Unit(Cross(c.normal, std::abs(c.normal.y) < 0.9f ? Vec{0.0f, 1.0f, 0.0f} : Vec{1.0f, 0.0f, 0.0f}));
+    Vec other = Cross(c.normal, side);
+    float r = size * 0.6f;
+    for (Vec off : {side * r, side * -r, other * r, other * -r}) {
+        Contact under;
+        Vec above = c.at + off + c.normal * 0.08f;
+        if (!Ray(ctx, c.room, above, above - c.normal * 0.16f, under)) return false;
+        if (Dot(under.normal, c.normal) < 0.97f || std::abs(Dot(under.at - c.at, c.normal)) > 0.02f) return false;
+    }
+    return true;
+}
+
+void Leave(uint32_t splat) {
+    auto it = g_blood.find(splat);
+    if (it != g_blood.end()) it->second.life = std::max(it->second.age, 0.0f) + kLeaves;
+}
+
+void SpawnSplat(X86Context& ctx, const Throw& t) {
+    constexpr size_t kMostSplats = 36;
+    constexpr int kMostTogether = 5;  // splats this near one another: more would run into a pool
+    constexpr float kNear = 0.65f;
+    Contact c;
+    bool met = Ray(ctx, t.room, t.from, t.to, c);
+    if (!met || !c.room || c.material == kDeepWater || c.material == kShallowWater) return;
+    constexpr float kLeastSplat = 0.04f;
+    float size = t.size;
+    while (!Lies(ctx, c, size)) {
+        size *= 0.6f;
+        if (size < kLeastSplat) return;
+    }
+    float flight = Length(c.at - t.from) / std::max(t.speed, 0.5f) * 60.0f;
+    uint32_t splat = Spawn(ctx, c.room, c.at + c.normal * 0.014f,
+                           {.kind = Kind::kSplat, .velocity = {}, .drag = 0.0f, .gravity = 0.0f, .size = size,
+                            .life = kForever, .age = -flight, .roll = Unit() * 6.2831853f,
+                            .shade = Between(0.62f, 0.8f), .normal = c.normal,
+                            .picture = int(Unit() * float(game::kSplats) * 0.999f)});
+    if (!splat) return;
+    g_splats.push_back(splat);
+    int together = 0;
+    for (size_t i = g_splats.size(); i-- > 0;) {
+        if (Length(G<Vec>(g_splats[i] + kPosition) - c.at) > kNear || ++together <= kMostTogether) continue;
+        Leave(g_splats[i]);
+        g_splats.erase(g_splats.begin() + std::ptrdiff_t(i));
+    }
+    if (g_splats.size() > kMostSplats) {
+        Leave(g_splats.front());
+        g_splats.pop_front();
+    }
+}
+
+void DrawBlood(X86Context& ctx, uint32_t object, uint32_t view, const Blood& b) {
+    if (b.age < 0.0f) return;
+    Vec right = G<Vec>(view + kViewAxes);
+    Vec up = G<Vec>(view + kViewAxes + 0x10);
+    Vec forward = G<Vec>(view + kViewAxes + 0x20);
+    Vec at = G<Vec>(object + kDrawnPosition);
+    const Textures& textures = TheTextures();
+    float t = std::clamp(b.age / b.life, 0.0f, 1.0f);
+    uint32_t texture = textures.drop;
+    float alpha = 1.0f;
+    float c = std::cos(b.roll), s = std::sin(b.roll);
+    Vec across = right * c + up * s, along = up * c + right * -s;
+    float width = b.size, length = b.size;
+    int frame = std::min(int(t * float(game::kSprayFrames)), game::kSprayFrames - 1);
+    switch (b.kind) {
+    case Kind::kBurst:
+        texture = textures.burst[size_t(frame)];
+        break;
+    case Kind::kJet: {
+        texture = textures.jet[size_t(frame)];
+        float x = Dot(b.normal, right), y = Dot(b.normal, up), flat = std::max(std::sqrt(x * x + y * y), 1e-3f);
+        along = up * (y / flat) + right * (x / flat);
+        across = right * (y / flat) + up * (-x / flat);
+        length *= std::max(flat, 0.6f);
+        at = at + along * (length * 0.9f);  // its foot at the wound
+        break;
+    }
+    case Kind::kDrop: {
+        constexpr float kShutter = 0.013f;  // seconds of its path the eye runs together
+        float x = Dot(b.velocity, right), y = Dot(b.velocity, up), speed = std::sqrt(x * x + y * y);
+        if (speed > 1e-3f) {
+            along = up * (y / speed) + right * (x / speed);
+            across = right * (y / speed) + up * (-x / speed);
+        }
+        length = width * 1.5f + speed * std::min(kShutter, b.age / 60.0f) * 0.5f;
+        alpha = Smooth(0.0f, 3.0f, b.age) * (1.0f - Smooth(0.75f, 1.0f, t));  // out of the spray
+        break;
+    }
+    case Kind::kSplat: {
+        texture = textures.splat[size_t(b.picture)];
+        // turned as the view's axes are, so the mesh's face is towards the eye
+        float hand = Dot(Cross(right, up), forward) < 0.0f ? -1.0f : 1.0f;
+        Vec into = b.normal * -1.0f;
+        Vec side = Unit(Cross(into, std::abs(into.y) < 0.9f ? Vec{0.0f, 1.0f, 0.0f} : Vec{1.0f, 0.0f, 0.0f}));
+        Vec other = Cross(into, side) * hand;
+        across = side * c + other * s;
+        along = other * c + side * -s;
+        forward = into;
+        width = length = b.size * (0.55f + 0.45f * Smooth(0.0f, 7.0f, b.age));  // it spreads as it lands
+        alpha = Smooth(0.0f, 2.0f, b.age) * (1.0f - Smooth(b.life - kLeaves, b.life, b.age)) * 0.96f;
+        // and stays over the surface at a distance, where depths run together
+        at = at + (G<Vec>(view + kViewPosition) - at) * 0.008f;
+        break;
+    }
+    }
+    if (!texture || alpha < 0.004f) return;
+    static const uint32_t matrix = mem::AllocSystem(0x40);
+    G<Vec>(matrix) = across * (width / kMeshHalf);
+    G<Vec>(matrix + 0x10) = along * (length / kMeshHalf);
+    G<Vec>(matrix + 0x20) = forward * (width / kMeshHalf);
+    G<Vec>(matrix + 0x30) = at;
+
+    // how bright the room is, not its tint: a blue night would leave the red black
+    float light = float(G<uint8_t>(object + kLight) + G<uint8_t>(object + kLight + 1) + G<uint8_t>(object + kLight + 2));
+    Vec lit = kRed * (std::max(light / (3.0f * 255.0f), kLeastLight) * b.shade);
+    kernel::CallGuest(ctx, kSetColour,
+                      {uint32_t(alpha * 255.0f), uint32_t(lit.x), uint32_t(lit.y), uint32_t(lit.z)});
+
+    uint32_t blend = R32(kBlendSet), alpha_ref = R32(kAlphaRefSet);
+    kernel::CallGuest(ctx, kSetBlend, {kBlendOver});
+    kernel::CallGuest(ctx, kSetAlphaRef, {kLowAlphaRef});
+    g_drawing = {.texture = texture};
+    kernel::CallGuest(ctx, kDrawMesh, {R32(object + kMesh), matrix, R32(object + kMeshArgument)});
+    Drawing asked = g_drawing;
+    g_drawing = {};
+    // the next draws find what this mesh's material would have left
+    kernel::CallGuest(ctx, kSetBlend, {asked.blend != kNone ? asked.blend : blend});
+    kernel::CallGuest(ctx, kSetAlphaRef, {asked.alpha_ref != kNone ? asked.alpha_ref : alpha_ref});
+    kernel::W32(kTextureSet, kNone);
+}
+
+// a level's start frees the last one's particles and counts its frames from 1
+void ForgetLastLevel() {
+    static uint32_t last_frame = 0;
+    uint32_t frame = R32(game::kFrameCount);
+    if (frame < last_frame) {
+        g_blood.clear();
+        g_splats.clear();
+        g_throws.clear();
+    }
+    last_frame = frame;
+}
+
+void ThrowDown(uint32_t room, Vec from, float size) {
+    g_throws.push_back({room, from, from - Vec{0.0f, 2.6f, 0.0f}, size, 4.0f});
+}
+
+}  // namespace
+
+void game::SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound) {
+    constexpr size_t kPlenty = 110;  // in the air at once: a shotgun's pellets share them
+    constexpr size_t kThrowsAtOnce = 5;
+    if (!room) return;
+    ForgetLastLevel();
+    auto vec = [](const float v[3]) { return Vec{v[0], v[1], v[2]}; };
+    Vec at = vec(wound.at), shot = Unit(vec(wound.shot));
+    // out of the wound, a little back the way the shot came
+    Vec out = Unit(vec(wound.normal) - shot * 0.35f);
+    bool crowded = g_blood.size() - std::min(g_splats.size(), g_blood.size()) > kPlenty;
+    int share = crowded ? 3 : 1;
+    bool land = g_throws.size() < kThrowsAtOnce;
+    if (wound.body) {
+        SpawnSpray(ctx, room, at, out, Between(0.17f, 0.23f), 15.0f);
+        SpawnDrops(ctx, room, at, out, 14 / share, 0.8f, 3.4f, 0.45f, 0.8f);
+        if (land) {
+            Vec beside = Unit(Vec{out.x + Signed() * 0.6f, 0.0f, out.z + Signed() * 0.6f});
+            ThrowDown(room, at + beside * Between(0.22f, 0.5f) + Vec{0.0f, 0.15f, 0.0f}, Between(0.13f, 0.24f));
+        }
+        return;
+    }
+    SpawnSpray(ctx, room, at, out, Between(0.17f, 0.23f), 14.0f);
+    SpawnDrops(ctx, room, at, out, 12 / share, 1.0f, 4.5f, 0.5f, 1.0f);
+    Vec exit = wound.through ? vec(wound.exit) : at + shot * 0.25f;
+    SpawnSpray(ctx, room, exit, shot, Between(0.2f, 0.29f), 16.0f);
+    SpawnDrops(ctx, room, exit, shot, 14 / share, 2.5f, 8.0f, 0.28f, 1.0f);
+    if (!land) return;
+    // what left by the far side reaches a wall near enough, and the floor on its way
+    constexpr float kWallReach = 3.2f;
+    Vec wide = Unit(shot + Vec{Signed() * 0.12f, Signed() * 0.1f - 0.06f, Signed() * 0.12f});
+    g_throws.push_back({room, exit, exit + wide * kWallReach, Between(0.22f, 0.4f), 9.0f});
+    Vec level = Unit(Vec{shot.x, 0.0f, shot.z});
+    ThrowDown(room, exit + level * Between(0.15f, 0.9f), Between(0.16f, 0.32f));
+    if (Unit() < 0.5f) ThrowDown(room, at + out * Between(0.1f, 0.35f), Between(0.07f, 0.14f));
+}
+
+const game::Picture& game::SplatPicture(int which) { return TheTextures().splat_pictures[size_t(which)]; }
+
+void game::DrawStains(X86Context& ctx, const std::vector<std::vector<StainDraw>>& groups,
+                      const std::function<void()>& draw) {
+    uint32_t blend = R32(kBlendSet), alpha_ref = R32(kAlphaRefSet);
+    kernel::CallGuest(ctx, kSetBlend, {kBlendOver});
+    kernel::CallGuest(ctx, kSetAlphaRef, {kLowAlphaRef});
+    g_drawing = {.groups = &groups};
+    draw();
+    g_drawing = {};
+    kernel::CallGuest(ctx, kSetBlend, {blend});
+    kernel::CallGuest(ctx, kSetAlphaRef, {alpha_ref});
+    kernel::W32(kTextureSet, kNone);
+}
+
+void game::UpdateBlood(X86Context& ctx) {
+    ForgetLastLevel();
+    if (!Opt().blood) {  // turned off: what is there goes too
+        for (auto& [particle, blood] : g_blood) blood.life = 0.0f, blood.age = std::max(blood.age, 0.0f);
+        g_splats.clear();
+        g_throws.clear();
+        ForgetAllStains();
+        return;
+    }
+    UpdateStains(ctx);
+    if (g_throws.empty()) return;
+    std::vector<Throw> throws = std::move(g_throws);
+    g_throws.clear();
+    for (const Throw& t : throws) SpawnSplat(ctx, t);
+}
+
+// makes a particle: whatever was at its address is gone
+X86_EXTERN_FUNC(__imp__sub_000CD140);
+X86_FUNC(sub_000CD140) {
+    TexturesToCome();
+    __imp__sub_000CD140(ctx, base);
+    if (!g_blood.empty() && g_blood.erase(ctx.eax)) std::erase(g_splats, ctx.eax);
+}
+
+// a particle's update, cdecl (object)
+X86_EXTERN_FUNC(__imp__sub_000CD560);
+X86_FUNC(sub_000CD560) {
+    uint32_t object = R32(ctx.esp + 4);
+    __imp__sub_000CD560(ctx, base);
+    auto it = g_blood.find(object);
+    if (it == g_blood.end()) return;
+    Blood& b = it->second;
+    float dt = G<float>(game::kFrameTime);
+    b.age += G<float>(game::kStepScale);
+    if (b.kind == Kind::kSplat && b.age < b.life) return;
+    if (b.age >= b.life) {
+        G<uint32_t>(object + kFlags) |= kHidden;
+        G<uint8_t>(object + kState) |= kRemove;
+        g_blood.erase(it);
+        return;
+    }
+    b.velocity = b.velocity * std::exp(-b.drag * dt);
+    b.velocity.y -= b.gravity * dt;
+    G<Vec>(object + kPosition) = G<Vec>(object + kPosition) + b.velocity * dt;
+}
+
+bool game::DrawBloodParticle(X86Context& ctx, uint32_t object, uint32_t view) {
+    if (g_blood.empty()) return false;
+    auto it = g_blood.find(object);
+    if (it == g_blood.end() || G<uint8_t>(object + kType) != kParticle) return false;
+    DrawBlood(ctx, object, view, it->second);
+    return true;
+}
+
+X86_EXTERN_FUNC(__imp__sub_000E4950);
+X86_FUNC(sub_000E4950) {
+    __imp__sub_000E4950(ctx, base);
+    if (g_drawing.texture) kernel::CallGuest(ctx, kDeviceSetTexture, {0, g_drawing.texture});
+}
+
+X86_EXTERN_FUNC(__imp__sub_000E5060);
+X86_FUNC(sub_000E5060) {
+    if (g_drawing.On()) {
+        g_drawing.blend = R32(ctx.esp + 4);
+        kernel::Return(ctx, ctx.eax, 0);
+        return;
+    }
+    __imp__sub_000E5060(ctx, base);
+}
+
+X86_EXTERN_FUNC(__imp__sub_000E5650);
+X86_FUNC(sub_000E5650) {
+    if (g_drawing.On()) {
+        g_drawing.alpha_ref = R32(ctx.esp + 4);
+        kernel::Return(ctx, ctx.eax, 0);
+        return;
+    }
+    kernel::W32(ctx.esp + 4, game::AlphaReference(R32(ctx.esp + 4)));
+    __imp__sub_000E5650(ctx, base);
+}
+
+// draws a group's triangles, a strip, cdecl (first of the mesh's indices, triangles)
+X86_EXTERN_FUNC(__imp__sub_000E4B80);
+X86_FUNC(sub_000E4B80) {
+    if (!g_drawing.groups) {
+        __imp__sub_000E4B80(ctx, base);
+        return;
+    }
+    uint32_t eax = ctx.eax;
+    uint32_t group = g_drawing.group++;
+    const auto* groups = g_drawing.groups;
+    if (group < groups->size()) {
+        for (const game::StainDraw& stain : (*groups)[group]) {
+            kernel::CallGuest(ctx, kSetSecondTexture, {0, 0});  // a shine would go over the stain twice
+            kernel::CallGuest(ctx, kDeviceSetTexture, {0, stain.texture});
+            g_drawing.groups = nullptr;
+            kernel::CallGuest(ctx, kDrawStrip, {(stain.indices - R32(kMeshIndices)) >> 1, stain.count - 2});
+            g_drawing.groups = groups;
+        }
+    }
+    kernel::Return(ctx, eax, 0);
+}

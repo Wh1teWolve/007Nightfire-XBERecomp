@@ -4,6 +4,7 @@
 #include "common/guest_call.h"
 #include "common/options.h"
 #include "d3d/occlusion.h"
+#include "game/blood.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -294,7 +295,13 @@ X86_FUNC(sub_00016C20) {
 }
 
 X86_EXTERN_FUNC(__imp__sub_000DA750);
-X86_FUNC(sub_000DA750) { DrawModel(ctx, base, __imp__sub_000DA750); }
+X86_FUNC(sub_000DA750) {
+    if (game::DrawBloodParticle(ctx, kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8))) {
+        kernel::Return(ctx, ctx.eax, 0);
+        return;
+    }
+    DrawModel(ctx, base, __imp__sub_000DA750);
+}
 
 X86_EXTERN_FUNC(__imp__sub_00068930);
 X86_FUNC(sub_00068930) { DrawModel(ctx, base, __imp__sub_00068930); }

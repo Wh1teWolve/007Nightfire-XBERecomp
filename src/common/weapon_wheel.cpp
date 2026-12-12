@@ -53,6 +53,7 @@ struct Slot {
 struct State {
     bool open = false;
     std::vector<Item> items;
+    bool gadgets = true;  // the gadget ring is there, else the hub fills its place
     float x = 0.0f;  // the pointer, counts right and down
     float y = 0.0f;
     Slot hovered;
@@ -91,7 +92,7 @@ float Angle(float x, float y) {
 Slot Hovered(const State& s) {
     float distance = std::hypot(s.x, s.y) / kReach;
     if (distance < kDeadZone) return {};
-    bool gadget = distance < kInnerEdge;
+    bool gadget = s.gadgets && distance < kInnerEdge;
     int slots = Slots(s.items, gadget);
     float slice = kTwoPi / float(slots);
     return {gadget, int(std::floor((Angle(s.x, s.y) + slice / 2.0f) / slice)) % slots};
@@ -99,7 +100,7 @@ Slot Hovered(const State& s) {
 
 }  // namespace
 
-void Update(bool held, std::vector<Item> items, float dx, float dy) {
+void Update(bool held, std::vector<Item> items, bool gadgets, float dx, float dy) {
     std::lock_guard lock(g_lock);
     State& s = g_state;
     if (held && !s.open) {
@@ -115,6 +116,7 @@ void Update(bool held, std::vector<Item> items, float dx, float dy) {
     }
     s.open = true;
     s.items = std::move(items);
+    s.gadgets = gadgets;
     s.x += dx;
     s.y += dy;
     float distance = std::hypot(s.x, s.y);
@@ -197,12 +199,11 @@ struct Label {
     float scale = 1.0f;
 };
 
-// A name inside a width: smaller down to kMinScale, then on two lines at the space nearest the middle, then cut
+// A name inside a width: on two lines at the space nearest the middle where one is too long, then smaller down to
+// kMinScale, then cut
 constexpr float kMinScale = 0.62f;
 Label FitName(const std::string& name, float width, float scale) {
-    for (float s = scale; s >= kMinScale - 0.001f; s -= 0.04f) {
-        if (TextWidth(name, s) <= width) return {{name}, s};
-    }
+    if (TextWidth(name, scale) <= width) return {{name}, scale};
     size_t best = std::string::npos;
     for (size_t i = name.find(' '); i != std::string::npos; i = name.find(' ', i + 1)) {
         if (best == std::string::npos || std::abs(int(i) - int(name.size() / 2)) < std::abs(int(best) - int(name.size() / 2))) best = i;
@@ -214,6 +215,9 @@ Label FitName(const std::string& name, float width, float scale) {
             if (TextWidth(first, s) <= width && TextWidth(second, s) <= width) return {{first, second}, s};
         }
         return {{Cut(first, width, kMinScale), Cut(second, width, kMinScale)}, kMinScale};
+    }
+    for (float s = scale; s >= kMinScale - 0.001f; s -= 0.04f) {
+        if (TextWidth(name, s) <= width) return {{name}, s};
     }
     return {{Cut(name, width, kMinScale)}, kMinScale};
 }
@@ -261,22 +265,40 @@ int IconFor(const Item& item) {
         if (Has(n, {"key"})) return kKey;
         return kGear;
     }
+    // a weapon's firing modes are records of their own: the pistols' second has the silencer on, the M9K's first
+    // does. The SG5 is two weapons of one name, the second with a sight.
+    const bool silenced = item.silenced;
+    if (item.scoped) return kRifle;
     if (Has(n, {"melee", "unarmed", "fist"})) return kMelee;
-    if (Has(n, {"flash"})) return kFlash;
+    if (Has(n, {"golden gun"})) return kGoldenGun;
+    if (Has(n, {"hat"})) return kHat;
+    if (Has(n, {"ronin"})) return kSuitcase;
+    if (Has(n, {"samurai"})) return kSamurai;
+    if (Has(n, {"repeater", "crossbow"})) return kCrossbow;
+    if (Has(n, {"aims"})) return kAims;
+    if (Has(n, {"korsakov", "k5", "flare"})) return kDart;
+    if (Has(n, {"mgl", "grenade launcher"})) return kMgl;
+    if (Has(n, {"torpedo"})) return kTorpedo;
+    if (Has(n, {"tripbomb"})) return kTripbomb;
+    if (Has(n, {"mine"})) return kMine;
+    if (Has(n, {"flash", "stun", "smoke"})) return kFlash;
     if (Has(n, {"grenade"})) return kGrenade;
-    if (Has(n, {"satchel", "charge", "mine", "bomb", "c4"})) return kExplosive;
-    if (Has(n, {"sniper", "covert", "scope"})) return kSniper;
-    if (Has(n, {"launcher", "rocket", "at-420", "sentinel", "missile"})) return kLauncher;
-    if (Has(n, {"shotgun", "frinesi", "special 12", "spas"})) return kShotgun;
+    if (Has(n, {"satchel", "charge", "bomb", "c4"})) return kExplosive;
+    if (Has(n, {"covert"})) return kCovertSniper;
+    if (Has(n, {"sniper", "scope"})) return kSniper;
+    if (Has(n, {"launcher", "rocket", "at-420", "sentinel", "at-600", "scorpion", "missile"})) return kLauncher;
+    if (Has(n, {"shotgun", "frinesi", "auto 12", "spas"})) return kShotgun;
     if (Has(n, {"commando", "sg5", "sg 552", "bullpup"})) return kBullpup;
     if (Has(n, {"storm", "m32", "uzi", "mac"})) return kUzi;
-    if (Has(n, {"m9k", "smg", "mp5", "mp9"})) return kSmg;
+    if (Has(n, {"m9k", "smg", "mp5", "mp9"})) return silenced ? kSmgSilenced : kSmg;
     if (Has(n, {"rifle", "assault", "carbine", "famas"})) return kRifle;
-    if (Has(n, {"p2k", "p99", "kowloon", "type 40", "glock"})) return kGlock;
-    if (Has(n, {"raptor", "magnum", "eagle", "golden", "mustang"})) return kMagnum;
-    return kPistol;
+    if (Has(n, {"p2k", "p99"})) return silenced ? kP99Silenced : kP99;
+    if (Has(n, {"kowloon", "type 40", "k-40", "k-80", "glock"})) return kGlock;
+    if (Has(n, {"raptor", "magnum", "eagle", "mustang"})) return kMagnum;
+    return silenced ? kPistolSilenced : kPistol;
 }
 
+// size is its height: a mask is wider than high, for the long guns
 void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour) {
     if (!g_icons) return;
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
@@ -285,7 +307,8 @@ void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour) {
     ImVec2 uv0, uv1;
     atlas->CalcCustomRectUV(rect, &uv0, &uv1);
     float half = size / 2.0f;
-    dl->AddImage(atlas->TexID, {at.x - half, at.y - half}, {at.x + half, at.y + half}, uv0, uv1, colour);
+    float across = half * float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
+    dl->AddImage(atlas->TexID, {at.x - across, at.y - half}, {at.x + across, at.y + half}, uv0, uv1, colour);
 }
 void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool gadget, float h) {
     std::vector<int> ring = Ring(s.items, gadget);
@@ -294,7 +317,7 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
     float gap = h * kGap;
     float thick = r1 - r0;
     // the text keeps to the slot's narrowest width, its inner chord, and an icon above it
-    float width = std::min(thick * 1.45f, 2.0f * r0 * std::sin(slice / 2.0f) - gap * 3.0f) * 0.9f;
+    float width = std::min(thick * 1.45f, 2.0f * r0 * std::sin(slice / 2.0f) - gap * 3.0f) * (gadget ? 0.9f : 0.8f);
     float scale = gadget ? 0.82f : 0.9f;
     for (int k = 0; k < slots; k++) {
         float a0 = slice * float(k) - slice / 2.0f;
@@ -346,12 +369,13 @@ void Draw(const std::string& key) {
     dl->AddCircleFilled(c, h * kRim, kBack, 128);
     dl->AddCircle(c, h * kRim, kEdge, 128, 1.5f);
     DrawRing(dl, c, h * kOuterIn, h * kOuterOut, s, false, h);
-    DrawRing(dl, c, h * kInnerIn, h * kInnerOut, s, true, h);
-    dl->AddCircleFilled(c, h * kHole, kHub, 96);
-    dl->AddCircle(c, h * kHole, kEdge, 96, 1.5f);
+    if (s.gadgets) DrawRing(dl, c, h * kInnerIn, h * kInnerOut, s, true, h);
+    float hole = h * (s.gadgets ? kHole : kInnerOut);
+    dl->AddCircleFilled(c, hole, kHub, 96);
+    dl->AddCircle(c, hole, kEdge, 96, 1.5f);
     float line = ImGui::GetFontSize();
     int item = ItemAt(s.items, s.hovered);
-    float hub = h * kHole * 1.6f;  // the text's width in the hub
+    float hub = hole * 1.6f;  // the text's width in the hub
     if (item >= 0) {
         const Item& i = s.items[size_t(item)];
         Label name = FitName(i.name, hub, 0.95f);
@@ -377,7 +401,7 @@ void AddIcons() {
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
     if (g_icons || atlas->Locked) return;
     for (int i = 0; i < wheel_icons::kCount; i++) {
-        g_rects[size_t(i)] = atlas->AddCustomRectRegular(wheel_icons::kSize, wheel_icons::kSize);
+        g_rects[size_t(i)] = atlas->AddCustomRectRegular(wheel_icons::kWidth, wheel_icons::kHeight);
     }
     atlas->ClearTexData();
     if (!atlas->Build()) return;
@@ -388,9 +412,9 @@ void AddIcons() {
         const ImFontAtlasCustomRect* rect = atlas->GetCustomRectByIndex(g_rects[size_t(i)]);
         if (!rect || !rect->IsPacked()) return;
         const uint8_t* mask = wheel_icons::kMasks[i];
-        for (int y = 0; y < wheel_icons::kSize; y++) {
-            for (int x = 0; x < wheel_icons::kSize; x++) {
-                int at = y * wheel_icons::kSize + x;
+        for (int y = 0; y < wheel_icons::kHeight; y++) {
+            for (int x = 0; x < wheel_icons::kWidth; x++) {
+                int at = y * wheel_icons::kWidth + x;
                 uint8_t nibble = (at & 1) ? (mask[at / 2] & 0x0F) : (mask[at / 2] >> 4);
                 pixels[(rect->Y + y) * width + rect->X + x] = uint8_t(nibble * 17);
             }

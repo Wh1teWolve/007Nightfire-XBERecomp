@@ -20,7 +20,7 @@ inline constexpr float kGameDeadZone = 0.3f;  // of a stick axis, 0xE76DD
 inline constexpr float kMinDeadZone = 0.1f;
 inline constexpr uint32_t kMinVibration = 10;
 inline constexpr uint32_t kMaxVibration = 200;
-inline constexpr uint32_t kMinImpactSize = 100;  // percent of the stock dust and smoke at a shot's hit
+inline constexpr uint32_t kMinImpactSize = 100;  // percent, of dust and smoke already over the stock size
 inline constexpr uint32_t kMaxImpactSize = 400;
 inline constexpr uint32_t kDefaultAniso = 16;  // anisotropic filtering with none saved
 inline constexpr uint32_t kGameFov = 75;  // the game's 60 degrees vertical as horizontal degrees on a 4:3 frame
@@ -58,11 +58,12 @@ struct Options {
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     uint32_t fmv_scale = 0;  // the full screen films on a wider screen: 0 fill it, 1 in a 4:3 frame
     uint32_t voice_volume = 100;  // percent of the level the game gives the spoken lines, 0 to 100
+    bool ask_to_start = false;  // once the game's code is compiled, wait on Start or Exit instead of starting
     bool pause_on_focus_loss = true;  // the game and its sound stop while the window is in the background
     // a shot's hit (src/game/impacts.cpp): dust and smoke on every surface, at this percent of the stock size
     bool impact_effects = true;
     uint32_t impact_size = 200;
-    bool blood = true;  // a bullet's hit on a character shows red mist and a red flash
+    bool blood = true;  // a bullet's hit on a character sprays blood (src/game/blood.cpp)
     bool hit_sound = true;  // a tick when player 1's shot hits a character, hitmarker.wav beside the exe if there
     bool pc_characters = false;  // the PC version's characters in place of the Xbox's, where xray\ has them (src/game/xray.cpp)
     bool xray_skeletons = true;  // x-ray shows skeletons inside see-through bodies; off, only the hidden guns

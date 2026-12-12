@@ -10,6 +10,7 @@
 
 #include "common/options.h"
 #include "core/log.h"
+#include "game/xray.h"
 #include "gpu/texture.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -571,20 +572,11 @@ X86_FUNC(sub_000DE220) {
          unsigned(g_pictures.size()));
 }
 
-// the alpha test's reference (cdecl): a see-through body's hair would fail the game's
-X86_EXTERN_FUNC(__imp__sub_000E5650);
-X86_FUNC(sub_000E5650) {
-    if (g_see_through) W32(ctx.esp + 4, uint32_t(float(R32(ctx.esp + 4)) * kSeeThrough) + kLowAlphaRef);
-    __imp__sub_000E5650(ctx, base);
+uint32_t game::AlphaReference(uint32_t asked) {
+    return g_see_through ? uint32_t(float(asked) * kSeeThrough) + kLowAlphaRef : asked;
 }
 
-// a character's mesh drawn (mesh, matrix, object, bones)
-X86_EXTERN_FUNC(__imp__sub_000E0960);
-X86_FUNC(sub_000E0960) {
-    g_drawn = R32(ctx.esp + 12);
-    __imp__sub_000E0960(ctx, base);
-    g_drawn = 0;
-}
+void game::SetDrawnCharacter(uint32_t object) { g_drawn = object; }
 
 X86_EXTERN_FUNC(__imp__sub_000DDE50);
 
@@ -592,16 +584,16 @@ namespace {
 
 // the matrix with the scene shrunk about the eye, so the drawn thing keeps its place on screen but comes before its
 // wearer's clothes in depth
-uint32_t PulledMatrix(uint32_t matrix) {
+uint32_t PulledMatrix(uint32_t matrix, uint32_t object, float pull) {
     if (!g_gun_matrix) g_gun_matrix = mem::AllocSystem(64);
     uint32_t view = R32(kViews);
     float eye[3], away = 0;
     for (uint32_t i = 0; i < 3; i++) {
         eye[i] = G<float>(view + kViewPosition + i * 4);
-        float d = G<float>(g_drawn + kPosition + i * 4) - eye[i];
+        float d = G<float>(object + kPosition + i * 4) - eye[i];
         away += d * d;
     }
-    float scale = 1 - kGunPull / std::max(std::sqrt(away), 2 * kGunPull);
+    float scale = 1 - pull / std::max(std::sqrt(away), 2 * pull);
     for (uint32_t row = 0; row < 4; row++) {
         for (uint32_t i = 0; i < 4; i++) {
             float v = G<float>(matrix + row * 16 + i * 4);
@@ -612,14 +604,32 @@ uint32_t PulledMatrix(uint32_t matrix) {
     return g_gun_matrix;
 }
 
+const Loaded* Find(uint32_t mesh) {
+    for (const Loaded& l : g_meshes)
+        if (l.mesh == mesh && R32(kMeshes + mesh * 4) == l.original) return &l;
+    return nullptr;
+}
+
+bool g_as_loaded = false;  // the console's mesh draws whatever the settings
+
 }  // namespace
+
+void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint32_t matrix) {
+    constexpr float kStainPull = 0.05f;  // the two bodies' skins are about this far apart
+    if (const Loaded* l = Find(R32(mesh + 4))) {
+        bool pc = Opt().pc_characters;
+        if (g_on && l->built[pc ? kPcXray : kXboxXray].record) return;
+        if (pc && l->built[kPcBody].record) matrix = PulledMatrix(matrix, object, kStainPull);
+    }
+    g_as_loaded = true;
+    kernel::CallGuest(ctx, 0xDDE50, {mesh, matrix, 0});
+    g_as_loaded = false;
+}
 
 // a mesh drawn (cdecl: an item with the mesh's number at +4, its matrix): what the settings and x-ray make of it
 X86_FUNC(sub_000DDE50) {
     uint32_t item = R32(ctx.esp + 4), mesh = item ? R32(item + 4) : 0;
-    const Loaded* l = nullptr;
-    for (const Loaded& x : g_meshes)
-        if (x.mesh == mesh && R32(kMeshes + mesh * 4) == x.original) l = &x;
+    const Loaded* l = g_as_loaded ? nullptr : Find(mesh);
     if (!l) {
         __imp__sub_000DDE50(ctx, base);
         return;
@@ -650,7 +660,7 @@ X86_FUNC(sub_000DDE50) {
     uint32_t bones = l->built[kGuardBones].record ? l->built[kGuardBones].record : l->built[kBones].record;
     if (!game::Opt().xray_skeletons || !bones) {
         draw(body, matrix);
-        if (gun) draw(gun, PulledMatrix(matrix));
+        if (gun) draw(gun, PulledMatrix(matrix, g_drawn, kGunPull));
         return;
     }
     draw(bones, matrix);

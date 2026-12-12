@@ -320,6 +320,7 @@ const app::GameInfo app::kGame = {
                {"Driving.xbe", "driving"}},
     .options = {{"skip_intros", &game::Opt().skip_intros, nullptr},
                 {"fps_counter", &game::Opt().fps_counter, nullptr},
+                {"ask_to_start", &game::Opt().ask_to_start, nullptr},
                 {"pause_on_focus_loss", &game::Opt().pause_on_focus_loss, nullptr},
                 {"impact_effects", &game::Opt().impact_effects, nullptr},
                 {"impact_size", nullptr, &game::Opt().impact_size},
