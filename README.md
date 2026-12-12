@@ -28,7 +28,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **FPS Counter** - Displays the frame rate on screen.
 - **FMV Scale** - Choose between Fill, which makes the FMVs fill widescreen displays, and 4:3, which shows them in a 4:3 frame as on the original Xbox.
 - **Sharp Movies** - Enlarges the FMVs with a sharper filter than the original's soft stretch.
-- **Sharp Text And HUD** - Enlarges the text, HUD and menu pictures with smooth, sharp edges.
+- **Sharp Text And HUD** - Enlarges the text, HUD and menu pictures with smooth, sharp edges. The magazines' rounds stay the game's own.
 - **Modern Button Pictures** - Shows the buttons of today's Xbox controllers in prompts and menus: LB and RB for White and Black, Menu and View for Start and Back.
 - **Keyboard and Mouse Pictures** - Prompts and menus show the keys and mouse buttons themselves while you play with them, and the controller's buttons while you play with one, on foot and driving.
 - **Colour Blind Mode** - Adjusts the colours for Protanopia, Deuteranopia or Tritanopia.
@@ -95,12 +95,12 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Audio Output** - Choose between Automatic, which follows your speakers, Mono, 2.0 Stereo and 5.1 Surround. 5.1 Surround places sounds behind you on the rear speakers.
 - **Checkpoints** - The pause menu's OPTIONS tab has a CHECKPOINTS page during a mission. LAST CHECKPOINT goes back to the start of the current part of the mission with the health, armour and weapons you had there, as the retry after dying does. The mission's parts are listed below it, and picking one starts the mission from that part with its starting loadout.
 - **Tighter Movement** - Jumps keep their height with a quicker rise and fall, and grenades fly faster and go off sooner. Off by default.
-- **Achievements** - 19 achievements for finishing missions, earning medals, playing on 00 Agent and finding Bond Moves, awarded on the Results screen. They are listed under Achievements on the main menu, in the pause menu's OPTIONS tab and in the Settings overlay, and kept in `achievements.toml` beside the exe.
+- **Achievements** - 34 achievements, each with a picture from the game's own menus. 19 are for finishing missions, earning medals, playing on 00 Agent and finding Bond Moves; the other 15 are for how you play, such as three enemies with one explosion, a mission without taking damage or a picture in photo mode. They have a screen of their own, under Achievements on the main menu and in the pause menu's OPTIONS tab, are also listed in the Settings overlay, and are kept in `achievements.toml` beside the exe.
 - **Cheat list** - Secret Unlocks on the Codename page lists every cheat with its code and what it does while the keyboard and mouse play, with one icon for what can be earned in play and another for what only a cheat gives. Selecting a row enters the code, or switches one of the driving missions' button cheats on or off. A controller still opens the keypad; Y goes from one to the other.
 - **Photo Mode** - <kbd>F9</kbd> (rebindable), or PHOTO MODE in the pause menu's OPTIONS tab, pauses a mission, takes the HUD away and frees the camera. Fly with the mouse and the move keys or with a controller, and change the field of view, the exposure, the look and whether Bond is in the picture. <kbd>F12</kbd>, or Y on a controller, takes it.
 - **Screenshots** - <kbd>F12</kbd> (rebindable) saves the picture without the Settings overlay to the `Screenshots` folder beside the exe.
 
-Sharp Movies, Sharp Text And HUD, Modern Button Pictures, Photo Mode, Ragdolls, Feet On Slopes And Steps, Tighter Movement and the achievements come from [007 Nightfire Remastered](https://github.com/papand7/007-Nightfire-Remastered) (MIT); see [third_party/nightfire_remastered](third_party/nightfire_remastered).
+Sharp Movies, Sharp Text And HUD, Modern Button Pictures, Photo Mode, Ragdolls, Feet On Slopes And Steps, Tighter Movement and the first 19 achievements come from [007 Nightfire Remastered](https://github.com/papand7/007-Nightfire-Remastered) (MIT); see [third_party/nightfire_remastered](third_party/nightfire_remastered).
 
 ### Miscellaneous
 - **Boot Splash** - Place a `splash.png` (or `.bmp`) beside the exe to display a splash screen at launch.
