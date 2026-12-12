@@ -126,10 +126,17 @@ struct Traits {
     bool silenced = false;
 };
 
+// from where the PC has a gun before the eyes to where the console's are: further aside, its muzzle turned in
+struct Placing {
+    float yaw, pitch;  // degrees, to the left and up, about the eyes
+    float move[3];     // then left, up, forward
+};
+
 struct Gun {
     const wchar_t* file;
     uint32_t lender;  // the console weapon that lends itself in the multiplayer set, and its place there
     Traits traits;
+    Placing placing;
     bool spins = false;
     uint32_t record = 0;  // the weapon it is now, 0 while not in play
     float stand[3] = {};  // where its figure stands from the eyes, at rest
@@ -150,9 +157,12 @@ struct Gun {
 constexpr uint32_t kAuto = 0x5000006;  // text
 constexpr uint32_t kUntilReleased = 0x3E7;
 Gun g_guns[] = {
-    {L"p90.pcg", 0x14, {0x15, "P90", "P90", kAuto, 3.5f, 12.0f, kUntilReleased, 50, 0x427, 4}},
-    {L"mp9s.pcg", 0x12, {0x12, "MP9 Silenced", "MP9", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 0x426, 5, true}},
-    {L"minigun.pcg", 0x19, {0x19, "Minigun", "Minigun", kAuto, 6.0f, 24.0f, kUntilReleased, 100, 0x430, 3}, true},
+    {L"p90.pcg", 0x14, {0x15, "P90", "P90", kAuto, 3.5f, 12.0f, kUntilReleased, 50, 0x427, 4},
+     {3, 1, {-0.03f, -0.01f, 0.03f}}},
+    {L"mp9s.pcg", 0x12, {0x12, "MP9 Silenced", "MP9", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 0x426, 5, true},
+     {6, 1, {-0.09f, 0, -0.06f}}},
+    {L"minigun.pcg", 0x19, {0x19, "Minigun", "Minigun", kAuto, 6.0f, 24.0f, kUntilReleased, 100, 0x430, 3},
+     {4, 1, {-0.05f, -0.02f, 0}}, true},
 };
 constexpr size_t kGuns = std::size(g_guns);
 static_assert(kSetText == kFirstText + kGuns * 2);
@@ -243,6 +253,18 @@ uint32_t Word(const Model& m, uint32_t at) {
     return v;
 }
 
+void Place(const Placing& p, Bone& bone) {
+    constexpr float kDegrees = 57.29578f;
+    float cy = std::cos(p.yaw / kDegrees), sy = std::sin(p.yaw / kDegrees);
+    float cp = std::cos(p.pitch / kDegrees), sp = std::sin(p.pitch / kDegrees);
+    const float turn[3][3] = {{cy, -sy * sp, sy * cp}, {0, cp, sp}, {-sy, -cy * sp, cy * cp}};
+    const Bone own = bone;
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 4; c++)
+            bone.m[r][c] = turn[r][0] * own.m[0][c] + turn[r][1] * own.m[1][c] + turn[r][2] * own.m[2][c] +
+                           (c == 3 ? p.move[r] : 0);
+}
+
 // "PCG3"; the model in hand; its vertices' count, places at rest and weights, and bones; the bone and place of the
 // muzzle and of the spent shells; the bone count, the animation count and each: frames, frames a second, every bone's
 // matrix by frame, from the place at rest; the model for others' hands and the ground
@@ -271,6 +293,7 @@ void Read(Gun& gun) {
         r.Take(&seq.rate, 4);
         r.Many(seq.bones, size_t(seq.frames) * gun.bones);
         whole = seq.frames > 1;
+        for (Bone& bone : seq.bones) Place(gun.placing, bone);
     }
     bool bones = gun.muzzle.bone < gun.bones && gun.shells.bone < gun.bones &&
                  std::all_of(gun.vertex_bones.begin(), gun.vertex_bones.end(), [&](uint8_t b) { return b < gun.bones; });
@@ -492,9 +515,8 @@ void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
         W32(r + 0x68, R32(r + 0x68) | 0x880);
     }
     G<uint16_t>(r + 0x92) = t.clip;
-    constexpr uint32_t kHeldAt = 0xE0;  // from the hand's place, which is this far from the eyes
-    constexpr float kHand[3] = {0, 0.21f, -0.5f};
-    for (uint32_t i = 0; i < 3; i++) gun.stand[i] = G<float>(r + kHeldAt + i * 4) + kHand[i];
+    constexpr uint32_t kHeldAt = 0xE0;
+    for (uint32_t i = 0; i < 3; i++) gun.stand[i] = G<float>(r + kHeldAt + i * 4);
 }
 
 void LendSet() {
@@ -607,6 +629,7 @@ int game::PcGunChanging(bool up) {
 
 void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uint32_t matrix) {
     constexpr uint32_t kShells = 2;  // 0 and 4 are muzzles
+    constexpr float kFlashAway = 1.6f;  // the PC's guns are shorter: as far as the console's, or the flash looks too big
     uint32_t i = point <= 4 ? PlayerOf(object) : 4;
     if (i == 4 || !g_hands[i].gun || g_hands[i].pose.empty()) return;
     const Gun& gun = *g_hands[i].gun;
@@ -615,6 +638,8 @@ void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uin
     uint32_t eyes = EyeMatrix(gun, object);
     float local[3], at[3];
     for (int r = 0; r < 3; r++) local[r] = m[r][0] * p.at[0] + m[r][1] * p.at[1] + m[r][2] * p.at[2] + m[r][3];
+    if (point != kShells)
+        for (float& v : local) v *= kFlashAway;  // on the same line from the eyes
     for (uint32_t k = 0; k < 3; k++) {
         at[k] = G<float>(eyes + 48 + k * 4);
         for (uint32_t axis = 0; axis < 3; axis++) at[k] += local[axis] * G<float>(eyes + axis * 16 + k * 4);
