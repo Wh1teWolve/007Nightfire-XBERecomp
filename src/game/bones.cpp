@@ -140,6 +140,7 @@ X86_FUNC(sub_000DD290) {
         bool made = G<uint32_t>(instance + bones::kMade) & bones::kWorldMade && R32(instance + bones::kWorld);
         if (made && !game::BodyFalls(ctx, object, instance, parents)) {
             game::FeetOnGround(ctx, object, instance, parents);
+            game::LeaveFootprints(ctx, object, instance);
         }
         ctx = saved;
     }

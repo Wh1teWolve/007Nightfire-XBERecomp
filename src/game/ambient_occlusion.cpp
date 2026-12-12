@@ -7,6 +7,7 @@
 
 #include "common/options.h"
 #include "d3d/occlusion.h"
+#include "game/scene_pass.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -17,6 +18,7 @@ using kernel::R16;
 using kernel::R32;
 
 constexpr uint16_t kOpaqueList = 0;  // 0xDA890's lists: opaque, additive, then the last ones
+constexpr uint16_t kAdditiveList = 1;
 
 // the projection as 0xE84A0 makes it, its columns 16 bytes apart; the draws use it times 0x2FF26C
 constexpr uint32_t kProjection = 0x2FF0EC;
@@ -35,8 +37,6 @@ constexpr uint32_t kFogOn = 0x2C6FBC;
 constexpr uint32_t kFogSlope = 0x2FF33C;   // 1 / (end - start)
 constexpr uint32_t kFogOffset = 0x2FF340;  // start / (end - start)
 
-constexpr uint32_t kCamera = 0x2FF1AC;  // world to view, its rows
-
 // the game's lights, a list: those placed with the level are in its own lighting, those with frames left pass
 constexpr uint32_t kLights = 0x21570C;
 constexpr uint32_t kNextLight = 0x04;
@@ -52,22 +52,14 @@ constexpr int kMostListed = 256;
 constexpr uint64_t kShotFadeMs = 100;
 constexpr float kLightShare = 0.5f;  // of the power the game lights its characters with
 
-using Params = std::array<float, gpu::kOcclusionMostParams>;
+using Params = game::PassParams;
+using game::ToView;
 
 float Projection(uint32_t i) { return G<float>(kProjection + i * 4); }
 
 bool Perspective() {
     bool w_is_z = Projection(kWFromZ) == 1.0f && Projection(kWConst) == 0.0f;
     return w_is_z && Projection(kScaleX) != 0 && Projection(kScaleY) != 0;
-}
-
-// a world place, or with w 0 a direction, in the view
-void ToView(const float (&world)[3], float w, float* out) {
-    for (uint32_t row = 0; row < 3; row++) {
-        float sum = G<float>(kCamera + (row * 4 + 3) * 4) * w;
-        for (uint32_t i = 0; i < 3; i++) sum += G<float>(kCamera + (row * 4 + i) * 4) * world[i];
-        out[row] = sum;
-    }
 }
 
 bool Passing(uint32_t light) {
@@ -159,30 +151,21 @@ uint32_t AddLights(Params& p) {
     return count;
 }
 
-Params BaseParams() {
-    float fog_on = G<uint32_t>(kFogOn) ? 1.0f : 0.0f;
-    float fog_slope = G<float>(kFogSlope) * G<float>(kProjectionScale);
-    return {
-        1 / Projection(kScaleX), 1 / Projection(kScaleY), Projection(kCentreX), Projection(kCentreY),
-        Projection(kDepthOffset), Projection(kDepthScale), fog_slope, -G<float>(kFogOffset), fog_on,
-        0, 1 / G<float>(kProjectionScale)};
-}
-
 void ApplyOcclusion() {
-    Params p = BaseParams();
+    Params p = game::BasePassParams();
     p[9] = game::Opt().ambient_occlusion == 1 ? gpu::kAoSsao : gpu::kAoGtao;
     d3d::Occlusion(p.data(), gpu::kOcclusionRects);
 }
 
 void ApplyContactShadows() {
-    Params p = BaseParams();
+    Params p = game::BasePassParams();
     p[9] = gpu::kAoContact;
     ToView({0, 1, 0}, 0, &p[gpu::kOcclusionParams]);
     d3d::Occlusion(p.data(), gpu::kOcclusionRects + 1);
 }
 
 void ApplyLights() {
-    Params p = BaseParams();
+    Params p = game::BasePassParams();
     uint32_t count = AddLights(p);
     if (!count) return;
     p[9] = gpu::kAoLights;
@@ -191,6 +174,23 @@ void ApplyLights() {
 }
 
 }  // namespace
+
+void game::ToView(const float (&world)[3], float w, float* out) {
+    for (uint32_t row = 0; row < 3; row++) {
+        float sum = G<float>(kCamera + (row * 4 + 3) * 4) * w;
+        for (uint32_t i = 0; i < 3; i++) sum += G<float>(kCamera + (row * 4 + i) * 4) * world[i];
+        out[row] = sum;
+    }
+}
+
+game::PassParams game::BasePassParams() {
+    float fog_on = G<uint32_t>(kFogOn) ? 1.0f : 0.0f;
+    float fog_slope = G<float>(kFogSlope) * G<float>(kProjectionScale);
+    return {
+        1 / Projection(kScaleX), 1 / Projection(kScaleY), Projection(kCentreX), Projection(kCentreY),
+        Projection(kDepthOffset), Projection(kDepthScale), fog_slope, -G<float>(kFogOffset), fog_on,
+        0, 1 / G<float>(kProjectionScale)};
+}
 
 // an explosion, cdecl
 X86_EXTERN_FUNC(__imp__sub_000690A0);
@@ -206,8 +206,10 @@ X86_EXTERN_FUNC(__imp__sub_000DA890);
 X86_FUNC(sub_000DA890) {
     uint16_t list = kernel::R16(ctx.esp + 8);
     __imp__sub_000DA890(ctx, base);
+    if (list == kAdditiveList && game::Opt().water && Perspective()) game::ApplySurfaces(true);
     if (list != kOpaqueList || !Perspective()) return;
     if (game::Opt().ambient_occlusion) ApplyOcclusion();
     if (game::Opt().contact_shadows) ApplyContactShadows();
     if (game::Opt().shot_lights) ApplyLights();
+    if (game::MarksSurfaces()) game::ApplySurfaces(false);
 }

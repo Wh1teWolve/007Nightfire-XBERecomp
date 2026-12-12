@@ -132,7 +132,7 @@ struct PsoKey {
     float zslope;
     uint32_t rtfmt;
     uint32_t samples;  // the bound targets'
-    uint32_t ao_mark;  // the stencil holds ambient occlusion's character mark, not the game's state
+    uint32_t ao_mark;  // the stencil holds the character and surface marks, not the game's state
     uint32_t sprite;   // DrawShaders::sprite
 };
 
@@ -195,6 +195,7 @@ struct StageInfo {
     float wide[4] = {};         // host texels per console texel of a target read into a smaller one, 0 otherwise
     bool sharp[4] = {};         // the texture is a sharpened copy (sharp_art.h): filtered across its mip levels
     bool pack[4] = {};          // the texture is the texture pack's image of it
+    uint32_t surface = 0;       // stage 0's surfaces::Kind
 };
 
 // a smaller depth surface's console size, above the address bits
@@ -230,8 +231,11 @@ constexpr uint32_t kQuadVertices = 6;  // a quad drawn as two triangles
 
 constexpr uint64_t kPixelKeySalt = 0x9E3779B97F4A7C15ull;
 
-// stencil bit 6 marks a character for ambient occlusion; the game never uses stencil
+// stencil bit 6 marks a character for ambient occlusion, the three under it a surfaces::Kind; the game never uses
+// stencil
 constexpr uint32_t kAoCharacterBit = 0x40;
+constexpr uint32_t kSurfaceShift = 3;
+constexpr uint32_t kSurfaceBits = 7 << kSurfaceShift;
 
 struct GuestRect {
     int32_t left;
@@ -291,7 +295,8 @@ constexpr DXGI_FORMAT kAoViewFormats[3] = {kDepthRead, kAoFormat, DXGI_FORMAT_X3
 constexpr int kAoStencilView = 2;
 constexpr float kAoMaxSpan = 0.15f;  // most pixels the radius may span, as a share of the viewport height
 constexpr float kAoRadius = 0.8f;    // world units, the engine's are metres
-constexpr const char* kAoEntries[] = {"occlusion", "gtao", "contact", "lights"};  // by AoKind
+constexpr const char* kAoEntries[] = {"occlusion", "gtao", "contact", "lights", "surface"};  // by AoKind
+constexpr DXGI_FORMAT kBeneathFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;  // the scene under the water and its depth
 constexpr uint32_t kAoConstants = 20 + kOcclusionMoreRects * 4;                   // kAoHlsl's, floats
 
 // a full screen pass's target: replaced, multiplied, or added to without passing white; these two keep its alpha
@@ -353,8 +358,12 @@ const ShaderHooks& ReversedShadowHooks();
 void KeyBlend(const State& s, PsoKey& k);
 void KeyDepthStencil(const State& s, const Assembled& a, const TargetBase* ds, PsoKey& k);
 // every draw into the scene's depth writes the character mark, so last frame's marks never stay
-bool MarksCharacters(const PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_h);
-void KeyCharacterMark(PsoKey& k);
+// a draw to the frame's scene that leaves depth also marks characters and surfaces in the stencil
+void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_h, uint32_t surface);
+// what a marked draw writes: a character's mark, or else its surface
+uint32_t MarkRef(bool character, uint32_t surface);
+// kAoHlsl and kSurfaceHlsl, for a multisampled depth or not
+const std::string& AoHlsl(bool ms);
 void KeyRasterizer(const State& s, const Assembled& a, PsoKey& k);
 bool UnitTexcoords(const Assembled& a);
 bool AnyStageWraps(const State& s);

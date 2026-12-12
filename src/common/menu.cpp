@@ -813,6 +813,10 @@ enum RowId {
     kContactShadowsRow,
     kShotLightsRow,
     kBloomRow,
+    kWaterRow,
+    kReflectionsRow,
+    kSnowRow,
+    kBumpsRow,
     kHdrOutputRow,
     kColourBlindRow,
     kAudioOutputRow,
@@ -898,6 +902,10 @@ constexpr StepFn kSteps[] = {
     StepToggle<&game::Options::contact_shadows>,
     StepToggle<&game::Options::shot_lights>,
     StepToggle<&game::Options::bloom>,
+    StepToggle<&game::Options::water>,
+    StepToggle<&game::Options::reflections>,
+    StepToggle<&game::Options::snow>,
+    StepToggle<&game::Options::bumps>,
     StepHdrOutput,
     StepColourBlind,
     StepAudioOutput,
@@ -984,6 +992,10 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kContactShadowsRow, "CONTACT SHADOWS"},
     {Kind::Value, kShotLightsRow, "SHOT AND EXPLOSION LIGHTS"},
     {Kind::Value, kBloomRow, "BLOOM"},
+    {Kind::Value, kWaterRow, "WATER EFFECTS"},
+    {Kind::Value, kReflectionsRow, "FLOOR REFLECTIONS"},
+    {Kind::Value, kSnowRow, "SNOW EFFECTS"},
+    {Kind::Value, kBumpsRow, "BUMPY SURFACES"},
     {Kind::Value, kAntiAliasingRow, "ANTI ALIASING"},
     {Kind::Value, kSmaaRow, "SMAA"},
     {Kind::Value, kAnisoRow, "ANISOTROPIC FILTERING"},
@@ -1309,6 +1321,10 @@ void RestoreDefaults(int page) {
     game::Opt().contact_shadows = game::Options{}.contact_shadows;
     game::Opt().shot_lights = game::Options{}.shot_lights;
     game::Opt().bloom = game::Options{}.bloom;
+    game::Opt().water = game::Options{}.water;
+    game::Opt().reflections = game::Options{}.reflections;
+    game::Opt().snow = game::Options{}.snow;
+    game::Opt().bumps = game::Options{}.bumps;
     game::Opt().pause_on_focus_loss = game::Options{}.pause_on_focus_loss;
     game::Opt().impact_effects = game::Options{}.impact_effects;
     game::Opt().impact_size = game::Options{}.impact_size;

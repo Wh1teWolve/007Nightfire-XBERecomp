@@ -40,6 +40,7 @@
 #include "d3d/pack_budget.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
+#include "d3d/surfaces.h"
 #include "d3d/wide_box.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
@@ -56,7 +57,7 @@ constexpr uint64_t kUploadSize = 64ull << 20;
 constexpr uint64_t kUploadReserve = 8ull << 20;
 constexpr VkDeviceSize kBlockBytes = 64ull << 20;  // device memory taken at a time
 constexpr size_t kSamplersMax = 2048;
-constexpr uint32_t kPassConstantBytes = 512;
+constexpr uint32_t kPassConstantBytes = 1040;
 constexpr uint32_t kStages = 4;
 constexpr uint64_t kStaleFrames = 8;  // frames a target may go unused and still be read back
 constexpr uint32_t kQueries = 8192;  // occlusion queries in flight, several frames of counted draws
@@ -435,6 +436,7 @@ struct Tex {
     uint32_t pack_gen = 0;      // texturedumper::Generation the key was taken at, 0 after new bytes
     uint32_t sharp_gen = 0;     // sharp::Generation, the same
     sharp::Copy sharp;          // its sharpened copy, drawn when the pack has no image of it
+    surfaces::Found surface;    // what it is a picture of
 };
 
 // a draw's four texture stages: BindStageTexturesAndTargets fills them, the constants, views and samplers read them
@@ -704,7 +706,7 @@ private:
     void CreatePackTexture(Tex& r, const texturedumper::Image& img);
     void ReleasePackTextures();
     void EnsurePixelShader(const PixelKey& pk, DrawShaders& sh);
-    void BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k);
+    void BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k, uint32_t surface);
     VkPipeline EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
     VkPipeline CreatePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
     VkShaderModule EnsurePointShader(bool sprite);
@@ -713,7 +715,7 @@ private:
     void SetTextureViewsAndSamplers(const State& s, const Assembled& a, const DrawTextures& stages, Bindings& b);
     VkSampler EnsureSampler(const SamplerDesc& d);
     void SetViewportScissor(const State& s, uint32_t gw);
-    void SetBlendFactorStencilRef(const State& s, const PsoKey& k);
+    void SetBlendFactorStencilRef(const State& s, const PsoKey& k, uint32_t surface);
     void CaptureTextures(const State& s, const DrawTextures& stages);
     void DrawGeometry(const Assembled& a);
 
@@ -741,6 +743,8 @@ private:
     bool EnsureAoTargets(uint32_t w, uint32_t h);
     void DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f);
     void DrawLights(Target& rt, Target& ds, const AoFrame& f);
+    void DrawSurfaces(Target& rt, Target& ds, const AoFrame& f);
+    void KeepBeneath();
     bool DrawAoPass(const AoFrame& f, const AoPass& pass);
     VkImageView StencilView(Image& img);
 
@@ -954,6 +958,9 @@ private:
     bool characters_ = false;  // draws between the game's character marks
     Image bloom_[kBloomLevels];
     Image ao_[2];              // occlusion, then blurred across
+    Image beneath_;            // the scene and its depth before the view's first water
+    bool beneath_kept_ = false;
+    surfaces::Weather weather_;
     // TAA: the frame's scene, and its targets at its size
     TaaFrame taa_frame_;
     struct TaaTargets {
@@ -1094,6 +1101,7 @@ VulkanBackend::~VulkanBackend() {
         DestroyImage(lut_);
         for (Image& i : out_) DestroyImage(i);
         for (Image& i : ao_) DestroyImage(i);
+        DestroyImage(beneath_);
         for (Image& i : taa_.img) DestroyImage(i);
         DestroyImage(fsr_in_);
         DestroyImage(upscaled_);
@@ -2303,6 +2311,7 @@ bool VulkanBackend::BindStageTexturesAndTargets(const State& s, DrawTextures& st
     draw_rt_ = bound_rt_;
     draw_ds_ = bound_ds_;
     for (int i = 0; i < int(kStages); i++) stages.view[i] = BindTexture(s, i, stages);
+    if (stages.surface == uint32_t(surfaces::Kind::Water)) KeepBeneath();
     // a texture's target may have been made again under the bound ones
     if (bound_rt_ != draw_rt_ || bound_ds_ != draw_ds_) return BindTargets(s);
     return true;
@@ -2395,6 +2404,11 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
     }
     if (tx.pack_key) LatchPackImage(tx);
     if (!tx.swap && !tx.pack_key && sharp::Wanted(s, d, fi, tx.sharp, presents_)) LatchSharpCopy(tx, d, colours);
+    if (stage == 0 && game::MarksSurfaces()) {
+        surfaces::Kind kind = surfaces::Of(tx.surface, d, colours);
+        weather_.Saw(kind, presents_);
+        stages.surface = uint32_t(kind);
+    }
     stages.sharp[stage] = tx.swap && tx.sharp.drawn;
     stages.pack[stage] = tx.swap && !tx.sharp.drawn;
     const Tex& drawn = tx.swap ? *tx.swap : tx;
@@ -2484,6 +2498,7 @@ void VulkanBackend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo
     tx.pack_gen = texturedumper::Generation();
     tx.sharp_gen = sharp::Generation();
     tx.sharp = {.changed = presents_};
+    tx.surface = {};
     tx.swap = nullptr;
     uint64_t key = texturedumper::Key(d, fi, p, colours);
     texturedumper::Dump(key, d, p, colours);
@@ -2567,7 +2582,7 @@ void VulkanBackend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
     shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
 }
 
-void VulkanBackend::BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k) {
+void VulkanBackend::BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k, uint32_t surface) {
     std::memset(&k, 0, sizeof(k));
     k.vs = vh;
     k.ps = ph;
@@ -2589,7 +2604,7 @@ void VulkanBackend::BuildPipelineKey(const State& s, const Assembled& a, uint64_
     KeyBlend(s, k);
     if (k.has_ds) {
         KeyDepthStencil(s, a, bound_ds_, k);
-        if (MarksCharacters(k, bound_ds_, guest_w_, guest_h_)) KeyCharacterMark(k);
+        KeyMarks(k, bound_ds_, guest_w_, guest_h_, surface);
     }
     KeyRasterizer(s, a, k);
 }
@@ -2850,12 +2865,12 @@ void VulkanBackend::SetViewportScissor(const State& s, uint32_t gw) {
     SetScissor(v.scissor);
 }
 
-void VulkanBackend::SetBlendFactorStencilRef(const State& s, const PsoKey& k) {
+void VulkanBackend::SetBlendFactorStencilRef(const State& s, const PsoKey& k, uint32_t surface) {
     float bf[4];
     Color(SimpleState(s, kMBlendColor), bf);
     vkCmdSetBlendConstants(Cmd(), bf);
     uint32_t ref = SimpleState(s, kMStencilRef) & 0xFF;
-    if (k.ao_mark) ref = characters_ ? kAoCharacterBit : 0;
+    if (k.ao_mark) ref = MarkRef(characters_, surface);
     vkCmdSetStencilReference(Cmd(), VK_STENCIL_FACE_FRONT_AND_BACK, ref);
 }
 
@@ -2940,7 +2955,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
 
     // pipeline
     PsoKey k;
-    BuildPipelineKey(s, a, sh.vh, sh.ph, k);
+    BuildPipelineKey(s, a, sh.vh, sh.ph, k, stages.surface);
     k.sprite = sh.sprite;
     VkPipeline pipeline = EnsurePipeline(k, sh.vs_code, sh.ps_code);
     if (!pipeline) return;
@@ -2963,7 +2978,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     vkCmdBindPipeline(Cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     PushBindings(b);
     SetViewportScissor(s, size.w);
-    SetBlendFactorStencilRef(s, k);
+    SetBlendFactorStencilRef(s, k, stages.surface);
 
     // geometry, counted while the title runs a visibility test
     uint32_t query = BeginCountedDraw(s);
@@ -3130,9 +3145,7 @@ VkImageView VulkanBackend::StencilView(Image& img) {
 
 // false when its shaders can't be made; what it reads is made readable before its target opens
 bool VulkanBackend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
-    static const std::string ms_hlsl = std::string("#define MS 1\n") + kAoHlsl;
-    bool ms = pass.depth && f.depth_samples > 1;
-    const char* hlsl = ms ? ms_hlsl.c_str() : kAoHlsl;
+    const char* hlsl = AoHlsl(pass.depth && f.depth_samples > 1).c_str();
     PassKey k{hlsl, "vs", pass.entry, pass.out->format, pass.out->samples};
     k.onto = pass.onto;
     VkPipeline p = EnsurePassPipeline(k);
@@ -3185,6 +3198,33 @@ void VulkanBackend::DrawLights(Target& rt, Target& ds, const AoFrame& f) {
     rt.resolved = false;
 }
 
+// waves, reflections, snow and bumps over what the stencil marks, read from a copy of rt
+void VulkanBackend::DrawSurfaces(Target& rt, Target& ds, const AoFrame& f) {
+    VkImageView scene = Feedback(rt);
+    if (!scene) return;
+    AoPass surfaces{.entry = kAoEntries[kAoSurface], .out = &rt.img, .depth = &ds,
+                    .src = beneath_kept_ ? &beneath_ : nullptr, .scene = scene};
+    DrawAoPass(f, surfaces);
+    beneath_kept_ = false;
+    rt.drawn = true;
+    rt.resolved = false;
+}
+
+// the scene so far and its depth, before the view's first water is drawn over them
+void VulkanBackend::KeepBeneath() {
+    if (beneath_kept_ || !game::Opt().water) return;
+    Target* rt = bound_rt_;
+    Target* ds = bound_ds_;
+    if (!rt || !ds || rt->gw != guest_w_ || rt->gh != guest_h_ || ds->w != rt->w || ds->h != rt->h) return;
+    VkImageView scene = Feedback(*rt);
+    if (!scene) return;
+    bool fits = beneath_.image && beneath_.w == rt->w && beneath_.h == rt->h;
+    if (!fits && !CreatePassImage(beneath_, kBeneathFormat, rt->w, rt->h)) return;
+    AoFrame f{.rect = {0, 0, LONG(rt->w), LONG(rt->h)}, .depth_samples = ds->samples};
+    AoPass copy{.entry = "beneath", .out = &beneath_, .depth = ds, .scene = scene};
+    beneath_kept_ = DrawAoPass(f, copy);
+}
+
 void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionMostParams]) {
     Target* rt = FindTarget(s.rt, false);
     Target* ds = FindTarget(s.zs, true);
@@ -3221,6 +3261,14 @@ void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionMostParams
               .kind = int(p[9])};
     std::memcpy(f.c + 20, p + kOcclusionParams, kOcclusionMoreRects * 4 * sizeof(float));
     if (f.kind == kAoLights) return DrawLights(*rt, *ds, f);
+    if (f.kind == kAoSurface) {
+        bool late = p[11] != 0;
+        if (late && !beneath_kept_) return;
+        float* weather = f.c + 20 + kSurfaceWeatherAt * 4;
+        weather[1] *= weather_.Snow(presents_);
+        weather[2] *= weather_.Rain(presents_);
+        return DrawSurfaces(*rt, *ds, f);
+    }
     DrawOcclusionPasses(*rt, *ds, f);
 }
 

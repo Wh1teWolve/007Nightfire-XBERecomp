@@ -46,6 +46,7 @@
 #include "d3d/pack_budget.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
+#include "d3d/surfaces.h"
 #include "d3d/wide_box.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
@@ -61,7 +62,7 @@ constexpr int kLateCopies = 3;           // copies in flight per surface locked 
 constexpr uint64_t kStaleFrames = 8;     // frames a target may go unused and still be read back
 constexpr UINT kRingBytes = 64u << 20;   // vertices and indices between wraps
 constexpr size_t kStateObjectsMax = 4000;  // Direct3D 11 keeps at most 4096 of each kind
-constexpr UINT kPassConstantBytes = 512;
+constexpr UINT kPassConstantBytes = 1040;
 constexpr uint32_t kQueries = 8192;  // occlusion queries in flight, several frames of counted draws
 constexpr uint32_t kNoQuery = ~0u;
 // TAA's targets: its motion, the motion the scene's draws wrote, then the history pair
@@ -220,6 +221,7 @@ struct Tex {
     uint32_t pack_gen = 0;      // texturedumper::Generation the key was taken at, 0 after new bytes
     uint32_t sharp_gen = 0;     // sharp::Generation, the same
     sharp::Copy sharp;          // its sharpened copy, drawn when the pack has no image of it
+    surfaces::Found surface;    // what it is a picture of
 };
 
 // a draw's four texture stages: BindStageTexturesAndTargets fills them, the constants, views and samplers read them
@@ -383,10 +385,10 @@ private:
     void CreatePackTexture(Tex& r, const texturedumper::Image& img);
     void EnsurePixelShader(const PixelKey& pk, DrawShaders& sh);
     void CaptureTextures(const State& s, const DrawTextures& stages);
-    void BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k);
+    void BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k, uint32_t surface);
     const Program* EnsureProgram(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
     const States& EnsureStates(const PsoKey& k);
-    void ApplyStates(const State& s, const PsoKey& k);
+    void ApplyStates(const State& s, const PsoKey& k, uint32_t surface);
     void UploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages,
                          GuestExtent size, DrawConstants& c);
     void SetTextureViewsAndSamplers(const State& s, const Assembled& a, DrawTextures& stages);
@@ -426,6 +428,8 @@ private:
     bool EnsureAoTargets(uint32_t w, uint32_t h);
     void DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f);
     void DrawLights(Target& rt, Target& ds, const AoFrame& f);
+    void DrawSurfaces(Target& rt, Target& ds, const AoFrame& f);
+    void KeepBeneath();
     bool DrawAoPass(const AoFrame& f, const AoPass& pass);
     ID3D11ShaderResourceView* StencilView(Target& t);
 
@@ -614,6 +618,11 @@ private:
     uint32_t bloom_w_ = 0;
     uint32_t bloom_h_ = 0;
     PassTarget ao_[2];         // occlusion, then blurred across
+    PassTarget beneath_;       // the scene and its depth before the view's first water
+    bool beneath_kept_ = false;
+    surfaces::Weather weather_;
+    uint32_t beneath_w_ = 0;
+    uint32_t beneath_h_ = 0;
     uint32_t ao_w_ = 0;
     uint32_t ao_h_ = 0;
     // TAA: the frame's scene, and its targets at its size
@@ -1287,6 +1296,7 @@ bool D3D11Backend::BindStageTexturesAndTargets(const State& s, DrawTextures& sta
     draw_rt_ = bound_rt_;
     draw_ds_ = bound_ds_;
     for (int i = 0; i < 4; i++) stages.srv[i] = BindTexture(s, i, stages);
+    if (stages.surface == uint32_t(surfaces::Kind::Water)) KeepBeneath();
     // textures may have drawn copies that unbound the targets
     if (bound_rt_ != draw_rt_ || bound_ds_ != draw_ds_) return BindTargets(s);
     return true;
@@ -1379,6 +1389,11 @@ ID3D11ShaderResourceView* D3D11Backend::BindGuestTexture(const State& s, int sta
     }
     if (tx.pack_key) LatchPackImage(tx);
     if (!tx.swap && !tx.pack_key && sharp::Wanted(s, d, fi, tx.sharp, presents_)) LatchSharpCopy(tx, d, colours);
+    if (stage == 0 && game::MarksSurfaces()) {
+        surfaces::Kind kind = surfaces::Of(tx.surface, d, colours);
+        weather_.Saw(kind, presents_);
+        stages.surface = uint32_t(kind);
+    }
     stages.sharp[stage] = tx.swap && tx.sharp.drawn;
     stages.pack[stage] = tx.swap && !tx.sharp.drawn;
     const Tex& drawn = tx.swap ? *tx.swap : tx;
@@ -1483,6 +1498,7 @@ void D3D11Backend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo&
     tx.pack_gen = texturedumper::Generation();
     tx.sharp_gen = sharp::Generation();
     tx.sharp = {.changed = presents_};
+    tx.surface = {};
     tx.swap = nullptr;
     uint64_t key = texturedumper::Key(d, fi, p, colours);
     texturedumper::Dump(key, d, p, colours);
@@ -1574,7 +1590,7 @@ void D3D11Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
     }
 }
 
-void D3D11Backend::BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k) {
+void D3D11Backend::BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k, uint32_t surface) {
     std::memset(&k, 0, sizeof(k));
     k.vs = vh;
     k.ps = ph;
@@ -1595,7 +1611,7 @@ void D3D11Backend::BuildPipelineKey(const State& s, const Assembled& a, uint64_t
     KeyBlend(s, k);
     if (k.has_ds) {
         KeyDepthStencil(s, a, bound_ds_, k);
-        if (MarksCharacters(k, bound_ds_, guest_w_, guest_h_)) KeyCharacterMark(k);
+        KeyMarks(k, bound_ds_, guest_w_, guest_h_, surface);
     }
     KeyRasterizer(s, a, k);
 }
@@ -1693,13 +1709,13 @@ const States& D3D11Backend::EnsureStates(const PsoKey& k) {
 }
 
 // the key's states with the blend factor and stencil reference
-void D3D11Backend::ApplyStates(const State& s, const PsoKey& k) {
+void D3D11Backend::ApplyStates(const State& s, const PsoKey& k, uint32_t surface) {
     const States& st = EnsureStates(k);
     float factor[4];
     Color(SimpleState(s, kMBlendColor), factor);
     ctx_->OMSetBlendState(st.blend.Get(), factor, 0xFFFFFFFF);
     uint32_t ref = SimpleState(s, kMStencilRef) & 0xFF;
-    if (k.ao_mark) ref = characters_ ? kAoCharacterBit : 0;
+    if (k.ao_mark) ref = MarkRef(characters_, surface);
     ctx_->OMSetDepthStencilState(st.depth.Get(), ref);
     ctx_->RSSetState(st.raster.Get());
 }
@@ -1924,7 +1940,7 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
 
     // shaders and states
     PsoKey k;
-    BuildPipelineKey(s, a, sh.vh, sh.ph, k);
+    BuildPipelineKey(s, a, sh.vh, sh.ph, k, stages.surface);
     k.sprite = sh.sprite;
     const Program* prog = EnsureProgram(k, sh.vs_code, sh.ps_code);
     if (!prog->vs) return;
@@ -1932,7 +1948,7 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     ctx_->GSSetShader(prog->gs.Get(), nullptr, 0);
     ctx_->PSSetShader(prog->ps.Get(), nullptr, 0);
     ctx_->IASetInputLayout(prog->layout.Get());
-    ApplyStates(s, k);
+    ApplyStates(s, k, stages.surface);
 
     // constants, texture views and samplers, viewport and scissor
     GuestExtent size;
@@ -2153,9 +2169,7 @@ ID3D11ShaderResourceView* D3D11Backend::StencilView(Target& t) {
 
 // false when its shaders can't be made; the target goes on first, so no view it reads is unbound for it
 bool D3D11Backend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
-    static const std::string ms_hlsl = std::string("#define MS 1\n") + kAoHlsl;
-    bool ms = pass.depth && f.depth_samples > 1;
-    const char* hlsl = ms ? ms_hlsl.c_str() : kAoHlsl;
+    const char* hlsl = AoHlsl(pass.depth && f.depth_samples > 1).c_str();
     uint64_t source_seed = uint64_t(reinterpret_cast<uintptr_t>(hlsl));
     const Pass* shaders = EnsurePass(Hash(pass.entry, std::strlen(pass.entry), source_seed), hlsl, "vs", pass.entry);
     if (!shaders) return false;
@@ -2204,6 +2218,41 @@ void D3D11Backend::DrawLights(Target& rt, Target& ds, const AoFrame& f) {
     rt.resolved = false;
 }
 
+// waves, reflections, snow and bumps over what the stencil marks, read from a copy of rt
+void D3D11Backend::DrawSurfaces(Target& rt, Target& ds, const AoFrame& f) {
+    ID3D11ShaderResourceView* scene = Feedback(rt);
+    if (!scene) return;
+    bound_rt_ = bound_ds_ = nullptr;
+    AoPass surfaces{.entry = kAoEntries[kAoSurface], .rtv = rt.rtv.Get(),
+                    .src = beneath_kept_ ? beneath_.srv.Get() : nullptr, .depth = &ds, .scene = scene};
+    DrawAoPass(f, surfaces);
+    beneath_kept_ = false;
+    rt.drawn = true;
+    rt.resolved = false;
+}
+
+// the scene so far and its depth, before the view's first water is drawn over them
+void D3D11Backend::KeepBeneath() {
+    if (beneath_kept_ || !game::Opt().water) return;
+    Target* rt = bound_rt_;
+    Target* ds = bound_ds_;
+    if (!rt || !ds || rt->gw != guest_w_ || rt->gh != guest_h_ || ds->w != rt->w || ds->h != rt->h) return;
+    ID3D11ShaderResourceView* scene = Feedback(*rt);
+    if (!scene) return;
+    if (beneath_w_ != rt->w || beneath_h_ != rt->h) {
+        beneath_w_ = beneath_h_ = 0;
+        if (!CreatePassTarget(beneath_, kBeneathFormat, rt->w, rt->h)) return;
+        beneath_w_ = rt->w;
+        beneath_h_ = rt->h;
+    }
+    bound_rt_ = bound_ds_ = nullptr;
+    AoFrame f{.rect = {0, 0, LONG(rt->w), LONG(rt->h)},
+              .vp = {0, 0, float(rt->w), float(rt->h), 0, 1},
+              .depth_samples = ds->samples};
+    AoPass copy{.entry = "beneath", .rtv = beneath_.rtv.Get(), .depth = ds, .scene = scene};
+    beneath_kept_ = DrawAoPass(f, copy);
+}
+
 void D3D11Backend::Occlusion(const State& s, const float p[kOcclusionMostParams]) {
     Target* rt = FindTarget(s.rt, false);
     Target* ds = FindTarget(s.zs, true);
@@ -2241,6 +2290,14 @@ void D3D11Backend::Occlusion(const State& s, const float p[kOcclusionMostParams]
               .kind = int(p[9])};
     std::memcpy(f.c + 20, p + kOcclusionParams, kOcclusionMoreRects * 4 * sizeof(float));
     if (f.kind == kAoLights) return DrawLights(*rt, *ds, f);
+    if (f.kind == kAoSurface) {
+        bool late = p[11] != 0;
+        if (late && !beneath_kept_) return;
+        float* weather = f.c + 20 + kSurfaceWeatherAt * 4;
+        weather[1] *= weather_.Snow(presents_);
+        weather[2] *= weather_.Rain(presents_);
+        return DrawSurfaces(*rt, *ds, f);
+    }
     DrawOcclusionPasses(*rt, *ds, f);
 }
 

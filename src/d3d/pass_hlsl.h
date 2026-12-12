@@ -152,30 +152,33 @@ float4 smaa_blend(SmaaBlendV i) : SV_Target { return SMAANeighborhoodBlendingPS(
 // from the scene's depth: occlusion pass, then a blur across and one down that multiplies it into the colour
 // the sky is far enough that nothing reaches it
 inline constexpr const char* kAoHlsl = R"(
-cbuffer A : register(b1) { float4 proj; float4 zp; float4 vp; float4 opt; float4 fog; float4 more[16]; };
-// stencil bit 6: a character, left unoccluded itself but still occluding what is behind it
+cbuffer A : register(b1) { float4 proj; float4 zp; float4 vp; float4 opt; float4 fog; float4 more[60]; };
+// stencil bit 6: a character, left unoccluded itself but still occluding what is behind it; bits 3 to 5: surfaces.h's
 #ifdef MS
 Texture2DMS<float> depth : register(t0);
 Texture2DMS<uint2> stencil : register(t2);
 float Raw(int2 p) { return depth.Load(p, 0); }
-bool Character(float2 px) { return stencil.Load(int2(px), 0).g & 0x40; }
+uint Marks(int2 p) { return stencil.Load(p, 0).g; }
 #else
 Texture2D<float> depth : register(t0);
 Texture2D<uint2> stencil : register(t2);
 float Raw(int2 p) { return depth.Load(int3(p, 0)); }
-bool Character(float2 px) { return stencil.Load(int3(px, 0)).g & 0x40; }
+uint Marks(int2 p) { return stencil.Load(int3(p, 0)).g; }
 #endif
-Texture2D<float2> ao : register(t1);
+bool Character(float2 px) { return Marks(int2(px)) & 0x40; }
+int KindAt(int2 p) { return int(Marks(p) >> 3 & 7); }
+Texture2D under : register(t1);  // the pass before
 Texture2D scene : register(t3);
 float4 vs(uint id : SV_VertexID) : SV_Position { return float4(float2((id << 1) & 2, id & 2) * float2(2, -2) + float2(-1, 1), 0, 1); }
 // view space position of a pixel from reversed depth d. proj: 1 / scale xy, centre xy; zp: z = x / (1 - d - y), or
 // w / (d + z) when z is set (a w buffer); vp: viewport in pixels
-float3 View(float2 px) {
+float3 ViewOf(float2 px, float d) {
     int2 p = clamp(int2(px), int2(vp.xy), int2(vp.xy + vp.zw) - 1);
-    float z = zp.z != 0 ? zp.w / (Raw(p) + zp.z) : zp.x / (1 - Raw(p) - zp.y);
+    float z = zp.z != 0 ? zp.w / (d + zp.z) : zp.x / (1 - d - zp.y);
     float2 ndc = (p + 0.5 - vp.xy) / vp.zw * float2(2, -2) + float2(-1, 1);
     return float3((ndc - proj.zw) * proj.xy * z, z);
 }
+float3 View(float2 px) { return ViewOf(px, Raw(clamp(int2(px), int2(vp.xy), int2(vp.xy + vp.zw) - 1))); }
 static const float kDither[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 // normal from the nearer neighbour each way, for no bend over depth edges; past the view's edge there is none
 float3 Normal(float2 px, float3 c) {
@@ -296,10 +299,10 @@ float4 lights(float4 pos : SV_Position) : SV_Target {
 // opt.zw: step; 5 taps average the 4 pixel dither, depth edges left out
 float Smooth(float2 pos, out float z) {
     int2 p = int2(pos), lo = int2(vp.xy), hi = int2(vp.xy + vp.zw) - 1;
-    z = ao.Load(int3(p, 0)).y;
+    z = under.Load(int3(p, 0)).y;
     float sum = 0, n = 0;
     for (int i = -2; i <= 2; i++) {
-        float2 s = ao.Load(int3(clamp(p + i * int2(opt.zw), lo, hi), 0));
+        float2 s = under.Load(int3(clamp(p + i * int2(opt.zw), lo, hi), 0)).xy;
         float w = (abs(i) == 2 ? 0.5 : 1) * saturate(2 - abs(s.y - z) / (z * 0.02));
         sum += s.x * w;
         n += w;

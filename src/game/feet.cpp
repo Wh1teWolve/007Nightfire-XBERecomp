@@ -7,6 +7,7 @@
 #include "common/options.h"
 #include "game/bones.h"
 #include "game/fpsfixes/step.h"
+#include "game/scene_pass.h"
 
 namespace {
 
@@ -88,7 +89,41 @@ void BendLeg(M (&bone)[kBones], const uint32_t (&leg)[4], V end, V forward, V no
     bone[foot] = new_foot;
 }
 
+// a foot that stands still has left its print
+struct Steps {
+    V ankle[2];
+    V left[2];  // where the last print is
+};
+std::unordered_map<uint32_t, Steps> g_steps;  // by object
+constexpr size_t kMostWalkers = 256;
+constexpr float kStill = 0.35f;  // metres a second
+constexpr float kApart = 0.3f;
+constexpr float kAnkleOver = 0.2f;  // the ground at the most
+constexpr float kSoleAhead = 0.06f;  // of the ankle
+
 }  // namespace
+
+void game::LeaveFootprints(X86Context& ctx, uint32_t object, uint32_t instance) {
+    uint8_t type = G<uint8_t>(object + kObjectType);
+    float seconds = FrameSeconds();
+    if (!Opt().snow || (type != kCharacter && type != kPlayer) || seconds <= 0) return;
+    if (g_steps.size() > kMostWalkers) g_steps.clear();
+    Steps& steps = g_steps[object];
+    uint32_t world = R32(instance + kWorld);
+    float yaw = G<float>(object + kYaw);
+    for (int leg = 0; leg < 2; leg++) {
+        V ankle = Load(world + kAnkles[leg] * kMatrixSize).t;
+        if (!Finite(ankle)) return;
+        float moved = Length(ankle - steps.ankle[leg]);
+        steps.ankle[leg] = ankle;
+        if (moved > kStill * seconds || Length(ankle - steps.left[leg]) < kApart) continue;
+        Hit floor = Floor(ctx, object, ankle, 0.3f, kAnkleOver);
+        if (!floor.met) continue;
+        steps.left[leg] = ankle;
+        V sole = floor.at + V{std::sin(yaw), 0, std::cos(yaw)} * kSoleAhead;
+        AddFootprint(&sole.x, yaw);
+    }
+}
 
 void game::FeetOnGround(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents) {
     uint32_t data = R32(object + kObjectData);

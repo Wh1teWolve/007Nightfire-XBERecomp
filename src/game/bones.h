@@ -88,6 +88,7 @@ float FrameSeconds();
 namespace game {
 
 // a character's bones as just posed, for each to change; BodyFalls is true for a body it laid
+void LeaveFootprints(X86Context& ctx, uint32_t object, uint32_t instance);
 void FeetOnGround(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents);
 bool BodyFalls(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents);
 // a bullet that went into a body at a place, its way (unit)
