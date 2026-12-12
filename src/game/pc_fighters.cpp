@@ -8,8 +8,10 @@
 
 #include <cstring>
 #include <iterator>
+#include <string>
 #include <unordered_map>
 
+#include "game/pc_maps.h"
 #include "game/xray.h"
 #include "kernel/memory.h"
 
@@ -80,11 +82,11 @@ const Tables& Ready() {
     static Tables t;
     if (t.rows) return t;
     constexpr uint32_t kTextSize = 0x40;
-    uint32_t at = mem::AllocSystem(kCount * (2 * kRowSize + 16 + kTraitsSize + 2 * kTextSize));
+    uint32_t at = mem::AllocSystem(kCount * (2 * kRowSize + 16 + kTraitsSize + 2 * kTextSize) + 8);
     if (!at) return t;
     t.rows = at;
     t.slots = t.rows + 2 * kCount * kRowSize;
-    t.traits = t.slots + kPictures * 8;
+    t.traits = t.slots + (kPictures + 1) * 8;  // the last for the maps'
     t.texts = t.traits + kCount * kTraitsSize;
     for (uint32_t i = 0; i < kCount; i++) {
         uint32_t row = t.rows + i * kRowSize, host = kBotRows + kFighters[i].host * kRowSize;
@@ -192,6 +194,10 @@ X86_FUNC(sub_0007CF70) {
         kernel::Return(ctx, Ready().rows + i * kRowSize, 0);
         return;
     }
+    if (uint32_t map = game::PcMapRow(rows, number)) {
+        kernel::Return(ctx, map, 0);
+        return;
+    }
     __imp__sub_0007CF70(ctx, base);
 }
 
@@ -268,16 +274,18 @@ X86_FUNC(sub_0001B170) {
 X86_EXTERN_FUNC(__imp__sub_0006B500);
 X86_FUNC(sub_0006B500) {
     uint32_t i = R32(ctx.esp + 4) - kFirstPicture;
-    if (i >= kPictures) {
+    std::string map = game::PcMapPicture(R32(ctx.esp + 4));
+    if (i >= kPictures && map.empty()) {
         __imp__sub_0006B500(ctx, base);
         return;
     }
     const X86Context before = ctx;
-    uint32_t host = kernel::CallGuest(ctx, 0x6B500, {HostPicture(i)});
+    uint32_t host = kernel::CallGuest(ctx, 0x6B500, {map.empty() ? HostPicture(i) : game::PcMapHostPicture()});
     const Fighter& fighter = kFighters[i % kCount];
-    uint32_t slot = host ? game::PictureFromFile(ctx, i < kCount ? fighter.picture : fighter.round, R32(host)) : 0;
+    const char* file = !map.empty() ? map.c_str() : i < kCount ? fighter.picture : fighter.round;
+    uint32_t slot = host ? game::PictureFromFile(ctx, file, R32(host)) : 0;
     ctx = before;
-    uint32_t ours = Ready().slots + i * 8;
+    uint32_t ours = Ready().slots + (map.empty() ? i : kPictures) * 8;
     if (slot) {
         W32(ours, slot);
         W32(ours + 4, R32(host + 4));  // made in the host's size
@@ -289,7 +297,8 @@ X86_FUNC(sub_0006B500) {
 X86_EXTERN_FUNC(__imp__sub_0006B670);
 X86_FUNC(sub_0006B670) {
     uint32_t sprite = R32(ctx.esp + 4), id = R32(ctx.esp + 8), i = id - kFirstPicture;
-    if (i >= kPictures) {
+    bool map = !game::PcMapPicture(id).empty();
+    if (i >= kPictures && !map) {
         __imp__sub_0006B670(ctx, base);
         return;
     }
@@ -297,7 +306,7 @@ X86_FUNC(sub_0006B670) {
     uint32_t picture = kernel::CallGuest(ctx, 0x6B500, {id});
     uint32_t slot = picture ? R32(picture) : 0;
     ctx = before;
-    W32(ctx.esp + 8, HostPicture(i));
+    W32(ctx.esp + 8, map ? game::PcMapHostPicture() : HostPicture(i));
     __imp__sub_0006B670(ctx, base);
     if (slot) W32(sprite + 0x0C, slot);
 }
