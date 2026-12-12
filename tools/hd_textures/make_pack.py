@@ -34,7 +34,9 @@ MARGIN = 16  # texels of the picture's other side around it, so that tiles still
 
 # pictures that are read as data, or that the game already has in sharp versions: fonts, glyphs, bars, the crosshair
 PLAIN = re.compile(r"NFont|Medium|SerpLight|AmmoTypes|FLA_ANIM|__final_controls|Scope|Sight_|bars|Axis_bar|Lines|"
-                   r"Square|LaserSpot|Static_|SpaceMap|Hud2Gfx|MPhealth|MParmor|SP_meter|HitDirection")
+                   r"Square|LaserSpot|Static_|SpaceMap|Hud2Gfx|MPhealth|MParmor|SP_|HitDirection|"
+                   r"MP_|MPradar|640_wallhug|Crouch|T800R|bz$|REC$|ON_light|Corner$|scanlines|Cam_viewfinder|Frame$|"
+                   r"Height_scroll|v20$|ronin_s|thing2|Bottom_Strip|Main_centre|Main_sides|scope2")
 # the driving menus' backgrounds: cut into small squares, which would no longer meet
 CUT_UP = re.compile(r"chop")
 
