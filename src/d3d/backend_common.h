@@ -193,6 +193,7 @@ struct StageInfo {
     float k[4] = {1, 1, 1, 1};  // Extension::Sample's k
     float wide[4] = {};         // host texels per console texel of a target read into a smaller one, 0 otherwise
     bool sharp[4] = {};         // the texture is a sharpened copy (sharp_art.h): filtered across its mip levels
+    bool pack[4] = {};          // the texture is the texture pack's image of it
 };
 
 // a smaller depth surface's console size, above the address bits
@@ -200,6 +201,14 @@ constexpr int kKeyWidthShift = 34;
 constexpr int kKeyHeightShift = 48;
 
 constexpr float kSharpLodBias = -0.5f;  // a sharpened copy's: between two mip levels, more of the finer
+// a pack image's at the least: its finer levels would shimmer under the console's own -1
+constexpr float kPackLodBias = -0.5f;
+
+inline float LodBias(const StageInfo& stages, int i, float title) {
+    if (stages.sharp[i]) return kSharpLodBias;
+    return stages.pack[i] ? std::max(title, kPackLodBias) : title;
+}
+
 constexpr float kUpscaledMin = 1.01f;  // host texels per console texel past rounding: the target is upscaled
 
 // a P8 texture's palette: its colours, their address (part of the texture's key) and their hash, all 0 without one

@@ -155,6 +155,7 @@ constexpr Entry kEntries[] = {
     {"BORDERLESS", {u"Fenêtré sans bordure", u"Randloses Fenster", u"Finestra senza bordi", u"Ventana sin bordes", u"Randloos venster", u"Kantlöst fönster"}},
     {"ON", {u"Oui", u"Ein", u"Sì", u"Sí", u"Aan", u"På"}},
     {"OFF", {u"Non", u"Aus", u"No", u"No", u"Uit", u"Av"}},
+    {"AFTER", {u"Après", u"Danach", u"Dopo", u"Después", u"Daarna", u"Efter"}},
     {"UNLIMITED", {u"Illimité", u"Unbegrenzt", u"Illimitato", u"Ilimitado", u"Onbeperkt", u"Obegränsad"}},
     {"REFRESH RATE", {u"Fréquence de rafraîchissement", u"Bildwiederholfrequenz", u"Frequenza di aggiornamento", u"Frecuencia de actualización", u"Verversingssnelheid", u"Uppdateringsfrekvens"}},
     {"AUTOMATIC", {u"Automatique", u"Automatisch", u"Automatico", u"Automático", u"Automatisch", u"Automatisk"}},

@@ -57,7 +57,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 ### Effects
 - **Impact Effects** - Bullets kick up dust and smoke in the surface's colour on every solid material, where most of them only flashed.
 - **Impact Size** - Sizes the dust and smoke at a bullet's hit, from 100% (the original) to 400%.
-- **Ragdolls** - A character who dies goes limp and falls with the shot that killed them, over steps, railings and down stairs, in place of the death animations. The bodies of multiplayer players keep the animations.
+- **Ragdolls** - A character who dies goes limp and falls with the shot that killed them, over steps, railings and down stairs, in place of the death animations, or after them (AFTER). Bodies move when they are shot or walked into. The bodies of multiplayer players keep the animations.
 - **Feet On Slopes And Steps** - Characters bend their legs so that both feet rest on the ground under them.
 - **Blood** - A bullet's hit on a character sprays blood, splashes the floor and walls and stains the character where it went in and out. The oldest splashes fade as new ones land. In multiplayer players bleed too, and a body and its blood stay until the same player or bot dies again. Turning it off also removes the blood already there.
 - **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` beside the exe to replace it.
@@ -76,6 +76,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Texture Replacement** - Replaces the game's textures with the `.dds` or `.png` images in the `textures\replacement` folder beside the exe.
 - **Texture Dumping** - Saves every texture the game uses into the `textures\dumps` folder beside the exe as you play.
 - **Dump Format** - Choose between PNG or DDS, which keeps the original compression and mipmaps.
+- **HD Textures** - [tools/hd_textures](tools/hd_textures/make_pack.py) makes a pack for Texture Replacement out of your own copy of the game: every texture, on foot and driving, four times as large through [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN).
 
 ### Input
 - **Mouse and Keyboard** - Full keyboard and mouse support with raw input.

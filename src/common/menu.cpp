@@ -368,6 +368,7 @@ std::string StepMaxFps(Settings& s, int step) {
 }
 
 constexpr uint32_t kColourBlindModes[] = {0, 1, 2, 3};
+const char* const kRagdollNames[] = {"OFF", "ON", "AFTER"};  // by game::kRagdollsOff and the rest
 const char* const kColourBlindNames[] = {"OFF", "PROTANOPIA", "DEUTERANOPIA", "TRITANOPIA"};
 
 std::string StepColourBlind(Settings&, int step) {
@@ -689,6 +690,13 @@ std::string StepToggle(Settings&, int step) {
     return OnOff(on);
 }
 
+std::string StepRagdolls(Settings&, int step) {
+    uint32_t& when = game::Opt().ragdolls;
+    when = std::min(when, game::kRagdollsAfter);
+    if (step) when = uint32_t(StepIndex(int(when), step, int(std::size(kRagdollNames))));
+    return kRagdollNames[when];
+}
+
 std::string StepCharacterModels(Settings&, int step) {
     bool& pc = game::Opt().pc_characters;
     if (step) pc = !pc;
@@ -911,7 +919,7 @@ constexpr StepFn kSteps[] = {
     StepImpactSize,
     StepToggle<&game::Options::blood>,
     StepToggle<&game::Options::hit_sound>,
-    StepToggle<&game::Options::ragdolls>,
+    StepRagdolls,
     StepToggle<&game::Options::feet_on_ground>,
     StepToggle<&game::Options::sharp_movies>,
     StepToggle<&game::Options::tight_movement>,

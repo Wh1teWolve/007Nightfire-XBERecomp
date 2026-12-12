@@ -34,6 +34,7 @@
 
 #include "common/guest_call.h"
 #include "game/blood.h"
+#include "game/bones.h"
 #include "game/character_hit.h"
 #include "game/impacts.h"
 #include "game/stains.h"
@@ -401,8 +402,11 @@ X86_FUNC(sub_00070430) {
     // moved onto the body, where it enters, and bleeds there instead of marking what was behind
     game::Wound wound{};
     uint32_t struck = character ? R32(contact + kContactObject) : 0;
-    bool through = !character && contact && o.blood && (flags & kBullet) &&
+    bool ragdolls = o.ragdolls != game::kRagdollsOff;
+    bool through = !character && contact && (o.blood || ragdolls) && (flags & kBullet) &&
                    game::ShotThroughBody(ctx, shot, contact, wound, struck);
+    if (through && ragdolls) game::ShoveBody(struck, wound.at, wound.shot);
+    through = through && o.blood;
     Vec position{}, normal{};
     if (through) {
         position = G<Vec>(contact + kContactPosition);
