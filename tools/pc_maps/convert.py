@@ -18,6 +18,7 @@ import xboxmap as xb
 
 ROOM, STILL, START, PICKUP, ITEM, HILL, HOOK = 0xc047, 0x8019, 0x25, 0xf0, 0x26, 0xda, 0x3a
 GLASS, LADDER, DEATH, SKY = 0x20, 0x22, 0xe4, 0x2a
+STEP_OFF = 0.45  # a ladder goes on this far above its own top: the game lets go of it below the floor there
 PLAIN, CUT = 0x1e0, 0x1e8
 EDGE = 96.0  # the longest wall edge, in PC units: the light is kept per corner
 PIECE = 8000  # triangles in one mesh
@@ -354,7 +355,7 @@ def convert(bsp, routes, textures, donor, out):
             continue
         for i, t in enumerate(cut(tris[part_of == name])):
             hard = xb.collision(*wound(*solids[name][:2]), solids[name][2]) if i == 0 and len(solids.get(name, ([],))[0]) else b""
-            flag = 0 if kind == SKY else 0x100 if name != "water" else 0x40
+            flag = 0 if kind == SKY else 0x201 if name != "water" else 0x41  # 1: drawn after what is solid
             add(hard + piece(name, kind, t) + xb.bounds(name, flag, pos[np.unique(t[:, 1:])]), kind,
                 props=(2, 0, 0) if kind == GLASS else (2 * SKY_ORDER.index(name), 0, 0, 0, int(name != "skydome")) if kind == SKY else ())
     for lo_hi in ladders:
@@ -364,7 +365,7 @@ def convert(bsp, routes, textures, donor, out):
         middle = (lo + hi) / 2
         reach = lambda way: room_to(middle, way, solid)
         way = side if reach(side) > reach(-side) else -side
-        half, high = (hi - lo)[2 - thin] / 2, hi[1] - lo[1]
+        half, high = (hi - lo)[2 - thin] / 2, hi[1] - lo[1] + STEP_OFF
         base = np.array([middle[0], lo[1], middle[2]]) + way * (hi - lo)[thin] / 2
         t = np.array([[[-half, 0, 0], [half, 0, 0], [half, high, 0]], [[-half, 0, 0], [half, high, 0], [-half, high, 0]]], float)
         add(xb.collision(*wound(t, [[0, 0, 1]] * 2), [5 | SEE_THROUGH] * 2) + hollow("ladder", LADDER) + xb.bounds("ladder", 0x1210, t.reshape(-1, 3)),

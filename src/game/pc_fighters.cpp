@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 #include "game/pc_maps.h"
+#include "game/prompts.h"
 #include "game/xray.h"
 #include "kernel/memory.h"
 
@@ -273,6 +274,7 @@ X86_FUNC(sub_0001B170) {
 // a loaded picture by its id, cdecl (id): its slot, width and height, 0 for one not loaded
 X86_EXTERN_FUNC(__imp__sub_0006B500);
 X86_FUNC(sub_0006B500) {
+    if (uint32_t key = game::KeyTexture(R32(ctx.esp + 4))) return kernel::Return(ctx, key, 0);
     uint32_t i = R32(ctx.esp + 4) - kFirstPicture;
     std::string map = game::PcMapPicture(R32(ctx.esp + 4));
     if (i >= kPictures && map.empty()) {

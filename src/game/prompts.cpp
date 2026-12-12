@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "game/prompts.h"
 #include "common/key_pictures.h"
 #include "common/mouse_keyboard.h"
 #include "common/translations.h"
@@ -251,12 +252,9 @@ void SetText(X86Context& ctx, const std::string& text, int count) {
 
 }  // namespace
 
-// a loaded texture, cdecl (id): its slot and size, 0 if it isn't there
-X86_EXTERN_FUNC(__imp__sub_0006B500);
-X86_FUNC(sub_0006B500) {
-    uint32_t ours = kernel::R32(ctx.esp + 4) - kOurIds;
-    if (ours < g_textures.size()) return kernel::Return(ctx, g_textures[ours].record + kRecordSize, 0);
-    __imp__sub_0006B500(ctx, base);
+uint32_t game::KeyTexture(uint32_t id) {
+    uint32_t ours = id - kOurIds;
+    return ours < g_textures.size() ? g_textures[ours].record + kRecordSize : 0;
 }
 
 X86_EXTERN_FUNC(__imp__sub_00069C50);
