@@ -62,7 +62,7 @@ struct Options {
     // a shot's hit (src/game/impacts.cpp): dust and smoke on every surface, at this percent of the stock size
     bool impact_effects = true;
     uint32_t impact_size = 200;
-    bool blood = true;  // a bullet's hit on a character shows red mist and a red flash
+    bool blood = true;  // a bullet's hit on a character sprays blood (src/game/blood.cpp)
     bool hit_sound = true;  // a tick when player 1's shot hits a character, hitmarker.wav beside the exe if there
     uint32_t language = 0;  // 0 the Windows display language, then English, French, German, Italian, Spanish, Dutch, Swedish
     float mouse_sensitivity = 1.8f;  // horizontal
