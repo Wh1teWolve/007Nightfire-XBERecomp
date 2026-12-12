@@ -8,8 +8,10 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "core/log.h"
+#include "game/achievements_screen.h"
 #include "game/main_menu.h"
 #include "game/name_entry.h"
+#include "game/options_label.h"
 #include "xdk/hle.h"
 
 // The game's menus run on a pointer of their own: each page update (0x95A80) first focuses the widget under the
@@ -89,14 +91,6 @@ constexpr uint32_t kViewTop = 0xE4;
 constexpr float kFrameWidth = 640.0f;
 constexpr float kFrameHeight = 480.0f;
 constexpr int kMaxWidgets = 256;
-// the main menu page and its button legend text; Escape there goes back to the title page (0x854C0's), which shows the
-// watermark too
-constexpr uint32_t kMainMenuId = 0x40000002;
-constexpr uint32_t kTitleId = 0x40000009;
-constexpr uint32_t kLegendId = 0x10000001;
-// a text widget's label string and its style string, which holds the alignment
-constexpr uint32_t kLabelText = 0xF4;
-constexpr uint32_t kLabelStyle = 0xC0;
 // the pause page's tabs by sub, OPTIONS' last (options_menu.cpp)
 constexpr uint32_t kPauseId = 0x4000004B;
 constexpr uint32_t kPauseWidgets = 0x10000028;
@@ -105,9 +99,6 @@ constexpr uint32_t kPauseTabs[] = {0, 1, 3, 4, 0x11};
 constexpr uint32_t kRecords = 0x25F1D0;
 constexpr uint32_t kRecordSize = 0x1D8;
 constexpr uint32_t kRecordCount = 5;
-
-uint32_t g_main_menu = 0;  // the main menu or title page while it takes input, until the menus' next run
-game::LegendRow g_main_menu_row;  // the main menu's legend as last seen, for a title page without one
 
 struct Rect {
     int x;
@@ -322,6 +313,7 @@ void Point(X86Context& ctx, uint32_t record, uint32_t page) {
         return;
     }
     last_sub = -1;
+    if (game::PointAtOptionsLabel(ctx, page, px, py, click)) return;
     uint32_t w = WidgetAt(page, px, py);
     if (!w) return;
     uint32_t focus = R32(page + kPageFocus);
@@ -351,17 +343,13 @@ X86_FUNC(sub_00095A80) {
     uint32_t page = R32(ctx.esp + 8);
     bool input = G<uint8_t>(ctx.esp + 12) != 0;
     bool current = page == R32(record + kRecordPage);
-    uint32_t id = R32(page + kId);
-    if (current && (id == kMainMenuId || id == kTitleId)) g_main_menu = page;
+    if (current) game::UpdateOptionsLabel(ctx, page);
     if (input && current) {
         Point(ctx, record, page);
         game::UpdateNameEntry(ctx, page);
+        game::UpdateAchievementsScreen(ctx, page);
     }
     __imp__sub_00095A80(ctx, base);
-}
-
-void game::ClearMainMenuLegend() {
-    g_main_menu = 0;
 }
 
 // as the records hold it: a menu run on the right button's back missed the pause page for a frame
@@ -371,35 +359,4 @@ bool game::PauseMenuUp() {
         if (page && R32(page + kId) == kPauseId) return true;
     }
     return false;
-}
-
-game::LegendRow game::TakeMainMenuLegend() {
-    uint32_t page = g_main_menu;
-    if (!page) return {};
-    int n = 0;
-    for (uint32_t w = FirstWidget(page); w && n < kMaxWidgets; w = R32(w), n++) {
-        if (TypeOf(w) != kText || R32(w + kId) != kLegendId) continue;
-        Rect p = RectOf(page);
-        Rect r = RectOf(w);
-        game::LegendRow row;
-        row.shown = true;
-        row.left = float(p.x);
-        row.top = ViewTop() + float(p.y + r.y);
-        row.height = float(r.h);
-        row.text = R32(w + kLabelText);
-        row.style = R32(w + kLabelStyle);
-        row.box_left = float(p.x + r.x);
-        row.box_width = float(r.w);
-        if (R32(page + kId) == kMainMenuId) g_main_menu_row = row;
-        return row;
-    }
-    if (R32(page + kId) == kTitleId) {
-        game::LegendRow row = g_main_menu_row;
-        row.text = 0;
-        return row;
-    }
-    static bool logged = false;
-    if (!logged) LOGR("watermark: no button legend on the main menu page %08X", page);
-    logged = true;
-    return {};
 }

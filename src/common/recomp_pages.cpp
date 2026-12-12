@@ -86,9 +86,9 @@ std::vector<RecompPages::Line> RecompPages::Lines() const {
     std::vector<Line> lines;
     if (level_ == Level::Categories) {
         if (!extra_label_.empty()) lines.push_back({extra_label_, {}});
-        lines.push_back({kAchievements, {}});
-        if (game::HasPhotoMode()) lines.push_back({kPhotoMode, {}});
         for (int page : Categories()) lines.push_back({kCategories[page], {}});
+        if (game::HasPhotoMode()) lines.push_back({kPhotoMode, {}});
+        lines.push_back({kAchievements, {}});
         lines.push_back({kRestoreDefaults, {}});
     } else if (level_ == Level::Sections) {
         PageRows rows = RowsOf(category_);
@@ -157,23 +157,24 @@ RecompPages::Pressed RecompPages::Press(int line) {
         }
         line--;
     }
+    std::vector<int> pages = Categories();
+    if (line < int(pages.size())) {
+        lines_[size_t(Level::Sections)] = 0;
+        category_ = pages[size_t(line)];
+        level_ = Level::Sections;
+        return Pressed::Opened;
+    }
+    line -= int(pages.size());
+    if (game::HasPhotoMode() && line-- == 0) return Pressed::Photo;
     if (line == 0) {
+        if (game::HasAchievementsScreen()) return Pressed::Achievements;
         lines_[size_t(Level::Achievements)] = 0;
         level_ = Level::Achievements;
         return Pressed::Opened;
     }
-    line--;
-    if (game::HasPhotoMode() && line-- == 0) return Pressed::Photo;
-    std::vector<int> pages = Categories();
-    if (line > int(pages.size())) return Pressed::Nothing;
-    if (line == int(pages.size())) {
-        lines_[size_t(Level::Confirm)] = kNoLine;
-        level_ = Level::Confirm;
-        return Pressed::Opened;
-    }
-    lines_[size_t(Level::Sections)] = 0;
-    category_ = pages[size_t(line)];
-    level_ = Level::Sections;
+    if (line > 1) return Pressed::Nothing;
+    lines_[size_t(Level::Confirm)] = kNoLine;
+    level_ = Level::Confirm;
     return Pressed::Opened;
 }
 

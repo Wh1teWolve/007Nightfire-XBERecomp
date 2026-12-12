@@ -13,6 +13,7 @@
 #include "common/translations.h"
 #include "game/main_menu.h"
 #include "game/match_end.h"
+#include "game/options_label.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -100,7 +101,8 @@ constexpr uint32_t kFound = 0x10;        // what 0x6B500 returns: the slot, the 
 constexpr uint32_t kOurIds = 0xF7E50000;  // of no texture of the game's
 
 struct Texture {
-    std::string key;
+    std::string key;  // empty for a picture that is no key's
+    const game::KeyPicture* picture = nullptr;
     uint32_t record = 0;  // and after it what 0x6B500 returns
     uint32_t slot = 0;
     uint32_t number = 0;
@@ -120,7 +122,7 @@ uint32_t FreeEntry(const Address& address) {
 
 // puts the key's texture in the game's tables, again if a level took it out
 bool Install(Texture& t) {
-    const game::KeyPicture& picture = game::KeyPictureOf(t.key);
+    const game::KeyPicture& picture = *t.picture;
     if (!picture.texture) return false;
     if (!t.record) t.record = mem::AllocSystem(kRecordSize + kFound);
     if (!t.record) return false;
@@ -152,10 +154,11 @@ bool Install(Texture& t) {
     return true;
 }
 
-// the key's id, 0 if it can't be shown
-uint32_t IdOf(const std::string& key) {
-    auto it = std::find_if(g_textures.begin(), g_textures.end(), [&](const Texture& t) { return t.key == key; });
-    if (it == g_textures.end()) it = g_textures.insert(g_textures.end(), {.key = key});
+// the picture's id, 0 if it can't be shown
+uint32_t IdOf(const std::string& key, const game::KeyPicture* picture) {
+    auto same = [&](const Texture& t) { return t.picture == picture; };
+    auto it = std::find_if(g_textures.begin(), g_textures.end(), same);
+    if (it == g_textures.end()) it = g_textures.insert(g_textures.end(), {.key = key, .picture = picture});
     return Install(*it) ? kOurIds + uint32_t(it - g_textures.begin()) : 0;
 }
 
@@ -183,9 +186,9 @@ private:
         std::array<uint8_t, kPictureSize> bytes;
     };
     void Swap(uint32_t at, const std::string& name) {
-        uint32_t id = IdOf(name);
-        if (!id) return;
         const game::KeyPicture& picture = game::KeyPictureOf(name);
+        uint32_t id = IdOf(name, &picture);
+        if (!id) return;
         Entry was{at, {}};
         std::memcpy(was.bytes.data(), kernel::HostPtr(at), kPictureSize);
         was_.push_back(was);
@@ -242,6 +245,20 @@ std::string QuitLegend(std::string_view text, int& count) {
     return std::string(text) + cancel;
 }
 
+// the pause's question has both a back button and the pause key's Continue, which is the same key here and goes back too
+// (keyboard.cpp); empty for other texts
+std::string OneWayBack(std::string_view text, int& count) {
+    size_t resume = text.find("~S");
+    bool both = resume != text.npos && resume > 0 && text.find("~B") != text.npos;
+    if (!both || !input::CursorShown() || MenuKey('S') != MenuKey('B') || !game::PauseMenuUp()) return {};
+    size_t from = text.find_last_not_of(' ', resume - 1) + 1;
+    size_t next = text.find(kGlyph, resume + 1);
+    std::string rest(text.substr(0, from));
+    if (next != text.npos) rest += "  " + std::string(text.substr(next));
+    if (count >= int(text.size())) count = int(rest.size());
+    return rest;
+}
+
 void SetText(X86Context& ctx, const std::string& text, int count) {
     static const uint32_t scratch = mem::AllocSystem(kScratchSize);
     size_t length = std::min<size_t>(text.size(), kScratchSize - 1);
@@ -258,6 +275,8 @@ uint32_t game::KeyTexture(uint32_t id) {
     return ours < g_textures.size() ? g_textures[ours].record + kRecordSize : 0;
 }
 
+uint32_t game::PictureId(const KeyPicture* picture) { return IdOf({}, picture); }
+
 X86_EXTERN_FUNC(__imp__sub_00069C50);
 X86_FUNC(sub_00069C50) {
     std::string_view text = GuestText(kernel::R32(ctx.esp + kTextArg));
@@ -267,10 +286,14 @@ X86_FUNC(sub_00069C50) {
     if (title) text = changed;
     std::string quit = QuitLegend(text, count);
     if (!quit.empty()) text = changed = quit;
+    std::string back = OneWayBack(text, count);
+    if (!back.empty()) text = changed = back;
     if (!changed.empty()) SetText(ctx, changed, count);
     std::vector<Key> keys;
     bool match_end = game::MatchEndWaits() && input::KeyboardActive();
     if (title || match_end || (input::CursorShown() && Legend(text))) keys = MenuKeys(text);
+    if (title || (input::CursorShown() && Legend(text))) keys = MenuKeys(text);
+    if (game::IsOptionsLabel(text)) keys = {{'S', input::FirstKey("settings_panel")}};
     ShownKeys shown(keys);
     __imp__sub_00069C50(ctx, base);
 }
