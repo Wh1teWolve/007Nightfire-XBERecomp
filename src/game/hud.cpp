@@ -11,6 +11,7 @@
 #include "game/fpsfixes/animated_textures.h"
 #include "game/health_bar.h"
 #include "game/name_colours.h"
+#include "game/photo_mode.h"
 #include "game/sharp_hud.h"
 #include "xdk/hle.h"
 
@@ -426,7 +427,7 @@ X86_FUNC(sub_000D9410) {
     for (uint32_t i = 0; i < kLayerArgs; i++) args[i] = kernel::R32(ctx.esp + 4 + i * 4);
     uint32_t index = 0;
     while (index < kViewCount && kernel::R32(kViews + index * 4) != args[kArgView]) index++;
-    if (index == kHudView && game::g_hud_hidden) {
+    if (game::PhotoActive() || (index == kHudView && game::g_hud_hidden)) {
         kernel::Return(ctx, 0, 0);
         return;
     }

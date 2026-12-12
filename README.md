@@ -27,6 +27,9 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **HDR Output** - Enables HDR10 output on displays with Windows HDR turned on, detected automatically. Highlights extend up to the display's peak brightness.
 - **FPS Counter** - Displays the frame rate on screen.
 - **FMV Scale** - Choose between Fill, which makes the FMVs fill widescreen displays, and 4:3, which shows them in a 4:3 frame as on the original Xbox.
+- **Sharp Movies** - Enlarges the FMVs with a sharper filter than the original's soft stretch.
+- **Sharp Text And HUD** - Enlarges the text, HUD and menu pictures with smooth, sharp edges.
+- **Modern Button Pictures** - Shows the buttons of today's Xbox controllers in prompts and menus: LB and RB for White and Black, Menu and View for Start and Back.
 - **Colour Blind Mode** - Adjusts the colours for Protanopia, Deuteranopia or Tritanopia.
 
 ### Graphics
@@ -37,9 +40,10 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 
 ### HUD
+- **Crosshair Type** - Cross (the original), dot, ring, or cross and dot.
 - **Crosshair Colour** - Red (the original), green, cyan, blue, yellow, orange, pink, white or black.
-- **Crosshair Size** - From 50% to 300% of the original.
-- **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses. These three are for the missions on foot; the driving ones keep their own.
+- **Crosshair Size** - From 50% to 300% of the original. The crosshair settings apply in single player on foot and in multiplayer; the driving missions keep their own.
+- **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses, with its original art read from your game files. It is for the missions on foot.
 - **Multiplayer Name Colours** - Team (the original) gives the names over players their team's colour. Friend or Enemy makes enemies red and the players on your side blue; without teams everyone else is an enemy.
 - The crosshair and the sniper scope are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
 
@@ -72,6 +76,12 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Pause On Focus Loss** - Pauses the game and its sound while the window is in the background or minimized.
 - **Audio Output** - Choose between Automatic, which follows your speakers, Mono, 2.0 Stereo and 5.1 Surround. 5.1 Surround places sounds behind you on the rear speakers.
 - **Checkpoints** - The pause menu's OPTIONS tab has a CHECKPOINTS page during a mission. LAST CHECKPOINT goes back to the start of the current part of the mission with the health, armour and weapons you had there, as the retry after dying does. The mission's parts are listed below it, and picking one starts the mission from that part with its starting loadout.
+- **Tighter Movement** - Jumps keep their height with a quicker rise and fall, and grenades fly faster and go off sooner. Off by default.
+- **Achievements** - 19 achievements for finishing missions, earning medals, playing on 00 Agent and finding Bond Moves, awarded on the Results screen. They are listed under Achievements on the main menu, in the pause menu's OPTIONS tab and in the Settings overlay, and kept in `achievements.toml` beside the exe.
+- **Photo Mode** - <kbd>F9</kbd> (rebindable), or PHOTO MODE in the pause menu's OPTIONS tab, pauses a mission, takes the HUD away and frees the camera. Fly with the mouse and the move keys or with a controller, and change the field of view, the exposure, the look and whether Bond is in the picture. <kbd>F12</kbd>, or Y on a controller, takes it.
+- **Screenshots** - <kbd>F12</kbd> (rebindable) saves the picture without the Settings overlay to the `Screenshots` folder beside the exe.
+
+Sharp Movies, Sharp Text And HUD, Modern Button Pictures, Photo Mode, Tighter Movement and the achievements come from [007 Nightfire Remastered](https://github.com/papand7/007-Nightfire-Remastered) (MIT); see [third_party/nightfire_remastered](third_party/nightfire_remastered).
 
 ### Miscellaneous
 - **Boot Splash** - Place a `splash.png` (or `.bmp`) beside the exe to display a splash screen at launch.

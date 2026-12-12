@@ -1,5 +1,8 @@
 #include "common/recomp_pages.h"
 
+#include "common/achievements.h"
+#include "common/photo_mode.h"
+
 #include <iterator>
 #include <utility>
 
@@ -10,6 +13,8 @@ namespace {
 using rows::Kind;
 using rows::Row;
 
+constexpr char kAchievements[] = "ACHIEVEMENTS";
+constexpr char kPhotoMode[] = "PHOTO MODE";
 constexpr char kRestoreDefaults[] = "RESTORE DEFAULTS";
 // the question, then NO first so a second press keeps the settings
 const char* const kConfirmLines[] = {"RESTORE ALL DEFAULTS?", "NO", "YES"};
@@ -81,6 +86,8 @@ std::vector<RecompPages::Line> RecompPages::Lines() const {
     std::vector<Line> lines;
     if (level_ == Level::Categories) {
         if (!extra_label_.empty()) lines.push_back({extra_label_, {}});
+        lines.push_back({kAchievements, {}});
+        if (game::HasPhotoMode()) lines.push_back({kPhotoMode, {}});
         for (int page : Categories()) lines.push_back({kCategories[page], {}});
         lines.push_back({kRestoreDefaults, {}});
     } else if (level_ == Level::Sections) {
@@ -90,10 +97,20 @@ std::vector<RecompPages::Line> RecompPages::Lines() const {
         for (const char* line : kConfirmLines) lines.push_back({line, {}});
     } else if (level_ == Level::Extra) {
         lines = extra_lines_;
+    } else if (level_ == Level::Achievements) {
+        for (const game::Achievement& a : game::Achievements()) lines.push_back({a.title, a.state});
     } else {
         for (const Row* row : SectionRows(category_, section_)) lines.push_back({row->label, rows::Value(*row)});
     }
     return lines;
+}
+
+std::string RecompPages::Description(int line) const {
+    if (level_ != Level::Achievements || line < 0) return {};
+    std::vector<game::Achievement> list = game::Achievements();
+    if (line >= int(list.size())) return {};
+    const game::Achievement& a = list[size_t(line)];
+    return a.description + " (" + std::to_string(a.points) + " points)";
 }
 
 const rows::Row* RecompPages::RowAt(int line) const {
@@ -110,6 +127,7 @@ RecompPages::Pressed RecompPages::Press(int line) {
         picked_ = line;
         return Pressed::Picked;
     }
+    if (level_ == Level::Achievements) return Pressed::Nothing;
     if (level_ == Level::Rows) {
         const Row* row = RowAt(line);
         if (!row) return Pressed::Nothing;
@@ -139,6 +157,13 @@ RecompPages::Pressed RecompPages::Press(int line) {
         }
         line--;
     }
+    if (line == 0) {
+        lines_[size_t(Level::Achievements)] = 0;
+        level_ = Level::Achievements;
+        return Pressed::Opened;
+    }
+    line--;
+    if (game::HasPhotoMode() && line-- == 0) return Pressed::Photo;
     std::vector<int> pages = Categories();
     if (line > int(pages.size())) return Pressed::Nothing;
     if (line == int(pages.size())) {

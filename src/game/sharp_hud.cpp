@@ -19,6 +19,7 @@
 #include "common/aspect.h"
 #include "common/guest_call.h"
 #include "common/options.h"
+#include "game/bar_art.h"
 #include "game/blood_texture.h"
 #include "gpu/fsr.h"
 #include "kernel/memory.h"
@@ -77,19 +78,21 @@ Picture Blank(uint32_t side) {
     return p;
 }
 
-// crosshair: the middle cross alone, or with the outer arms and the ring
+// crosshair: the game's middle cross alone, or with the outer arms and the ring; or the player's dot or ring
 struct CrossShape {
     int line;   // the lines' width
     int side;   // of the whole, as even or odd as the lines so that it has one middle
     float scale;  // pixels per texel of the game's picture
     bool ring;
+    uint32_t type;
 };
 
-CrossShape ShapeCross(float scale, bool ring) {
+CrossShape ShapeCross(float scale, bool ring, uint32_t type) {
+    if (type == game::kCrosshairDot || type == game::kCrosshairRing) ring = false;
     int line = std::max(1, int(std::lround(scale)));
     float reach = (ring ? 14.5f : 5.5f) * scale;
     int side = 2 * int(std::ceil(reach)) + (line & 1);
-    return {line, side, scale, ring};
+    return {line, side, scale, ring, type};
 }
 
 Picture DrawCross(const CrossShape& s) {
@@ -105,9 +108,14 @@ Picture DrawCross(const CrossShape& s) {
             float dx = std::fabs(float(x) + 0.5f - middle), dy = std::fabs(float(y) + 0.5f - middle);
             float along = std::max(dx, dy), across = std::min(dx, dy);
             float a = 0;
-            if (across < float(s.line) / 2) {
+            if (s.type == game::kCrosshairDot) {
+                a = In(1.5f * s.scale - std::hypot(dx, dy));
+            } else if (s.type == game::kCrosshairRing) {
+                a = In(float(s.line) / 2 - std::fabs(std::hypot(dx, dy) - 4.5f * s.scale));
+            } else if (across < float(s.line) / 2) {
                 if (along > arm0 && along < arm1) a = 1;
                 if (s.ring && along > outer0 && along < outer1) a = 1;
+                if (s.type == game::kCrosshairCrossDot && along < float(s.line) / 2) a = 1;
             }
             if (s.ring) {
                 float off = std::fabs(std::hypot(dx, dy) - 13.0f * s.scale);
@@ -155,37 +163,6 @@ Picture DrawScope(uint32_t side) {
         }
     }
     std::fill(p.alpha.begin(), p.alpha.end(), uint8_t(255));
-    return p;
-}
-
-// A band of the line of health, its ends round. The game's art for it is only there in multiplayer, so it is drawn:
-// the frame a shade over the scene, the health clear and dark at the top and full at the bottom, the armour a rod lit
-// from above. Their colours are the sprites'.
-Picture DrawBar(game::Sharp what, uint32_t w, uint32_t h) {
-    Picture p = Blank(std::max(w, h));
-    bool frame = what == game::Sharp::BarFrame, health = what == game::Sharp::BarHealth;
-    float radius = (frame || health ? 7.0f / 16 : 0.5f) * float(h);
-    float half_w = float(w) / 2, half_h = float(h) / 2;
-    for (uint32_t y = 0; y < h; y++) {
-        float down = (float(y) + 0.5f) / float(h);
-        float grey = 0, alpha = 0.353f;
-        if (health) {
-            grey = std::clamp((down - 0.03f) / 0.75f, 0.0f, 1.0f);
-            grey *= (0.4f + 0.6f * grey) * 0.52f;  // the sprite's colour is full at half
-            alpha = std::clamp(0.17f + down * 1.1f, 0.0f, 1.0f);
-        } else if (!frame) {
-            grey = std::lerp(1.0f, 0.5f, down);
-            alpha = 1;
-        }
-        for (uint32_t x = 0; x < w; x++) {
-            float qx = std::fabs(float(x) + 0.5f - half_w) - (half_w - radius);
-            float qy = std::fabs(float(y) + 0.5f - half_h) - (half_h - radius);
-            float off = std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f)) + std::min(std::max(qx, qy), 0.0f) - radius;
-            size_t i = size_t(y) * p.width + x;
-            p.alpha[i] = Byte(alpha * In(-off));
-            p.grey[i] = Byte(grey);
-        }
-    }
     return p;
 }
 
@@ -362,19 +339,20 @@ bool DrawScopeSprite(X86Context& ctx, const game::SharpSprite& s) {
     return true;
 }
 
-bool DrawBarSprite(X86Context& ctx, game::Sharp what, game::SharpSprite& s) {
-    bool armour = what == game::Sharp::BarArmour;
-    Screen screen = TheScreen();
-    float down = screen.h / kFrameHeight;
-    uint32_t w = uint32_t(std::lround(float(armour ? game::kArmourWidth : game::kBarWidth) * down));
-    uint32_t h = uint32_t(std::lround(float(armour ? game::kArmourHeight : game::kBarHeight) * down));
-    Made* made = Find({3 + int(what), int(w), int(h), 0}, [&] { return DrawBar(what, w, h); });
-    if (!made) return false;
-    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
-    // what is left of it, cut off straight
-    float left = std::round(s.x * screen.w / kFrameWidth);
-    float shown = std::clamp(std::round(s.w * screen.w / kFrameWidth), 0.0f, float(w));
-    Queue(ctx, {left, std::round(s.y * down), shown, float(h)}, screen, float(made->side), s.item, s.colour);
+// the game's own picture as multiplayer shows it, smooth: single player has no number for its texture
+bool DrawBarSprite(X86Context& ctx, game::Sharp what, const game::SharpSprite& s) {
+    using enum game::BarPart;
+    uint32_t texture = game::BarTexture(what == game::Sharp::BarFrame    ? Frame
+                                        : what == game::Sharp::BarHealth ? Health
+                                                                         : Armour);
+    if (!texture) return false;
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, texture});
+    // the queue divides by the size of the game's texture
+    float uw = G<int16_t>(s.item + kItemUw), vh = G<int16_t>(s.item + kItemVh);
+    uw *= float(G<uint16_t>(s.item + kItemTextureW)) / float(game::kBarArtWidth);
+    vh *= float(G<uint16_t>(s.item + kItemTextureH)) / float(game::kBarArtHeight);
+    using game::Bits;
+    kernel::CallGuest(ctx, kSprite, {Bits(s.x), Bits(s.y), Bits(s.w), Bits(s.h), 0, 0, Bits(uw), Bits(vh), s.colour});
     return true;
 }
 
@@ -397,9 +375,9 @@ bool DrawCrosshairSprite(X86Context& ctx, game::SharpSprite& s) {
     Made* made;
     int steps = int(std::lround(scale * 100));
     if (part.x < 14 && part.y < 14) {
-        CrossShape shape = ShapeCross(scale, part.w > 11);
+        CrossShape shape = ShapeCross(scale, part.w > 11, options.crosshair_type);
         w = h = uint32_t(shape.side);
-        made = Find({shape.ring ? 1 : 2, steps, 0, 0}, [&] { return DrawCross(shape); });
+        made = Find({shape.ring ? 1 : 2, steps, int(shape.type), 0}, [&] { return DrawCross(shape); });
     } else {
         w = std::max(1u, uint32_t(std::lround(float(part.w) * scale)));
         h = std::max(1u, uint32_t(std::lround(float(part.h) * scale)));
