@@ -13,6 +13,7 @@
 #include "game/main_menu.h"
 #include "game/name_entry.h"
 #include "game/options_label.h"
+#include "game/paris_drive.h"
 #include "xdk/hle.h"
 
 // The game's menus run on a pointer of their own: each page update (0x95A80) first focuses the widget under the
@@ -352,7 +353,10 @@ X86_FUNC(sub_00095A80) {
         game::UpdateAchievementsScreen(ctx, page);
     }
     __imp__sub_00095A80(ctx, base);
-    if (input && current) game::UpdateCheatsScreen(ctx, record);
+    if (input && current) {
+        game::UpdateCheatsScreen(ctx, record);
+        game::UpdateParisDrive(ctx, record);
+    }
 }
 
 // as the records hold it: a menu run on the right button's back missed the pause page for a frame
