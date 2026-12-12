@@ -3,6 +3,7 @@
 
 #include "common/guest_call.h"
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "d3d/occlusion.h"
 #include "game/blood.h"
 #include "game/laser_sight.h"
@@ -76,6 +77,7 @@ struct ViewFov {
 };
 std::array<ViewFov, kPlayers> g_views;
 bool g_drawing = false;  // a first person model draws with its own projection
+save::Keep g_keep{g_views};
 
 // the game's vertical angle widened as the setting's 4:3 horizontal one is from the game's
 float Widen(float angle, uint32_t fov) {

@@ -1,6 +1,7 @@
 #include <cmath>
 #include <unordered_map>
 
+#include "common/save_keep.h"
 #include "game/fpsfixes/step.h"
 #include "xdk/hle.h"
 
@@ -15,6 +16,7 @@ constexpr uint32_t kSlot = 8;  // the HUD slot, from the stack pointer
 constexpr uint32_t kSlotShown = 0x1C;
 
 std::unordered_map<uint32_t, double> g_due;  // slot -> 60 fps frames not slid yet
+save::Keep g_keep{g_due};
 
 }  // namespace
 

@@ -3,6 +3,7 @@
 // that codename. Here a page asks instead, each time the menus start the mission: from the mission list (0x86708) and
 // for a new codename (0x7CD50). The start waits for the answer and then goes on as the game has it, at the difficulty
 // it has. src/driving/paris_drive.cpp puts the answer to use. Made as cheats_screen.cpp makes its page.
+#include "common/save_keep.h"
 #include "game/paris_drive.h"
 
 #include <algorithm>
@@ -118,6 +119,7 @@ struct Screen {
     int selected = -1;
 };
 Screen g_screen;
+save::Keep g_keep{g_waiting, g_screen};
 
 constexpr uint32_t kMaxText = 200;
 enum Slot { kTitleText, kSubtitleText, kLegendText, kWhatText, kCellText, kSlots };

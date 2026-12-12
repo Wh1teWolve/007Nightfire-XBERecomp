@@ -4,6 +4,7 @@
 
 #include "common/aspect.h"
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "driving/fpsfixes/frame_rate.h"
 #include "xdk/hle.h"
 
@@ -69,6 +70,7 @@ constexpr float kUnzoomed = 33.0f;
 bool g_cutscene = false;  // the player camera's type is a cutscene's
 bool g_sniper = false;    // the player camera is the opening level's sniper
 float g_zoom = kUnzoomed;  // the angle the player's zoom eases to, kUnzoomed while it does not zoom
+save::Keep g_keep{g_cutscene, g_sniper, g_zoom};
 
 float HalfTan(float degrees) { return std::tan(degrees / 2 / kDegrees); }
 

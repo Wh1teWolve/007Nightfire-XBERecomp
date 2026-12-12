@@ -1,6 +1,7 @@
 #include "common/aspect.h"
 #include "common/game_options.h"
 #include "common/guest_call.h"
+#include "common/save_keep.h"
 #include "d3d/wide_box.h"
 #include "xdk/hle.h"
 
@@ -52,6 +53,7 @@ constexpr float kSideShift = 78.0f;  // 0x1A0064
 
 uint32_t g_hud = 0;  // the HUD whose layout is known
 bool g_hud_wide = false;
+save::Keep g_keep{g_hud, g_hud_wide};
 
 void MoveX(uint32_t layout, float shift) { G<float>(layout) += shift; }
 

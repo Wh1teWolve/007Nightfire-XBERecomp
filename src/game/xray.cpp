@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "core/log.h"
 #include "game/pc_fighters.h"
 #include "game/pc_guns.h"
@@ -180,6 +181,7 @@ bool g_on = false;
 uint32_t g_drawn = 0;  // the character being drawn
 std::vector<Applied> g_applied;
 bool g_loaded = false;
+save::Keep g_keep{g_swaps, g_models, g_meshes, g_pictures, g_gun_matrix, g_on, g_applied, g_loaded};
 
 std::wstring Folder() {
     wchar_t path[MAX_PATH];

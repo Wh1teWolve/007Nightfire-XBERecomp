@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "common/save_keep.h"
 #include "core/log.h"
 #include "game/bones.h"
 #include "game/pc_guns.h"
@@ -498,6 +499,7 @@ struct Lent {
     std::vector<uint8_t> own;
 };
 std::vector<Lent> g_lent;
+save::Keep g_keep{g_mission_lender, g_rounds, g_game_rounds, g_mission_resource, g_hands, g_active, g_lent};
 
 void TakeBack() {
     for (const Lent& l : g_lent) std::memcpy(&G<uint8_t>(Record(l.record)), l.own.data(), kRecordSize);

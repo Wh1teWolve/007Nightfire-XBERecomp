@@ -9,6 +9,8 @@
 #include <optional>
 #include <vector>
 
+#include "common/save_keep.h"
+#include "dsound/dsound.h"
 #include "audio/audio.h"
 #include "audio/output.h"
 #include "xbe/xbe.h"
@@ -193,6 +195,7 @@ struct Segment {
     uint32_t bytes;
 };
 std::vector<Segment> g_effect_states;  // each effect's state segment of the downloaded image
+save::Keep g_keep{g_voices, g_listener, g_front, g_top, g_done, g_bin_headroom, g_effect_states};
 
 void ForgetBlocks(Voice& v) {
     v.block[0] = -1;
@@ -677,6 +680,7 @@ void Start() {
                 done.assign(g_done.begin(), g_done.end());
                 g_done.clear();
             }
+            std::lock_guard<std::recursive_mutex> gate(save::Gate());
             Run(ctx, done);
         }
     });
@@ -753,6 +757,8 @@ float F32(uint32_t v) {
 }
 
 }  // namespace
+
+std::recursive_mutex& dsound::Lock() { return g_lock; }
 
 // device
 

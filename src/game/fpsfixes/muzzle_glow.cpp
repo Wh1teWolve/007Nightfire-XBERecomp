@@ -1,5 +1,6 @@
 #include <unordered_map>
 
+#include "common/save_keep.h"
 #include "game/fpsfixes/step.h"
 #include "xdk/hle.h"
 
@@ -16,6 +17,7 @@ struct Glow {
     int16_t last = 0;  // the count as it was left
 };
 std::unordered_map<uint32_t, Glow> g_glows;  // character data -> its glow
+save::Keep g_keep{g_glows};
 
 }  // namespace
 

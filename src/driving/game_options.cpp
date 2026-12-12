@@ -4,6 +4,7 @@
 
 #include "common/game_options.h"
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "kernel/kernel.h"
 #include "xdk/hle.h"
 
@@ -81,6 +82,7 @@ void ApplyVolume(X86Context& ctx, uint32_t group_name, uint32_t level, uint32_t 
 constexpr uint32_t kNoVoice = UINT32_MAX;
 uint32_t g_voice = kNoVoice;
 bool g_sound_up = false;
+save::Keep g_keep{g_voice, g_sound_up};
 
 void ApplyVoice(X86Context& ctx) {
     uint32_t voice = std::min<uint32_t>(game::Opt().voice_volume, 100);

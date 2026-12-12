@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "xdk/hle.h"
 
 namespace {
@@ -34,6 +35,7 @@ constexpr uint16_t kLastGrenade = 55;
 
 std::array<uint32_t, 16> g_grenades{};  // in flight, the oldest replaced
 size_t g_next = 0;
+save::Keep g_keep{g_grenades, g_next};
 
 // not in water, on a ladder or a cable
 bool OnFoot(uint32_t object) {

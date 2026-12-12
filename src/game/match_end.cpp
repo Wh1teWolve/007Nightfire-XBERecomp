@@ -10,6 +10,7 @@
 #include <string>
 
 #include "common/guest_call.h"
+#include "common/save_keep.h"
 #include "common/translations.h"
 #include "core/log.h"
 #include "kernel/memory.h"
@@ -59,6 +60,7 @@ constexpr char kLine[] = "Press ~A to continue";
 bool g_waits = false;
 Clock::time_point g_since;
 uint32_t g_line = 0;
+save::Keep g_keep{g_waits, g_since, g_line};
 
 void EachPlayer(X86Context& ctx, bool paused) {
     for (uint32_t i = 0; i < kPlayerCount; i++) {

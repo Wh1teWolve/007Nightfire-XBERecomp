@@ -1,6 +1,7 @@
 // The achievements' page is made as the menu loader (0x93960) makes the pages in the menus' file. Its look is that of the
 // file's pages, the title, the logo and the swept corner where they have them, or the pause menu's in a mission. It is made again whenever the player's menus were, as they free all
 // their pages when they close. The images are the menus' own (menu_images.h).
+#include "common/save_keep.h"
 #include "game/achievements_screen.h"
 
 #include <algorithm>
@@ -134,6 +135,7 @@ struct Screen {
     int held_at = 0;
 };
 Screen g_screen;
+save::Keep g_keep{g_screen};
 
 uint32_t Slot(int slot) {
     static const uint32_t base = mem::AllocSystem(kMaxText * kSlots);

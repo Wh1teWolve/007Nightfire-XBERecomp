@@ -8,6 +8,7 @@
 
 #include "common/aspect.h"
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "game/fpsfixes/animated_textures.h"
 #include "game/health_bar.h"
 #include "game/name_colours.h"
@@ -129,6 +130,7 @@ std::mutex g_lock;
 std::unordered_map<uint32_t, float> g_anchors;  // 2D item -> its panel's anchor
 // 2D items placed on the world -> the anchor their place was moved out by, which places them in place of their panel's
 std::unordered_map<uint32_t, float> g_markers;
+save::Keep g_keep{g_anchors, g_markers};
 
 float AnchorOf(uint32_t item) {
     std::lock_guard<std::mutex> lock(g_lock);

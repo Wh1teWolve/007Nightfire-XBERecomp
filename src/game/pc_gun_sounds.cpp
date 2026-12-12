@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "common/save_keep.h"
 #include "core/log.h"
 #include "game/pc_guns.h"
 #include "kernel/memory.h"
@@ -83,6 +84,8 @@ struct Waiting {
 constexpr uint32_t kOthers = kPlayers;
 constexpr ULONGLONG kLongestWait = 100;  // ms, for a shot: the game drops some
 std::vector<Waiting> g_waiting;
+bool g_read = false;  // the file
+save::Keep g_keep{g_samples, g_good, g_waiting, g_read};
 
 uint32_t Keep(const uint8_t* from, uint32_t size) {
     uint32_t to = mem::AllocContiguous(size, 0, 0xFFFFFFFF, 4);
@@ -92,9 +95,8 @@ uint32_t Keep(const uint8_t* from, uint32_t size) {
 
 // "PCS1"; each gun's sounds by kind: a count and each: rate, size, ADPCM
 void Read() {
-    static bool read = false;
-    if (read) return;
-    read = true;
+    if (g_read) return;
+    g_read = true;
     wchar_t path[MAX_PATH];
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     std::wstring s = path;

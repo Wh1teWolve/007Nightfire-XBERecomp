@@ -5,6 +5,7 @@
 // so nothing but the draw ever meets it: it is put among its room's objects while those are gathered (0xDA490).
 //
 // A body and its blood stay until the same one dies again, and then fade.
+#include "common/save_keep.h"
 #include "game/mp_bodies.h"
 
 #include <algorithm>
@@ -78,6 +79,7 @@ struct One {
     Copy copy;
 };
 One g_all[kMost];
+save::Keep g_keep{g_all};
 
 One* OfCopy(uint32_t object) {
     for (One& one : g_all) {

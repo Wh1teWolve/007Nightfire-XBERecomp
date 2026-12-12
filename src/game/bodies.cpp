@@ -8,6 +8,7 @@
 #include <deque>
 #include <vector>
 
+#include "common/save_keep.h"
 #include "game/blood.h"
 #include "game/impacts.h"
 #include "game/level_start.h"
@@ -179,6 +180,7 @@ struct Seen {
     float shown;
 };
 std::vector<Seen> g_seen;
+save::Keep g_keep{g_bodies, g_released, g_seen};
 
 }  // namespace
 

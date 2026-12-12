@@ -1,3 +1,4 @@
+#include "common/save_keep.h"
 #include "game/menu_images.h"
 
 #include <algorithm>
@@ -32,6 +33,7 @@ struct Image {
     game::KeyPicture shown[2] = {{0, 1, 1, 1, 1}, {0, 1, 1, 1, 1}};  // as it is, and dark
 };
 std::unordered_map<uint32_t, Image> g_images;
+save::Keep g_keep{g_images};
 
 std::vector<uint32_t> Unswizzle(const uint8_t* texels, uint32_t w, uint32_t h) {
     std::vector<uint32_t> bgra(size_t(w) * h);

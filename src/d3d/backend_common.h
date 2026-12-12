@@ -31,6 +31,7 @@
 #include "d3d/d3d8.h"
 #include "d3d/occlusion.h"
 #include "d3d/pass_hlsl.h"
+#include "d3d/simple_dirty.h"
 
 namespace gpu {
 

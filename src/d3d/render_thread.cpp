@@ -368,6 +368,11 @@ private:
     // buffer's address, when they are set; the title points the same header elsewhere before the GPU gets there.
     uint32_t Header(uint32_t header) {
         if (!header || !ring_) return header;
+        if (header_copies_ != g_header_copies) {
+            header_copies_ = g_header_copies;
+            recent_headers_ = {};
+            headers_.clear();
+        }
         // vertex buffer, index buffer and palette headers are 12 bytes: reading 20 can run off the end of the heap
         const uint32_t type = kernel::R32(header) & 0x70000;  // 0 vertex, 0x10000 index, 0x30000 palette
         uint8_t now[kHeaderBytes] = {};
@@ -579,6 +584,7 @@ private:
     std::array<Recent<uint64_t>, 64> recent_uses_{};
     uint32_t ring_ = 0;
     uint64_t ring_pos_ = 0;
+    uint32_t header_copies_ = 0;  // g_header_copies when headers_ was last emptied
     Batch* cur_ = nullptr;
     State sent_;  // the state as the render thread will have it
     std::unordered_map<uint32_t, uint64_t> last_use_;

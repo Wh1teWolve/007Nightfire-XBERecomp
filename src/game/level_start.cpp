@@ -1,3 +1,4 @@
+#include "common/save_keep.h"
 #include "game/level_start.h"
 
 #include "game/pistol_choice.h"
@@ -5,6 +6,7 @@
 
 namespace {
 uint32_t g_starts = 0;
+save::Keep g_keep{g_starts};
 }
 
 uint32_t game::LevelStarts() { return g_starts; }

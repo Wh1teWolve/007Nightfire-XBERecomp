@@ -1,3 +1,4 @@
+#include "common/save_keep.h"
 #include "game/laser_sight.h"
 
 #include <algorithm>
@@ -57,6 +58,7 @@ struct Sight {
     uint32_t frame = 0;
 };
 std::array<Sight, kPlayers> g_sights;
+save::Keep g_keep{g_sights};
 
 struct Drawing {
     bool on = false;
