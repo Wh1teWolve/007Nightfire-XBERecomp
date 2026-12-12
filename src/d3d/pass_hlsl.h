@@ -177,12 +177,14 @@ float3 View(float2 px) {
     return float3((ndc - proj.zw) * proj.xy * z, z);
 }
 static const float kDither[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
-// normal from the nearer neighbour each way: no bend over depth edges
+// normal from the nearer neighbour each way, for no bend over depth edges; past the view's edge there is none
 float3 Normal(float2 px, float3 c) {
     float3 l = View(px - float2(1, 0)), r = View(px + float2(1, 0));
     float3 u = View(px - float2(0, 1)), d = View(px + float2(0, 1));
-    float3 dx = abs(r.z - c.z) < abs(c.z - l.z) ? r - c : c - l;
-    float3 dy = abs(d.z - c.z) < abs(c.z - u.z) ? d - c : c - u;
+    bool right = l.x == c.x || (r.x != c.x && abs(r.z - c.z) < abs(c.z - l.z));
+    bool down = u.y == c.y || (d.y != c.y && abs(d.z - c.z) < abs(c.z - u.z));
+    float3 dx = right ? r - c : c - l;
+    float3 dy = down ? d - c : c - u;
     return normalize(cross(dx, dy));
 }
 // opt: world radius, most pixels it may span; out: occlusion, view z
