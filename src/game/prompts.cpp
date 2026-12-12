@@ -292,7 +292,6 @@ X86_FUNC(sub_00069C50) {
     std::vector<Key> keys;
     bool match_end = game::MatchEndWaits() && input::KeyboardActive();
     if (title || match_end || (input::CursorShown() && Legend(text))) keys = MenuKeys(text);
-    if (title || (input::CursorShown() && Legend(text))) keys = MenuKeys(text);
     if (game::IsOptionsLabel(text)) keys = {{'S', input::FirstKey("settings_panel")}};
     ShownKeys shown(keys);
     __imp__sub_00069C50(ctx, base);

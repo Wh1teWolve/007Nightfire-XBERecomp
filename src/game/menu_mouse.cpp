@@ -9,6 +9,7 @@
 #include "common/mouse_keyboard.h"
 #include "core/log.h"
 #include "game/achievements_screen.h"
+#include "game/cheats_screen.h"
 #include "game/main_menu.h"
 #include "game/name_entry.h"
 #include "game/options_label.h"
@@ -350,6 +351,7 @@ X86_FUNC(sub_00095A80) {
         game::UpdateAchievementsScreen(ctx, page);
     }
     __imp__sub_00095A80(ctx, base);
+    if (input && current) game::UpdateCheatsScreen(ctx, record);
 }
 
 // as the records hold it: a menu run on the right button's back missed the pause page for a frame
