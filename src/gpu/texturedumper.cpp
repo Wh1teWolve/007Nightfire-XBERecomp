@@ -32,6 +32,7 @@
 
 #include "app/app.h"
 #include "common/options.h"
+#include "common/resources.h"
 #include "core/log.h"
 #include "gpu/shaders.h"
 
@@ -505,7 +506,7 @@ bool LatchSettings() {
     Latched now{s.custom_textures, game::Opt().hd_textures, s.dump_textures, s.texture_dump_format};
     if (now == g.set) return false;
     g.set = now;
-    g.root = app::ExeDir() / "textures";
+    g.root = game::Resource("textures");
     if (now.dumping) {
         g.dump_dir = g.root / "dumps";
         std::error_code ec;

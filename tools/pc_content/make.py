@@ -1,11 +1,11 @@
 """Makes the PC version's maps, guns and characters for the game, from your own copies of both versions.
 
     python tools/pc_content/make.py "<the PC disc: its .iso, drive or folder>" [--assets assets]
-                                    [--out out/build/release] [--only maps characters guns]
+                                    [--out resources] [--only maps characters guns]
 
 All of it is optional: the game leaves out what it does not find. The Xbox version's files are read from assets/, where
 the build has them; those and the PC's are unpacked into .local/pc_content, which a second run reads again and which can
-be deleted. The results are xray\\ and maps\\ beside nightfire.exe. They are the games' own material: they stay out of
+be deleted. The results are xray\\ and maps\\ in resources/, where the game looks. They are the games' own material: they stay out of
 git, and are not to be passed on. Needs Python 3 with numpy and Pillow, and clang (as the build does). The maps take
 most of an hour, the rest a few minutes.
 """
@@ -63,7 +63,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("pc", help="the PC version's disc image (.iso), its drive or folder, or its assets.007")
     ap.add_argument("--assets", default=os.path.join(REPO, "assets"), help="the Xbox version's files")
-    ap.add_argument("--out", default=os.path.join(REPO, "out", "build", "release"), help="the folder nightfire.exe is in")
+    ap.add_argument("--out", default=os.path.join(REPO, "resources"), help="the resources folder")
     ap.add_argument("--only", nargs="+", choices=PARTS, default=PARTS)
     args = ap.parse_args()
     disc, xbox = PcDisc(args.pc), Xbox(args.assets)

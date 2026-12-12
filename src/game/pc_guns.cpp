@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "common/save_keep.h"
+#include "common/resources.h"
 #include "core/log.h"
 #include "game/bones.h"
 #include "game/pc_guns.h"
@@ -291,10 +292,7 @@ void Place(const Placing& p, Bone& bone) {
 // many of the first model's groups are the gun, and the console arms' bones
 void Read(Gun& gun) {
     gun.read = true;
-    wchar_t path[MAX_PATH];
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    std::wstring s = path;
-    std::ifstream in(s.substr(0, s.find_last_of(L"\\/") + 1) + L"xray\\" + gun.file, std::ios::binary);
+    std::ifstream in(game::Resource("xray") / gun.file, std::ios::binary);
     if (!in) return;
     Reader r;
     r.b.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());

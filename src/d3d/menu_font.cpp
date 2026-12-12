@@ -1,7 +1,7 @@
 // The game's letters drawn from a font file. default.xbe has one typeface, ITC Conduit, on two sheets, capitals 12 and 15
 // texels high, and Driving.xbe a lighter cut of it on a third. No enlarging gives such small letters their curves back,
-// but the typeface's own file does. It can't come with the source: the player puts a copy, or another font, in the fonts
-// folder beside nightfire.exe, and without one the game's letters are only enlarged (sharp_art.cpp). Each letter is made
+// but the typeface's own file does. It can't come with the source: the player puts a copy, or another font, in
+// resources\fonts, and without one the game's letters are only enlarged (sharp_art.cpp). Each letter is made
 // to fill the box its own one fills, so words keep their width, and is drawn a little wider, as the game has a bolder cut.
 #include "d3d/menu_font.h"
 
@@ -17,6 +17,7 @@
 #include <unordered_map>
 
 #include "app/app.h"
+#include "common/resources.h"
 #include "core/log.h"
 #include "d3d/menu_font_letters.h"
 
@@ -94,7 +95,7 @@ class FontFile {
 
     // the game's typeface if it is there, else the first font by name
     static std::filesystem::path Find() {
-        std::filesystem::path folder = app::ExeDir() / "fonts", best;
+        std::filesystem::path folder = game::Resource("fonts"), best;
         std::error_code none;
         for (const auto& entry : std::filesystem::directory_iterator(folder, none)) {
             std::wstring ending = entry.path().extension().wstring();

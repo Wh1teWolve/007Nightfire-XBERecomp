@@ -90,7 +90,7 @@ struct Options {
     bool blood = true;  // a bullet's hit on a character sprays blood (src/game/blood.cpp)
     uint32_t ragdolls = 1;  // not 0: the dead go limp after their death animation (src/game/ragdoll.cpp). Older settings have 2 too
     bool feet_on_ground = true;  // characters' feet follow slopes and steps (src/game/feet.cpp)
-    bool hit_sound = true;  // a tick when player 1's shot hits a character, hitmarker.wav beside the exe if there
+    bool hit_sound = true;  // a tick when player 1's shot hits a character, resources\hitmarker.wav if there
     bool pc_characters = false;  // the PC version's characters in place of the Xbox's, where xray\ has them (src/game/xray.cpp)
     bool xray_skeletons = true;  // x-ray shows skeletons inside see-through bodies; off, only the hidden guns
     bool xray_filter = true;  // x-ray vision looks like x-ray film: grey, hard contrast

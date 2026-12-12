@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "common/save_keep.h"
+#include "common/resources.h"
 #include "core/log.h"
 #include "game/pc_guns.h"
 #include "kernel/memory.h"
@@ -97,10 +98,7 @@ uint32_t Keep(const uint8_t* from, uint32_t size) {
 void Read() {
     if (g_read) return;
     g_read = true;
-    wchar_t path[MAX_PATH];
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    std::wstring s = path;
-    std::ifstream in(s.substr(0, s.find_last_of(L"\\/") + 1) + L"xray\\pc_guns.snd", std::ios::binary);
+    std::ifstream in(game::Resource("xray") / "pc_guns.snd", std::ios::binary);
     std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     size_t p = 0;
     bool ok = true;

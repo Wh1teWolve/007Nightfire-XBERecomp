@@ -5,7 +5,7 @@
 The PC version's x-ray view shows some characters' underwear: textures of their own that its models switch to. Where
 a PC character has the console's art (its texture the same picture), its underwear texture fits the console model as
 it is. This reads those from the PC data, packs them as the console's DXT1, and writes them to
-out/build/release/xray/<console texture>.xry, where nightfire.exe looks for them. They are the game's art: they stay
+resources/xray/<console texture>.xry, where nightfire.exe looks for them. They are the game's art: they stay
 out of git, and only your own build has them.
 """
 import argparse
@@ -163,7 +163,7 @@ def levels(img):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("source", help="the PC disc image (.iso), or its assets.007")
-    ap.add_argument("--out", default=os.path.join(REPO, "out", "build", "release", "xray"))
+    ap.add_argument("--out", default=os.path.join(REPO, "resources", "xray"))
     args = ap.parse_args()
     with open(args.source, "rb") as f:
         start = iso_file(f, ARCHIVE)[0] if args.source.lower().endswith(".iso") else 0

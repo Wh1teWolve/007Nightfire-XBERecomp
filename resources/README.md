@@ -1,0 +1,33 @@
+# Resources
+
+Everything you add to the game yourself goes in this folder. All of it is optional, and git ignores it: these files are yours, the games' or a font foundry's, so don't pass them on or commit them.
+
+The game looks for a folder named `resources` beside `nightfire.exe`, or in any folder above it. When you build from source that is this folder. With a release it is the one that comes in the zip.
+
+| Put here | What it does | Where to get it |
+| --- | --- | --- |
+| `icon.ico` | The icon of the window and the taskbar. If it is here when you build, `nightfire.exe` gets it too. | Any Windows icon. To make one from a picture on a white background: `python tools/exe_icon/make_icon.py picture.png resources/icon.ico` |
+| `fonts\conduit-itc-regular.otf` | Crisp menu and HUD letters, with Sharp Text And HUD on. Without it the game's small letters are enlarged. | ITC Conduit is the game's typeface and is sold by its foundry. Without that file the first other `.otf` or `.ttf` in `fonts` is used. |
+| `xray\` and `maps\` | The PC version's characters, guns and twelve multiplayer maps. | `python tools/pc_content/make.py "PC disc.iso"` makes both from your own PC disc. |
+| `textures\hd\` | Sharper textures, with HD Textures on. | `python tools/hd_textures/make_pack.py --esrgan FOLDER` makes them from your own game files. |
+| `textures\replacement\` | Your own `.png` or `.dds` pictures in place of the game's, with Texture Replacement on. | Texture Dumping saves the game's to `textures\dumps`, under the names to use. |
+| `hitmarker.wav` | The sound of Hit Sound. | Any `.wav` file. |
+| `cursor.png` or `cursor.dds` | The menus' mouse pointer. | Any picture, its top left corner the tip. |
+| `splash.png` or `splash.bmp` | A picture shown as the game starts. | Any picture. |
+
+A full folder looks like this:
+
+```
+resources\
+    icon.ico
+    hitmarker.wav
+    cursor.png
+    splash.png
+    fonts\conduit-itc-regular.otf
+    maps\
+    xray\
+    textures\hd\
+    textures\replacement\
+```
+
+The game's own files do not go here but in the `assets` folder, as the main README says.

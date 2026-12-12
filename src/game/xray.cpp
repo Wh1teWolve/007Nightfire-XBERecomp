@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "common/options.h"
+#include "common/resources.h"
 #include "common/save_keep.h"
 #include "core/log.h"
 #include "game/pc_fighters.h"
@@ -23,7 +24,7 @@
 // night vision (1) and infrared (2); 0xB4EC0 runs it for a player each frame. Here infrared steps on to x-ray (3) and
 // x-ray back to off. While it is on, some characters' clothes textures show what the PC version showed instead: the
 // PC's own underwear textures where its characters share the console's art (Kiko's party dress, Alura's combat
-// outfit), as DXT1 files in xray\ beside nightfire.exe that tools/pc_content/make.py makes from the player's own PC
+// outfit), as DXT1 files in resources\xray that tools/pc_content/make.py makes from the player's own PC
 // disc. They are the game's art, so they are not in git.
 //
 // A loaded texture keeps its "KXT" record in memory: the name at +0x34, and at +0x54 the number of the texture the
@@ -184,10 +185,8 @@ bool g_loaded = false;
 save::Keep g_keep{g_swaps, g_models, g_meshes, g_pictures, g_gun_matrix, g_on, g_applied, g_loaded};
 
 std::wstring Folder() {
-    wchar_t path[MAX_PATH];
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    std::wstring s = path;
-    return s.substr(0, s.find_last_of(L"\\/") + 1) + L"xray\\";
+    static const std::wstring folder = game::Resource("xray").wstring() + L"\\";
+    return folder;
 }
 
 // xray\<texture>.xry: "XRY1", width, height, then DXT1 levels down to 1x1
@@ -200,7 +199,7 @@ void Load() {
     std::wstring dir = Folder();
     HANDLE h = FindFirstFileW((dir + L"*.xry").c_str(), &f);
     if (h == INVALID_HANDLE_VALUE) {
-        LOGR("xray: no textures in xray\\ (tools/xray/make_xray.py makes them from the PC disc)");
+        LOGR("xray: no textures in xray\\ (tools/pc_content makes them from the PC disc)");
         return;
     }
     do {

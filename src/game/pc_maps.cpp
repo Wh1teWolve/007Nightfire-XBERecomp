@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "core/log.h"
+#include "common/resources.h"
 #include "game/pc_maps.h"
 #include "game/pc_sight.h"
 #include "game/ravine.h"
@@ -120,10 +121,7 @@ std::vector<uint8_t> g_file;
 uint32_t g_extra = 0;  // bytes the package being read is to grow by
 
 std::wstring Path(const std::string& name, const wchar_t* ending = L".bin") {
-    wchar_t path[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    std::wstring s = path;
-    return s.substr(0, s.find_last_of(L"\\/") + 1) + L"maps\\" + std::wstring(name.begin(), name.end()) + ending;
+    return game::Resource("maps").wstring() + L"\\" + std::wstring(name.begin(), name.end()) + ending;
 }
 
 const Header& Head() { return *reinterpret_cast<const Header*>(g_file.data()); }

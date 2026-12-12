@@ -8,7 +8,7 @@
 // IMPACT EFFECTS gives every solid material dust and smoke in its colour and sizes them, and the flash less, by IMPACT SIZE.
 // BLOOD makes a bullet's contact with a character (object type 2) as the unused LAST entry (22), which has nothing,
 // for the call, and sprays blood (blood.cpp) in its place. HIT SOUND plays a short tick on the host when player 1's
-// shot hits a character, hitmarker.wav beside the exe in place of the built in one.
+// shot hits a character, resources\hitmarker.wav in place of the built in one.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -41,6 +41,7 @@
 #include "game/pc_maps.h"
 #include "game/stains.h"
 #include "common/options.h"
+#include "common/resources.h"
 #include "core/log.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -214,7 +215,7 @@ void ApplyTable() {
     }
 }
 
-// Hit sound: a 50 ms tick, or hitmarker.wav beside the exe.
+// Hit sound: a 50 ms tick, or resources\hitmarker.wav.
 
 constexpr uint32_t kRate = 44100;
 constexpr double kTickSeconds = 0.05;
@@ -256,11 +257,7 @@ std::vector<uint8_t> Tick() {
 }
 
 std::vector<uint8_t> LoadHitSound() {
-    wchar_t path[MAX_PATH] = {};
-    DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
-    std::wstring file(path, length);
-    file = file.substr(0, file.find_last_of(L"\\/") + 1) + L"hitmarker.wav";
-    std::ifstream in(file, std::ios::binary);
+    std::ifstream in(game::Resource("hitmarker.wav"), std::ios::binary);
     if (in) {
         std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         if (bytes.size() > 44) {

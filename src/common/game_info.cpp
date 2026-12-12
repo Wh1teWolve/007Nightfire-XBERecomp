@@ -20,6 +20,7 @@
 #include "common/options.h"
 #include "common/pad_binds.h"
 #include "common/photo_mode.h"
+#include "common/resources.h"
 #include "common/save_state.h"
 #include "common/screenshot.h"
 #include "core/input.h"
@@ -87,6 +88,18 @@ void* MenuCursor() {
 bool SwallowKeyMenu(uintptr_t command, intptr_t* result) {
     if ((command & kSysCommandMask) != SC_KEYMENU) return false;
     return Take(result);
+}
+
+// the player's icon on the window and the taskbar; the exe's own is set when it is built (CMakeLists.txt)
+void WindowOpened(void* hwnd) {
+    std::wstring file = Resource("icon.ico").wstring();
+    auto set = [&](WPARAM kind, int across, int down) {
+        HANDLE icon = LoadImageW(nullptr, file.c_str(), IMAGE_ICON, GetSystemMetrics(across), GetSystemMetrics(down), LR_LOADFROMFILE);
+        if (icon) SendMessageW(static_cast<HWND>(hwnd), WM_SETICON, kind, LPARAM(icon));
+    };
+    set(ICON_BIG, SM_CXICON, SM_CYICON);
+    set(ICON_SMALL, SM_CXSMICON, SM_CYSMICON);
+    input::StartMouse(hwnd);
 }
 
 bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
@@ -336,6 +349,13 @@ int KeyboardPort() {
 
 }  // namespace game
 
+// resources\splash.png or .bmp, for the runtime, which puts the ending to it
+static const std::wstring kSplash = [] {
+    std::filesystem::path bitmap = game::Resource("splash.bmp");
+    std::error_code ec;
+    return (std::filesystem::exists(bitmap, ec) ? bitmap : game::Resource("splash.png")).replace_extension().wstring();
+}();
+
 // what the runtime asks of the game; strings must be set, hooks may stay null
 const app::GameInfo app::kGame = {
     .title = L"007: Nightfire - XBE Recomp", // window, splash and compiler
@@ -343,7 +363,7 @@ const app::GameInfo app::kGame = {
     .name = L"007Nightfire",                // window classes, crash dumps, handover event
     .log = "007nightfire",                  // log file prefix
     .settings = "settings.toml",            // settings file beside the exe
-    .splash = L"splash",                    // optional splash.png or splash.bmp beside the exe
+    .splash = kSplash.c_str(),              // optional
     .missing = L"Put the game in the assets folder: its disc image (.iso), or default.xbe with its folders beside it.",
     .images = {{"default.xbe", "nightfire"},  // each recompiled xbe and its runtime, which nightfire.exe loads
                {"Driving.xbe", "driving"}},
@@ -422,7 +442,7 @@ const app::GameInfo app::kGame = {
     .save = game::Save,                     // writes more into it
     .init = game::Init,                     // after the settings load, before the window and boot
     .loaded = nullptr,                      // image in memory, before its entry point runs
-    .window = input::StartMouse,            // the game window is up
+    .window = game::WindowOpened,           // the game window is up
     .message = game::Message,               // window messages first; true takes one
     .ui = app::DrawUi,                      // ImGui drawing each frame
     .pad = game::Pad,                       // changes a polled pad

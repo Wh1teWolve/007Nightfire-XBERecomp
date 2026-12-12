@@ -1,4 +1,5 @@
 #include "game/ravine.h"
+#include "common/resources.h"
 
 #include <algorithm>
 #include <array>
@@ -49,10 +50,7 @@ struct Point { float x, y, z; };
 
 const std::vector<uint8_t>& File() {
     static const std::vector<uint8_t> file = [] {
-        wchar_t path[MAX_PATH] = {};
-        GetModuleFileNameW(nullptr, path, MAX_PATH);
-        std::wstring s = path;
-        std::ifstream in(s.substr(0, s.find_last_of(L"\\/") + 1) + L"maps\\ravine.nav", std::ios::binary);
+        std::ifstream in(game::Resource("maps") / "ravine.nav", std::ios::binary);
         std::vector<uint8_t> v((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         const Header* h = reinterpret_cast<const Header*>(v.data());
         if (v.size() > sizeof(Header) && !std::memcmp(h->magic, "NFRV", 4) && h->version == 1 && h->size == v.size() - sizeof(Header)) return v;

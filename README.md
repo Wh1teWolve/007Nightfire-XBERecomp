@@ -35,7 +35,7 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 
 ### Graphics
 - **Renderer** - Choose between DirectX 12, DirectX 11 and Vulkan, which can be switched while the game is running.
-- **HD Textures** - Draws the sharper textures in the `textures\hd` folder beside the exe, where an HD texture pack goes. TOGGLE HD TEXTURES in the key bindings switches it as you play.
+- **HD Textures** - Draws the sharper textures in the `textures\hd` folder in [resources](resources/README.md), where an HD texture pack goes. TOGGLE HD TEXTURES in the key bindings switches it as you play.
 - **Ambient Occlusion** - Adds screen space ambient occlusion, creating soft contact shadows where surfaces meet. Choose between SSAO and GTAO.
 - **Multisample Antialiasing (MSAA)** - Enables 2x, 4x or 8x MSAA to smooth jagged edges while preserving a sharp image, or Temporal Antialiasing (TAA).
 - **Contact Shadows** - Adds small shadows right under and beside things, on foot and while driving.
@@ -69,14 +69,14 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - **Impact Size** - Sizes the dust and smoke at a bullet's hit, from 100% (the original) to 400%.
 - **Ragdolls** - A character who dies goes limp once the death animation has played, and settles on steps, railings and against walls. Bodies move when they are shot or walked into. The bodies of multiplayer players keep the animations.
 - **Blood** - A bullet's hit on a character sprays blood, splashes the floor and walls and stains the character where it went in and out. The oldest splashes fade as new ones land. In multiplayer players bleed too, and a body and its blood stay until the same player or bot dies again. Turning it off also removes the blood already there.
-- **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` beside the exe to replace it.
+- **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` in `resources` to replace it.
 
 ### Characters
-- **Character Models** - Xbox or PC. PC draws the PC version's characters, with their heads and clothes, where the `xray` folder beside the exe has them.
+- **Character Models** - Xbox or PC. PC draws the PC version's characters, with their heads and clothes, where `resources\xray` has them.
 - **Feet On Slopes And Steps** - Characters bend their legs so that both feet rest on the ground under them.
-- **PC Maps** - twelve multiplayer maps of the PC version, with working doors, lifts and ladders and routes for the computer players, after the Xbox's own in the map list, where the `maps` folder beside the exe has them.
-- **Q and Zoe** - two of the PC version's multiplayer characters, after the Xbox's own in the player and bot lists, where the `xray` folder has them.
-- **PC Weapons** - one more weapon set for multiplayer: the PC version's P90, silenced MP9 and minigun, with their own sounds, beside the P99 and the sniper rifle, where the `xray` folder has them. The P90 also lies in The Nightshift, Chain Reaction, Phoenix Fire and Countdown, where some of Drake's guards carry it.
+- **PC Maps** - twelve multiplayer maps of the PC version, with working doors, lifts and ladders and routes for the computer players, after the Xbox's own in the map list, where `resources\maps` has them.
+- **Q and Zoe** - two of the PC version's multiplayer characters, after the Xbox's own in the player and bot lists, where `resources\xray` has them.
+- **PC Weapons** - one more weapon set for multiplayer: the PC version's P90, silenced MP9 and minigun, with their own sounds, beside the P99 and the sniper rifle, where `resources\xray` has them. The P90 also lies in The Nightshift, Chain Reaction, Phoenix Fire and Countdown, where some of Drake's guards carry it.
 - **Custom weapon set** - pick a multiplayer match's six weapons yourself, from all of the console's and the PC guns: choose Custom under Player Mods and confirm. The choice is kept.
 - **X-Ray Skeletons** - The x-ray glasses show guards see-through with a skeleton inside. Off, guards stay as they are and only their hidden guns show.
 - **X-Ray Filter** - X-ray vision looks like x-ray film: black and white with hard contrast. Off, the scene keeps its own colours.
@@ -85,8 +85,8 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - Hold **Tab** (rebindable as WEAPON WHEEL) and point the mouse at a weapon on the outer ring or a gadget on the inner ring, then let go to take it out. The game's own switching rules apply, so the wheel doesn't open where the game wouldn't let you switch. Icons from [game-icons.net](https://game-icons.net) (CC BY 3.0) by Skoll, Delapouite and Lorc; see [tools/wheel_icons](tools/wheel_icons).
 
 ### Textures
-- **Texture Replacement** - Replaces the game's textures with your own `.dds` or `.png` images in the `textures\replacement` folder beside the exe. They go before HD Textures where both have one.
-- **Texture Dumping** - Saves every texture the game uses into the `textures\dumps` folder beside the exe as you play.
+- **Texture Replacement** - Replaces the game's textures with your own `.dds` or `.png` images in the `textures\replacement` folder in [resources](resources/README.md). They go before HD Textures where both have one.
+- **Texture Dumping** - Saves every texture the game uses into the `textures\dumps` folder in `resources` as you play.
 - **Dump Format** - Choose between PNG or DDS, which keeps the original compression and mipmaps.
 - **HD texture pack** - [tools/hd_textures](tools/hd_textures/make_pack.py) makes a pack for HD Textures out of your own copy of the game: the world, people and things on foot, driving and in the PC maps, four times as large through [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN). Text, HUD and menus have their own setting, and blood and effects stay as they are.
 
@@ -111,8 +111,8 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - **Screenshots** - <kbd>F12</kbd> (rebindable) saves the picture without the Settings overlay to the `Screenshots` folder beside the exe.
 
 ### Miscellaneous
-- **Boot Splash** - Place a `splash.png` (or `.bmp`) beside the exe to display a splash screen at launch.
-- **Custom Menu Cursor** - Place a `cursor.png` (or `cursor.dds`) beside the exe to replace the Windows arrow in the game's menus.
+- **Boot Splash** - Place a `splash.png` (or `.bmp`) in `resources` to display a splash screen at launch.
+- **Custom Menu Cursor** - Place a `cursor.png` (or `cursor.dds`) in `resources` to replace the Windows arrow in the game's menus.
 
 ## System Requirements
 ### Minimum
@@ -157,7 +157,7 @@ Install [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) and 
 - When it finishes, run `out\build\release\nightfire.exe`.
 
 ## Optional Extras
-None of these are needed to build or play. They are made on your PC from your own files, and are not to be passed on.
+None of these are needed to build or play. Everything you add goes in one folder, `resources`; [its README](resources/README.md) lists what goes where. They are your own files or made from them, and are not to be passed on.
 
 ### PC Content (optional)
 The PC version's twelve multiplayer maps, its P90, silenced MP9 and minigun, and its characters, Q and Zoe among them, are converted from your own PC disc. It needs [Python 3](https://www.python.org/downloads/) with two packages, the build tools above, and the extracted Xbox files in `assets`:
@@ -165,20 +165,20 @@ The PC version's twelve multiplayer maps, its P90, silenced MP9 and minigun, and
 pip install numpy pillow
 python tools/pc_content/make.py "D:\path\to\the PC disc.iso"
 ```
-The disc's drive or a folder with its files will do in place of the `.iso`. The guns and characters take a few minutes, the maps about an hour; `--only characters guns` leaves the maps out, and `--out` names another game folder than `out\build\release`. The `maps` and `xray` folders it makes go beside `nightfire.exe`. Without them the game shows only what the Xbox version has.
+The disc's drive or a folder with its files will do in place of the `.iso`. The guns and characters take a few minutes, the maps about an hour; `--only characters guns` leaves the maps out. They go into `resources\maps` and `resources\xray`. Without them the game shows only what the Xbox version has.
 
 ### HD Textures (optional)
 A pack of sharper textures, made out of your own game files with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases) (the `ncnn-vulkan` download for Windows, unpacked to a folder). It needs a graphics card with Vulkan, about 2 GB of space and some patience:
 ```
-python tools/hd_textures/make_pack.py --esrgan "C:\path\to\realesrgan" --out out/build/release/textures/hd
+python tools/hd_textures/make_pack.py --esrgan "C:\path\to\realesrgan"
 ```
-`--maps out/build/release/maps` adds the PC maps' textures.
+It goes into `resources\textures\hd`. `--maps resources/maps` adds the PC maps' textures.
 
 ### Menu Font (optional)
-The game's letters are small pictures of the ITC Conduit typeface. Enlarging them only goes so far, so with a font file in a `fonts` folder beside `nightfire.exe`, Sharp Text And HUD draws them from it. ITC Conduit is sold by its foundry and can't be included; its regular weight, as `fonts\conduit-itc-regular.otf`, gives the game's own look. Without that file the first `.otf` or `.ttf` in the folder is used, each letter fitted to the space of the game's. Without any font the game's letters are enlarged.
+The game's letters are small pictures of the ITC Conduit typeface, and enlarging them only goes so far. With a font file in `resources\fonts`, Sharp Text And HUD draws them from it. ITC Conduit is sold by its foundry and can't be included; its regular weight, as `conduit-itc-regular.otf`, gives the game's own look. Any other `.otf` or `.ttf` works too, each letter fitted to the space of the game's. Without a font the game's letters are enlarged.
 
 ### Icon (optional)
-`nightfire.exe` gets an icon when `res\nightfire.ico` is there as you build. `python tools/exe_icon/make_icon.py picture.png res/nightfire.ico` makes one from a picture on white.
+The project comes without an icon. Put one of your own in `resources` as `icon.ico`: the game's window shows it, and if it is there as you build, `nightfire.exe` gets it too. `python tools/exe_icon/make_icon.py picture.png resources/icon.ico` makes one from a picture on a white background.
 
 ## Credits
 - **[TGP482](https://github.com/TGP482)** made the [original port](https://github.com/TGP482/007Nightfire-XBERecomp) this is a fork of, and the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool under it, with **[Joshhhuaaa](https://github.com/Joshhhuaaa)**. The renderers, the settings overlay, widescreen, mouse and keyboard, controller support, MSAA, SMAA, HDR and much else are theirs. The Sponsor button on this page goes to them.

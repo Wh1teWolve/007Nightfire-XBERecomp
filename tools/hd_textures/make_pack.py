@@ -1,6 +1,6 @@
 """Makes a pack of sharper textures from your own copy of the game.
 
-    python tools/hd_textures/make_pack.py --esrgan DIR --out "<the game's folder>/textures/hd"
+    python tools/hd_textures/make_pack.py --esrgan DIR [--out resources/textures/hd]
 
 It reads the textures of the world and all in it from the game's files (assets/ by default), on foot and driving, and
 from the PC maps when --maps names their folder. It leaves out text, HUD, menus, blood and effects. It enlarges each
@@ -191,7 +191,7 @@ def main():
     ap.add_argument("--assets", default=os.path.join(textures.REPO, "assets"))
     ap.add_argument("--maps", help="the folder with the PC maps, when you have them")
     ap.add_argument("--esrgan", required=True, help="the folder with realesrgan-ncnn-vulkan.exe")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", default=os.path.join(textures.REPO, "resources", "textures", "hd"))
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 4), help="processes; fewer need less memory")
     args = ap.parse_args()
     out = os.path.abspath(args.out)

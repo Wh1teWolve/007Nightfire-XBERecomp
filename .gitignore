@@ -27,9 +27,10 @@ settings.toml
 # Local temporary folder
 .local
 
-# exe icon: third-party art, made locally by tools/exe_icon/make_icon.py
-/res/nightfire.ico
-/res/nightfire_preview.png
+# what the player adds: the icon, fonts, textures, the PC version's maps and so on
+/resources/*
+!/resources/README.md
+/res/
 
 # weapon wheel icons drawn from the game's own models (its art: never committed)
 /tools/wheel_icons/png_game/
@@ -49,7 +50,3 @@ __pycache__/
 *.ttf
 hitmarker.wav
 achievements.toml
-/maps/
-/xray/
-/textures/
-/fonts/

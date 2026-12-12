@@ -22,6 +22,9 @@ del /q "%ZIP%" 2>nul
 rem an empty assets folder beside the exe, where the game (files or .iso) goes
 rd /s /q "%OUT%\release" 2>nul
 mkdir "%OUT%\release\assets"
+rem and one for what the player adds
+mkdir "%OUT%\release\resources"
+copy /y resources\README.md "%OUT%\release\resources\" >nul
 rem the licences of others' work in the exe
 mkdir "%OUT%\release\licenses"
 copy /y third_party\nightfire_remastered\LICENSE "%OUT%\release\licenses\nightfire_remastered.txt" >nul
@@ -32,4 +35,4 @@ rem starts
 del /q "%OUT%\compiler\*.dll" 2>nul
 for %%f in (msvcp140 vcruntime140) do copy /y "%VCRUNTIME%\%%f.dll" "%OUT%\compiler\" >nul
 rem the compiler folder without its work folder: no game code goes in the zip, the first start builds it
-7z a "%ZIP%" ".\%OUT%\%LAUNCHER%.exe" ".\%OUT%\%GAME_RUNTIME%.dll" ".\%OUT%\%DRIVING_RUNTIME%.dll" ".\%OUT%\dxcompiler.dll" ".\%OUT%\dxil.dll" ".\%OUT%\release\assets" ".\%OUT%\compiler" ".\%OUT%\FSR" .\README.md .\LICENSE .\THIRD_PARTY.md "%OUT%\release\licenses" "%SDK%\THIRD_PARTY.txt" "%D3DCOMPILER%" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll" -xr!work
+7z a "%ZIP%" ".\%OUT%\%LAUNCHER%.exe" ".\%OUT%\%GAME_RUNTIME%.dll" ".\%OUT%\%DRIVING_RUNTIME%.dll" ".\%OUT%\dxcompiler.dll" ".\%OUT%\dxil.dll" ".\%OUT%\release\assets" ".\%OUT%\compiler" ".\%OUT%\FSR" .\README.md .\LICENSE .\THIRD_PARTY.md "%OUT%\release\licenses" ".\%OUT%\release\resources" "%SDK%\THIRD_PARTY.txt" "%D3DCOMPILER%" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll" -xr!work
