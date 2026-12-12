@@ -297,6 +297,11 @@ constexpr Entry kEntries[] = {
     // the cheat list
     {"Use cheat", {u"Utiliser le code", u"Cheat benutzen", u"Usa trucco", u"Usar truco", u"Cheat gebruiken", u"Använd fusk"}},
     {"Keypad", {u"Clavier du jeu", u"Tastenfeld", u"Tastierino", u"Teclado del juego", u"Toetsenblok", u"Knappsats"}},
+    {"Choose how to play this mission", {u"Choisissez comment jouer cette mission", u"Wähle, wie du diese Mission spielst", u"Scegli come giocare questa missione", u"Elige cómo jugar esta misión", u"Kies hoe je deze missie speelt", u"Välj hur du spelar det här uppdraget"}},
+    {"Assisted", {u"Assistée", u"Geführt", u"Assistita", u"Asistida", u"Met hulp", u"Med hjälp"}},
+    {"Manual", {u"Manuelle", u"Manuell", u"Manuale", u"Manual", u"Handmatig", u"Manuell"}},
+    {"The guided version: automatic driving, scoping and slow motion.", {u"Version guidée : conduite, visée et ralentis automatiques.", u"Geführte Version: Fahren, Zielen und Zeitlupe automatisch.", u"Versione guidata: guida, mirino e rallentatore automatici.", u"Versión guiada: conducción, mira y cámara lenta automáticas.", u"Begeleide versie: rijden, richten en slow motion automatisch.", u"Guidad version: automatisk körning, sikte och slow motion."}},
+    {"The full version: you drive and aim yourself.", {u"Version complète : vous conduisez et visez vous-même.", u"Volle Version: du fährst und zielst selbst.", u"Versione completa: guidi e miri tu.", u"Versión completa: conduces y apuntas tú.", u"Volledige versie: je rijdt en richt zelf.", u"Full version: du kör och siktar själv."}},
     {"List of cheats", {u"Liste des codes", u"Cheat-Liste", u"Elenco dei trucchi", u"Lista de trucos", u"Lijst met cheats", u"Lista över fusk"}},
     {"Every code in the game, and what it does", {u"Tous les codes du jeu et leurs effets", u"Alle Codes des Spiels und was sie bewirken", u"Tutti i codici del gioco e i loro effetti", u"Todos los códigos del juego y lo que hacen", u"Alle codes van het spel en wat ze doen", u"Alla koder i spelet och vad de gör"}},
     {"Earned in play", {u"À gagner en jeu", u"Erspielbar", u"Ottenibile giocando", u"Se gana jugando", u"Te verdienen", u"Kan vinnas i spelet"}},

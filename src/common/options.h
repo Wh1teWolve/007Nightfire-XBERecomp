@@ -128,6 +128,7 @@ struct Options {
     // PPK, 3 the P99, 4 the gold P99
     uint32_t mission_pistol = 0;
     bool gold_guns = true;  // in multiplayer, the pistols whose upgrade was won are gold
+    bool paris_manual = false;  // the last answer to how to drive Paris Prelude (src/game/paris_drive.cpp)
     uint32_t driving_cheats = 0;  // those on, DrivingCheat (common/driving_cheats.h)
     // the HUD (src/game/sharp_hud.cpp, src/game/health_bar.cpp, src/game/name_colours.cpp)
     uint32_t crosshair_colour = 0;  // 0 the game's red, then green, cyan, blue, yellow, orange, pink, white, black
