@@ -960,7 +960,7 @@ private:
     Image ao_[2];              // occlusion, then blurred across
     Image beneath_;            // the scene and its depth before the view's first water
     bool beneath_kept_ = false;
-    surfaces::Weather weather_;
+    surfaces::Seen seen_surfaces_;
     // TAA: the frame's scene, and its targets at its size
     TaaFrame taa_frame_;
     struct TaaTargets {
@@ -2406,7 +2406,7 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
     if (!tx.swap && !tx.pack_key && sharp::Wanted(s, d, fi, tx.sharp, presents_)) LatchSharpCopy(tx, d, colours);
     if (stage == 0 && game::MarksSurfaces()) {
         surfaces::Kind kind = surfaces::Of(tx.surface, d, colours);
-        weather_.Saw(kind, presents_);
+        seen_surfaces_.Saw(kind, presents_);
         stages.surface = uint32_t(kind);
     }
     stages.sharp[stage] = tx.swap && tx.sharp.drawn;
@@ -3178,6 +3178,11 @@ bool VulkanBackend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
 void VulkanBackend::DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f) {
     const char* entry = kAoEntries[f.kind];
     AoPass occlusion{.entry = entry, .out = &ao_[0], .depth = &ds};
+    if (f.kind == kAoContact) {
+        AoPass depths{.entry = "depths", .out = &ao_[1], .depth = &ds};
+        if (!DrawAoPass(f, depths)) return;
+        occlusion.src = &ao_[1];
+    }
     if (!DrawAoPass(f, occlusion)) return;
     AoPass blur{.entry = "occlusion_blur", .out = &ao_[1], .src = &ao_[0], .step_x = 1};
     if (!DrawAoPass(f, blur)) return;
@@ -3263,10 +3268,8 @@ void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionMostParams
     if (f.kind == kAoLights) return DrawLights(*rt, *ds, f);
     if (f.kind == kAoSurface) {
         bool late = p[11] != 0;
-        if (late && !beneath_kept_) return;
-        float* weather = f.c + 20 + kSurfaceWeatherAt * 4;
-        weather[1] *= weather_.Snow(presents_);
-        weather[2] *= weather_.Rain(presents_);
+        bool work = seen_surfaces_.Work(f.c + 20, presents_);
+        if (late ? !beneath_kept_ : !work) return;
         return DrawSurfaces(*rt, *ds, f);
     }
     DrawOcclusionPasses(*rt, *ds, f);

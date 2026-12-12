@@ -45,7 +45,7 @@ float Dither(float2 px) { return frac(52.9829189 * frac(dot(px, float2(0.0671105
 // the scene where a ray from c along r meets it, and how surely: 0 missed, 1 met
 float March(float3 c, float3 r, float2 px, int steps, out float3 hit) {
     hit = 0;
-    float len = max(c.z, 1.5) * 1.6 / steps, t = len * (0.4 + Dither(px));
+    float len = max(c.z, 1.5) * 1.6 / steps, t = len * 0.9;
     for (int i = 0; i < steps; i++) {
         float3 at = c + r * t;
         if (at.z < c.z * 0.02) return 0;
@@ -61,8 +61,15 @@ float March(float3 c, float3 r, float2 px, int steps, out float3 hit) {
                 else a = mid;
             }
             q = ToPixel(c + r * b);
+            float there = View(q).z;
             // the gun and hands are not in the room
-            if (View(q).z < 0.7) return 0;
+            if (there < 0.7) return 0;
+            // the edge of something the ray goes on behind
+            if ((c + r * b).z - there > 0.02 * there) {
+                t += len;
+                len *= 1.07;
+                continue;
+            }
             float2 edge = min(ToUv(q), 1 - ToUv(q));
             hit = SceneAt(q);
             return saturate(min(edge.x, edge.y) * 10) * (1 - 0.6 * float(i) / steps);
@@ -223,15 +230,15 @@ float Sparkle(float3 w, float3 view_way, float z) {
     return glint * saturate(1 - length(w.xz - at) / size);
 }
 
-// the flakes between the eye and the scene: its ray walked through three layers of cells, some with a flake
+// the flakes between the eye and the scene: its ray walked through two layers of cells, a flake in each while it snows
 float Flakes(float3 c) {
-    static const float kSide[3] = {0.7, 1.6, 3.5}, kFrom[3] = {0.4, 7, 18}, kTo[3] = {7, 18, 45};
+    static const float kSide[2] = {1.05, 2.6}, kFrom[2] = {0.4, 7}, kTo[2] = {7, 20};
     float3 eye = float3(more[0].w, more[1].w, more[2].w);
     float far = length(c), clear = 1;
     float3 way = World(c / far) - eye;
     way += (abs(way) < 1e-5) * 2e-5;
     float pixel = 2 * proj.y / vp.w;
-    for (int layer = 0; layer < 3; layer++) {
+    for (int layer = 0; layer < 2; layer++) {
         float side = kSide[layer], start = max(kFrom[layer], more[4].x - 1), end = min(far, kTo[layer]);
         if (start >= end) continue;
         float3 from = eye - more[5].xyz * (1 + 0.15 * layer) + float3(17.3, 5.1, 9.7) * layer * side;
@@ -239,17 +246,17 @@ float Flakes(float3 c) {
         float3 go = sign(way), across = abs(side / way);
         float3 next = start + ((cell + max(go, 0)) * side - at) / way;
         float t = start;
-        for (int k = 0; k < 16 && t < end; k++) {
+        for (int k = 0; k < 12 && t < end; k++) {
             float3 h = Hash3(cell + layer * 4099);
-            if (h.x < more[4].y) {
-                float3 flake = (cell + 0.15 + 0.7 * Hash3(cell * 3 + 1187)) * side;
-                flake.x += sin(more[3].x * (0.6 + h.y) + h.z * 6.28) * 0.1;
-                flake.z += cos(more[3].x * (0.5 + h.z) + h.y * 6.28) * 0.1;
+            float own = frac(h.x * 31);
+            if (own < more[4].y) {
+                float3 flake = (cell + 0.15 + 0.7 * h) * side;
+                flake.xz += sin(more[3].x * (0.5 + h.yz) + h.zy * 6.28) * 0.1;
                 float along = dot(flake - from, way);
                 if (along > start && along < end) {
-                    float size = 0.01 + 0.01 * h.y, seen = max(size, along * pixel * 1.5);
+                    float size = 0.01 + 0.01 * own, seen = max(size, along * pixel * 1.5);
                     float a = saturate(1.2 - length(from + way * along - flake) / seen);
-                    a *= a * min(1, size * size / (seen * seen) * 4) * saturate(1.15 - along / 45);
+                    a *= a * min(1, size * size / (seen * seen) * 4) * saturate(1.15 - along / 20);
                     clear *= 1 - a * saturate((along - 0.4) * 2);
                 }
             }
