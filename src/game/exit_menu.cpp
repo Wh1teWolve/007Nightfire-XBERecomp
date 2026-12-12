@@ -203,7 +203,7 @@ void Quit() {
 
 }  // namespace
 
-bool game::QuitAsked() { return g_asking; }
+bool game::QuestionAsked() { return g_asking || CheatWarningUp(); }
 
 // a menu record's message handler, cdecl (record, message, a, b)
 X86_EXTERN_FUNC(__imp__sub_00092C40);

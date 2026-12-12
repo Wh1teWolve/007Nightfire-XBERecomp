@@ -302,6 +302,12 @@ constexpr Entry kEntries[] = {
     {"GOLD PPK", {u"PPK en or", u"Goldene PPK", u"PPK d'oro", u"PPK de oro", u"Gouden PPK", u"Guld-PPK"}},
     {"GOLD P99", {u"P99 en or", u"Goldene P99", u"P99 d'oro", u"P99 de oro", u"Gouden P99", u"Guld-P99"}},
     // the cheat list
+    {"Category", {u"Catégorie", u"Kategorie", u"Categoria", u"Categoría", u"Categorie", u"Kategori"}},
+    {"MISSIONS", {u"Missions", u"Missionen", u"Missioni", u"Misiones", u"Missies", u"Uppdrag"}},
+    {"UPGRADES", {u"Améliorations", u"Aufrüstungen", u"Aggiornamenti", u"Mejoras", u"Upgrades", u"Uppgraderingar"}},
+    {"MP SKINS", {u"Persos MJ", u"MP-Skins", u"Skin MG", u"Skins MJ", u"MP-uiterlijken", u"MP-utseenden"}},
+    {"MP SCENARIOS", {u"Scénarios MJ", u"MP-Szenarien", u"Scenari MG", u"Escenarios MJ", u"MP-scenario's", u"MP-scenarier"}},
+    {"Unlocking secrets here breaks the game's progression: you no longer earn them by playing. Unlock anyway?", {u"Débloquer des secrets ici casse la progression du jeu : vous ne les gagnerez plus en jouant. Débloquer quand même ?", u"Geheimnisse hier freizuschalten stört den Spielfortschritt: Du erspielst sie dir nicht mehr. Trotzdem freischalten?", u"Sbloccare i segreti qui rompe la progressione del gioco: non li otterrai più giocando. Sbloccare comunque?", u"Desbloquear secretos aquí rompe la progresión del juego: ya no los ganarás jugando. ¿Desbloquear igualmente?", u"Geheimen hier ontgrendelen verstoort de voortgang van het spel: je verdient ze niet meer door te spelen. Toch ontgrendelen?", u"Att låsa upp hemligheter här bryter spelets progression: du vinner dem inte längre genom att spela. Lås upp ändå?"}},
     {"Use cheat", {u"Utiliser le code", u"Cheat benutzen", u"Usa trucco", u"Usar truco", u"Cheat gebruiken", u"Använd fusk"}},
     {"Keypad", {u"Clavier du jeu", u"Tastenfeld", u"Tastierino", u"Teclado del juego", u"Toetsenblok", u"Knappsats"}},
     {"Choose how to play this mission", {u"Choisissez comment jouer cette mission", u"Wähle, wie du diese Mission spielst", u"Scegli come giocare questa missione", u"Elige cómo jugar esta misión", u"Kies hoe je deze missie speelt", u"Välj hur du spelar det här uppdraget"}},

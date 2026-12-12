@@ -411,6 +411,7 @@ const app::GameInfo app::kGame = {
                 {"infinite_ammo", &game::Opt().infinite_ammo, nullptr},
                 {"noclip", &game::Opt().noclip, nullptr},
                 {"mission_pistol", nullptr, &game::Opt().mission_pistol},
+                {"secrets_warned", &game::Opt().secrets_warned, nullptr},
                 {"gold_guns", &game::Opt().gold_guns, nullptr},
                 {"paris_manual", &game::Opt().paris_manual, nullptr},
                 {"driving_cheats", nullptr, &game::Opt().driving_cheats},

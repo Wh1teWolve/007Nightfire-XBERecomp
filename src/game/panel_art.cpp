@@ -29,6 +29,10 @@ constexpr Colour kBandRight{0.42f, 0.19f, 0.08f, 1.0f};
 constexpr Colour kCardLeft{0.93f, 0.50f, 0.14f, 0.62f};
 constexpr Colour kCardRight{0.50f, 0.14f, 0.06f, 0.42f};
 constexpr Colour kTrack{0.10f, 0.03f, 0.02f, 0.65f};
+constexpr Colour kRowDark{0.10f, 0.03f, 0.02f, 0.72f};
+constexpr Colour kLitLeft{0.10f, 0.46f, 0.17f, 0.88f};
+constexpr Colour kLitRight{0.05f, 0.28f, 0.11f, 0.88f};
+constexpr Colour kLitRim{0.36f, 0.74f, 0.38f, 0.90f};
 constexpr Colour kOrange{0.94f, 0.56f, 0.12f, 1.0f};
 constexpr Colour kOrangeDark{0.74f, 0.36f, 0.07f, 1.0f};
 
@@ -68,6 +72,8 @@ const game::KeyPicture* Kept(std::map<std::pair<int, int>, game::KeyPicture>& ma
     return &it->second;
 }
 
+float CardRound(int tall) { return std::min(12.0f, float(tall) * 0.4f); }
+
 }  // namespace
 
 const game::KeyPicture* game::NoticePanel() {
@@ -102,11 +108,31 @@ const game::KeyPicture* game::PauseFrame() {
 }
 
 const game::KeyPicture* game::SelectedCard(int wide, int tall) {
-    constexpr float kRound = 12, kEdge = 1.6f;
+    constexpr float kEdge = 1.6f;
     static std::map<std::pair<int, int>, KeyPicture> made;
     float w = float(wide);
-    return Kept(made, wide, tall, kRound, [w](float x, float, float inside) {
+    return Kept(made, wide, tall, CardRound(tall), [w](float x, float, float inside) {
         return inside < kEdge ? Mix(kGold, kRim, x / w) : Mix(kCardLeft, kCardRight, x / w);
+    });
+}
+
+const game::KeyPicture* game::RowCard(int wide, int tall, bool lit) {
+    constexpr float kEdge = 1.0f;
+    static std::map<std::pair<int, int>, KeyPicture> made[2];
+    float w = float(wide);
+    return Kept(made[lit], wide, tall, CardRound(tall), [w, lit](float x, float, float inside) {
+        if (!lit) return kRowDark;
+        return inside < kEdge ? kLitRim : Mix(kLitLeft, kLitRight, x / w);
+    });
+}
+
+const game::KeyPicture* game::HeadingLine(int wide, int tall) {
+    static std::map<std::pair<int, int>, KeyPicture> made;
+    float w = float(wide), h = float(tall);
+    return Kept(made, wide, tall, 0, [w, h](float x, float y, float) {
+        Colour line = Mix(kGold, kRim, x / w);
+        line.a = y > h - 2 ? 1.0f : 0.0f;
+        return line;
     });
 }
 
