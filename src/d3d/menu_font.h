@@ -1,0 +1,11 @@
+#pragma once
+#include <cstdint>
+#include <vector>
+
+namespace gpu::sharp {
+
+// draws the letters over picture, a font sheet scale times its size in B8G8R8A8; false when the sheet is none
+// of the game's or there is no font file. texels: its own size, width across
+bool DrawLetters(const std::vector<uint32_t>& texels, uint32_t width, uint32_t scale, std::vector<uint32_t>& picture);
+
+}  // namespace gpu::sharp

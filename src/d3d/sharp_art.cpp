@@ -18,6 +18,7 @@
 #include "core/log.h"
 #include "d3d/button_art.h"
 #include "d3d/icon_art.h"
+#include "d3d/menu_font.h"
 #include "gpu/shaders.h"
 
 namespace gpu::sharp {
@@ -651,6 +652,7 @@ Image Make(const Job& job) {
     Picture p;
     if (job.enlarge) {
         p = Font(job.d) ? EnlargeFont(texels, scale) : Enlarge(texels, scale);
+        if (Letters(job.d)) DrawLetters(texels.px, texels.w, scale, p.px);
         DrawIcon(job.d, job.bytes, texels.px, scale, p.px);
         if (WheelSheet(job)) {
             EnlargeWheel(texels, scale, p);
