@@ -82,6 +82,7 @@ constexpr uint8_t kDeepWater = 13, kShallowWater = 14;
 
 constexpr uint32_t kPlayer1View = 0x1F661C;
 constexpr uint32_t kViewPosition = 0xB8;
+constexpr uint32_t kViewObject = 0x1F4;  // whose eyes it is from
 
 struct Vec {
     float x, y, z;
@@ -128,6 +129,7 @@ struct Blood {
     float shade;
     Vec normal;        // a splat's surface; a jet's way
     int picture;       // which splat
+    uint32_t of = 0;   // whose
 };
 std::unordered_map<uint32_t, Blood> g_blood;  // by particle
 std::deque<uint32_t> g_splats;                // oldest first
@@ -138,6 +140,7 @@ struct Throw {
     Vec from, to;
     float size;
     float speed;   // of what lands there, m/s
+    uint32_t of;   // whose blood
 };
 std::vector<Throw> g_throws;
 
@@ -182,6 +185,8 @@ struct Drawing {
 };
 Drawing g_drawing;
 
+uint32_t g_of = 0;  // whose blood is made
+
 uint32_t Spawn(X86Context& ctx, uint32_t room, Vec at, const Blood& blood) {
     constexpr uint32_t kLongLife = 0x7FFF;  // its end is ours
     static const uint32_t scratch = mem::AllocSystem(sizeof(Vec) * 2);
@@ -192,7 +197,10 @@ uint32_t Spawn(X86Context& ctx, uint32_t room, Vec at, const Blood& blood) {
         kernel::CallGuest(ctx, kMakeParticle,
                           {room, scratch, scratch + uint32_t(sizeof(Vec)), 0, size, size, kSprite, kStill, kWhite,
                            kWhite, kLongLife});
-    if (particle) g_blood[particle] = blood;
+    if (particle) {
+        g_blood[particle] = blood;
+        g_blood[particle].of = g_of;
+    }
     return particle;
 }
 
@@ -265,6 +273,7 @@ void SpawnSplat(X86Context& ctx, const Throw& t) {
     constexpr size_t kMostSplats = 36;
     constexpr int kMostTogether = 5;  // splats this near one another: more would run into a pool
     constexpr float kNear = 0.65f;
+    g_of = t.of;
     Contact c;
     bool met = Ray(ctx, t.room, t.from, t.to, c);
     if (!met || !c.room || c.material == kDeepWater || c.material == kShallowWater) return;
@@ -388,16 +397,17 @@ void ForgetLastLevel() {
 }
 
 void ThrowDown(uint32_t room, Vec from, float size) {
-    g_throws.push_back({room, from, from - Vec{0.0f, 2.6f, 0.0f}, size, 4.0f});
+    g_throws.push_back({room, from, from - Vec{0.0f, 2.6f, 0.0f}, size, 4.0f, g_of});
 }
 
 }  // namespace
 
-void game::SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound) {
+void game::SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound, uint32_t of) {
     constexpr size_t kPlenty = 110;  // in the air at once: a shotgun's pellets share them
     constexpr size_t kThrowsAtOnce = 5;
     if (!room) return;
     ForgetLastLevel();
+    g_of = of;
     auto vec = [](const float v[3]) { return Vec{v[0], v[1], v[2]}; };
     Vec at = vec(wound.at), shot = Unit(vec(wound.shot));
     // out of the wound, a little back the way the shot came
@@ -423,10 +433,29 @@ void game::SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound) {
     // what left by the far side reaches a wall near enough, and the floor on its way
     constexpr float kWallReach = 3.2f;
     Vec wide = Unit(shot + Vec{Signed() * 0.12f, Signed() * 0.1f - 0.06f, Signed() * 0.12f});
-    g_throws.push_back({room, exit, exit + wide * kWallReach, Between(0.22f, 0.4f), 9.0f});
+    g_throws.push_back({room, exit, exit + wide * kWallReach, Between(0.22f, 0.4f), 9.0f, g_of});
     Vec level = Unit(Vec{shot.x, 0.0f, shot.z});
     ThrowDown(room, exit + level * Between(0.15f, 0.9f), Between(0.16f, 0.32f));
     if (Unit() < 0.5f) ThrowDown(room, at + out * Between(0.1f, 0.35f), Between(0.07f, 0.14f));
+}
+
+void game::ClearBlood(uint32_t of) {
+    std::erase_if(g_throws, [of](const Throw& t) { return t.of == of; });
+    std::erase_if(g_splats, [of](uint32_t splat) {
+        auto it = g_blood.find(splat);
+        if (it == g_blood.end() || it->second.of != of) return false;
+        Leave(splat);
+        return true;
+    });
+}
+
+void game::MoveBlood(uint32_t from, uint32_t to) {
+    for (Throw& t : g_throws) {
+        if (t.of == from) t.of = to;
+    }
+    for (auto& [particle, blood] : g_blood) {
+        if (blood.of == from) blood.of = to;
+    }
 }
 
 const game::Picture& game::SplatPicture(int which) { return TheTextures().splat_pictures[size_t(which)]; }
@@ -494,7 +523,10 @@ bool game::DrawBloodParticle(X86Context& ctx, uint32_t object, uint32_t view) {
     if (g_blood.empty()) return false;
     auto it = g_blood.find(object);
     if (it == g_blood.end() || G<uint8_t>(object + kType) != kParticle) return false;
-    DrawBlood(ctx, object, view, it->second);
+    // a player's own spray would be in their eyes
+    const Blood& b = it->second;
+    if (b.kind != Kind::kSplat && b.of && b.of == R32(view + kViewObject)) return true;
+    DrawBlood(ctx, object, view, b);
     return true;
 }
 

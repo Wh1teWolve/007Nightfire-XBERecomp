@@ -39,7 +39,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 ### Effects
 - **Impact Effects** - Bullets kick up dust and smoke in the surface's colour on every solid material, where most of them only flashed.
 - **Impact Size** - Sizes the dust and smoke at a bullet's hit, from 100% (the original) to 400%.
-- **Blood** - A bullet's hit on a character sprays blood, splashes the floor and walls and stains the character where it went in and out. The oldest splashes fade as new ones land. Turning it off also removes the blood already there.
+- **Blood** - A bullet's hit on a character sprays blood, splashes the floor and walls and stains the character where it went in and out. The oldest splashes fade as new ones land. In multiplayer players bleed too, and a body and its blood stay until the same player or bot dies again. Turning it off also removes the blood already there.
 - **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` beside the exe to replace it.
 
 ### Weapon Wheel

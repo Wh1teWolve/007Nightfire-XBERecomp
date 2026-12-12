@@ -1,7 +1,8 @@
 // Bodies stay. A character's death (AI event 0x44) plays its fall; a few seconds on, event 0x47 drops its weapon and
 // asks for the object's removal (+0xDA bit 0), and the frame's object loop (0x2DD00) frees each object so marked
 // with 0x2D080. That call, from the loop, is passed over for a dead character, so the body stays where it fell; past
-// kMaxBodies the oldest goes as before, so the object pool and the NPC spawners keep room.
+// kMaxBodies the oldest goes as before, so the object pool and the NPC spawners keep room. In multiplayer a body goes when
+// the same one dies again (mp_bodies.cpp).
 #include <cstdint>
 #include <algorithm>
 #include <deque>
@@ -9,6 +10,7 @@
 
 #include "game/blood.h"
 #include "game/impacts.h"
+#include "game/mp_bodies.h"
 #include "game/stains.h"
 #include "core/log.h"
 #include "kernel/memory.h"
@@ -69,15 +71,7 @@ bool Keep(uint32_t object) {
     return true;
 }
 
-bool Released(uint32_t object) {
-    for (auto it = g_released.begin(); it != g_released.end(); ++it) {
-        if (*it == object) {
-            g_released.erase(it);
-            return true;
-        }
-    }
-    return false;
-}
+bool Released(uint32_t object) { return std::find(g_released.begin(), g_released.end(), object) != g_released.end(); }
 
 void Forget(uint32_t object) {
     for (auto it = g_bodies.begin(); it != g_bodies.end(); ++it) {
@@ -88,8 +82,14 @@ void Forget(uint32_t object) {
     }
 }
 
-
 }  // namespace
+
+void game::ReleaseBody(uint32_t object) {
+    if (!Dead(object)) return;
+    Forget(object);
+    G<uint8_t>(object + kObjectState) |= kRemove;
+    g_released.push_back(object);
+}
 
 // takes an object out of the rooms it is drawn in, cdecl (object); the loop does it before freeing one, which a body
 // kept would otherwise go without: drawn until it leaves the view, then never again
@@ -130,6 +130,8 @@ X86_FUNC(sub_0002D080) {
     }
     if (object) {
         Forget(object);
+        std::erase(g_released, object);
+        game::ForgetMatchBody(object);
         game::ForgetStains(object);
     }
     __imp__sub_0002D080(ctx, base);
@@ -202,6 +204,7 @@ X86_FUNC(sub_0002DD00) {
         G<uint32_t>(object + kObjectFlags) &= ~kHiddenFlag;
         if (model && G<float>(model + kModelShown) == 0.0f) G<float>(model + kModelShown) = 1.0f;
     }
+    game::UpdateMatchBodies(ctx);
     game::UpdateBlood(ctx);
     game::PrepareHitSound();
 }

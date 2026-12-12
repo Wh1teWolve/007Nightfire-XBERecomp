@@ -14,6 +14,7 @@
 
 #include "common/guest_call.h"
 #include "core/log.h"
+#include "game/mp_bodies.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -28,11 +29,15 @@ constexpr uint32_t kInstanceHolder = 0xB8;
 constexpr uint32_t kInstance = 0x58;  // in the holder
 constexpr uint32_t kObjectData = 0xBC;
 constexpr uint32_t kObjectType = 0xDB;
-constexpr uint8_t kCharacter = 2;
+constexpr uint8_t kCharacter = 2;  // an NPC or a bot
+constexpr uint8_t kPlayer = 3;
+constexpr uint8_t kDeadPlayer = 0x12;
+constexpr uint32_t kMultiplayer = 0x260018;
 constexpr uint32_t kHealth = 0x90;   // float, in the character's data
 constexpr uint32_t kShooter = 0x24;  // in the shot's data
-constexpr uint32_t kPlayer1 = 0x1F6654;
-constexpr uint32_t kPlayer1View = 0x1F661C;
+constexpr uint32_t kPlayers = 0x1F6654;
+constexpr uint32_t kPlayerViews = 0x1F661C;
+constexpr uint32_t kMostPlayers = 4;
 constexpr uint32_t kViewPosition = 0xB8;
 constexpr uint32_t kContactNormal = 0x10;
 constexpr uint32_t kContactPosition = 0x38;
@@ -223,17 +228,15 @@ bool TryCharacter(X86Context& ctx, uint32_t object, const Path& path, Crossing& 
     return out.last >= 0.0f;
 }
 
-bool Dead(uint32_t object) {
-    uint32_t data = R32(object + kObjectData);
-    return G<uint8_t>(object + kObjectType) == kCharacter && data && G<float>(data + kHealth) <= 0.0f;
-}
-
 // from the shooter's eye to the contact; false if who shot isn't known
 bool PathOf(uint32_t shot, uint32_t contact, Path& path, uint32_t& shooter) {
     uint32_t data = shot ? R32(shot + kObjectData) : 0;
     shooter = data ? R32(data + kShooter) : 0;
     if (!shooter) return false;
-    uint32_t view = shooter == R32(kPlayer1) ? R32(kPlayer1View) : 0;
+    uint32_t view = 0;
+    for (uint32_t i = 0; i < kMostPlayers; i++) {
+        if (shooter == R32(kPlayers + i * 4)) view = R32(kPlayerViews + i * 4);
+    }
     path.from = view ? G<V>(view + kViewPosition) : G<V>(shooter + kPosition) + V{0.0f, kEyeHeight, 0.0f};
     V way = G<V>(contact + kContactPosition) - path.from;
     path.length = Length(way);
@@ -251,6 +254,18 @@ void Fill(game::Wound& wound, const Path& path, const Crossing& c) {
 }
 
 }  // namespace
+
+bool game::IsCharacter(uint32_t object) {
+    uint8_t type = G<uint8_t>(object + kObjectType);
+    return type == kCharacter || (R32(kMultiplayer) && (type == kPlayer || type == kDeadPlayer));
+}
+
+bool game::IsDeadCharacter(uint32_t object) {
+    uint8_t type = G<uint8_t>(object + kObjectType);
+    if (type == kDeadPlayer) return R32(kMultiplayer) != 0;
+    uint32_t data = R32(object + kObjectData);
+    return type == kCharacter && data && G<float>(data + kHealth) <= 0.0f;
+}
 
 game::Wound game::WoundOf(X86Context& ctx, uint32_t shot, uint32_t contact, uint32_t character) {
     constexpr float kPast = 0.9f;  // the contact may be short of the model
@@ -278,16 +293,19 @@ bool game::ShotThroughBody(X86Context& ctx, uint32_t shot, uint32_t contact, Wou
     path.length += kSunk;
     Crossing best;
     uint32_t body = 0;
-    for (uint32_t object = R32(kObjects); object; object = R32(object + kNext)) {
-        if (object == shooter || !Dead(object)) continue;
+    auto look = [&](uint32_t object) {
         V middle = G<V>(object + kPosition) - path.from;
         V off = middle - path.way * std::clamp(Dot(middle, path.way), 0.0f, path.length);
-        if (Dot(off, off) > kReach * kReach) continue;
+        if (Dot(off, off) > kReach * kReach) return;
         Crossing c;
-        if (!TryCharacter(ctx, object, path, c) || c.first >= best.first) continue;
+        if (!TryCharacter(ctx, object, path, c) || c.first >= best.first) return;
         best = c;
         body = object;
+    };
+    for (uint32_t object = R32(kObjects); object; object = R32(object + kNext)) {
+        if (object != shooter && IsDeadCharacter(object)) look(object);
     }
+    EachPlayerBody(look);
     if (!body) return false;
     wound = {};
     Fill(wound, path, best);

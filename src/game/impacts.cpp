@@ -354,7 +354,7 @@ struct Vec {
 
 bool HitsCharacter(uint32_t contact) {
     uint32_t object = R32(contact + kContactObject);
-    return object && G<uint8_t>(object + kObjectType) == kCharacter;
+    return object && game::IsCharacter(object);
 }
 
 bool ShotByPlayer1(uint32_t shot) {
@@ -429,7 +429,7 @@ X86_FUNC(sub_00070430) {
     if (bleeds || through) {
         uint32_t eax = ctx.eax;
         if (bleeds) wound = game::WoundOf(ctx, shot, contact, struck);
-        game::SprayBlood(ctx, R32(struck + kObjectRoom), wound);
+        game::SprayBlood(ctx, R32(struck + kObjectRoom), wound, struck);
         game::StainCharacter(ctx, struck, wound);
         ctx.eax = eax;
         G<uint8_t>(contact + kContactMaterial) = material;
