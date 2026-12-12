@@ -92,9 +92,11 @@ constexpr uint8_t kFirstGadget = 0x4A;
 constexpr uint32_t kShooter = 0x24;  // in the shot's data
 constexpr uint32_t kBullet = 1;      // the flags' puff bit
 constexpr uint32_t kDebrisAndSound = 0x20;  // the material's debris and its +0x84 sound; LAST has neither
+constexpr uint32_t kFootstep = 2, kFootprint = 4 | 8;  // the left's or the right's print
 constexpr uint32_t kMaterialSound = 0x40;   // its +0x14 sound, 0xFFFF for LAST as for NONE
 constexpr uint32_t kPlayer1 = 0x1F6654;
 constexpr uint32_t kMultiplayer = 0x260018;  // not 0 in a match
+constexpr uint8_t kSnow = 12;
 constexpr uint8_t kBlood = 22;  // LAST, which no surface uses
 
 struct Particle {
@@ -423,6 +425,10 @@ X86_FUNC(sub_00070430) {
     if (bleeds || through) {
         G<uint8_t>(contact + kContactMaterial) = uint8_t((material & ~kMaterialBits) | kBlood);
         kernel::W32(ctx.esp + 12, flags & ~(kDebrisAndSound | kMaterialSound));
+    }
+    // the snow's own prints (feet.cpp) are in place of the game's
+    if (o.snow && (flags & kFootstep) && (material & kMaterialBits) == kSnow) {
+        kernel::W32(ctx.esp + 12, flags & ~kFootprint);
     }
     // the game leaves the puffs and the marks out of a multiplayer match, which the console had no time for
     uint32_t multiplayer = R32(kMultiplayer);

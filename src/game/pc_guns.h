@@ -46,6 +46,9 @@ void MoveGunSound(uint32_t player, uint32_t place);
 void StopGunSound(uint32_t player);
 bool PcGunsInPlay();
 int PcGunAt(uint32_t record);  // the PC gun a weapon record is now, in a match or a mission; -1 if none
+// the first-person weapon was updated (0xBCAA0, reload_cancel.cpp): a reload that takes longer than the lender's is
+// played slower, and its rounds come as it ends
+void SlowPcGunReload(uint32_t player);
 int PcGunChanging(bool up);  // the PC gun a player is raising, or putting away; -1 if none
 
 // the P90 in a mission, beside the console's weapons (pc_gun_places.cpp puts it there)

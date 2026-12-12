@@ -569,7 +569,7 @@ int PassHeading(X86Context& ctx, int selected) {
     Screen& s = g_screen;
     if (!IsHeading(selected)) return selected;
     bool up = selected == s.selected - 1;
-    if (s.bar.Dragged()) up = selected > int(R32(s.list + kListTop));
+    if (s.bar.Moves()) up = selected > int(R32(s.list + kListTop));
     selected = (selected + (up ? kCount - 1 : 1)) % kCount;
     Post(ctx, s.list, kSelectRow, uint32_t(selected));
     return selected;

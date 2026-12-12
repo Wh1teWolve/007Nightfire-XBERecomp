@@ -644,6 +644,7 @@ void LeaveSession() {
     if (g_on) EndMatch();
     Unlock(false);
     game::SetTightMovement(std::nullopt);
+    game::SetMatchRadar(std::nullopt);
 }
 
 }  // namespace
@@ -687,6 +688,7 @@ lan::Rules game::LanRules() {
     rules.pc_map = PcMapNumber();
     rules.weapon_set = MatchWeaponSet();
     rules.tight_movement = Opt().tight_movement;
+    rules.radar = MatchRadar();
     return rules;
 }
 
@@ -697,6 +699,7 @@ bool game::TakeLanRules(const lan::Rules& rules) {
     W32(kBots, bots);
     SetMatchWeaponSet(rules.weapon_set);
     SetTightMovement(rules.tight_movement != 0);
+    SetMatchRadar(rules.radar != 0);
     return SetPcMapNumber(rules.pc_map);
 }
 

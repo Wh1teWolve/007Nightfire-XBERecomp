@@ -16,7 +16,7 @@ namespace {
 using namespace bones;
 
 constexpr uint32_t kLegs[2][4] = {{49, 50, 51, 52}, {53, 54, 55, 56}};  // thigh, shin, foot, toes
-constexpr uint32_t kAnkles[2] = {51, 55};
+constexpr uint32_t kAnkles[2] = {51, 55}, kToes[2] = {52, 56};
 constexpr float kMostDown = 0.45f;  // how far a foot follows the ground
 constexpr float kMostUp = 0.35f;
 constexpr float kStandingOver = 0.35f;  // the lower ankle further over the ground than this: in the air
@@ -130,7 +130,9 @@ void Stride(X86Context& ctx, uint32_t object, Steps& steps, float yaw) {
 void game::LeaveFootprints(X86Context& ctx, uint32_t object, uint32_t instance) {
     uint8_t type = G<uint8_t>(object + kObjectType);
     float seconds = FrameSeconds();
-    if (!Opt().snow || (type != kCharacter && type != kPlayer) || seconds <= 0) return;
+    // a cutscene's actors go where the script has them, not where their objects stand or face: none, as the game
+    constexpr uint32_t kCutscene = 0x1F6678;
+    if (!Opt().snow || R32(kCutscene) || (type != kCharacter && type != kPlayer) || seconds <= 0) return;
     if (g_steps.size() > kMostWalkers) g_steps.clear();
     Steps& steps = g_steps[object];
     uint32_t world = R32(instance + kWorld);
@@ -145,6 +147,10 @@ void game::LeaveFootprints(X86Context& ctx, uint32_t object, uint32_t instance) 
     if (!floor.met) return;
     steps.down = leg;
     steps.left[leg] = ankles[leg];
+    // the way the foot points: an animation may have the body turned from where its object faces
+    constexpr float kFootSeen = 0.03f;
+    V points = Load(world + kToes[leg] * kMatrixSize).t - ankles[leg];
+    if (Length(V{points.x, 0, points.z}) > kFootSeen) yaw = std::atan2(points.x, points.z);
     Print(floor.at, yaw);
 }
 

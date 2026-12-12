@@ -2,7 +2,8 @@
 // anew for each match and which are ours instead. Custom's are picked on the Player Mods page itself: confirmed with
 // Custom chosen, it opens again with a weapon in each of its five rows and in a sixth of ours. The sixth weapon is the
 // word after the set's five, which the game leaves empty; it counts to five everywhere, so what it does with the others
-// is done for it here.
+// is done for it here. While the page shows the mods, the sixth row is one of ours: whether the match has the radar, for
+// everyone in it whatever their own profile says.
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -66,7 +67,7 @@ struct Row {
                               {0x10000080, 0x260054},
                               {0x1000008C, 0x260060},
                               {0x1000008D, 0x26005C},
-                              {0x10000A60, 0}};  // ours, hidden among the mods
+                              {0x10000A60, 0}};  // ours: the radar among the mods
 constexpr uint32_t kTitleId = 0x10000001;  // the first label with it; the next is the line of buttons
 
 // widgets
@@ -83,6 +84,8 @@ uint32_t g_set = kRandom;                                    // while the game h
 std::optional<game::MatchWeapons> g_given;                   // a LAN host's
 bool g_picking = false;                                      // the page shows Custom's weapons
 bool g_pick_next = false;                                    // the next time it opens
+bool g_radar = true;                                         // the match has it
+std::optional<bool> g_given_radar;                           // a LAN host's
 bool g_to_top = false;                                       // and starts on its first row, once drawn
 
 constexpr uint32_t kRonin = 0x52;       // nobody starts with one
@@ -160,15 +163,28 @@ void Relabel(X86Context& ctx, uint32_t page, bool picking) {
     }
 }
 
-void ShowSixthRow(X86Context& ctx, uint32_t page, bool shown) {
+void ShowSixthRow(X86Context& ctx, uint32_t page) {
     using namespace game::widgets;
     uint32_t id = kRows[kGamePlaces].widget;
-    Post(ctx, Child(page, id, kLabel), kSetFlags, shown ? kStill : kAway);
-    Post(ctx, Child(page, id, ::kSelector), kSetFlags, shown ? kSelectable : kAway);
+    Post(ctx, Child(page, id, kLabel), kSetFlags, kStill);
+    Post(ctx, Child(page, id, ::kSelector), kSetFlags, kSelectable);
+}
+
+void ShowRadarRow(X86Context& ctx, uint32_t player, uint32_t page) {
+    constexpr uint32_t kOn = 0x1B7, kOff = 0x1B6;  // the game's texts
+    uint32_t id = kRows[kGamePlaces].widget;
+    ShowSixthRow(ctx, page);
+    kernel::CallGuest(ctx, kTell, {Child(page, id, kLabel), kSetText, Text("Radar"), 0});
+    kernel::CallGuest(ctx, kTellWidget, {player, id, kClearRows, 0, 0});
+    for (bool on : {true, false}) {
+        uint32_t text = kernel::CallGuest(ctx, kText, {on ? kOn : kOff, 0});
+        kernel::CallGuest(ctx, kTellWidget, {player, id, kAddRow, text, on});
+    }
+    kernel::CallGuest(ctx, kTellWidget, {player, id, kSelect, g_radar, 0});
 }
 
 void ShowPicks(X86Context& ctx, uint32_t player, uint32_t page) {
-    ShowSixthRow(ctx, page, true);
+    ShowSixthRow(ctx, page);
     for (uint32_t place = 0; place < kPlaces; place++) {
         uint32_t widget = kRows[place].widget;
         kernel::CallGuest(ctx, kTellWidget, {player, widget, kClearRows, 0, 0});
@@ -414,6 +430,7 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
         if (chosen == kPc) text = Text("Fight with guns from the PC version.");
         if (chosen == kCustom) text = Text("Six weapons of your choice. Confirm to pick them.");
     }
+    if (id == kRows[kGamePlaces].widget && !g_picking) text = Text("Choose whether the players have a radar in the match.");
     if (text) kernel::CallGuest(ctx, kTell, {line, kSetText, text, 0});
     ctx = before;
     return text != 0;
@@ -424,6 +441,10 @@ uint32_t game::WeaponSetText(uint32_t id, uint32_t from) {
     if (id != kRandomText || from != kMatchPage || g_set == kRandom) return 0;
     return Text(g_set == kPc ? "PC Weapons" : "Custom");
 }
+
+bool game::MatchRadar() { return g_radar; }
+void game::SetMatchRadar(std::optional<bool> on) { g_given_radar = on; }
+bool game::RadarShown() { return g_given_radar.value_or(g_radar); }
 
 uint32_t game::MatchWeaponSet() { return g_set; }
 void game::SetMatchWeaponSet(uint32_t set) { g_set = std::clamp<uint32_t>(set, kRandom, kCustom); }
@@ -464,7 +485,7 @@ X86_FUNC(sub_0008A3F0) {
             return kernel::Return(ctx, 1, 0);
         }
         Relabel(ctx, page, false);
-        ShowSixthRow(ctx, page, false);
+        ShowRadarRow(ctx, player, page);
         ctx = before;
     } else if (message == kConfirmed && g_picking) {
         KeepPicks(ctx, player);
@@ -472,6 +493,7 @@ X86_FUNC(sub_0008A3F0) {
         ctx = before;
         return kernel::Return(ctx, 1, 0);
     } else if (message == kConfirmed) {
+        g_radar = kernel::CallGuest(ctx, kTellWidget, {player, kRows[kGamePlaces].widget, kSelected, 0, 0}) != 0;
         uint32_t set = kernel::CallGuest(ctx, kTellWidget, {player, kSetWidget, kSelected, 0, 0});
         if (set == kRandomSet && g_set == kCustom) {
             for (const Row& row : kRows)

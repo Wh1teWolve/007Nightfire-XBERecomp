@@ -1,6 +1,7 @@
 #include "game/menu_scrollbar.h"
 
 #include <algorithm>
+#include <chrono>
 
 #include "game/menu_widgets.h"
 #include "game/panel_art.h"
@@ -18,6 +19,13 @@ constexpr uint32_t kPlaySound = 0x730F0;
 constexpr uint32_t kSoundLower = 3, kSoundHigher = 4;
 constexpr int kReach = 3;  // the mouse takes hold of it this far off
 constexpr int kShortest = 16;
+constexpr int kArrow = 18;  // the game's, past each end
+constexpr uint32_t kHeldFor = 350, kRowEvery = 70;  // ms: before an arrow goes on, and from row to row
+
+uint32_t Now() {
+    using namespace std::chrono;
+    return uint32_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
 
 }  // namespace
 
@@ -46,8 +54,19 @@ void game::ScrollBar::ScrollTo(X86Context& ctx, uint32_t list, int top) const {
 bool game::ScrollBar::Point(X86Context& ctx, uint32_t list, int x, int y, bool down, bool click) {
     if (!thumb_) return false;
     int length = Length(), last = LastTop();
-    bool over = x >= x_ - kReach && x < x_ + wide_ + kReach && y >= y_ && y < y_ + tall_;
-    if (!down) dragged_ = false;
+    bool beside = x >= x_ - kReach && x < x_ + wide_ + kReach;
+    bool over = beside && y >= y_ && y < y_ + tall_;
+    int arrow = !beside || over ? 0 : y >= y_ - kArrow && y < y_ ? -1 : y >= y_ && y < y_ + tall_ + kArrow ? 1 : 0;
+    if (!down) dragged_ = false, arrow_ = 0;
+    if (!dragged_ && (arrow || arrow_)) {
+        uint32_t now = Now();
+        if (click) arrow_ = arrow;
+        if (arrow_ && arrow_ == arrow && (click || int32_t(now - again_) >= 0)) {
+            again_ = now + (click ? kHeldFor : kRowEvery);
+            ScrollTo(ctx, list, std::clamp(int(kernel::R32(list + kListTop)) + arrow, 0, std::max(count_ - rows_, 0)));
+        }
+        return true;
+    }
     if (click && over) {
         int at = G<int16_t>(thumb_ + kRect + 2);
         dragged_ = true;
