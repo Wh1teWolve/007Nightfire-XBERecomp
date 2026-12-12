@@ -47,6 +47,23 @@ struct Ids {
     {{0x003, 0x426}, {0x054, 0x055, 0x056, 0x057}},
     {{0x004, 0x430}, {0x058, 0x059, 0x05A, 0x053}},
 };
+constexpr size_t kP90 = 0;
+
+// the P90's in a mission, by the weapon that lends it its figure; only the player's are ever replaced by number
+const Ids& MissionIds() {
+    switch (game::MissionGunLender()) {
+        case 0x12: return kIds[1];
+        case 0x16:
+        case 0x19: return kIds[2];
+        default: return kIds[0];
+    }
+}
+
+// the shot the game has loaded for that weapon, in others' hands
+uint32_t MissionShotLike() {
+    constexpr uint32_t kRecordShot = 0x18D000, kRecordSize = 0x10C;
+    return G<uint16_t>(kRecordShot + game::MissionGunLender() * kRecordSize);
+}
 
 struct Sample {
     uint32_t data, size, rate;
@@ -59,9 +76,12 @@ struct Asked {
 } g_asked[kPlayers];
 // our sounds asked for, which the game has yet to start
 struct Waiting {
-    uint32_t player, id;
+    uint32_t player, id;  // kOthers for a shot of the mission's P90
     const Sample* sample;
+    ULONGLONG asked;
 };
+constexpr uint32_t kOthers = kPlayers;
+constexpr ULONGLONG kLongestWait = 100;  // ms, for a shot: the game drops some
 std::vector<Waiting> g_waiting;
 
 uint32_t Keep(const uint8_t* from, uint32_t size) {
@@ -121,6 +141,8 @@ const Sample* Silence() {
 // what plays in place of a console sound, null for itself
 const Sample* InPlaceOf(uint32_t id) {
     using enum game::GunSound;
+    ULONGLONG now = GetTickCount64();
+    std::erase_if(g_waiting, [&](const Waiting& w) { return w.player == kOthers && now - w.asked > kLongestWait; });
     auto waits = std::find_if(g_waiting.begin(), g_waiting.end(), [&](const Waiting& w) { return w.id == id; });
     if (waits != g_waiting.end()) {
         const Sample* sample = waits->sample;
@@ -130,6 +152,13 @@ const Sample* InPlaceOf(uint32_t id) {
     if (id == kRaise || id == kLower) {
         int gun = game::PcGunChanging(id == kRaise);
         return gun < 0 ? nullptr : Pick(size_t(gun), id == kRaise ? kDraw : kHolster);
+    }
+    if (game::MissionGunLender()) {
+        if (!game::MissionGunInHand()) return nullptr;
+        const Ids& ids = MissionIds();
+        if (id == ids.shots[0]) return Pick(kP90, kShot);
+        bool reload = std::find(std::begin(ids.reload), std::end(ids.reload), id) != std::end(ids.reload);
+        return reload ? Silence() : nullptr;
     }
     for (size_t i = 0; i < kGuns; i++) {
         if (std::find(std::begin(kIds[i].shots), std::end(kIds[i].shots), id) != std::end(kIds[i].shots))
@@ -164,19 +193,32 @@ void game::StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound 
     Read();
     const Sample* sample = g_good ? Pick(gun, kind) : nullptr;
     if (!sample) return;
-    uint32_t id = kIds[gun].reload[0];
+    uint32_t id = (MissionGunLender() ? MissionIds() : kIds[gun]).reload[0];
     std::erase_if(g_waiting, [&](const Waiting& w) { return w.player == player; });  // one the game never started
-    g_waiting.push_back({player, id, sample});
+    g_waiting.push_back({player, id, sample, GetTickCount64()});
     const X86Context before = ctx;
     g_asked[player] = {kernel::CallGuest(ctx, kPlayAt, {id, place, kLevel, kLevel, 0, 0, 0, 0}), id};
     ctx = before;
+}
+
+// a sound is asked for by number: a shot of the mission's P90 is its lender's, with our sample
+X86_EXTERN_FUNC(__imp__sub_000CB8C0);
+X86_FUNC(sub_000CB8C0) {
+    if (R32(ctx.esp + 4) == game::kMissionShot && game::MissionGunLender()) {
+        Read();
+        uint32_t id = MissionShotLike();
+        W32(ctx.esp + 4, id);
+        if (const Sample* sample = g_good ? Pick(kP90, game::GunSound::kShot) : nullptr)
+            g_waiting.push_back({kOthers, id, sample, GetTickCount64()});
+    }
+    __imp__sub_000CB8C0(ctx, base);
 }
 
 // a sound starts, cdecl (what to play: the sample's number first; bank, sound, layer)
 X86_EXTERN_FUNC(__imp__sub_000C9E20);
 X86_FUNC(sub_000C9E20) {
     uint32_t what = R32(ctx.esp + 4), bank = R32(ctx.esp + 8), sound = R32(ctx.esp + 12);
-    if (!game::PcGunsInPlay() || int32_t(R32(what)) < 0) return __imp__sub_000C9E20(ctx, base);
+    if ((!game::PcGunsInPlay() && !game::MissionGunLender()) || int32_t(R32(what)) < 0) return __imp__sub_000C9E20(ctx, base);
     Read();
     const Sample* sample = g_good ? InPlaceOf(R32(sound + kSoundId) & kIdMask) : nullptr;
     if (!sample) return __imp__sub_000C9E20(ctx, base);
