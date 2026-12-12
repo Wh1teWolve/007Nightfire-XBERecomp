@@ -394,6 +394,8 @@ const app::GameInfo app::kGame = {
                 {"invincibility", &game::Opt().invincibility, nullptr},
                 {"infinite_ammo", &game::Opt().infinite_ammo, nullptr},
                 {"noclip", &game::Opt().noclip, nullptr},
+                {"mission_pistol", nullptr, &game::Opt().mission_pistol},
+                {"gold_guns", &game::Opt().gold_guns, nullptr},
                 {"driving_cheats", nullptr, &game::Opt().driving_cheats},
                 {"debug_level", nullptr, &game::Opt().debug_level}},  // game settings kept in the settings file
     .load = game::Load,                     // reads more from the settings file's toml::table

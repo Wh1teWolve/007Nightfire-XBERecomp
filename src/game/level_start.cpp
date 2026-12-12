@@ -1,5 +1,6 @@
 #include "game/level_start.h"
 
+#include "game/pistol_choice.h"
 #include "xdk/hle.h"
 
 namespace {
@@ -12,5 +13,6 @@ uint32_t game::LevelStarts() { return g_starts; }
 X86_EXTERN_FUNC(__imp__sub_000BEC90);
 X86_FUNC(sub_000BEC90) {
     g_starts++;
+    game::ChoosePistols();
     __imp__sub_000BEC90(ctx, base);
 }

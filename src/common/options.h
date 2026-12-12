@@ -20,6 +20,9 @@ inline constexpr float kGameDeadZone = 0.3f;  // of a stick axis, 0xE76DD
 inline constexpr float kMinDeadZone = 0.1f;
 inline constexpr uint32_t kMinVibration = 10;
 inline constexpr uint32_t kMaxVibration = 200;
+// the pistol's upgrades, a gold medal each, that the codename has won: default.xbe's, none in Driving.xbe
+inline constexpr uint32_t kPistolUpgrades = 3;
+uint32_t PistolUpgradesWon();
 // ragdolls: in place of the death animations, or once they have played
 inline constexpr uint32_t kRagdollsOff = 0, kRagdollsOn = 1, kRagdollsAfter = 2;
 inline constexpr uint32_t kMinImpactSize = 100;  // percent, of dust and smoke already over the stock size
@@ -116,6 +119,10 @@ struct Options {
     bool infinite_ammo = false;
     bool noclip = false;
     uint32_t debug_level = 0;  // the level the debug page asked for, default.xbe's id, until default.xbe starts it
+    // the pistol in missions (src/game/pistol_choice.cpp): 0 the last upgrade won, 1 the PPK, 2 the gold
+    // PPK, 3 the P99, 4 the gold P99
+    uint32_t mission_pistol = 0;
+    bool gold_guns = true;  // in multiplayer, the pistols whose upgrade was won are gold
     uint32_t driving_cheats = 0;  // those on, DrivingCheat (common/driving_cheats.h)
     // the HUD (src/game/sharp_hud.cpp, src/game/health_bar.cpp, src/game/name_colours.cpp)
     uint32_t crosshair_colour = 0;  // 0 the game's red, then green, cyan, blue, yellow, orange, pink, white, black

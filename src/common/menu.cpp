@@ -707,6 +707,18 @@ std::string StepToggle(Settings&, int step) {
     return OnOff(on);
 }
 
+// by how many upgrades give each
+constexpr const char* kPistolNames[game::kPistolUpgrades + 1] = {"WALTHER PPK", "GOLD PPK", "WALTHER P99", "GOLD P99"};
+
+// only those the codename has won; another codename's choice shows as the best of them up to it
+std::string StepMissionPistol(Settings&, int step) {
+    uint32_t& pistol = game::Opt().mission_pistol;
+    uint32_t won = std::min(game::PistolUpgradesWon(), game::kPistolUpgrades);
+    uint32_t shown = std::min(pistol, won + 1);
+    if (step) pistol = shown = uint32_t(StepIndex(int(shown), step, int(won) + 2));
+    return shown ? kPistolNames[shown - 1] : "LAST UPGRADE (DEFAULT)";
+}
+
 std::string StepRagdolls(Settings&, int step) {
     uint32_t& when = game::Opt().ragdolls;
     when = std::min(when, game::kRagdollsAfter);
@@ -868,6 +880,8 @@ enum RowId {
     kCharacterModelsRow,
     kXraySkeletonsRow,
     kXrayFilterRow,
+    kMissionPistolRow,
+    kGoldGunsRow,
 };
 
 // in RowId order
@@ -955,6 +969,8 @@ constexpr StepFn kSteps[] = {
     StepCharacterModels,
     StepToggle<&game::Options::xray_skeletons>,
     StepToggle<&game::Options::xray_filter>,
+    StepMissionPistol,
+    StepToggle<&game::Options::gold_guns>,
 };
 
 bool Held(int id) { return id == kMonitorRow || id == kDisplayModeRow || id == kResolutionRow; }
@@ -1191,7 +1207,10 @@ const std::vector<Row>& SettingsRows() {
         size_t general = IndexOfHeading(out, "GENERAL");
         // default.xbe's alone, as nobody walks in Driving.xbe
         if (game::ScoresMissions()) {
-            out.insert(out.begin() + std::ptrdiff_t(general), {Kind::Value, kTightMovementRow, "TIGHTER MOVEMENT"});
+            constexpr Row kOnFoot[] = {{Kind::Value, kTightMovementRow, "TIGHTER MOVEMENT"},
+                                       {Kind::Value, kMissionPistolRow, "MISSION PISTOL"},
+                                       {Kind::Value, kGoldGunsRow, "GOLD PISTOLS IN MULTIPLAYER"}};
+            out.insert(out.begin() + std::ptrdiff_t(general), std::begin(kOnFoot), std::end(kOnFoot));
         }
         InsertGameOptions(out, general, game::OptionPlace::Gameplay);
         if (HasGameOption(game::OptionPlace::Gameplay)) {
@@ -1344,6 +1363,8 @@ void RestoreDefaults(int page) {
     game::Opt().pc_characters = game::Options{}.pc_characters;
     game::Opt().xray_skeletons = game::Options{}.xray_skeletons;
     game::Opt().xray_filter = game::Options{}.xray_filter;
+    game::Opt().mission_pistol = game::Options{}.mission_pistol;
+    game::Opt().gold_guns = game::Options{}.gold_guns;
     game::Opt().language = game::Options{}.language;
     game::Opt().voice_volume = game::Options{}.voice_volume;
     audio::SetOutputMode(s.audio_output);
