@@ -25,6 +25,7 @@
 #include "game/main_menu.h"
 #include "game/options_menu.h"
 #include "game/pc_fighters.h"
+#include "game/pc_guns.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -248,6 +249,7 @@ X86_EXTERN_FUNC(__imp__sub_000959E0);
 X86_FUNC(sub_000959E0) {
     uint32_t page = R32(ctx.esp + 4);
     __imp__sub_000959E0(ctx, base);
+    if (game::ExplainWeaponSet(ctx, page)) return;
     uint32_t focus = R32(page + kPageFocus);
     uint32_t box = R32(kDescriptionBox);
     if (!box || !focus) return;

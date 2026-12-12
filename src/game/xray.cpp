@@ -683,6 +683,13 @@ X86_FUNC(sub_000DDE50) {
         return;
     }
     const Loaded* l = g_as_loaded ? nullptr : Find(mesh);
+    if (uint32_t gun = game::WorldGun(ctx, mesh)) {
+        uint32_t own = R32(kMeshes + mesh * 4);
+        W32(kMeshes + mesh * 4, gun);
+        __imp__sub_000DDE50(ctx, base);
+        W32(kMeshes + mesh * 4, own);
+        return;
+    }
     if (!l) {
         __imp__sub_000DDE50(ctx, base);
         return;

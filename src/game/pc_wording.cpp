@@ -1,16 +1,18 @@
 #include "common/pc_wording.h"
 #include "game/custom_layout.h"
 #include "game/pc_fighters.h"
+#include "game/pc_guns.h"
 #include "game/pc_maps.h"
 #include "xdk/hle.h"
 
 // a text by its id, cdecl (id, ...): see src/common/pc_wording.cpp
 X86_EXTERN_FUNC(__imp__sub_0006D460);
 X86_FUNC(sub_0006D460) {
-    uint32_t id = kernel::R32(ctx.esp + 4);
+    uint32_t id = kernel::R32(ctx.esp + 4), from = kernel::R32(ctx.esp);
     __imp__sub_0006D460(ctx, base);
     ctx.eax = game::PcWording(ctx.eax);
     if (uint32_t custom = game::CustomLayoutText(id)) ctx.eax = custom;
+    if (uint32_t gun = game::PcGunTextAt(id, from)) ctx.eax = gun;
     if (uint32_t fighter = game::PcFighterText(id)) ctx.eax = fighter;
     if (uint32_t map = game::PcMapText(id)) ctx.eax = map;
 }
