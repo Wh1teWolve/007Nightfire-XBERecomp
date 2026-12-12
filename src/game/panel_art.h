@@ -11,7 +11,7 @@ constexpr int kPauseFoot = 42;  // up from its bottom, the band the legend is on
 
 const KeyPicture* NoticePanel();  // a round picture's place at its left, a band for a heading along its top
 const KeyPicture* PauseFrame();
-const KeyPicture* GlassPanel(int wide, int tall);  // as the box behind the menus' lists
+const KeyPicture* SelectedCard(int wide, int tall);  // goes behind a list's row
 const KeyPicture* BarTrack(int wide, int tall);
 const KeyPicture* BarThumb(int wide, int tall);
 
