@@ -560,6 +560,31 @@ void EnlargeWheel(const Picture& p, uint32_t scale, Picture& out) {
     });
 }
 
+// The driving missions' HUD sheet. Their health meter's ring is a quarter of a circle there, drawn four times, whose
+// rim its cell cuts straight on the outside; enlarged, the cut shows as a flat on every side.
+bool DrivingSheet(const Job& job) {
+    constexpr uint32_t kP8 = 0x0B;
+    constexpr uint32_t kSide = 256;
+    constexpr uint64_t kBytes = 0x2411895481507DB8ull;
+    return job.d.format == kP8 && job.d.width == kSide && job.d.height == kSide && Fnv1a(job.bytes) == kBytes;
+}
+
+// the ring as a true circle that fits its cell, in texels
+void DrawMeterRing(uint32_t scale, Picture& out) {
+    constexpr uint32_t kX = 152, kY = 64, kSide = 43;  // the cell, the circle's middle its upper left corner
+    constexpr float kInner = 40.4f, kOuter = 42.6f;
+    constexpr uint32_t kWhite = 0xFFFFFF;
+    float texel = float(scale);
+    for (uint32_t y = 0; y < kSide * scale; y++) {
+        for (uint32_t x = 0; x < kSide * scale; x++) {
+            float r = std::hypot(float(x) + 0.5f, float(y) + 0.5f) / texel;
+            float covered = std::clamp((r - kInner) * texel + 0.5f, 0.0f, 1.0f) *
+                            std::clamp((kOuter - r) * texel + 0.5f, 0.0f, 1.0f);
+            out.px[size_t(kY * scale + y) * out.w + kX * scale + x] = uint32_t(covered * 255 + 0.5f) << 24 | kWhite;
+        }
+    }
+}
+
 // the texels as they are, for an atlas whose buttons alone are drawn anew
 Picture Repeat(const Picture& p, uint32_t scale) {
     Picture out{p.w * scale, p.h * scale, {}};
@@ -631,6 +656,7 @@ Image Make(const Job& job) {
             EnlargeWheel(texels, scale, p);
             KeepRounds(texels, scale, p);
         }
+        if (DrivingSheet(job)) DrawMeterRing(scale, p);
     } else {
         p = Repeat(texels, scale);
     }
