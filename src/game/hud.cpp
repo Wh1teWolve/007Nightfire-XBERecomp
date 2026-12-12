@@ -285,7 +285,10 @@ X86_FUNC(sub_000B4B60) {
     uint32_t controller = ctx.eax;
     uint32_t item = ctx.esi;
     __imp__sub_000B4B60(ctx, base);
-    if (item) game::MarkSharp(item, game::Sharp::Crosshair);
+    if (item) {
+        game::MarkSharp(item, game::Sharp::Crosshair);
+        game::OwnCrosshair(item, uint32_t(kernel::G<int8_t>(controller + kControllerPlayer)));
+    }
     if (!item || !game::Wide()) return;
     int16_t& item_x = kernel::G<int16_t>(item + kItemX);
     float x = item_x;

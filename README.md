@@ -46,7 +46,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 
 ### HUD
 - **Crosshair Type** - Cross (the original), dot, ring, or cross and dot.
-- **Crosshair Colour** - Red (the original), green, cyan, blue, yellow, orange, pink, white or black.
+- **Crosshair Colour** - Red (the original), green, cyan, blue, yellow, orange, pink, white or black. In multiplayer games with teams it is the player's team's colour instead.
 - **Crosshair Size** - From 50% to 300% of the original. The crosshair settings apply in single player on foot and in multiplayer; the driving missions keep their own.
 - **Crosshair Width** - How thick the lines are, from 1 to 12 pixels whatever the size, or Automatic (the default), which follows the size. The dot has no lines, so it follows the size alone.
 - **Crosshair Stroke** - A line one pixel wide around the crosshair, so that it stands out on any background. Off by default.

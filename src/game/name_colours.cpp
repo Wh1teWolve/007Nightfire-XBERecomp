@@ -33,8 +33,10 @@ constexpr uint32_t kWhite = 0x7F7F7FFF;  // on the radar without teams
 
 uint32_t TeamOf(uint32_t player) { return R32(kRecords + player * kRecordSize + kRecordTeam); }
 
+bool HasSides() { return R32(kTeamPlay) || R32(kMode) == kAssassination; }
+
 bool Friends(uint32_t a, uint32_t b) {
-    if (!R32(kTeamPlay) && R32(kMode) != kAssassination) return false;
+    if (!HasSides()) return false;
     return TeamOf(a) != kNoTeam && TeamOf(a) == TeamOf(b);
 }
 
@@ -48,6 +50,13 @@ void game::ColourNames(uint32_t player, uint32_t items, uint32_t count) {
         if (record >= kRecordCount * kRecordSize || record % kRecordSize) continue;
         G<uint32_t>(item + kItemColour) = Friends(player, record / kRecordSize) ? kBlue : kRed;
     }
+}
+
+uint32_t game::TeamColour(uint32_t player) {
+    constexpr uint32_t kMultiplayer = 0x260018;
+    if (!R32(kMultiplayer) || !HasSides() || player >= kRecordCount) return 0;
+    uint32_t team = TeamOf(player);
+    return team == 0 ? kRed : team == 1 ? kBlue : 0;
 }
 
 // the game has just given it its team's colour, or white without teams

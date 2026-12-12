@@ -6,6 +6,7 @@
 #include "game/sharp_hud.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <future>
@@ -21,6 +22,7 @@
 #include "common/options.h"
 #include "game/bar_art.h"
 #include "game/blood_texture.h"
+#include "game/name_colours.h"
 #include "gpu/fsr.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -58,6 +60,7 @@ constexpr uint32_t kStrokeColours[] = {0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0
 
 std::mutex g_lock;
 std::unordered_map<uint32_t, game::Sharp> g_items;
+std::array<uint32_t, 4> g_crosshairs{};  // each view's item
 
 // the pixels of the target the HUD draws on
 struct Screen {
@@ -525,9 +528,20 @@ bool DrawBarSprite(X86Context& ctx, game::Sharp what, const game::SharpSprite& s
     return true;
 }
 
+// in matches with teams; 0 where the player's own choice holds
+uint32_t CrosshairTeamColour(uint32_t item) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    for (uint32_t i = 0; i < g_crosshairs.size(); i++) {
+        if (g_crosshairs[i] == item) return game::TeamColour(i);
+    }
+    return 0;
+}
+
 bool DrawCrosshairSprite(X86Context& ctx, game::SharpSprite& s) {
     const game::Options& options = game::Opt();
-    if (uint32_t c = options.crosshair_colour; c && c <= std::size(kColours)) {
+    if (uint32_t team = CrosshairTeamColour(s.item)) {
+        s.colour = 0xFF000000 | team >> 8;  // from red, green, blue, alpha
+    } else if (uint32_t c = options.crosshair_colour; c && c <= std::size(kColours)) {
         // a sprite's colour is full at half
         s.colour = 0xFF000000 | (kColours[c - 1] >> 1 & 0x7F7F7F);
     }
@@ -688,6 +702,11 @@ bool DrawRadarDotSprite(X86Context& ctx, const game::SharpSprite& s) {
 void game::MarkSharp(uint32_t item, Sharp what) {
     std::lock_guard<std::mutex> lock(g_lock);
     g_items[item] = what;
+}
+
+void game::OwnCrosshair(uint32_t item, uint32_t player) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    if (player < g_crosshairs.size()) g_crosshairs[player] = item;
 }
 
 void game::ForgetSharp(uint32_t item) {
