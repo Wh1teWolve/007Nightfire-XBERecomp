@@ -209,6 +209,7 @@ float2 occlusion(float4 pos : SV_Position) : SV_Target {
     return float2(max(1 - a * 0.25, 0), c.z);
 }
 static const float kHalfPi = 1.5707963;
+static const float3 kThin = float3(1, 1, 3);
 // GTAO (Jimenez 2016) at XeGTAO's high preset: 3 slices, 3 steps a side, squared step spread, falloff over the outer
 // 61.5% of the radius, power 2.2. Per slice the highest horizon each side, the visible arc between integrated against
 // the normal projected into the slice
@@ -245,7 +246,9 @@ float2 gtao(float4 pos : SV_Position) : SV_Target {
             float3 d0 = View(pos.xy + off) - c;
             float3 d1 = View(pos.xy - off) - c;
             float2 len = max(float2(length(d0), length(d1)), 1e-4);
-            float2 w = saturate((R - len) / (R * 0.615));
+            // XeGTAO's thin occluder compensation: what is well in front, as a gun over the floor, may be thin
+            float2 off_len = float2(length(d0 * kThin), length(d1 * kThin));
+            float2 w = saturate((R - off_len) / (R * 0.615));
             float2 sc = float2(dot(d0, v), dot(d1, v)) / len;
             hc = max(hc, lerp(low, sc, w));
         }
@@ -258,28 +261,34 @@ float2 gtao(float4 pos : SV_Position) : SV_Target {
     }
     return float2(pow(saturate(vis / 3), 2.2), c.z);
 }
-// contact shadows: a short march from the pixel towards the world's up (more[0]); what it passes behind, within a
-// thickness, shades it, more the nearer it is
+// contact shadows: short marches from the pixel up (more[0]) and away from its surface, spread over a cone. What one
+// passes just behind shades it, more the nearer it is; what it is far behind only hides it from the eye
 float2 contact(float4 pos : SV_Position) : SV_Target {
-    static const int kSteps = 12;
-    static const float kReach = 0.4, kShade = 0.5, kFar = 40;
-    float3 c = View(pos.xy);
+    static const int kRays = 4, kSteps = 8;
+    static const float kReach = 0.3, kShade = 0.75, kFar = 40, kSpread = 0.9, kThick = 0.05, kEase = 0.12;
+    float3 c = View(pos.xy), up = more[0].xyz;
     if (c.z > kFar || Character(pos.xy)) return float2(1, c.z);
+    float3 n = Normal(pos.xy, c);
+    float3 side = normalize(cross(up, abs(up.x) < 0.7 ? float3(1, 0, 0) : float3(0, 0, 1))), ahead = cross(side, up);
     int2 cell = int2(pos.xy) & 3;
-    float start = (kDither[cell.y * 4 + cell.x] + 0.5) / 16;
-    float bias = 0.01 + 0.004 * c.z, thick = 0.5 + 0.02 * c.z, lit = 1;
-    for (int i = 0; i < kSteps; i++) {
-        float t = (i + start) / kSteps;
-        float3 at = c + more[0].xyz * (kReach * t + bias);
-        float2 px = ((at.xy / at.z / proj.xy + proj.zw) * float2(0.5, -0.5) + 0.5) * vp.zw + vp.xy;
-        if (any(px < vp.xy) || any(px >= vp.xy + vp.zw)) break;
-        float behind = at.z - View(px).z;
-        if (behind > bias && behind < thick) {
-            lit = 1 - kShade * (1 - t * 0.6) * (1 - c.z / kFar);
-            break;
+    float turn = kDither[cell.y * 4 + cell.x] / 16, start = (kDither[cell.x * 4 + cell.y] + 0.5) / 16;
+    float bias = 0.006 + 0.003 * c.z, thick = kThick + 0.01 * c.z, dark = 0;
+    for (int r = 0; r < kRays; r++) {
+        float around = (r + turn) / kRays * 6.2831853;
+        float3 way = normalize(up + n * 0.5 + (side * cos(around) + ahead * sin(around)) * kSpread);
+        if (dot(way, n) < 0.15) continue;
+        float most = 0;
+        for (int i = 0; i < kSteps; i++) {
+            float t = (i + start) / kSteps;
+            float3 at = c + n * bias + way * (kReach * t);
+            float2 px = ((at.xy / at.z / proj.xy + proj.zw) * float2(0.5, -0.5) + 0.5) * vp.zw + vp.xy;
+            if (any(px < vp.xy) || any(px >= vp.xy + vp.zw)) break;
+            float behind = at.z - View(px).z;
+            if (behind > bias) most = max(most, (1 - t) * saturate(1 - (behind - thick) / kEase));
         }
+        dark += most / kRays;
     }
-    return float2(lit, c.z);
+    return float2(1 - kShade * dark * (1 - c.z / kFar), c.z);
 }
 // the passing lights (fog.w of them) over the scene, coloured by what they fall on; the game lights characters itself
 float4 lights(float4 pos : SV_Position) : SV_Target {
