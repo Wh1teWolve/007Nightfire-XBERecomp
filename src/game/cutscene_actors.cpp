@@ -6,7 +6,7 @@
 // does, and shows them standing there (Dominique in the library doorway at The Exchange). These stay hidden until
 // just before they come in; the 4:3 picture never shows any of them earlier.
 //
-// The list was made by following the cameras and animations of the missions' cutscenes, at 16:9 and 21:9.
+// Only The Exchange is listed. Other missions have such characters too; they are added as they are noticed.
 namespace {
 
 using kernel::G;
@@ -25,14 +25,6 @@ constexpr Waiting kWaiting[] = {
     {0x06000077, 3, 327},  // The Exchange: the castle meeting
     {0x06000077, 6, 1590},
     {0x06000077, 9, 327},
-    {0x060004F8, 5, 315},
-    {0x06000726, 1, 3560},  // Chain Reaction
-    {0x06000726, 2, 3561},
-    {0x06000726, 3, 500},
-    {0x06000726, 5, 960},
-    {0x06000726, 6, 961},
-    {0x06000726, 7, 960},
-    {0x06000726, 8, 485},
 };
 
 // cutscene
