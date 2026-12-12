@@ -1,6 +1,7 @@
 #include "game/blood_texture.h"
 
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 #include "gpu/texture.h"
@@ -29,7 +30,7 @@ uint32_t Log2(uint32_t v) {
     return n;
 }
 
-enum : uint32_t { kA8L8 = 0x1A, kA4R4G4B4 = 0x04 };
+enum : uint32_t { kA8L8 = 0x1A, kA4R4G4B4 = 0x04, kDxt5 = 0x0F };
 
 // the part of in that rect covers, at half the size in out, the grey weighed by alpha; rect becomes out's
 void Halve(const Picture& in, Picture& out, game::Rect& rect) {
@@ -73,13 +74,10 @@ void Fill(uint32_t texture, uint32_t format, std::vector<Picture>& levels, game:
 }
 
 // a D3DTexture: Common, Data, Lock, Format, Size
-uint32_t Make(uint32_t format, uint32_t w, uint32_t h) {
+uint32_t Make(uint32_t format, uint32_t w, uint32_t h, uint32_t levels, uint32_t bytes) {
     constexpr uint32_t kOwnedTexture = 0x00040001;  // a texture, one reference
     constexpr uint32_t kTwoDimensions = 0x29;
     constexpr uint32_t kPageSize = 0x1000;
-    uint32_t levels = Log2(std::max(w, h)) + 1;
-    uint32_t bytes = 0;
-    for (uint32_t l = 0; l < levels; l++) bytes += std::max(w >> l, 1u) * std::max(h >> l, 1u) * 2;
     // not from the console's own 64 MB, which a level nearly fills: addresses past those are taken as they are
     uint32_t data = mem::AllocSystem(bytes, kPageSize);
     if (!data) return 0;
@@ -90,6 +88,14 @@ uint32_t Make(uint32_t format, uint32_t w, uint32_t h) {
     kernel::W32(header + 12, format << 8 | kTwoDimensions | levels << 16 | Log2(w) << 20 | Log2(h) << 24);
     kernel::W32(header + 16, 0);
     return header;
+}
+
+// of two bytes a texel, with every smaller level
+uint32_t Make(uint32_t format, uint32_t w, uint32_t h) {
+    uint32_t levels = Log2(std::max(w, h)) + 1;
+    uint32_t bytes = 0;
+    for (uint32_t l = 0; l < levels; l++) bytes += std::max(w >> l, 1u) * std::max(h >> l, 1u) * 2;
+    return Make(format, w, h, levels, bytes);
 }
 
 }  // namespace
@@ -118,6 +124,12 @@ void game::FillGreyTexture(uint32_t texture, Picture picture) {
     std::vector<Picture> levels = Levels(std::move(picture));
     Fill(texture, kA8L8, levels, all);
     gpu::MarkDirty(texture);
+}
+
+uint32_t game::MakeDxt5Texture(uint32_t width, uint32_t height, uint32_t levels, const void* blocks, uint32_t bytes) {
+    uint32_t texture = Make(kDxt5, width, height, levels, bytes);
+    if (texture) std::memcpy(&G<uint8_t>(mem::VirtualFromPhysical(R32(texture + 4))), blocks, bytes);
+    return texture;
 }
 
 uint32_t game::MakeBloodTexture(uint32_t width, uint32_t height) { return Make(kA4R4G4B4, width, height); }
