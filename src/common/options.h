@@ -111,6 +111,8 @@ struct Options {
     uint32_t crosshair_size = 100;  // percent of the game's, 50 to 300
     uint32_t health_bar = 0;  // in single player: 0 the game's wheel, 1 the multiplayer's line
     uint32_t crosshair_type = 0;  // kCrosshairCross and on
+    bool crosshair_stroke = false;  // a line one pixel wide around it
+    uint32_t crosshair_stroke_colour = 0;  // black, white, red, green, cyan, blue, yellow, orange, pink
     uint32_t name_colours = 0;  // over players in multiplayer: 0 the team's, 1 enemies red and friends blue
 };
 Options& Opt();
