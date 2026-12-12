@@ -227,6 +227,7 @@ void SelectRow(X86Context& ctx, uint32_t list, int py, bool click) {
     if (height <= 0.0f) return;
     uint32_t style = kernel::CallGuest(ctx, kStyleOf, {list});
     int pad = style ? G<int16_t>(style + kStylePadTop) : 0;
+    if (int at = game::ParisDriveRowsAt(list); at >= 0) pad = at;
     int shown = int(std::floor(float(py - r.y - pad) / height));
     int row = int(R32(list + kListTop)) + shown;
     if (shown < 0 || shown >= int(R32(list + kListVisible)) || row >= int(R32(list + kListRows))) return;

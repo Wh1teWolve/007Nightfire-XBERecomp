@@ -16,6 +16,7 @@
 #include "core/log.h"
 #include "game/menu_images.h"
 #include "game/menu_widgets.h"
+#include "game/panel_art.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -60,6 +61,10 @@ constexpr uint32_t kSelectedRow = 0x34;
 constexpr uint32_t kListWraps = 0x569;
 constexpr uint32_t kListLoops = 0x26C;
 constexpr uint32_t kListRowHeight = 0x530;  // float
+constexpr uint32_t kListBar = 0x128;        // its scrollbar, a widget within it
+constexpr uint32_t kBarThumb = 0x94;        // and the scrollbar's within that
+constexpr uint32_t kRect = 0x70;            // int16_t x, y, width, height
+constexpr uint32_t kDrawBox = 0x71E00;      // (widget, which of its style's pictures, x, y, width, height)
 
 // the missions: a picture, a name, an id and the level
 constexpr uint32_t kMissions = 0x17C580;
@@ -74,14 +79,15 @@ constexpr uint32_t kCodenameState = 0x17D544;
 constexpr uint32_t kStartsMission = 2;
 
 constexpr uint32_t kListId = 0x10000A50;
-constexpr uint32_t kShade = 0xB0000000;  // ARGB, behind the list, whose own panel is too light for its text
 constexpr uint32_t kLogo = 0x0300016D;
 constexpr uint32_t kCorner = 0x0300014C;
 
 // layout, 640x480
 constexpr int kRows = 2;
-constexpr int kRowTall = 30;
-constexpr int kListX = 50, kListY = 150, kListW = 380, kListH = kRows * kRowTall + 8;
+constexpr int kRowTall = 44;
+constexpr int kListX = 50, kListY = 160, kListW = 380, kListH = kRows * kRowTall + 18;
+// the card behind the selected row: the list puts a row's text near the row's foot, and this keeps it in the middle
+constexpr int kCardX = kListX - 2, kCardW = kListW + 4, kCardH = 38, kCardAt = 19;
 constexpr int kBig = 140;
 
 struct Way {
@@ -107,6 +113,7 @@ bool g_answered = false;  // the start runs, with nothing more to ask
 struct Screen {
     uint32_t page = 0;
     uint32_t list = 0;
+    uint32_t card = 0;
     uint32_t what = 0;
     int selected = -1;
 };
@@ -160,18 +167,20 @@ bool Build(X86Context& ctx, uint32_t record) {
     MakeImage(ctx, record, kPlainId, {434, 34, 156, 43, 26}, game::MenuImage(kLogo));
     MakeImage(ctx, record, kPlainId, {0x181, 0xE2, 255, 255, 45}, game::MenuImage(kCorner));
     MakeImage(ctx, record, kPlainId, {450, kListY, kBig, kBig, 26}, game::MenuImage(R32(kMissions)));
-    constexpr int kSide = 8;
-    static const game::KeyPicture shade = game::MakePicture(kSide, kSide, std::vector<uint32_t>(kSide * kSide, kShade));
-    MakeImage(ctx, record, kPlainId, {kListX, kListY, kListW, kListH, 40}, &shade);
+    s.card = MakeImage(ctx, record, kPlainId, {kCardX, kListY + kCardAt, kCardW, kCardH, 40},
+                       game::SelectedCard(kCardW, kCardH));
     s.list = Make(ctx, record, kListId, kList, {kListX, kListY, kListW, kListH, 25}, 3, 1);
     Post(ctx, s.list, kColumnWidth, 0, 100);
     Colour(ctx, s.list, kSand);
     Post(ctx, s.list, kSetFlags, kSelectable);
     Finish(ctx, record, s.list);
-    s.what = MakeText(ctx, record, kPlainId, {50, 354, 540, 40, 26}, PutText(kWhatText, " "), true);
+    s.what = MakeText(ctx, record, kPlainId, {50, 338, 540, 40, 26}, PutText(kWhatText, " "), true);
     kernel::W32(page + kPageNav, 2);
     kernel::W32(page + kPageFocus, s.list);
     g_screen = s;
+    // made with the list, before its boxes were kept off
+    for (uint32_t box : {s.list, s.list + kListBar, s.list + kListBar + kBarThumb})
+        kernel::CallGuest(ctx, kDrawBox, {box, 0, ~0u, ~0u, ~0u, ~0u});
     kernel::CallGuest(ctx, kRecordMessage, {record, kShowPage, from_id, kQuietly});
     return true;
 }
@@ -219,6 +228,16 @@ void Go(X86Context& ctx) {
 
 }  // namespace
 
+bool game::ParisDriveBox(uint32_t widget) {
+    uint32_t list = g_screen.list;
+    if (!list || R32(list + kId) != kListId) return false;
+    return widget == list || widget == list + kListBar || widget == list + kListBar + kBarThumb;
+}
+
+int game::ParisDriveRowsAt(uint32_t list) {
+    return list && list == g_screen.list && R32(list + kId) == kListId ? kCardAt - (kRowTall - kCardH) / 2 : -1;
+}
+
 void game::UpdateParisDrive(X86Context& ctx, uint32_t record) {
     if (g_waiting.start == Start::None || record != kRecords + g_waiting.player * kRecordSize) return;
     if (!g_waiting.shown) {
@@ -234,6 +253,7 @@ void game::UpdateParisDrive(X86Context& ctx, uint32_t record) {
     int selected = int(Post(ctx, s.list, kSelectedRow));
     if (selected == s.selected || selected < 0 || selected >= kRows) return;
     s.selected = selected;
+    G<int16_t>(s.card + kRect + 2) = int16_t(kListY + kCardAt + selected * kRowTall);
     Post(ctx, s.what, kSetLabel, PutText(kWhatText, GameText(kWays[selected].what)));
 }
 
