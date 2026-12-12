@@ -328,31 +328,50 @@ private:
         DXGI_FORMAT fmt[3];
     };
     bool DrawSmaaPass(const char* hlsl, const SmaaPass& pass, const float p[8]);
+    // a pass of kBloomHlsl: src, src_w x src_h, into rtv at w x h
+    struct BloomPass {
+        const char* entry;
+        DXGI_FORMAT out = kBloomFormat;
+        uint32_t samples = 1;
+        Onto onto = Onto::Replace;
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv;
+        uint32_t w;
+        uint32_t h;
+        ID3D12Resource* src;
+        DXGI_FORMAT src_fmt = kBloomFormat;
+        uint32_t src_w;
+        uint32_t src_h;
+        float share = 0;
+    };
+    ID3D12PipelineState* EnsureBloomPipeline(const BloomPass& pass);
+    bool DrawBloomPass(const BloomPass& pass);
     // a pass's shader entry, target and what it reads
-    // depth: the scene's, read by the first pass; src: the pass before; multiply: onto the scene
+    // depth: the scene's, read by the first pass; src: the pass before; scene: its colour; onto: the scene
     struct AoPass {
         const char* entry;
         DXGI_FORMAT out;
         uint32_t samples = 1;
-        bool multiply = false;
+        Onto onto = Onto::Replace;
         D3D12_CPU_DESCRIPTOR_HANDLE rtv;
         ID3D12Resource* depth = nullptr;
         ID3D12Resource* src = nullptr;
+        ID3D12Resource* scene = nullptr;
         float step_x = 0;
         float step_y = 0;
     };
     // what the passes share: kAoHlsl's constants, the scene rectangle and viewport, the depth's sample count
     struct AoFrame {
-        float c[20];
+        float c[kAoConstants];
         D3D12_RECT rect;
         D3D12_VIEWPORT vp;
         uint32_t depth_samples;
-        bool gtao;
+        int kind;  // AoKind
     };
     // Occlusion, in order, each callee right after its caller
-    void Occlusion(const State& s, const float p[kOcclusionParams]);
+    void Occlusion(const State& s, const float p[kOcclusionMostParams]);
     bool EnsureAoTargets(uint32_t w, uint32_t h);
     void DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f);
+    void DrawLights(Target& rt, Target& ds, const AoFrame& f);
     bool DrawAoPass(const AoFrame& f, const AoPass& pass);
     ID3D12PipelineState* EnsureAoPipeline(const AoPass& pass, bool ms);
     void CreateAoViews(uint32_t slot, const AoPass& pass, bool ms);
@@ -361,6 +380,8 @@ private:
     void SceneEnd(const State& s);
     void ResolveScene(const State& s);
     void SmaaScene(const State& s);
+    bool EnsureBloomTargets(uint32_t w, uint32_t h);
+    void BloomScene(const State& s);
     void XrayScene(const State& s, const uint8_t* rect);  // a view of the scene as x-ray film
     bool SceneTarget(const Target& t) const;
     SceneOutput SceneDrawOutput(const State& s, const DrawShaders& sh, const Assembled& a, const DrawRange& r);
@@ -632,6 +653,12 @@ private:
     uint32_t msaa_set_ = 0;  // game::Options::msaa they came from
     // SMAA: edges, blend weights and the blended frame, their views, and its two lookups
     ComPtr<ID3D12Resource> smaa_[3];
+    ComPtr<ID3D12Resource> bloom_[kBloomLevels];
+    D3D12_RESOURCE_STATES bloom_state_[kBloomLevels] = {};
+    uint32_t bloom_rtv_[kBloomLevels] = {};
+    bool bloom_views_ = false;
+    uint32_t bloom_w_ = 0;
+    uint32_t bloom_h_ = 0;
     D3D12_RESOURCE_STATES smaa_state_[3] = {};
     uint32_t smaa_rtv_[3] = {};
     bool smaa_views_ = false;
@@ -672,6 +699,7 @@ private:
     uint32_t upscaled_h_ = 0;
     SceneOutput draw_output_ = SceneOutput::None;  // what the draw being bound writes beside its colour
     bool bound_output_ = false;                    // the drawn motion is bound beside bound_rt_
+    bool bloom_scene_ = false;                     // bloom too, after it
     bool smaa_scene_ = false;                      // SMAA goes over the open scene at SceneEnd
     // HDR10 output: the window's display, the output asked and in use, the frame and panel targets it draws first
     HMONITOR hdr_mon_ = nullptr;
@@ -2424,9 +2452,9 @@ void D3D12Backend::ClearTarget(Target& t, const State& s, const ClearArgs& c, st
 
 void D3D12Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z,
                          uint32_t stencil) {
-    if (flags == kClearOcclusion && count == kOcclusionRects && rects) {
-        float p[kOcclusionParams];
-        std::memcpy(p, rects, sizeof(p));
+    if (flags == kClearOcclusion && count >= kOcclusionRects && rects) {
+        float p[kOcclusionMostParams] = {};
+        std::memcpy(p, rects, std::min<size_t>(sizeof(p), size_t(count) * 16));
         return Occlusion(s, p);
     }
     if (flags == kClearCharacters) {
@@ -2811,6 +2839,19 @@ bool D3D12Backend::EnsureAoTargets(uint32_t w, uint32_t h) {
     return true;
 }
 
+// the alpha the game's blends read stays
+static void SetOnto(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, Onto onto) {
+    if (onto == Onto::Replace) return;
+    bool multiply = onto == Onto::Multiply;
+    auto& b = d.BlendState.RenderTarget[0];
+    b.BlendEnable = TRUE;
+    b.SrcBlend = multiply ? D3D12_BLEND_ZERO : D3D12_BLEND_INV_DEST_COLOR;
+    b.DestBlend = multiply ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
+    b.SrcBlendAlpha = D3D12_BLEND_ZERO;
+    b.DestBlendAlpha = D3D12_BLEND_ONE;
+    b.BlendOp = b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+}
+
 // the pass's pipeline, kept in blit_psos_; ms: the depth it reads is multisampled
 ID3D12PipelineState* D3D12Backend::EnsureAoPipeline(const AoPass& pass, bool ms) {
     uint64_t seed = uint64_t(pass.out) | uint64_t(ms) << 32 | uint64_t(pass.samples) << 40;
@@ -2822,26 +2863,19 @@ ID3D12PipelineState* D3D12Backend::EnsureAoPipeline(const AoPass& pass, bool ms)
     ID3DBlob* ps = Compile(text, pass.entry, "ps_5_0", h);
     if (!vs || !ps) return nullptr;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d = FullScreenPipelineDesc(vs, ps, pass.out, pass.samples);
-    if (pass.multiply) {
-        // the alpha the game's blends read stays
-        auto& b = d.BlendState.RenderTarget[0];
-        b.BlendEnable = TRUE;
-        b.SrcBlend = b.SrcBlendAlpha = D3D12_BLEND_ZERO;
-        b.DestBlend = D3D12_BLEND_SRC_COLOR;
-        b.DestBlendAlpha = D3D12_BLEND_ONE;
-        b.BlendOp = b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-    }
+    SetOnto(d, pass.onto);
     if (FAILED(dev_->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso)))) return nullptr;
     return pso.Get();
 }
 
 void D3D12Backend::CreateAoViews(uint32_t slot, const AoPass& pass, bool ms) {
-    ID3D12Resource* reads[3] = {pass.depth, pass.src, pass.depth};
+    ID3D12Resource* reads[4] = {pass.depth, pass.src, pass.depth, pass.scene};
     for (int i = 0; i < 4; i++) {
-        ID3D12Resource* r = i < 3 ? reads[i] : nullptr;
+        ID3D12Resource* r = reads[i];
+        bool scene = i == 3;
         D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
-        sv.Format = r ? kAoViewFormats[i] : kBgra;
-        sv.ViewDimension = r && ms ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
+        sv.Format = !r ? kBgra : scene ? pass.out : kAoViewFormats[i];
+        sv.ViewDimension = r && ms && !scene ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
         sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         if (sv.ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D) sv.Texture2D.MipLevels = 1;
         if (r && i == kAoStencilView && !ms) sv.Texture2D.PlaneSlice = 1;
@@ -2860,7 +2894,7 @@ bool D3D12Backend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
     // kAoHlsl's opt.zw: this pass's blur step
     c[14] = pass.step_x;
     c[15] = pass.step_y;
-    Alloc cb = Upload(256, 256);
+    Alloc cb = Upload(sizeof(c), 256);
     std::memcpy(cb.cpu, c, sizeof(c));
     cl_->OMSetRenderTargets(1, &pass.rtv, FALSE, nullptr);
     cl_->RSSetViewports(1, &f.vp);
@@ -2875,7 +2909,7 @@ void D3D12Backend::DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f)
     bound_rt_ = bound_ds_ = nullptr;
     Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     Transition(ao_[0].Get(), ao_state_[0], D3D12_RESOURCE_STATE_RENDER_TARGET);
-    const char* entry = f.gtao ? "gtao" : "occlusion";
+    const char* entry = kAoEntries[f.kind];
     D3D12_CPU_DESCRIPTOR_HANDLE raw = Cpu(rtv_heap_.Get(), ao_rtv_[0], rtv_inc_);
     AoPass occlusion{.entry = entry, .out = kAoFormat, .rtv = raw, .depth = ds.res.Get()};
     if (!DrawAoPass(f, occlusion)) return;
@@ -2887,13 +2921,27 @@ void D3D12Backend::DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f)
     Transition(ao_[1].Get(), ao_state_[1], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     Transition(rt.res.Get(), rt.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
     D3D12_CPU_DESCRIPTOR_HANDLE scene = Cpu(rtv_heap_.Get(), rt.view, rtv_inc_);
-    AoPass apply{.entry = "occlusion_apply", .out = rt.fmt, .samples = SampleCount(rt), .multiply = true,
+    AoPass apply{.entry = "occlusion_apply", .out = rt.fmt, .samples = SampleCount(rt), .onto = Onto::Multiply,
                  .rtv = scene, .src = ao_[1].Get(), .step_y = 1};
     DrawAoPass(f, apply);
     rt.drawn = true;
 }
 
-void D3D12Backend::Occlusion(const State& s, const float p[kOcclusionParams]) {
+// the passing lights added to rt, over a copy of it
+void D3D12Backend::DrawLights(Target& rt, Target& ds, const AoFrame& f) {
+    ID3D12Resource* scene = Feedback(rt);
+    if (!scene) return;
+    bound_rt_ = bound_ds_ = nullptr;
+    Transition(scene, rt.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Transition(rt.res.Get(), rt.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    AoPass lights{.entry = kAoEntries[kAoLights], .out = rt.fmt, .samples = SampleCount(rt), .onto = Onto::Screen,
+                  .rtv = Cpu(rtv_heap_.Get(), rt.view, rtv_inc_), .depth = ds.res.Get(), .scene = scene};
+    DrawAoPass(f, lights);
+    rt.drawn = true;
+}
+
+void D3D12Backend::Occlusion(const State& s, const float p[kOcclusionMostParams]) {
     Target* rt = FindTarget(s.rt, false);
     Target* ds = FindTarget(s.zs, true);
     // the frame's own scene only, views drawn to smaller targets are left
@@ -2923,11 +2971,13 @@ void D3D12Backend::Occlusion(const State& s, const float p[kOcclusionParams]) {
     }
     AoFrame f{.c = {p[0], p[1], p[2], p[3], p[4] * zr, v.min_z + p[5] * zr, w_scale, w_view,
                     float(rect.left), float(rect.top), rect_w, rect_h, kAoRadius, kAoMaxSpan * rect_h, 0, 0,
-                    p[6], p[7], p[8], 0},
+                    p[6], p[7], p[8], p[11]},
               .rect = rect,
               .vp = {0, 0, float(rt->w), float(rt->h), 0, 1},
               .depth_samples = SampleCount(*ds),
-              .gtao = p[9] != 0};
+              .kind = int(p[9])};
+    std::memcpy(f.c + 20, p + kOcclusionParams, kOcclusionMoreRects * 4 * sizeof(float));
+    if (f.kind == kAoLights) return DrawLights(*rt, *ds, f);
     DrawOcclusionPasses(*rt, *ds, f);
 }
 
@@ -2949,6 +2999,7 @@ SceneOutput D3D12Backend::SceneDrawOutput(const State& s, const DrawShaders& sh,
 void D3D12Backend::SceneEnd(const State& s) {
     ResolveScene(s);
     if (std::exchange(smaa_scene_, false)) SmaaScene(s);
+    if (std::exchange(bloom_scene_, false)) BloomScene(s);
 }
 
 // the scene's motion from its draws and depth, its colour resolved over the history, then sharpened back into it, or
@@ -3179,6 +3230,7 @@ void D3D12Backend::OpenScene(const State& s, const SceneView& v) {
     if (!rt || rt->gw != guest_w_ || rt->gh != guest_h_) return;
     // SMAA goes over a multisampled scene too
     smaa_scene_ = smaa_scene_ || game::Opt().smaa;
+    bloom_scene_ = bloom_scene_ || game::Opt().bloom;
     if ((!game::Opt().taa && !game::Opt().fsr) || !SceneTarget(*rt)) return;
     bool open = taa_frame_.Open();
     bool fsr = Fsr();
@@ -3289,6 +3341,111 @@ void D3D12Backend::SmaaScene(const State& s) {
     SetBlitTarget(Cpu(rtv_heap_.Get(), t->view, rtv_inc_), t->w, t->h);
     float all[4] = {0, 0, 1, 1};
     Blit(blended, t->fmt, all, {.alpha = true, .rtv = t->fmt, .samples = SampleCount(*t)});
+    t->drawn = true;
+}
+
+// each with a view of its own taken from the pool once
+bool D3D12Backend::EnsureBloomTargets(uint32_t w, uint32_t h) {
+    if (bloom_[kBloomLevels - 1] && bloom_w_ == w && bloom_h_ == h) return true;
+    if (!bloom_views_) {
+        if (free_rtv_.size() < kBloomLevels) return false;
+        for (uint32_t& view : bloom_rtv_) {
+            view = free_rtv_.back();
+            free_rtv_.pop_back();
+        }
+        bloom_views_ = true;
+    }
+    bloom_w_ = bloom_h_ = 0;
+    for (int i = 0; i < kBloomLevels; i++) {
+        if (bloom_[i]) CurrentFrame().garbage.push_back(bloom_[i]);
+        bloom_[i].Reset();
+        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+        D3D12_RESOURCE_DESC td = Texture2DDesc(kBloomFormat, BloomSide(w, i), BloomSide(h, i));
+        td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        bloom_state_[i] = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, bloom_state_[i], nullptr,
+                                                 IID_PPV_ARGS(&bloom_[i])))) {
+            return false;
+        }
+        dev_->CreateRenderTargetView(bloom_[i].Get(), nullptr, Cpu(rtv_heap_.Get(), bloom_rtv_[i], rtv_inc_));
+    }
+    bloom_w_ = w;
+    bloom_h_ = h;
+    return true;
+}
+
+ID3D12PipelineState* D3D12Backend::EnsureBloomPipeline(const BloomPass& pass) {
+    uint64_t seed = uint64_t(pass.out) | uint64_t(pass.onto) << 32 | uint64_t(pass.samples) << 40;
+    auto& pso = blit_psos_[Hash(pass.entry, std::strlen(pass.entry), seed)];
+    if (pso) return pso.Get();
+    uint64_t h;
+    ID3DBlob* vs = Compile(kBloomHlsl, "vs", "vs_5_0", h);
+    ID3DBlob* ps = Compile(kBloomHlsl, pass.entry, "ps_5_0", h);
+    if (!vs || !ps) return nullptr;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC d = FullScreenPipelineDesc(vs, ps, pass.out, pass.samples);
+    SetOnto(d, pass.onto);
+    if (FAILED(dev_->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso)))) return nullptr;
+    return pso.Get();
+}
+
+bool D3D12Backend::DrawBloomPass(const BloomPass& pass) {
+    ID3D12PipelineState* pso = EnsureBloomPipeline(pass);
+    if (!pso) return false;
+    uint32_t slot = AllocSrvSlots(4);
+    for (int i = 0; i < 4; i++) {
+        D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+        sv.Format = i == 0 ? pass.src_fmt : kBgra;
+        sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        sv.Texture2D.MipLevels = 1;
+        dev_->CreateShaderResourceView(i == 0 ? pass.src : nullptr, &sv, Cpu(srv_heap_.Get(), slot + i, srv_inc_));
+    }
+    const float p[4] = {1.0f / pass.src_w, 1.0f / pass.src_h, kBloomFrom, pass.share};
+    Alloc cb = Upload(256, 256);
+    std::memcpy(cb.cpu, p, sizeof(p));
+    cl_->OMSetRenderTargets(1, &pass.rtv, FALSE, nullptr);
+    SetFullViewport(pass.w, pass.h);
+    DrawFullScreen(pso, cb.gpu, slot);
+    bound_rt_ = bound_ds_ = nullptr;
+    return true;
+}
+
+// the scene's bright parts spread over it, before the HUD draws on it
+void D3D12Backend::BloomScene(const State& s) {
+    Target* t = FindTarget(s.rt, false);
+    if (!t || t->gw != guest_w_ || t->gh != guest_h_ || !EnsureBloomTargets(t->w, t->h)) return;
+    Flat flat = FlatTarget(*t);
+    if (!flat.res) return;
+    Transition(flat.res, *flat.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    // one level into another, -1 the scene
+    auto draw = [&](const char* entry, int to, int from, Onto onto, float share) {
+        if (from >= 0) Transition(bloom_[from].Get(), bloom_state_[from], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        if (to >= 0) Transition(bloom_[to].Get(), bloom_state_[to], D3D12_RESOURCE_STATE_RENDER_TARGET);
+        BloomPass pass{.entry = entry,
+                       .onto = onto,
+                       .rtv = Cpu(rtv_heap_.Get(), to < 0 ? t->view : bloom_rtv_[to], rtv_inc_),
+                       .w = BloomSide(t->w, to),
+                       .h = BloomSide(t->h, to),
+                       .src = from < 0 ? flat.res : bloom_[from].Get(),
+                       .src_w = BloomSide(t->w, from),
+                       .src_h = BloomSide(t->h, from),
+                       .share = share};
+        if (from < 0) pass.src_fmt = t->fmt;
+        if (to < 0) {
+            pass.out = t->fmt;
+            pass.samples = SampleCount(*t);
+        }
+        return DrawBloomPass(pass);
+    };
+    if (!draw("bright", 0, -1, Onto::Replace, 0)) return;
+    for (int i = 1; i < kBloomLevels; i++) {
+        if (!draw("down", i, i - 1, Onto::Replace, 0)) return;
+    }
+    for (int i = kBloomLevels - 1; i > 0; i--) {
+        if (!draw("up", i - 1, i, Onto::Screen, kBloomWider)) return;
+    }
+    Transition(t->res.Get(), t->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    draw("glow", -1, 0, Onto::Screen, 1);
     t->drawn = true;
 }
 

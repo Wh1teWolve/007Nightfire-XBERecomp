@@ -29,6 +29,7 @@
 #include "gpu/texture.h"
 #include "gpu/vertex.h"
 #include "d3d/d3d8.h"
+#include "d3d/occlusion.h"
 #include "d3d/pass_hlsl.h"
 
 namespace gpu {
@@ -290,6 +291,19 @@ constexpr DXGI_FORMAT kAoViewFormats[3] = {kDepthRead, kAoFormat, DXGI_FORMAT_X3
 constexpr int kAoStencilView = 2;
 constexpr float kAoMaxSpan = 0.15f;  // most pixels the radius may span, as a share of the viewport height
 constexpr float kAoRadius = 0.8f;    // world units, the engine's are metres
+constexpr const char* kAoEntries[] = {"occlusion", "gtao", "contact", "lights"};  // by AoKind
+constexpr uint32_t kAoConstants = 20 + kOcclusionMoreRects * 4;                   // kAoHlsl's, floats
+
+// a full screen pass's target: replaced, multiplied, or added to without passing white; these two keep its alpha
+enum class Onto { Replace, Multiply, Screen };
+
+// bloom's targets: each half the one before, the first half the scene's size
+constexpr int kBloomLevels = 5;
+constexpr DXGI_FORMAT kBloomFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+constexpr float kBloomFrom = 0.8f;    // the brightness that starts to glow
+constexpr float kBloomWider = 1.3f;   // each wider level's share, so small lamps get a halo too
+// a side of the scene's at a level, -1 the scene itself
+inline uint32_t BloomSide(uint32_t side, int level) { return std::max(side >> (level + 1), 1u); }
 
 // diagnostics
 bool CaptureOn();  // F3 captures, debug builds only

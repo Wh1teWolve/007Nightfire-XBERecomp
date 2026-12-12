@@ -792,6 +792,9 @@ enum RowId {
     kAntiAliasingRow,
     kSmaaRow,
     kAoRow,
+    kContactShadowsRow,
+    kShotLightsRow,
+    kBloomRow,
     kHdrOutputRow,
     kColourBlindRow,
     kAudioOutputRow,
@@ -872,6 +875,9 @@ constexpr StepFn kSteps[] = {
     StepAntiAliasing,
     StepToggle<&game::Options::smaa>,
     StepAo,
+    StepToggle<&game::Options::contact_shadows>,
+    StepToggle<&game::Options::shot_lights>,
+    StepToggle<&game::Options::bloom>,
     StepHdrOutput,
     StepColourBlind,
     StepAudioOutput,
@@ -955,6 +961,9 @@ constexpr Row kSettingsRows[] = {
     {Kind::Heading, -1, "GRAPHICS"},
     {Kind::Value, kRendererRow, "RENDERER"},
     {Kind::Value, kAoRow, "AMBIENT OCCLUSION"},
+    {Kind::Value, kContactShadowsRow, "CONTACT SHADOWS"},
+    {Kind::Value, kShotLightsRow, "SHOT AND EXPLOSION LIGHTS"},
+    {Kind::Value, kBloomRow, "BLOOM"},
     {Kind::Value, kAntiAliasingRow, "ANTI ALIASING"},
     {Kind::Value, kSmaaRow, "SMAA"},
     {Kind::Value, kAnisoRow, "ANISOTROPIC FILTERING"},
@@ -1273,6 +1282,9 @@ void RestoreDefaults(int page) {
     game::Opt().fsr = game::Options{}.fsr;
     game::Opt().smaa = game::Options{}.smaa;
     game::Opt().ambient_occlusion = game::Options{}.ambient_occlusion;
+    game::Opt().contact_shadows = game::Options{}.contact_shadows;
+    game::Opt().shot_lights = game::Options{}.shot_lights;
+    game::Opt().bloom = game::Options{}.bloom;
     game::Opt().pause_on_focus_loss = game::Options{}.pause_on_focus_loss;
     game::Opt().impact_effects = game::Options{}.impact_effects;
     game::Opt().impact_size = game::Options{}.impact_size;

@@ -63,6 +63,9 @@ struct Options {
     bool fsr = false;  // AMD FSR 3 in place of TAA: the scene drawn at the render resolution and upscaled
     bool smaa = true;  // over the scene before the HUD; combines with msaa, taa and fsr
     uint32_t ambient_occlusion = 0;  // from the scene's depth: 0 off, 1 SSAO, 2 GTAO
+    bool contact_shadows = false;  // small shadows under things, from the scene's depth
+    bool shot_lights = false;  // muzzle flashes and explosions light the level (src/game/ambient_occlusion.cpp)
+    bool bloom = false;  // bright parts of the scene glow, before the HUD
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     uint32_t fmv_scale = 0;  // the full screen films on a wider screen: 0 fill it, 1 in a 4:3 frame
@@ -124,6 +127,10 @@ struct Options {
     uint32_t radar_size = 100;  // percent of the game's, 100 to 200, either look
 };
 Options& Opt();
+// the passes over the scene's depth leave characters out, or shade them less (src/game/fov.cpp marks them)
+inline bool MarksCharacters() { return Opt().ambient_occlusion || Opt().contact_shadows || Opt().shot_lights; }
+// the renderer is told where the scene starts and ends
+inline bool SendsScene() { return Opt().taa || Opt().fsr || Opt().smaa || Opt().bloom; }
 bool ControllerPlugged(int slot);  // game_info.cpp
 int KeyboardPort();  // game_info.cpp: the port with the keyboard, -1 for none
 uint32_t LanguageId(uint32_t setting);  // language.cpp: the game's language for the language setting
