@@ -56,7 +56,6 @@ constexpr uint32_t kListLoops = 0x26C;
 constexpr uint32_t kListRowHeight = 0x530;  // float
 constexpr uint32_t kListTop = 0x534;        // the first row shown
 
-constexpr uint32_t kCornerId = 0x10000224;
 constexpr uint32_t kListId = 0x10000A00;  // ours, as the rest of the page's that change
 constexpr uint32_t kDescriptionId = 0x10000A01;
 constexpr uint32_t kImageId = 0x10000A02;
@@ -67,7 +66,6 @@ constexpr uint32_t kDim = 0x4A443EFF;
 constexpr uint32_t kInk = 0x1A0A04FF;  // on the pause frame's band
 constexpr uint32_t kShade = 0x90000000;  // ARGB
 constexpr uint32_t kLogo = 0x0300016D;
-constexpr uint32_t kCorner = 0x0300014C;
 
 // layout, 640x480
 constexpr int kRows = 5;
@@ -200,8 +198,7 @@ bool Build(X86Context& ctx, uint32_t record) {
     PutText(kLegendText, "~V " + game::GameText("Scroll") + "  ~B " + game::GameText("Back"));
     s.legend = MakeText(ctx, record, kPlainId, {50, 419, 540, 21, 26}, Slot(kLegendText), true);
     MakeMenuImage(ctx, record, kPlainId, {434, 38, 156, 43, 26}, kLogo);
-    if (movie) MakeMenuImage(ctx, record, kCornerId, {0x181, 0xE2, 255, 255, 45}, kCorner);
-    else {
+    if (!movie) {
         MakeShade(ctx, record);
         MakeFrame(ctx, record);
         s.legend_colour = kInk;
@@ -332,7 +329,7 @@ void Describe(X86Context& ctx, const game::Achievement& a) {
 }  // namespace
 
 void game::LoadAchievementImages(X86Context& ctx) {
-    std::vector<uint32_t> images = {kLogo, kCorner};
+    std::vector<uint32_t> images = {kLogo};
     images.insert(images.end(), std::begin(kMedalImages), std::end(kMedalImages));
     for (const Achievement& a : Achievements()) images.push_back(a.image);
     LoadMenuImages(ctx, images);
