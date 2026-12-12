@@ -273,6 +273,7 @@ constexpr Entry kEntries[] = {
     {"Change button", {u"Changer le bouton", u"Taste ändern", u"Cambia pulsante", u"Cambiar botón", u"Knop wijzigen", u"Byt knapp"}},
     {"Change", {u"Modifier", u"Ändern", u"Cambia", u"Cambiar", u"Wijzigen", u"Ändra"}},
     {"Scroll", {u"Défiler", u"Blättern", u"Scorri", u"Desplazar", u"Scrollen", u"Bläddra"}},
+    {"Press ~A to continue", {u"Appuyez sur ~A pour continuer", u"Drücke ~A, um fortzufahren", u"Premi ~A per continuare", u"Pulsa ~A para continuar", u"Druk op ~A om door te gaan", u"Tryck på ~A för att fortsätta"}},
     {"Cancel", {u"Annuler", u"Abbrechen", u"Annulla", u"Cancelar", u"Annuleren", u"Avbryt"}},
 
     // QUIT on the main menu
