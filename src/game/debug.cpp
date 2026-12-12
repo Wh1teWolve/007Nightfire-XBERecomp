@@ -3,6 +3,7 @@
 #include "common/guest_call.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "game/feats.h"
 #include "game/photo_mode.h"
 #include "xdk/hle.h"
 
@@ -78,6 +79,7 @@ bool game::ScoresMissions() { return true; }
 // at 0x6ACA0, the frame's start
 void DebugFrame(X86Context& ctx, uint8_t*) {
     game::AchievementsFrame();
+    game::FeatsFrame();
     game::PhotoFrame(ctx);
     if (!game::kDebug) return;
     game::Options& o = game::Opt();

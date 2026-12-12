@@ -14,6 +14,7 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "game/bones.h"
+#include "game/feats.h"
 #include "game/fpsfixes/step.h"
 
 namespace {
@@ -577,6 +578,7 @@ X86_FUNC(sub_0003D900) {
     uint32_t round = hit ? R32(hit + kHitShot) : 0;
     uint32_t round_data = round ? R32(round + kObjectData) : 0;
     uint32_t shooter = round_data ? R32(round_data + kShooter) : 0;
+    if (who && round) game::SawHit(R32(who), round);
     if (game::Opt().ragdolls == game::kRagdollsOn && who && hit) {
         Shot shot{.frame = R32(game::kFrameCount), .at = G<V>(hit + kHitPosition)};
         V way = shooter ? Unit(shot.at - G<V>(shooter + kPosition)) : Unit(G<V>(hit + kHitNormal) * -1);
