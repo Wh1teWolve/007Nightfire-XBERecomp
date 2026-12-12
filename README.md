@@ -45,7 +45,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 ### Characters
 - **Character Models** - Xbox or PC. PC draws the PC version's characters, with their heads and clothes, where the `xray` folder beside the exe has them.
 - **Q and Zoe** - two of the PC version's multiplayer characters, after the Xbox's own in the player and bot lists, where the `xray` folder has them.
-- **PC Weapons** - one more weapon set for multiplayer: the PC version's UP11, P90, silenced MP9 and minigun, and Oddjob's Hat, where the `xray` folder has the four guns.
+- **PC Weapons** - one more weapon set for multiplayer: the PC version's P90, silenced MP9 and minigun, where the `xray` folder has them.
 - **X-Ray Skeletons** - The x-ray glasses show guards see-through with a skeleton inside. Off, guards stay as they are and only their hidden guns show.
 - **X-Ray Filter** - X-ray vision looks like x-ray film: black and white with hard contrast. Off, the scene keeps its own colours.
 

@@ -63,7 +63,7 @@ constexpr uint32_t kText = 0x6D460;            // (id, 0)
 constexpr uint32_t kTellWidget = 0x72820;
 constexpr uint32_t kFindResource = 0x6B610;  // (id), what it is loaded as or 0
 constexpr uint32_t kFirstText = 0x1000820;   // past the game's texts and the fighters': a name and a short one each
-constexpr uint32_t kSetText = kFirstText + 8;
+constexpr uint32_t kSetText = kFirstText + 6;
 constexpr uint32_t kSetMeaning = kSetText + 1;
 constexpr uint32_t kTableSize = 0x800;
 
@@ -146,10 +146,9 @@ struct Gun {
     uint32_t world_mesh = 0;  // the number of the console mesh its own stands in for
 };
 
-constexpr uint32_t kAuto = 0x5000006, kDart = 0x5000003;  // texts
+constexpr uint32_t kAuto = 0x5000006;  // text
 constexpr uint32_t kUntilReleased = 0x3E7;
 Gun g_guns[] = {
-    {L"up11.pcg", 0x06, {0.028f, 0.285f, -1.403f}, {0x06, "UP11", "UP11", kDart, 12.0f, 0, 1, 5, 0x42B, 0, true}},
     {L"p90.pcg", 0x14, {-0.028f, 0.0735f, -0.866f}, {0x15, "P90", "P90", kAuto, 3.5f, 12.0f, kUntilReleased, 50, 0x427, 4}},
     {L"mp9s.pcg", 0x12, {0.028f, 0.267f, -0.945f},
      {0x12, "MP9 Silenced", "MP9", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 0x426, 5, true}},
@@ -157,7 +156,7 @@ Gun g_guns[] = {
 };
 constexpr size_t kGuns = std::size(g_guns);
 static_assert(kSetText == kFirstText + kGuns * 2);
-constexpr uint32_t kHat = 0x45;  // Oddjob's, the console's own
+constexpr uint32_t kPistol = 0x06;  // the console's own P2K, to start with
 
 // what a player's hands show
 struct Hands {
@@ -625,8 +624,9 @@ X86_FUNC(sub_000A8030) {
     __imp__sub_000A8030(ctx, base);
     Lend(g_chosen && R32(kMultiplayer) && R32(kWeaponSet) == kRandomSet);
     if (!g_active) return;
-    for (uint32_t i = 0; i < kGuns; i++) G<uint16_t>(kRandomWeapons + i * 2) = uint16_t(g_guns[i].record);
-    G<uint16_t>(kRandomWeapons + kGuns * 2) = kHat;
+    // a pistol and three guns for the five places: the first gun, the P90, lies in two of them
+    G<uint16_t>(kRandomWeapons) = kPistol;
+    for (uint32_t i = 1; i < 5; i++) G<uint16_t>(kRandomWeapons + i * 2) = uint16_t(g_guns[(i - 1) % kGuns].record);
 }
 
 void game::TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, uint8_t*)) {
