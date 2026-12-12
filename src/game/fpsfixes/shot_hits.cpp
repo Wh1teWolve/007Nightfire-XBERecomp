@@ -16,7 +16,10 @@
 // The tests leave no gap: the next one comes in the frame that would pass the end of the last. Frames rarely begin where
 // a console step does, and a test one step long from wherever the frame began left gaps between the tests: a tenth of the
 // path at 144 fps, a sixth at 90 and half at 30, always at the same distances from the gun. What stood in one was not
-// hit, and a sniper's bullet (step 13.2) had gaps of 3 at 144 fps.
+// hit, and a sniper's bullet (step 13.2) had gaps of 3 at 144 fps. The first frame's step is cut at random to as little as
+// half, so a test's length counts that frame's own step and then whole ones, else a gap followed the first test.
+// A shot that starts where the search for its room finds none hit nothing until a later search did: until then its tests
+// start from its shooter's room.
 // A hit from a test stops the shot where its 60 fps step from the test ends, as on the console, which is the grapple's
 // point (0x22C7A); a short step stopped it up to 0.8 lower in a vent and Bond hung below its floor.
 namespace {
@@ -31,9 +34,13 @@ constexpr uint32_t kSweepReach = 0xB4;  // a hit's distance is its share of this
 constexpr uint32_t kRecord = 0x38;      // its weapon record
 constexpr uint32_t kRange = 0x1C;       // in the record
 constexpr uint32_t kDirection = 0x00;   // unit vector
+constexpr uint32_t kShooter = 0x24;
+constexpr uint32_t kSweepRoom = 0xA8;
+constexpr uint32_t kSpeed = 0xD0;  // units in a 60 fps frame
 constexpr double kHalf = 0.5;
 constexpr float kShortestSweep = 1.0f;
 // the shot, in edi at 0x23DC3 and in ebp at 0x221D3
+constexpr uint32_t kRoom = 0x20;
 constexpr uint32_t kPosition = 0x24;
 constexpr uint32_t kLastPosition = 0xA0;  // where the frame began
 constexpr uint32_t kState = 0xD0;         // u16
@@ -62,11 +69,10 @@ float ConsoleStep(X86Context& ctx) {
 
 // from here to where the test ends, up to the range; the shot's frame has been counted
 float TestLength(X86Context& ctx) {
-    float scale = G<float>(game::kStepScale);
     const Flight& flight = g_flights[ctx.edi];
-    float steps = float(flight.tested - (flight.now - scale));
+    float beyond = G<float>(ctx.esi + kSpeed) * float(flight.tested - flight.now);  // this frame's step
     float left = G<float>(kernel::R32(ctx.esi + kRecord) + kRange) - TravelledBefore(ctx);
-    return std::min(G<float>(ctx.esp + kMove) / scale * steps, left);
+    return std::min(G<float>(ctx.esp + kMove) + beyond, left);
 }
 
 void LatchConsoleEnd(X86Context& ctx) {
@@ -110,9 +116,11 @@ bool ShotSweeps(X86Context& ctx, uint8_t*) {
     return kHalf * X87_ST(0) <= ConsoleStep(ctx);
 }
 
-// at 0x23F32, the sweep's length is set
+// at 0x23F32, the sweep's length is set (shot in edi)
 void ShotSweepFrom(X86Context& ctx, uint8_t*) {
     float length = std::max(TestLength(ctx), kShortestSweep);
     G<float>(ctx.esp + kSweepLength) = length;
     G<float>(ctx.esi + kSweepReach) = length;
+    uint32_t shooter = kernel::R32(ctx.esi + kShooter);
+    if (!kernel::R32(ctx.edi + kRoom) && shooter) kernel::W32(ctx.esi + kSweepRoom, kernel::R32(shooter + kRoom));
 }
