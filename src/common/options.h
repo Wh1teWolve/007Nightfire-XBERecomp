@@ -81,6 +81,7 @@ struct Options {
     bool xbox_buttons = true;  // the button pictures as today's Xbox controller has them (src/d3d/button_art.cpp)
     bool tight_movement = false;  // quicker jumps and falls, faster grenades (src/game/tight_movement.cpp)
     uint32_t voice_volume = 100;  // percent of the level the game gives the spoken lines, 0 to 100
+    std::string lan_address;  // a PC to look for a LAN game on besides those that answer by themselves (src/common/lan.cpp)
     bool ask_to_start = false;  // once the game's code is compiled, wait on Start or Exit instead of starting
     bool pause_on_focus_loss = true;  // the game and its sound stop while the window is in the background
     // a shot's hit (src/game/impacts.cpp): dust and smoke on every surface, at this percent of the stock size

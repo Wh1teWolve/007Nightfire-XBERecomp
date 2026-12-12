@@ -4,6 +4,8 @@
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "game/custom_layout.h"
+#include "game/lan_lobby.h"
+#include "game/lan_match.h"
 #include "game/options_menu.h"
 #include "game/pc_guns.h"
 #include "game/photo_mode.h"
@@ -85,6 +87,8 @@ X86_FUNC(sub_000DE720) {
     uint32_t players = kernel::R16(ctx.esp + 8);
     __imp__sub_000DE720(ctx, base);
     game::ApplyCustomLayouts(players);
+    game::LanFrame(ctx);
+    game::LanLobbyFrame(ctx);
     g_press_taken = false;
     input::SetMenu(MenuUp() && !game::PhotoActive());
     float keys[input::kActionValues] = {};

@@ -7,6 +7,7 @@
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "game/bones.h"
+#include "game/lan_match.h"
 #include "game/fpsfixes/step.h"
 #include "game/scene_pass.h"
 
@@ -150,7 +151,8 @@ void game::LeaveFootprints(X86Context& ctx, uint32_t object, uint32_t instance) 
 void game::FeetOnGround(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents) {
     uint32_t data = R32(object + kObjectData);
     uint8_t type = G<uint8_t>(object + kObjectType);
-    if (!Opt().feet_on_ground || (type != kCharacter && type != kPlayer)) return;
+    float crouch = LanCrouch(object);
+    if ((!Opt().feet_on_ground && !crouch) || (type != kCharacter && type != kPlayer)) return;
     if (!data || G<float>(data + (type == kPlayer ? kPlayerHealth : kHealth)) <= 0) return;
     uint32_t world = R32(instance + kWorld);
     V ankles[2] = {Load(world + kAnkles[0] * kMatrixSize).t, Load(world + kAnkles[1] * kMatrixSize).t};
@@ -165,14 +167,14 @@ void game::FeetOnGround(X86Context& ctx, uint32_t object, uint32_t instance, uin
     }
     feet.seen = frame;
     if (frame % kForgotten == 0) std::erase_if(g_feet, [&](const auto& f) { return frame - f.second.seen > kForgotten; });
-    if (std::abs(feet.over[0]) + std::abs(feet.over[1]) + std::abs(feet.drop) < kSettled) return;
+    if (std::abs(feet.over[0]) + std::abs(feet.over[1]) + std::abs(feet.drop) + crouch < kSettled) return;
 
     M was[kBones];
     M now[kBones];
     bool moved[kBones] = {};
     for (uint32_t i = 0; i < kBones; i++) {
         was[i] = now[i] = Load(world + i * kMatrixSize);
-        now[i].t.y += feet.drop;
+        now[i].t.y += feet.drop - crouch;
     }
     float yaw = G<float>(object + kYaw);
     V forward{std::sin(yaw), 0, std::cos(yaw)};

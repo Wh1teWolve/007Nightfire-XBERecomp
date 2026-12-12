@@ -1,0 +1,15 @@
+#pragma once
+#include <cstdint>
+
+#include "xdk/hle.h"
+
+// The pages before a match, while a session over the local network is on: the game's own page of who plays is the
+// lobby, where the host starts the match for everyone.
+namespace game {
+
+// that page takes a message (0x891E0 as page: player, page, id, message, ...)
+void LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, uint8_t*));
+void LanLobbyFrame(X86Context& ctx);  // each frame, the menus not in an update
+uint32_t LanPage(uint32_t id);        // the page to show for one asked for: a guest chooses its character, no match
+
+}  // namespace game

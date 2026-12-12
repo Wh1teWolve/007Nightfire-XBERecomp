@@ -380,6 +380,12 @@ uint32_t game::PcMapWallRoom(uint32_t contact) {
 
 void game::SetPcMap(const std::string& name) { g_name = name; }
 
+bool game::SetPcMapNumber(uint32_t number) {
+    bool here = !number || std::ranges::find(Offered(), number - 1) != Offered().end();
+    g_name = here && number ? kMaps[number - 1].file : "";
+    return here;
+}
+
 uint32_t game::PcMapNumber() {
     for (uint32_t i = 0; i < kMapCount; i++) {
         if (g_name == kMaps[i].file) return i + 1;

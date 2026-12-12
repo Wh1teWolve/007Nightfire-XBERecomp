@@ -4,7 +4,10 @@
 #include <cmath>
 #include <cstdint>
 
+#include "game/tight_movement.h"
+
 #include "common/options.h"
+#include "game/lan_match.h"
 #include "common/save_keep.h"
 #include "xdk/hle.h"
 
@@ -35,6 +38,9 @@ constexpr uint16_t kLastGrenade = 55;
 
 std::array<uint32_t, 16> g_grenades{};  // in flight, the oldest replaced
 size_t g_next = 0;
+std::optional<bool> g_given;
+
+bool Tight() { return g_given.value_or(game::Opt().tight_movement); }
 save::Keep g_keep{g_grenades, g_next};
 
 // not in water, on a ladder or a cable
@@ -67,11 +73,13 @@ private:
 
 }  // namespace
 
+void game::SetTightMovement(std::optional<bool> on) { g_given = on; }
+
 // a jump starts (eax the controller, ecx the object): the speed that keeps its height under the scaled gravity
 X86_EXTERN_FUNC(__imp__sub_000A9990);
 X86_FUNC(sub_000A9990) {
     uint32_t controller = ctx.eax;
-    bool tight = game::Opt().tight_movement && OnFoot(ctx.ecx);
+    bool tight = Tight() && OnFoot(ctx.ecx);
     bool grounded = tight && G<uint8_t>(controller + kAirborne) == 0;
     __imp__sub_000A9990(ctx, base);
     if (grounded && G<uint8_t>(controller + kAirborne) == 1) G<float>(controller + kRise) *= std::sqrt(kGravityScale);
@@ -80,7 +88,7 @@ X86_FUNC(sub_000A9990) {
 // a player's movement and fall, cdecl (object)
 X86_EXTERN_FUNC(__imp__sub_000AB5D0);
 X86_FUNC(sub_000AB5D0) {
-    Heavier heavier(game::Opt().tight_movement && OnFoot(R32(ctx.esp + 4)));
+    Heavier heavier(Tight() && OnFoot(R32(ctx.esp + 4)));
     __imp__sub_000AB5D0(ctx, base);
 }
 
@@ -88,7 +96,10 @@ X86_FUNC(sub_000AB5D0) {
 X86_EXTERN_FUNC(__imp__sub_000211F0);
 X86_FUNC(sub_000211F0) {
     uint32_t record = R32(ctx.esp + 0x10);
+    game::LanRound shot{R32(ctx.esp + 8), record, R32(ctx.esp + 0x14), R32(ctx.esp + 0x18), R32(ctx.esp + 0x1C)};
+    if (!game::LanMayShoot(shot.shooter)) return kernel::Return(ctx, 0, 0);
     __imp__sub_000211F0(ctx, base);
+    game::LanShot(shot);
     uint32_t object = ctx.eax;
     if (!object) return;
     // the object may be a spent grenade's, made again
@@ -97,7 +108,7 @@ X86_FUNC(sub_000211F0) {
     uint16_t weapon = record ? G<uint16_t>(record) : 0;
     bool grenade = weapon >= kFirstGrenade && weapon <= kLastGrenade;
     uint32_t data = R32(object + kObjectData);
-    if (!grenade || !data || !game::Opt().tight_movement) return;
+    if (!grenade || !data || !Tight()) return;
     G<float>(data + kSpeed) *= kThrowScale;
     G<float>(data + kFuse) *= kFuseScale;
     g_grenades[g_next] = object;

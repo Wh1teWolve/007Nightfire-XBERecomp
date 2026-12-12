@@ -6,6 +6,7 @@
 #include <cstring>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -72,6 +73,7 @@ constexpr uint32_t kFocused = 0xAC;
 
 enum Set : uint32_t { kRandom = kRandomSet, kPc, kCustom };  // the rows' values: the game's, then ours
 uint32_t g_set = kRandom;                                    // while the game has Random
+std::optional<game::MatchWeapons> g_given;                   // a LAN host's
 bool g_picking = false;                                      // the page shows Custom's weapons
 bool g_pick_next = false;                                    // the next time it opens
 bool g_to_top = false;                                       // and starts on its first row, once drawn
@@ -215,6 +217,28 @@ uint32_t game::WeaponSetText(uint32_t id, uint32_t from) {
     return Text(g_set == kPc ? "PC Weapons" : "Custom");
 }
 
+uint32_t game::MatchWeaponSet() { return g_set; }
+void game::SetMatchWeaponSet(uint32_t set) { g_set = std::clamp<uint32_t>(set, kRandom, kCustom); }
+
+game::MatchWeapons game::PickMatchWeapons(X86Context& ctx) {
+    constexpr uint32_t kFillRandom = 0xA8030;
+    uint32_t multiplayer = R32(kMultiplayer);
+    const X86Context before = ctx;
+    g_given.reset();
+    W32(kMultiplayer, 1);
+    kernel::CallGuest(ctx, kFillRandom, {});
+    W32(kMultiplayer, multiplayer);
+    ctx = before;
+    MatchWeapons weapons;
+    for (uint32_t place = 0; place < kPlaces; place++) weapons[place] = G<uint16_t>(kRandomWeapons + place * 2);
+    return weapons;
+}
+
+void game::GiveMatchWeapons(const MatchWeapons* weapons) {
+    g_given.reset();
+    if (weapons) g_given = *weapons;
+}
+
 // the Player Mods page's handler, cdecl (player, page, page id, message, a, b)
 X86_EXTERN_FUNC(__imp__sub_0008A3F0);
 X86_FUNC(sub_0008A3F0) {
@@ -258,12 +282,15 @@ X86_FUNC(sub_000A8030) {
     __imp__sub_000A8030(ctx, base);
     if (!R32(kMultiplayer) && game::MissionGunLender()) return;
     game::TakeBackPcGuns();
-    if (!R32(kMultiplayer) || R32(kWeaponSet) != kRandomSet || g_set == kRandom) return;
+    if (!R32(kMultiplayer) || R32(kWeaponSet) != kRandomSet || (g_set == kRandom && !g_given)) return;
     constexpr uint32_t kP99 = 0x06, kTacticalSniper = 0x1E;
     std::array<uint32_t, kPlaces> weapons = {kP99, game::kPcGun, game::kPcGun + 1, game::kPcGun + 2, kTacticalSniper};
-    if (g_set == kPc && !game::PcGunsOffered()) return;
+    if (g_set == kPc && !g_given && !game::PcGunsOffered()) return;
     if (g_set == kCustom)
         for (uint32_t place = 0; place < kPlaces; place++) weapons[place] = Choice(place);
+    if (g_given) weapons = *g_given;
+    for (uint32_t& weapon : weapons)
+        if (weapon >= game::kPcGun && !game::PcGunsOffered()) weapon = kP99;
     game::LendPcGuns(weapons);
     for (uint32_t place = 0; place < kPlaces; place++) G<uint16_t>(kRandomWeapons + place * 2) = uint16_t(weapons[place]);
 }

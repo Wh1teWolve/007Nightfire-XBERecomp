@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 
 #include "xdk/hle.h"
@@ -16,5 +17,12 @@ bool ExplainWeaponSet(X86Context& ctx, uint32_t page);
 
 // the set's name where the page before a match asks for Random's, 0 for the game's own
 uint32_t WeaponSetText(uint32_t id, uint32_t from);
+
+// for a LAN match, whose weapons everyone has from the host
+using MatchWeapons = std::array<uint32_t, 5>;
+uint32_t MatchWeaponSet();  // which of those the game keeps as Random
+void SetMatchWeaponSet(uint32_t set);
+MatchWeapons PickMatchWeapons(X86Context& ctx);      // what Random would have for the next match
+void GiveMatchWeapons(const MatchWeapons* weapons);  // in place of what it would have, null no more
 
 }  // namespace game

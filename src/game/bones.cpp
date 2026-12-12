@@ -2,6 +2,7 @@
 
 #include "common/options.h"
 #include "game/fpsfixes/step.h"
+#include "game/lan_match.h"
 #include "game/pc_guns.h"
 
 namespace bones {
@@ -132,7 +133,7 @@ X86_FUNC(sub_000DD290) {
     uint32_t instance = R32(ctx.esp + 8);
     const game::Options& o = game::Opt();
     uint32_t parents = 0;
-    bool changes = !inner && (o.feet_on_ground || o.snow || o.ragdolls) && object && instance &&
+    bool changes = !inner && (o.feet_on_ground || o.snow || o.ragdolls || game::LanCrouch(object)) && object && instance &&
                    !(G<uint32_t>(instance + bones::kMade) & bones::kWorldMade) && bones::Human(instance, parents);
     bool arms = !inner && instance && game::PosesHeldArms(object);
     if (arms) {

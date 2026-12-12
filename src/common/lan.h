@@ -1,0 +1,105 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// A match over the local network. One copy of the game hosts and the others join it, each playing its own players: the
+// host passes everyone's places, hits and deaths on to all. From 007 Nightfire Remastered's LAN play (MIT,
+// third_party/nightfire_remastered). Any thread may call these; what they mean in the game is src/game/lan_match.cpp's.
+namespace lan {
+
+constexpr int kMostPlayers = 10;  // of a match, the computer's too
+constexpr uint32_t kOptionsSize = 0x40;
+
+struct Body {
+    float at[3];
+    float yaw;
+    float pitch;   // 1 straight up
+    float crouch;  // metres the eyes are lowered
+    uint16_t posture;  // the host's own computer player's, 0 for a person
+    uint8_t weapon;
+    uint8_t alive;
+};
+
+struct Player {
+    uint8_t peer;   // the copy, 0 the host
+    uint8_t local;  // the player there; the host's computer players by their place in its match, from 4
+    uint8_t character;
+    uint8_t team;  // 1 the first
+    char name[16];
+};
+
+// how the host has set up the match
+struct Rules {
+    uint8_t options[kOptionsSize];  // the game's own block
+    uint32_t pc_map;                // 0 none
+    uint32_t weapon_set;
+    std::array<uint32_t, 5> weapons;  // for the sets the game keeps as Random
+    uint32_t tight_movement;
+};
+
+// a match the host has started: who plays stays as it was then
+struct Match {
+    uint32_t number = 0;  // from 1, 0 none yet
+    Rules rules{};
+    std::vector<Player> players;
+};
+
+enum class Kind : uint8_t { Hit = 1, Death, Shot };
+constexpr uint8_t kNobody = 0xFF;
+struct Event {
+    uint32_t id;
+    Kind kind;
+    uint8_t origin;  // the copy that sent it
+    uint8_t victim_peer, victim_local;
+    uint8_t by_peer, by_local;  // kNobody for a fall
+    uint16_t weapon;
+    uint32_t time;      // the host's clock
+    uint8_t data[0x40];  // a hit's record; a shot's origin, direction and sound
+};
+
+struct Game {  // found on the network
+    std::string host, map;
+    uint32_t players = 0;
+    uint32_t ip = 0;
+    uint16_t port = 0;
+};
+
+constexpr uint16_t Key(uint8_t peer, uint8_t local) { return uint16_t(peer << 8 | local); }
+constexpr uint16_t Key(const Player& p) { return Key(p.peer, p.local); }
+
+bool On();
+bool Hosting();
+inline bool Guest() { return On() && !Hosting(); }
+uint8_t Me();      // this copy's number
+bool Connected();  // a guest: the host has answered lately
+int64_t Clock();   // the host's, ms
+void Host();
+void Join(uint32_t ip, uint16_t port);
+void Leave();
+
+void Search(bool on);
+std::vector<Game> Games();
+
+// what this copy tells the others, kept up by the game each frame
+void SetPlayers(const std::vector<Player>& players);  // the host's computer players with its own
+void SetBodies(const std::vector<std::pair<uint8_t, Body>>& bodies);  // by their place here, none outside a match
+void SetRules(const Rules& rules, const std::string& map);
+void StartMatch(const Rules& rules);
+void SetMatchTime(float played, float limit);
+
+// what the others told
+std::vector<Player> Players();  // everyone's, in the host's order
+bool HostRules(Rules& rules);   // a guest's, false until they came
+Match LastMatch();
+bool MatchTime(float& played, float& limit);
+bool HasLeft(uint8_t peer);
+// where a player is drawn now: a little in the past, so that there is a later place to move towards; ago is in ms
+bool Where(uint16_t key, int64_t ago, Body& body);
+void Forget(uint16_t key);
+
+void Send(Event event);
+std::vector<Event> TakeEvents();
+
+}  // namespace lan

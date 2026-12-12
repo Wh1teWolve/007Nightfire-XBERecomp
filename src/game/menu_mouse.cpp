@@ -10,6 +10,7 @@
 #include "core/log.h"
 #include "game/achievements_screen.h"
 #include "game/cheats_screen.h"
+#include "game/lan_screen.h"
 #include "game/main_menu.h"
 #include "game/name_entry.h"
 #include "game/options_label.h"
@@ -357,7 +358,9 @@ X86_FUNC(sub_00095A80) {
     }
     __imp__sub_00095A80(ctx, base);
     if (current) game::UpdateCheatsScreen(ctx, record, input);
-    if (input && current) game::UpdateParisDrive(ctx, record);
+    if (!input || !current) return;
+    game::UpdateLanScreen(ctx, record);
+    game::UpdateParisDrive(ctx, record);
 }
 
 // as the records hold it: a menu run on the right button's back missed the pause page for a frame

@@ -11,6 +11,7 @@
 
 #include "app/app.h"
 #include "audio/output.h"
+#include "common/lan.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "cpu/x86_ops.h"
@@ -46,7 +47,7 @@ void HoldClock(bool held) {
 }  // namespace
 
 void WaitWhileUnfocused() {
-    if (!Opt().pause_on_focus_loss || !Unfocused()) return;
+    if (!Opt().pause_on_focus_loss || lan::On() || !Unfocused()) return;
     LOGR("focus lost: paused");
     HoldClock(true);
     audio::SetPaused(true);

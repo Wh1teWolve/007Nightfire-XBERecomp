@@ -9,6 +9,7 @@
 #include "common/screenshot.h"
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
+#include "game/lan_match.h"
 #include "game/pc_maps.h"
 #include "game/photo_mode.h"
 #include "kernel/kernel.h"
@@ -185,6 +186,7 @@ void WatchMoments(uint32_t level) {
 X86_EXTERN_FUNC(__imp__sub_00031F80);
 X86_FUNC(sub_00031F80) {
     uint32_t who = R32(ctx.esp + 4), blast = R32(ctx.esp + 8), player = R32(kPlayer);
+    if (!game::LanMayHurt(who, 0)) return kernel::Return(ctx, 0, 0);
     if (blast && player && R32(blast + kBlastShooter) == player && Target(who)) {
         uint32_t frame = R32(game::kFrameCount);
         float at = G<float>(blast + kBlastPosition);
@@ -217,6 +219,7 @@ X86_FUNC(sub_0003D900) {
     uint32_t who = R32(ctx.esp + 4);
     uint32_t hit = R32(ctx.esp + 8);
     uint32_t round = hit ? R32(hit + kHitRound) : 0;
+    if (who && !game::LanMayHurt(R32(who), round)) return kernel::Return(ctx, 0, 0);
     if (who && round) SawHit(R32(who), round);
     __imp__sub_0003D900(ctx, base);
 }

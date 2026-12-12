@@ -6,6 +6,7 @@
 // is told by the number in the character's record.
 #include "common/save_keep.h"
 #include "game/pc_fighters.h"
+#include "game/lan_lobby.h"
 
 #include <cstring>
 #include <iterator>
@@ -241,7 +242,7 @@ X86_FUNC(sub_000891E0) {
         std::memcpy(saved, &G<uint8_t>(kPastBotRows), sizeof saved);
         std::memcpy(&G<uint8_t>(kPastBotRows), &G<uint8_t>(Ready().rows), sizeof saved);
     }
-    __imp__sub_000891E0(ctx, base);
+    game::LanLobby(ctx, base, __imp__sub_000891E0);
     if (ready) std::memcpy(&G<uint8_t>(kPastBotRows), saved, sizeof saved);
 }
 
