@@ -495,8 +495,21 @@ std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh
     return FixedVertexHlsl(a.regs, a.pretransformed, a.decode, sh.fk);
 }
 
+// a render target's reads move as many console pixels across as down, which on a widened target is more host pixels
+static std::string WideTargetShift(std::string s) {
+    for (int i = 0; i < 4; i++) {
+        std::string stage = std::to_string(i);
+        std::string shift = " + rtshift[" + stage + "] * (";
+        std::string across = "spread[" + stage + "].w * ";
+        for (size_t at = s.find(shift + "ddx("); at != std::string::npos; at = s.find(shift + "ddx(", at)) {
+            s.insert(at + shift.size(), across);
+        }
+    }
+    return s;
+}
+
 std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
-    return ScenePixelHlsl(PixelHlsl(pk), sh.output);
+    return ScenePixelHlsl(WideTargetShift(PixelHlsl(pk)), sh.output);
 }
 
 uint64_t PixelShaderKey(const PixelKey& pk, const DrawShaders& sh) {
@@ -715,11 +728,14 @@ float RenderTargetShift(const State& s, const DrawShaders& sh, float target_scal
     return offset ? -0.5f * target_scale : 0.0f;
 }
 
-void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, DrawConstants& c) {
+void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, float stretch, DrawConstants& c) {
     for (int i = 0; i < 4; i++) {
         TextureDesc d;
         if (s.textures[size_t(i)] && Describe(s.textures[size_t(i)], d)) FillTexelConstants(i, d, stages, c);
-        if (stages.rt[i]) c.rtshift[i] = rt_shift;
+        if (stages.rt[i]) {
+            c.rtshift[i] = rt_shift;
+            c.spread[i][3] = stretch;  // for WideTargetShift
+        }
         const auto& t = s.tss[size_t(i)];
         c.bump[i][0] = Bits(t[kTssBumpEnvMat00]);
         c.bump[i][1] = Bits(t[kTssBumpEnvMat01]);

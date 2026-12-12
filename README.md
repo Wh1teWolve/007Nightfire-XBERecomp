@@ -36,6 +36,12 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 
+### HUD
+- **Crosshair Colour** - Red (the original), green, cyan, blue, yellow, orange, pink, white or black.
+- **Crosshair Size** - From 50% to 300% of the original.
+- **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses.
+- The crosshair and the sniper scope are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
+
 ### Effects
 - **Impact Effects** - Bullets kick up dust and smoke in the surface's colour on every solid material, where most of them only flashed.
 - **Impact Size** - Sizes the dust and smoke at a bullet's hit, from 100% (the original) to 400%.

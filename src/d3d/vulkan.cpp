@@ -674,7 +674,8 @@ private:
     VkImageView ResolveCopy(Target& t);
     bool EnsureCopyImage(Target& t);
     Image* ReadableTarget(Target& t);
-    float TargetScale() const;  // host pixels per console pixel of the bound target
+    float TargetScale() const;    // host pixels per console pixel of the bound target, down its height
+    float TargetStretch() const;  // how many times that across its width
 
     // Draw, in call order, each callee right after its caller
     bool DepthCopy(const State& s);
@@ -930,6 +931,7 @@ private:
     uint32_t guest_w_ = 640;
     uint32_t guest_h_ = 480;
     float scale_ = 1.0f;
+    float stretch_ = 1.0f;  // game::WideStretch, the screen's targets are that much wider
     uint32_t msaa_ = 1;      // samples of the screen sized targets
     uint32_t msaa_set_ = 0;  // game::Options::msaa they came from
     bool wide_box_ = false;  // draws between the game's 16:9 box marks
@@ -1432,6 +1434,7 @@ bool VulkanBackend::InitUi() {
 
 void VulkanBackend::LoadSettings() {
     scale_ = BaseScale();
+    stretch_ = game::WideStretch();
     scene_scale_ = SceneScale();
     texturedumper::Update();
     msaa_set_ = game::Opt().msaa;
@@ -2035,9 +2038,10 @@ void VulkanBackend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
 // depth are multisampled, shadow maps and smaller passes are not
 bool VulkanBackend::CreateTargetResource(Target& t) {
     float sc = UpscaledScene(t) ? scene_scale_ : scale_;
-    t.w = std::max(1u, uint32_t(std::lround(t.gw * sc)));
-    t.h = std::max(1u, uint32_t(std::lround(t.gh * sc)));
     bool screen = t.gw == guest_w_ && t.gh == guest_h_;
+    // the console's 4:3 pixels fill a wider output: the screen gets one pixel across for each the output has
+    t.w = std::max(1u, uint32_t(std::lround(t.gw * sc * (screen ? stretch_ : 1.0f))));
+    t.h = std::max(1u, uint32_t(std::lround(t.gh * sc)));
     t.samples = screen ? msaa_ : 1;
     ImageDesc d{t.depth ? kDepthVk : Vk(t.fmt), t.w, t.h, t.depth ? kDepthUsage : kColorUsage};
     d.samples = t.samples;
@@ -2188,8 +2192,14 @@ Image* VulkanBackend::ReadableTarget(Target& t) {
 
 float VulkanBackend::TargetScale() const {
     const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
-    if (!t || !t->gw) return 1;
-    return float(t->w) / float(t->gw);
+    if (!t || !t->gh) return 1;
+    return float(t->h) / float(t->gh);
+}
+
+float VulkanBackend::TargetStretch() const {
+    const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
+    if (!t || !t->gw || !t->gh) return 1;
+    return float(t->w) * float(t->gh) / (float(t->gw) * float(t->h));
 }
 
 // a depth buffer drawn as colour into another depth buffer's memory: copied as depth
@@ -2650,7 +2660,7 @@ bool VulkanBackend::UploadConstants(const State& s, const DrawShaders& sh, const
     FillDepthConstants(s, sh, k, c);
     bool reads_target = stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3];
     float rt_shift = reads_target ? RenderTargetShift(s, sh, TargetScale()) : 0.0f;
-    FillTextureConstants(s, stages, rt_shift, c);
+    FillTextureConstants(s, stages, rt_shift, TargetStretch(), c);
     if (sh.fixed_transform) {
         FillTransformConstants(s, size, c);
         FillLightConstants(s, sh.fk, c);
@@ -3154,6 +3164,7 @@ void VulkanBackend::CopyByDraw(const Target& src_t, Image& src, Target& dst_t, c
     BeginRendering(&dst_t.img, nullptr);
     float src_scale = float(src_t.w) / src_t.gw;
     float dst_scale = float(dst_t.w) / dst_t.gw;
+    float dst_rows = float(dst_t.h) / dst_t.gh;
     bool listed = l.count && l.src_rects;
     uint32_t n = listed ? l.count : 1;
     for (uint32_t i = 0; i < n; i++) {
@@ -3163,9 +3174,9 @@ void VulkanBackend::CopyByDraw(const Target& src_t, Image& src, Target& dst_t, c
         if (listed) r = ReadDrawnRect(l.src_rects, l.dst_points, i);
         if (r.x1 <= r.x0 || r.y1 <= r.y0) continue;
         float x = r.dx * dst_scale;
-        float y = r.dy * dst_scale;
+        float y = r.dy * dst_rows;
         float w = (r.x1 - r.x0) * dst_scale;
-        float h = (r.y1 - r.y0) * dst_scale;
+        float h = (r.y1 - r.y0) * dst_rows;
         // a Vulkan scissor starts inside the target
         RECT scissor{std::max(LONG(x), 0L), std::max(LONG(y), 0L), std::min(LONG(x + w), LONG(dst_t.w)),
                      std::min(LONG(y + h), LONG(dst_t.h))};
@@ -3187,6 +3198,7 @@ void VulkanBackend::CopyByRegion(const Target& src_t, Image& src, Target& dst_t,
     Transition(dst_t.img, kCopyDest);
     EndRendering();
     float dst_scale = float(dst_t.w) / dst_t.gw;
+    float dst_rows = float(dst_t.h) / dst_t.gh;
     bool listed = l.count && l.src_rects;
     uint32_t n = listed ? l.count : 1;
     std::vector<VkImageCopy> regions;
@@ -3200,15 +3212,15 @@ void VulkanBackend::CopyByRegion(const Target& src_t, Image& src, Target& dst_t,
         if (listed) {
             GuestRect r = ReadGuestRect(l.src_rects, i);
             left = ScaleUnsigned(r.left, dst_scale);
-            top = ScaleUnsigned(r.top, dst_scale);
+            top = ScaleUnsigned(r.top, dst_rows);
             right = std::min(ScaleUnsigned(r.right, dst_scale), src_t.w);
-            bottom = std::min(ScaleUnsigned(r.bottom, dst_scale), src_t.h);
+            bottom = std::min(ScaleUnsigned(r.bottom, dst_rows), src_t.h);
             dx = left;
             dy = top;
             if (l.dst_points) {
                 GuestPoint p = ReadGuestPoint(l.dst_points, i);
                 dx = ScaleUnsigned(p.x, dst_scale);
-                dy = ScaleUnsigned(p.y, dst_scale);
+                dy = ScaleUnsigned(p.y, dst_rows);
             }
         }
         if (right <= left || bottom <= top || dx >= dst_t.w || dy >= dst_t.h) continue;
@@ -3246,8 +3258,10 @@ void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count,
     if (!dst_t || src_t == dst_t) return;
     CopyList l{.count = count, .src_rects = src_rects, .dst_points = dst_points};
     bool multisampled = src_t->samples > 1 || dst_t->samples > 1;
-    if (src_t->fmt != dst_t->fmt || multisampled) {
-        // formats differ, or the samples of a multisampled target have to be read or written: drawn across
+    bool reshaped = src_t->w * dst_t->gw != dst_t->w * src_t->gw;
+    if (src_t->fmt != dst_t->fmt || multisampled || reshaped) {
+        // formats differ, the samples of a multisampled target have to be read or written, or the screen goes to a
+        // target that is not widened with it: drawn across
         if (Image* r = ReadableTarget(*src_t)) CopyByDraw(*src_t, *r, *dst_t, l);
         return;
     }
@@ -3990,15 +4004,17 @@ void VulkanBackend::ApplySettings() {
     if (texturedumper::Update()) ReleasePackTextures();
     float want = BaseScale();
     float scene = SceneScale();
+    float stretch = game::WideStretch();
     uint32_t msaa = msaa_;
     if (game::Opt().msaa != msaa_set_) {
         msaa_set_ = game::Opt().msaa;
         msaa = Samples(msaa_set_);
     }
-    bool scaled = std::fabs(want - scale_) > 1e-4f || std::fabs(scene - scene_scale_) > 1e-4f;
+    bool scaled = std::fabs(want - scale_) > 1e-4f || std::fabs(scene - scene_scale_) > 1e-4f || stretch != stretch_;
     if (!scaled && msaa == msaa_) return;
     ReleaseTargets();
     scale_ = want;
+    stretch_ = stretch;
     scene_scale_ = scene;
     msaa_ = msaa;
 }

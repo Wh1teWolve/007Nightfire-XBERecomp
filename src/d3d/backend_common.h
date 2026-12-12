@@ -337,8 +337,8 @@ void FillCombinerConstants(const State& s, DrawConstants& c);
 void FillDepthConstants(const State& s, const DrawShaders& sh, const PsoKey& k, DrawConstants& c);
 // target_scale: host pixels per console pixel of the bound target
 float RenderTargetShift(const State& s, const DrawShaders& sh, float target_scale);
-// rt_shift: RenderTargetShift, for the stages that read a target
-void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, DrawConstants& c);
+// rt_shift: RenderTargetShift, for the stages that read a target; stretch: how many times that the shift is across
+void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, float stretch, DrawConstants& c);
 void FillTransformConstants(const State& s, GuestExtent size, DrawConstants& c);
 void FillLightConstants(const State& s, const FixedKey& fk, DrawConstants& c);
 WRange DrawWRange(const State& s, bool program);

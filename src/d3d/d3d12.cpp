@@ -426,7 +426,8 @@ private:
     ID3D12PipelineState* EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
     void FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps, D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) const;
     void ExpandPoints(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, bool sprite);
-    float TargetScale() const;  // host pixels per console pixel of the bound target
+    float TargetScale() const;    // host pixels per console pixel of the bound target, down its height
+    float TargetStretch() const;  // how many times that across its width
     uint8_t* UploadVertexConstants(const State& s, const DrawShaders& sh);
     void UploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages,
                          GuestExtent size, DrawConstants& c);
@@ -616,6 +617,7 @@ private:
     uint32_t bb_w_ = 0;
     uint32_t bb_h_ = 0;
     float scale_ = 1.0f;
+    float stretch_ = 1.0f;  // game::WideStretch, the screen's targets are that much wider
     uint32_t msaa_ = 1;      // samples of the screen sized targets
     uint32_t msaa_set_ = 0;  // game::Options::msaa they came from
     // SMAA: edges, blend weights and the blended frame, their views, and its two lookups
@@ -882,6 +884,7 @@ void D3D12Backend::CreateGammaLut() {
 
 void D3D12Backend::LoadSettings() {
     scale_ = BaseScale();
+    stretch_ = game::WideStretch();
     scene_scale_ = SceneScale();
     texturedumper::Update();
     msaa_set_ = game::Opt().msaa;
@@ -1007,12 +1010,13 @@ void D3D12Backend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator 
 bool D3D12Backend::CreateTargetResource(Target& t, const Surface& s) {
     float sc = UpscaledScene(t) ? scene_scale_ : scale_;
     if (ext_) ext_->MakeTarget(s, t.depth, t.gw, t.gh, sc, t.fmt);
-    t.w = std::max(1u, uint32_t(std::lround(t.gw * sc)));
+    bool screen = t.gw == guest_w_ && t.gh == guest_h_;
+    // the console's 4:3 pixels fill a wider output: the screen gets one pixel across for each the output has
+    t.w = std::max(1u, uint32_t(std::lround(t.gw * sc * (screen ? stretch_ : 1.0f))));
     t.h = std::max(1u, uint32_t(std::lround(t.gh * sc)));
     D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
     D3D12_RESOURCE_DESC td = Texture2DDesc(DXGI_FORMAT_UNKNOWN, t.w, t.h);
     // the screen's colour and depth are multisampled, shadow maps and smaller passes are not
-    bool screen = t.gw == guest_w_ && t.gh == guest_h_;
     td.SampleDesc.Count = screen ? msaa_ : 1;
     D3D12_CLEAR_VALUE cv{};
     if (t.depth) {
@@ -1629,8 +1633,14 @@ void D3D12Backend::ExpandPoints(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, bool spri
 
 float D3D12Backend::TargetScale() const {
     const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
-    if (!t || !t->gw) return 1;
-    return float(t->w) / float(t->gw);
+    if (!t || !t->gh) return 1;
+    return float(t->h) / float(t->gh);
+}
+
+float D3D12Backend::TargetStretch() const {
+    const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
+    if (!t || !t->gw || !t->gh) return 1;
+    return float(t->w) * float(t->gh) / (float(t->gw) * float(t->h));
 }
 
 ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) {
@@ -2055,7 +2065,7 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const 
     FillDepthConstants(s, sh, k, c);
     bool reads_target = stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3];
     float rt_shift = reads_target ? RenderTargetShift(s, sh, TargetScale()) : 0.0f;
-    FillTextureConstants(s, stages, rt_shift, c);
+    FillTextureConstants(s, stages, rt_shift, TargetStretch(), c);
     if (sh.fixed_transform) {
         FillTransformConstants(s, size, c);
         FillLightConstants(s, sh.fk, c);
@@ -2418,6 +2428,7 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
     cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
     float src_scale = float(src_t.w) / src_t.gw;
     float dst_scale = float(dst_t.w) / dst_t.gw;
+    float dst_rows = float(dst_t.h) / dst_t.gh;
     bool listed = l.count && l.src_rects;
     uint32_t n = listed ? l.count : 1;
     for (uint32_t i = 0; i < n; i++) {
@@ -2426,7 +2437,7 @@ void D3D12Backend::CopyByDraw(const Target& src_t, ID3D12Resource* src_res, D3D1
         DrawnRect r{.x0 = 0, .y0 = 0, .x1 = whole_w, .y1 = whole_h};
         if (listed) r = ReadDrawnRect(l.src_rects, l.dst_points, i);
         if (r.x1 <= r.x0 || r.y1 <= r.y0) continue;
-        D3D12_VIEWPORT vp{r.dx * dst_scale, r.dy * dst_scale, (r.x1 - r.x0) * dst_scale, (r.y1 - r.y0) * dst_scale,
+        D3D12_VIEWPORT vp{r.dx * dst_scale, r.dy * dst_rows, (r.x1 - r.x0) * dst_scale, (r.y1 - r.y0) * dst_rows,
                           0, 1};
         LONG right = std::min(LONG(vp.TopLeftX + vp.Width), LONG(dst_t.w));
         LONG bottom = std::min(LONG(vp.TopLeftY + vp.Height), LONG(dst_t.h));
@@ -2453,6 +2464,7 @@ void D3D12Backend::CopyByRegion(const Target& src_t, ID3D12Resource* src_res, D3
     D3D12_TEXTURE_COPY_LOCATION dl{dst_t.res.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
     D3D12_TEXTURE_COPY_LOCATION sl{src_res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
     float dst_scale = float(dst_t.w) / dst_t.gw;
+    float dst_rows = float(dst_t.h) / dst_t.gh;
     bool listed = l.count && l.src_rects;
     uint32_t n = listed ? l.count : 1;
     for (uint32_t i = 0; i < n; i++) {
@@ -2462,15 +2474,15 @@ void D3D12Backend::CopyByRegion(const Target& src_t, ID3D12Resource* src_res, D3
         if (listed) {
             GuestRect r = ReadGuestRect(l.src_rects, i);
             b.left = ScaleUnsigned(r.left, dst_scale);
-            b.top = ScaleUnsigned(r.top, dst_scale);
+            b.top = ScaleUnsigned(r.top, dst_rows);
             b.right = std::min(ScaleUnsigned(r.right, dst_scale), src_t.w);
-            b.bottom = std::min(ScaleUnsigned(r.bottom, dst_scale), src_t.h);
+            b.bottom = std::min(ScaleUnsigned(r.bottom, dst_rows), src_t.h);
             dx = b.left;
             dy = b.top;
             if (l.dst_points) {
                 GuestPoint p = ReadGuestPoint(l.dst_points, i);
                 dx = ScaleUnsigned(p.x, dst_scale);
-                dy = ScaleUnsigned(p.y, dst_scale);
+                dy = ScaleUnsigned(p.y, dst_rows);
             }
         }
         if (b.right <= b.left || b.bottom <= b.top || dx >= dst_t.w || dy >= dst_t.h) continue;
@@ -2505,8 +2517,10 @@ void D3D12Backend::Copy(const Surface& src, const Surface& dst, uint32_t count, 
     if (!dst_t || src_t == dst_t) return;
     CopyList l{.count = count, .src_rects = src_rects, .dst_points = dst_points};
     bool multisampled = SampleCount(*src_t) > 1 || SampleCount(*dst_t) > 1;
-    if (src_t->fmt != dst_t->fmt || multisampled) {
-        // formats differ, or the samples of a multisampled target have to be read or written: drawn across
+    bool reshaped = src_t->w * dst_t->gw != dst_t->w * src_t->gw;
+    if (src_t->fmt != dst_t->fmt || multisampled || reshaped) {
+        // formats differ, the samples of a multisampled target have to be read or written, or the screen goes to a
+        // target that is not widened with it: drawn across
         Flat flat = FlatTarget(*src_t);
         if (flat.res) CopyByDraw(*src_t, flat.res, *flat.state, *dst_t, l);
         return;
@@ -3426,17 +3440,19 @@ void D3D12Backend::ApplySettings() {
     float want = BaseScale();
     float scene = SceneScale();
     bool remake = ext_ && ext_->Settings();
+    float stretch = game::WideStretch();
     uint32_t msaa = msaa_;
     if (game::Opt().msaa != msaa_set_) {
         msaa_set_ = game::Opt().msaa;
         msaa = Samples(msaa_set_);
     }
-    bool scaled = std::fabs(want - scale_) > 1e-4f || std::fabs(scene - scene_scale_) > 1e-4f;
+    bool scaled = std::fabs(want - scale_) > 1e-4f || std::fabs(scene - scene_scale_) > 1e-4f || stretch != stretch_;
     if (scaled || remake || msaa != msaa_) {
         Flush();
         for (auto& [key, tg] : targets_) (tg.depth ? free_dsv_ : free_rtv_).push_back(tg.view);
         targets_.clear();
         scale_ = want;
+        stretch_ = stretch;
         scene_scale_ = scene;
         msaa_ = msaa;
         if (ext_) ext_->Reset(*this);
