@@ -56,6 +56,8 @@ constexpr int kStillSteps = 24;
 constexpr int kAnchorSteps = 30;  // or the pelvis and head hardly moved in this long
 constexpr int kMostSteps = 480;
 constexpr int kMostAtOnce = 4;
+constexpr uint32_t kUnseenFrames = 10;  // not drawn this long, it falls on unseen
+constexpr int kMostUnseen = 100;
 constexpr float kFloorSlope = 0.3f;
 constexpr float kSunk = 0.1f;  // a point further under a surface is beside or below it, not on it
 
@@ -782,12 +784,19 @@ bool game::BodyFalls(X86Context& ctx, uint32_t object, uint32_t instance, uint32
     if (waits && !Played(object, holder, world)) return false;
     auto [it, fresh] = g_bodies.try_emplace(object);
     Body& b = it->second;
-    if (fresh || b.holder != holder) Start(b, object, holder, world, frame);
+    if (fresh || b.holder != holder) {
+        Start(b, object, holder, world, frame);
+        auto alive = g_living.find(object);
+        uint32_t seen = alive == g_living.end() ? 0 : alive->second.frame;
+        if (frame - seen > kUnseenFrames) b.frame = seen;  // it died out of sight
+    }
     if (b.whole && WalkedInto(b)) Wake(b);
     if (!b.asleep && frame != b.frame) {
+        uint32_t frames = frame - b.frame;
+        bool unseen = frames > kUnseenFrames;
         b.frame = frame;
-        b.owed += FrameSeconds();
-        for (int i = 0; i < kMostAtOnce && b.owed >= kStep && !b.asleep; i++) {
+        b.owed += FrameSeconds() * (unseen ? float(frames) : 1.0f);
+        for (int i = 0; i < (unseen ? kMostUnseen : kMostAtOnce) && b.owed >= kStep && !b.asleep; i++) {
             b.owed -= kStep;
             Step(ctx, object, b);
         }
