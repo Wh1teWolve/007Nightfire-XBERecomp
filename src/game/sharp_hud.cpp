@@ -209,19 +209,24 @@ Picture DrawGrapplePoint(float k) {
     return p;
 }
 
-// The modern radar: a see-through disc in a thin rim with ticks, two circles and a beam ahead. Its picture has three
+// The modern radars, see-through discs with a beam ahead: the sonar has a thin rim with ticks and two circles; the other
+// has four arcs for a rim, the one ahead brighter, over a dial of ticks, a circle and a cross. The picture has three
 // parts, each with a colour of its own: the disc, to its right the lines, and below it the mark of the player, which
 // points ahead. Others are drawn up to 0.45 of the side off the middle.
-Picture DrawRadar(uint32_t side) {
+Picture DrawRadar(uint32_t side, bool arcs) {
     constexpr float kReach = 0.49f;  // the rim's outer side, in sides; the rest in that
     constexpr float kCircles[] = {0.33f, 0.66f};
     constexpr int kTicks = 48, kLongTicks = 8;
     constexpr float kTick = 0.045f, kLongTick = 0.10f;
     constexpr float kBeamIn = 0.12f, kBeamOut = 0.97f;
     constexpr float kTwoPi = 6.2831853f;
-    constexpr float kBeamHalf = kTwoPi / 10;  // to either side of straight ahead
+    const float beam_half = kTwoPi / (arcs ? 8 : 10);  // to either side of straight ahead
+    constexpr int kArcs = 4, kDialTicks = 36;
+    constexpr float kArcGap = 0.26f, kDial = 0.91f, kDialTick = 0.05f, kDialCircle = 0.45f;
+    constexpr float kCrossIn = 0.20f, kCrossOut = 0.84f;
     // how much of each shows
     constexpr float kDisc = 0.38f, kRim = 0.95f, kCircle = 0.38f, kTickMark = 0.45f, kLongMark = 0.9f, kBeam = 0.3f;
+    constexpr float kArc = 0.75f, kDialMark = 0.55f, kThin = 0.3f, kCross = 0.24f;
     Picture p = Blank(side * 2);
     float middle = float(side) / 2, reach = float(side) * kReach;
     float line = std::max(1.0f, float(side) / 110);
@@ -230,18 +235,34 @@ Picture DrawRadar(uint32_t side) {
         for (uint32_t x = 0; x < side; x++) {
             float dx = float(x) + 0.5f - middle, dy = float(y) + 0.5f - middle;
             float r = std::hypot(dx, dy), angle = std::atan2(dx, -dy);
-            float lines = kRim * In(line / 2 - std::fabs(r - reach + line / 2));
-            for (float circle : kCircles) lines = std::max(lines, kCircle * In(line / 2 - std::fabs(r - circle * reach)));
-            for (int marks : {kTicks, kLongTicks}) {
-                bool small = marks == kTicks;
+            float lines = 0;
+            auto circle = [&](float at, float shows) {
+                lines = std::max(lines, shows * In(line / 2 - std::fabs(r - at)));
+            };
+            // off the nearest of a circle's even marks, the first at the top, along the circle there
+            auto off = [&](int marks) {
                 float step = kTwoPi / float(marks);
-                float off = std::fabs(angle - std::round(angle / step) * step) * r;  // the nearest, the first at the top
-                float length = (small ? kTick : kLongTick) * reach;
-                float tick = std::min({In(line / 2 - off), In(reach - r), In(r - reach + length)});
-                lines = std::max(lines, (small ? kTickMark : kLongMark) * tick);
+                return std::fabs(angle - std::round(angle / step) * step) * r;
+            };
+            auto ticks = [&](int marks, float in, float out, float shows) {
+                float tick = std::min({In(line / 2 - off(marks)), In(out * reach - r), In(r - in * reach)});
+                lines = std::max(lines, shows * tick);
+            };
+            if (arcs) {
+                float within = In(kTwoPi / (2 * kArcs) * r - off(kArcs) - kArcGap / 2 * reach);
+                bool ahead = std::fabs(angle) < kTwoPi / (2 * kArcs);
+                circle(reach - line / 2, (ahead ? kRim : kArc) * within);
+                ticks(kDialTicks, kDial - kDialTick, kDial, kDialMark);
+                circle(kDialCircle * reach, kThin);
+                ticks(4, kCrossIn, kCrossOut, kCross);
+            } else {
+                circle(reach - line / 2, kRim);
+                for (float at : kCircles) circle(at * reach, kCircle);
+                ticks(kTicks, 1 - kTick, 1, kTickMark);
+                ticks(kLongTicks, 1 - kLongTick, 1, kLongMark);
             }
             // brighter away from the player
-            float beam = std::min(In((kBeamHalf - std::fabs(angle)) * r), In(kBeamOut * reach - r));
+            float beam = std::min(In((beam_half - std::fabs(angle)) * r), In(kBeamOut * reach - r));
             if (r > kBeamIn * reach) lines = std::max(lines, kBeam * r / (kBeamOut * reach) * beam);
             // an arrowhead notched at its back
             float side_edge = (dy + tall) * half / (2 * tall) - std::fabs(dx);
@@ -579,7 +600,8 @@ bool DrawRadarSprite(X86Context& ctx, const game::SharpSprite& s) {
     float down = screen.h / kFrameHeight;
     uint32_t side = uint32_t(std::lround(s.h * down));
     if (side < 16) return false;
-    Made* made = Find({5, int(side), 0, 0, false}, [&] { return DrawRadar(side); });
+    bool arcs = game::Opt().radar == 2;
+    Made* made = Find({5, int(side), 0, 0, arcs}, [&] { return DrawRadar(side, arcs); });
     if (!made) return false;
     kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
     float middle_x = (s.x + s.w / 2) * screen.w / kFrameWidth;

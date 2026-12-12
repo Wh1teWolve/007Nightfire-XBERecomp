@@ -123,7 +123,7 @@ struct Options {
     bool crosshair_stroke = false;  // a line one pixel wide around it
     uint32_t crosshair_stroke_colour = 0;  // black, white, red, green, cyan, blue, yellow, orange, pink
     uint32_t name_colours = 0;  // over players in multiplayer: 0 the team's, 1 enemies Phoenix's red and friends MI6's blue
-    uint32_t radar = 0;  // in multiplayer: 0 the game's, 1 modern, see-through
+    uint32_t radar = 0;  // in multiplayer: 0 the game's, 1 and 2 modern, see-through: sonar, four arcs
     uint32_t radar_colour = 0;  // of either: red, green, blue, black, gold
     uint32_t radar_size = 100;  // percent of the game's, 100 to 150, either look
     uint32_t score_edge = 0;  // round the multiplayer score: 0 an outline in the team's colour, 1 a dark shadow
