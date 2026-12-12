@@ -139,6 +139,7 @@ constexpr Entry kEntries[] = {
     {"AUDIO OUTPUT", {u"Sortie audio", u"Audioausgabe", u"Uscita audio", u"Salida de audio", u"Audio-uitvoer", u"Ljudutgång"}},
     {"PLAYER", {u"Joueur", u"Spieler", u"Giocatore", u"Jugador", u"Speler", u"Spelare"}},
     {"HD TEXTURES", {u"Textures HD", u"HD-Texturen", u"Texture HD", u"Texturas HD", u"HD-texturen", u"HD-texturer"}},
+    {"TEXTURE REPLACEMENT", {u"Remplacement des textures", u"Texturersetzung", u"Sostituzione delle texture", u"Reemplazo de texturas", u"Texturen vervangen", u"Texturersättning"}},
     {"TEXTURE DUMPING", {u"Extraction des textures", u"Texturextraktion", u"Estrazione delle texture", u"Extracción de texturas", u"Texturen exporteren", u"Texturexport"}},
     {"DUMP FORMAT", {u"Format d'extraction", u"Extraktionsformat", u"Formato di estrazione", u"Formato de extracción", u"Exportformaat", u"Exportformat"}},
 

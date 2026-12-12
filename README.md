@@ -35,7 +35,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 
 ### Graphics
 - **Renderer** - Choose between DirectX 12, DirectX 11 and Vulkan, which can be switched while the game is running.
-- **HD Textures** - Replaces the game's textures with the `.dds` or `.png` images in the `textures\replacement` folder beside the exe, where an HD texture pack goes. TOGGLE HD TEXTURES in the key bindings switches it as you play.
+- **HD Textures** - Draws the sharper textures in the `textures\hd` folder beside the exe, where an HD texture pack goes. TOGGLE HD TEXTURES in the key bindings switches it as you play.
 - **Ambient Occlusion** - Adds screen space ambient occlusion, creating soft contact shadows where surfaces meet. Choose between SSAO and GTAO.
 - **Multisample Antialiasing (MSAA)** - Enables 2x, 4x or 8x MSAA to smooth jagged edges while preserving a sharp image, or Temporal Antialiasing (TAA).
 - **Contact Shadows** - Adds small shadows right under and beside things, on foot and while driving.
@@ -80,9 +80,10 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - Hold **Tab** (rebindable as WEAPON WHEEL) and point the mouse at a weapon on the outer ring or a gadget on the inner ring, then let go to take it out. The game's own switching rules apply, so the wheel doesn't open where the game wouldn't let you switch. Icons from [game-icons.net](https://game-icons.net) (CC BY 3.0) by Skoll, Delapouite and Lorc; see [tools/wheel_icons](tools/wheel_icons).
 
 ### Textures
+- **Texture Replacement** - Replaces the game's textures with your own `.dds` or `.png` images in the `textures\replacement` folder beside the exe. They go before HD Textures where both have one.
 - **Texture Dumping** - Saves every texture the game uses into the `textures\dumps` folder beside the exe as you play.
 - **Dump Format** - Choose between PNG or DDS, which keeps the original compression and mipmaps.
-- **HD texture pack** - [tools/hd_textures](tools/hd_textures/make_pack.py) makes a pack for HD Textures out of your own copy of the game: every texture, on foot and driving, four times as large through [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN).
+- **HD texture pack** - [tools/hd_textures](tools/hd_textures/make_pack.py) makes a pack for HD Textures out of your own copy of the game: the world, people and things on foot, driving and in the PC maps, four times as large through [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN). Text, HUD and menus have their own setting, and blood and effects stay as they are.
 
 ### Input
 - **Mouse and Keyboard** - Full keyboard and mouse support with raw input.
