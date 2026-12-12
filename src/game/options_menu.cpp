@@ -142,15 +142,13 @@ constexpr uint32_t kAnswers = 0xD;  // yes, no
 constexpr uint32_t kYes = 0;
 constexpr uint32_t kStockChoices = 3;
 constexpr uint32_t kCheckpointChoice = 1;
-constexpr uint32_t kChoiceHeight = 175;  // as the handlers send it (kRowHeight)
-constexpr uint32_t kChoiceHeightStep = 5;
+constexpr uint32_t kChoiceHeight = 140;  // four rows in the list's height; the handlers send 175, for three
 constexpr char kCheckpointChoiceLabel[] = "RESTART CHECKPOINT";
-constexpr char kCheckpointQuestion[] = "Restart from the last checkpoint?";
-// a list's rows: the last's link, how far a link is into a row (in words), their count, how many show
+constexpr char kCheckpointQuestion[] = "RESTART CHECKPOINT: ARE YOU SURE?";  // in the words of RESTART's
+// a list's rows: the first's link, how far a link is into a row (in words), their count
 constexpr uint32_t kListRows = 0x270;
 constexpr uint32_t kListRowCount = 0x278;
 constexpr uint32_t kListLinkAt = 0x27C;
-constexpr uint32_t kListShown = 0x500;
 constexpr uint32_t kRowText = 8;  // the first column's
 
 constexpr uint32_t kMaxText = 128;  // a list cell holds 0x84 bytes
@@ -516,15 +514,16 @@ uint32_t SendToChoices(X86Context& ctx, uint32_t player, uint32_t message, uint3
     return kernel::CallGuest(ctx, kSendToSub, {player, kPauseWidgets, kChoices, message, a, b});
 }
 
-// closer rows where the list has no room for one more at the stock height
+// the handlers set the rows' height as the page opens and as MISSION takes the focus
 void FitChoices(X86Context& ctx, uint32_t player) {
-    uint32_t list = g_choices.added ? PauseWidget(ctx, player, kChoices) : 0;
-    if (!list) return;
-    uint32_t height = kChoiceHeight;
-    while (R32(list + kListShown) < R32(list + kListRowCount) && height > kLineHeight) {
-        height -= kChoiceHeightStep;
-        SendToChoices(ctx, player, kRowHeight, height);
-    }
+    if (g_choices.added) SendToChoices(ctx, player, kRowHeight, kChoiceHeight);
+}
+
+// the stock choices are written with a space after each letter
+std::string Spaced(const std::string& text) {
+    std::string spaced;
+    for (char c : text) spaced += spaced.empty() ? std::string(1, c) : std::string{' ', c};
+    return spaced;
 }
 
 // the stock rows' texts, in order
@@ -556,10 +555,9 @@ void AddChoice(X86Context& ctx, uint32_t player) {
         G<uint8_t>(list + kListWraps) = 0;
         SendToChoices(ctx, player, kAddRow, 0, 0);
         for (uint32_t i = kCheckpointChoice; i < kStockChoices; i++) SetChoice(ctx, player, i + 1, texts[i]);
-        SendToChoices(ctx, player, kSetCell, kCheckpointChoice << 16, GuestText(kTextAt, kCheckpointChoiceLabel));
+        SetChoice(ctx, player, kCheckpointChoice, Spaced(game::GameText(kCheckpointChoiceLabel)));
     }
     g_choices.added = R32(list + kListRowCount) == kStockChoices + 1;
-    LOGR("checkpoints: first screen has %u choices, %u shown", R32(list + kListRowCount), R32(list + kListShown));
     FitChoices(ctx, player);
 }
 
