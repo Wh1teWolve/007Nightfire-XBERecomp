@@ -155,10 +155,11 @@ constexpr uint32_t kAlphaRefSet = 0x2C6FA0;
 constexpr uint32_t kLowAlphaRef = 1;
 constexpr uint32_t kViewPosition = 0xB8;  // three floats, in a view
 constexpr uint32_t kPosition = 0x24;      // three floats, in an object
-constexpr float kSeeThrough = 0.4f;       // a body's alpha over its skeleton
-constexpr float kSeeThroughFilm = 0.25f;  // with X-RAY FILTER
-constexpr uint32_t kBoneLight = 0x60;     // a skeleton's light on x-ray film, whatever the room's
+constexpr float kSeeThrough = 0.62f;      // a body's alpha over its skeleton
+constexpr float kSeeThroughFilm = 0.56f;  // with X-RAY FILTER
+constexpr uint32_t kBoneLight = 0x40;      // a skeleton's light on x-ray film, whatever the room's
 constexpr uint32_t kGunLight = 0xFF;      // and a hidden gun's: metal is the whitest
+constexpr uint32_t kGunLightPlain = 0xC0;  // without the filter
 constexpr float kGunPull = 0.6f;          // how far a gun under clothes is drawn towards the eye, in metres
 
 // the D3D texture a number stands for
@@ -674,8 +675,10 @@ X86_FUNC(sub_000DDE50) {
     bool film = game::Opt().xray_filter;
     if (film) kernel::CallGuest(ctx, kSetColour, {colour[0], kBoneLight, kBoneLight, kBoneLight});
     draw(bones, matrix);
-    if (film && gun) kernel::CallGuest(ctx, kSetColour, {colour[0], kGunLight, kGunLight, kGunLight});
-    if (gun) draw(gun, matrix);
+    if (film && gun) {
+        kernel::CallGuest(ctx, kSetColour, {colour[0], kGunLight, kGunLight, kGunLight});
+        draw(gun, matrix);
+    }
     g_body_alpha = film ? kSeeThroughFilm : kSeeThrough;
     kernel::CallGuest(ctx, kSetColour, {uint32_t(float(colour[0]) * g_body_alpha), colour[1], colour[2], colour[3]});
     g_see_through = true;
@@ -685,6 +688,11 @@ X86_FUNC(sub_000DDE50) {
     kernel::CallGuest(ctx, kSetColour, {colour[0], colour[1], colour[2], colour[3]});
     kernel::CallGuest(ctx, kSetBlend, {blend});
     kernel::CallGuest(ctx, kSetAlphaRef, {reference});
+    if (gun && !film) {  // too dark to show through the clothes
+        kernel::CallGuest(ctx, kSetColour, {colour[0], kGunLightPlain, kGunLightPlain, kGunLightPlain});
+        draw(gun, PulledMatrix(matrix, g_drawn, kGunPull));
+        kernel::CallGuest(ctx, kSetColour, {colour[0], colour[1], colour[2], colour[3]});
+    }
     ctx = after;
 }
 
