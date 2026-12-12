@@ -16,4 +16,7 @@ uint32_t PcMapRow(uint32_t rows, uint32_t level);
 std::string PcMapPicture(uint32_t id);
 uint32_t PcMapHostPicture();
 
+// the room that keeps the marks on a wall of a converted map which the game has as a thing in it, 0 for any other contact
+uint32_t PcMapWallRoom(uint32_t contact);
+
 }  // namespace game

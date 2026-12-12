@@ -26,7 +26,8 @@ constexpr Colour kRimDark{0.45f, 0.14f, 0.07f, 1.0f};
 constexpr Colour kGold{0.85f, 0.62f, 0.36f, 1.0f};
 constexpr Colour kBandLeft{0.88f, 0.42f, 0.14f, 1.0f};
 constexpr Colour kBandRight{0.42f, 0.19f, 0.08f, 1.0f};
-constexpr Colour kGrey{0.63f, 0.60f, 0.60f, 0.50f};
+constexpr Colour kCardLeft{0.93f, 0.50f, 0.14f, 0.62f};
+constexpr Colour kCardRight{0.50f, 0.14f, 0.06f, 0.42f};
 constexpr Colour kTrack{0.10f, 0.03f, 0.02f, 0.65f};
 constexpr Colour kOrange{0.94f, 0.56f, 0.12f, 1.0f};
 constexpr Colour kOrangeDark{0.74f, 0.36f, 0.07f, 1.0f};
@@ -100,9 +101,13 @@ const game::KeyPicture* game::PauseFrame() {
     return &picture;
 }
 
-const game::KeyPicture* game::GlassPanel(int wide, int tall) {
+const game::KeyPicture* game::SelectedCard(int wide, int tall) {
+    constexpr float kRound = 12, kEdge = 1.6f;
     static std::map<std::pair<int, int>, KeyPicture> made;
-    return Kept(made, wide, tall, 3, [](float, float, float) { return kGrey; });
+    float w = float(wide);
+    return Kept(made, wide, tall, kRound, [w](float x, float, float inside) {
+        return inside < kEdge ? Mix(kGold, kRim, x / w) : Mix(kCardLeft, kCardRight, x / w);
+    });
 }
 
 const game::KeyPicture* game::BarTrack(int wide, int tall) {

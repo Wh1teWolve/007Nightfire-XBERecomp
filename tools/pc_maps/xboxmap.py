@@ -65,13 +65,26 @@ def strip(tris):
     return out
 
 
-def mesh(name, kind, pos, normal, colour, uv, groups):
-    """groups: (texture, flags, triangles). colour is blue, green, red, alpha."""
+def mesh(name, kind, pos, normal, colour, uv, groups, runs=None):
+    """groups: (texture, flags, triangles), or with runs (texture, flags, [(whose, triangles)]). colour is blue, green, red,
+    alpha. runs gets (first index, indices, whose): made all the same, the triangles in them are gone."""
     v = np.zeros(len(pos), np.dtype([("p", "<f4", 3), ("n", "<u4"), ("c", "u1", 4), ("t", "<f4", 2)]))
     v["p"], v["n"], v["c"], v["t"] = pos, pack_normals(normal), colour, uv
     index, table, total, empty, before = [], [], 0, 0, None
     for texture, flags, tris in groups:
-        s = strip(tris)
+        if runs is None:
+            s = strip(tris)
+        else:
+            s, some, tris = [], tris, [t for _, of in tris for t in of]
+            for whose, of in some:
+                one = strip(of)
+                if s:
+                    s += [s[-1], one[0]]  # the first of the two goes with the run before
+                    if len(s) % 2:
+                        s.append(one[0])
+                    runs[-1][1] += 1
+                runs.append([len(index) + len(s), len(one), whose])
+                s += one
         index += s
         # the high half: what to set anew, everything for the first group and then what differs from the one before
         change = 0x7b if before is None else (flags ^ before) & 0x0a
@@ -180,7 +193,7 @@ def from565(v):
     return np.stack([(v >> 11 & 31) * 255 / 31, (v >> 5 & 63) * 255 / 63, (v & 31) * 255 / 31], -1)
 
 
-def dxt1(rgb, hole=None):
+def dxt1(rgb, hole=None, four=False):
     """An RGB picture as DXT1; hole marks the see-through pixels."""
     h, w = rgb.shape[:2]
     if h < 4 or w < 4:
@@ -208,6 +221,8 @@ def dxt1(rgb, hole=None):
     c0, c1 = np.where(swap, c1, c0), np.where(swap, c0, c1)
     a, b = from565(c0), from565(c1)
     three |= c0 == c1
+    if four:  # beside an alpha of its own there are always four
+        three[:] = False
     m = three[:, None]
     pal = np.stack([a, b, np.where(m, (a + b) / 2, (2 * a + b) / 3), np.where(m, 1e6, (a + 2 * b) / 3)], 1)
     idx = ((px[:, :, None] - pal[:, None]) ** 2).sum(-1).argmin(-1)
@@ -215,6 +230,64 @@ def dxt1(rgb, hole=None):
     out = np.zeros(len(px), np.dtype([("a", "<u2"), ("b", "<u2"), ("i", "<u4")]))
     out["a"], out["b"], out["i"] = c0, c1, (idx.astype(np.uint64) << (2 * np.arange(16, dtype=np.uint64))).sum(1)
     return out.tobytes()
+
+
+def dxt5(rgb, alpha):
+    h, w = alpha.shape
+    if h < 4 or w < 4:
+        pad = (0, max(0, 4 - h)), (0, max(0, 4 - w))
+        rgb, alpha = np.pad(rgb, (*pad, (0, 0)), mode="edge"), np.pad(alpha, pad, mode="edge")
+        h, w = alpha.shape
+    a = np.rint(alpha.reshape(h // 4, 4, w // 4, 4).swapaxes(1, 2).reshape(-1, 16)).clip(0, 255)
+    # six steps between the ends, and nothing and all
+    inner = np.where((a > 0) & (a < 255), a, np.nan)
+    none = np.isnan(inner).all(1)
+    inner[none] = 128
+    lo, hi = np.nanmin(inner, 1), np.nanmax(inner, 1)
+    steps = np.stack([lo, hi] + [(lo * (5 - k) + hi * k) / 5 for k in range(1, 5)] + [np.zeros(len(a)), np.full(len(a), 255.0)], 1)
+    which = abs(a[:, :, None] - steps[:, None]).argmin(-1).astype(np.uint64)
+    bits = (which << (3 * np.arange(16, dtype=np.uint64))).sum(1)
+    out = np.zeros(len(a), np.dtype([("a", "<u8"), ("c", "<u8")]))
+    out["a"] = lo.astype(np.uint64) | hi.astype(np.uint64) << np.uint64(8) | bits << np.uint64(16)
+    out["c"] = np.frombuffer(dxt1(rgb, four=True), "<u8")
+    return out.tobytes()
+
+
+def cutout(name, rgba):
+    """A picture with holes, (h, w, 4): its edges keep their softness, and the holes take the colour next to them. Twice as
+    fine where it is small, or its edges show the steps of its pixels."""
+    from PIL import Image
+    h, w = rgba.shape[:2]
+    rgb, alpha = rgba[..., :3].astype(np.float64), rgba[..., 3].astype(np.float64)
+    weight = (alpha / 255) ** 2
+    colour, sure = rgb * weight[..., None], weight.copy()
+    while True:  # from the nearest solid pixels outwards
+        empty = sure < 1e-3
+        if not empty.any() or empty.all():
+            break
+        near_c, near_w = np.zeros_like(colour), np.zeros_like(sure)
+        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            s = np.roll(sure, (dy, dx), (0, 1))
+            near_c += np.roll(colour, (dy, dx), (0, 1))
+            near_w += s
+        fill = empty & (near_w > 1e-3)
+        colour[fill] = near_c[fill] / near_w[fill][:, None]
+        sure[fill] = 1
+    full = colour / np.maximum(sure, 1e-3)[..., None]
+    while max(h, w) <= 128:
+        big = lambda x: np.asarray(Image.fromarray(np.pad(x, 8, mode="wrap").astype(np.float32)).resize(((w + 16) * 2, (h + 16) * 2), Image.BICUBIC))[16:-16, 16:-16]
+        full = np.stack([big(full[..., k]) for k in range(3)], -1).clip(0, 255)
+        alpha = ((big(alpha) - 127.5) * 1.5 + 127.5).clip(0, 255)
+        h, w = h * 2, w * 2
+    data, levels = b"", 0
+    while True:
+        data += dxt5(full, alpha)
+        levels += 1
+        if min(alpha.shape) <= 4 or levels == 7:
+            break
+        half = lambda x: (x[::2, ::2] + x[1::2, ::2] + x[::2, 1::2] + x[1::2, 1::2]) / 4
+        full, alpha = half(full), half(alpha)
+    return packed(name, data, w, h, 4, levels)
 
 
 def texture(name, rgb, hole=None):
@@ -228,8 +301,13 @@ def texture(name, rgb, hole=None):
             break
         half = lambda x: (x[::2, ::2] + x[1::2, ::2] + x[::2, 1::2] + x[1::2, 1::2]) / 4
         a, c = half(a), None if c is None else half(c)
-    head = struct.pack("<4siIIIIIIIIII", b"\x4b\x58\x54\x06", -1, len(data) + 127, w, h, int(c is not None), levels, 0, 1, 1, 0, 0)
+    return packed(name, data, w, h, int(hole is not None), levels)
+
+
+def packed(name, data, w, h, kind, levels):
+    """kind: 0 DXT1, 1 with holes, 4 DXT5"""
+    head = struct.pack("<4siIIIIIIIIII", b"\x4b\x58\x54\x06", -1, len(data) + 127, w, h, kind, levels, 0, 4 if kind == 4 else 1, 1, 0, 0)
     # the name sits at +0x34 of the picture's head, the pixels at +0x58
     head = (head + bytes(4) + name.encode()[:0x1f]).ljust(0x58, b"\0")
-    row = struct.pack("<BBHHHi", 0x10 if c is not None else 0, 0, w - 1, h - 1, 1, -1)
+    row = struct.pack("<BBHHHi", 0x10 if kind else 0, 0, w - 1, h - 1, 1, -1)
     return chunk(0x18, head + data + bytes(127)), row  # room for the game to line the pixels up on 128 bytes

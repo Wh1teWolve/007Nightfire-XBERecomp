@@ -56,7 +56,6 @@ constexpr uint32_t kListLoops = 0x26C;
 constexpr uint32_t kListRowHeight = 0x530;  // float
 constexpr uint32_t kListTop = 0x534;        // the first row shown
 
-constexpr uint32_t kCornerId = 0x10000224;
 constexpr uint32_t kListId = 0x10000A00;  // ours, as the rest of the page's that change
 constexpr uint32_t kDescriptionId = 0x10000A01;
 constexpr uint32_t kImageId = 0x10000A02;
@@ -67,20 +66,20 @@ constexpr uint32_t kDim = 0x4A443EFF;
 constexpr uint32_t kInk = 0x1A0A04FF;  // on the pause frame's band
 constexpr uint32_t kShade = 0x90000000;  // ARGB
 constexpr uint32_t kLogo = 0x0300016D;
-constexpr uint32_t kCorner = 0x0300014C;
 
 // layout, 640x480
 constexpr int kRows = 5;
 constexpr int kRowTall = 48;
 constexpr int kRowsAt = 19;  // the list leaves room for a heading
 constexpr int kListX = 50, kListY = 84, kListW = 376, kListH = kRowsAt + kRows * kRowTall + 4;
-constexpr int kThumb = 42;
+constexpr int kThumb = 40;
+// the card behind the selected row, clear of the scrollbar
+constexpr int kCardX = kListX - 2, kCardW = kListW - 18, kCardH = kRowTall - 2;
 constexpr int kThumbX = kListX + 4;
-constexpr int kPanelX = 446, kPanelW = 144;
-constexpr int kSideX = kPanelX + 4, kSideY = 100, kSideW = kPanelW - 8;
+constexpr int kSideX = 450, kSideY = 100, kSideW = 136;
 constexpr int kBig = 128;
 // the scrollbar, between the list's arrows
-constexpr int kBarX = kListX + kListW + 5, kBarY = kListY + 18, kBarW = 10, kBarH = kListH - 36;
+constexpr int kBarX = kListX + kListW - 13, kBarY = kListY + 18, kBarW = 10, kBarH = kListH - 36;
 constexpr int kBarReach = 3;  // the mouse takes hold of it this far off
 // what a mission's medals give: two lines of two, each a medal and the reward's name
 constexpr int kDescriptionY = 349;
@@ -119,6 +118,7 @@ struct Screen {
     uint32_t points = 0;
     uint32_t big = 0;
     uint32_t thumbs[kRows] = {};
+    uint32_t card = 0;
     uint32_t bar = 0;  // the part of the scrollbar that moves
     uint32_t medals[kMedals] = {};
     uint32_t rewards[kMedals] = {};
@@ -198,13 +198,13 @@ bool Build(X86Context& ctx, uint32_t record) {
     PutText(kLegendText, "~V " + game::GameText("Scroll") + "  ~B " + game::GameText("Back"));
     s.legend = MakeText(ctx, record, kPlainId, {50, 419, 540, 21, 26}, Slot(kLegendText), true);
     MakeMenuImage(ctx, record, kPlainId, {434, 38, 156, 43, 26}, kLogo);
-    if (movie) MakeMenuImage(ctx, record, kCornerId, {0x181, 0xE2, 255, 255, 45}, kCorner);
-    else {
+    if (!movie) {
         MakeShade(ctx, record);
         MakeFrame(ctx, record);
         s.legend_colour = kInk;
     }
-    MakeImage(ctx, record, kPlainId, {kPanelX, kListY, kPanelW, kListH, 40}, game::GlassPanel(kPanelW, kListH));
+    s.card = MakeImage(ctx, record, kPlainId, {kCardX, kListY + kRowsAt + 1, kCardW, kCardH, 40},
+                       game::SelectedCard(kCardW, kCardH));
     MakeImage(ctx, record, kPlainId, {kBarX, kBarY, kBarW, kBarH, 24}, game::BarTrack(kBarW, kBarH));
     int length = BarLength(int(game::Achievements().size()));
     s.bar = MakeImage(ctx, record, kPlainId, {kBarX, kBarY, kBarW, length, 23}, game::BarThumb(kBarW, length));
@@ -329,7 +329,7 @@ void Describe(X86Context& ctx, const game::Achievement& a) {
 }  // namespace
 
 void game::LoadAchievementImages(X86Context& ctx) {
-    std::vector<uint32_t> images = {kLogo, kCorner};
+    std::vector<uint32_t> images = {kLogo};
     images.insert(images.end(), std::begin(kMedalImages), std::end(kMedalImages));
     for (const Achievement& a : Achievements()) images.push_back(a.image);
     LoadMenuImages(ctx, images);
@@ -357,6 +357,8 @@ void game::UpdateAchievementsScreen(X86Context& ctx, uint32_t page) {
         Describe(ctx, s.achievements[size_t(selected)]);
     }
     int top = int(R32(s.list + kListTop));
+    int row = std::clamp(selected - top, 0, kRows - 1);
+    G<int16_t>(s.card + kRect + 2) = int16_t(kListY + kRowsAt + row * kRowTall + 1);
     if (top == s.top) return;
     s.top = top;
     PlaceBar(top, count);
@@ -390,3 +392,12 @@ bool game::PointAtAchievementsBar(X86Context& ctx, uint32_t page, int x, int y, 
 }
 
 bool game::HasAchievementsScreen() { return true; }
+
+// a widget's box in its style, cdecl (widget, picture, x, y, width, height): a light one behind a list, which this
+// page does without
+X86_EXTERN_FUNC(__imp__sub_00071E00);
+X86_FUNC(sub_00071E00) {
+    uint32_t widget = R32(ctx.esp + 4);
+    if (widget && widget == g_screen.list && R32(widget + kId) == kListId) return kernel::Return(ctx, 0, 0);
+    __imp__sub_00071E00(ctx, base);
+}

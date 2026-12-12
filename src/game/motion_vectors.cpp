@@ -5,6 +5,7 @@
 #include "d3d/d3d8.h"
 #include "game/photo_mode.h"
 #include "game/xray.h"
+#include "game/pc_sight.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -61,6 +62,7 @@ void EndScene() {
 X86_EXTERN_FUNC(__imp__sub_000DD950);
 X86_FUNC(sub_000DD950) {
     uint32_t view = R32(ctx.esp + 4);
+    game::SeeFrom(view);
     __imp__sub_000DD950(ctx, base);
     if (game::XrayFiltered(view) && WorldView(view) < kWorldViews) d3d::XrayView();
     if (!game::SendsScene()) return;
