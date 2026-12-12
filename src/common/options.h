@@ -116,6 +116,7 @@ struct Options {
     bool crosshair_stroke = false;  // a line one pixel wide around it
     uint32_t crosshair_stroke_colour = 0;  // black, white, red, green, cyan, blue, yellow, orange, pink
     uint32_t name_colours = 0;  // over players in multiplayer: 0 the team's, 1 enemies red and friends blue
+    uint32_t radar = 0;  // in multiplayer: 0 the game's red one, 1 minimal and see-through
 };
 Options& Opt();
 bool ControllerPlugged(int slot);  // game_info.cpp

@@ -360,6 +360,7 @@ const app::GameInfo app::kGame = {
                 {"crosshair_stroke_colour", nullptr, &game::Opt().crosshair_stroke_colour},
                 {"health_bar", nullptr, &game::Opt().health_bar},
                 {"name_colours", nullptr, &game::Opt().name_colours},
+                {"radar", nullptr, &game::Opt().radar},
                 {"fmv_scale", nullptr, &game::Opt().fmv_scale},
                 {"hdr_output", &game::Opt().hdr_output, nullptr},
                 {"colour_blind", nullptr, &game::Opt().colour_blind},

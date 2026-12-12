@@ -336,6 +336,27 @@ void CenterOnWorld(uint32_t item, float half) {
     g_markers[item] = kCenter;
 }
 
+// The radar is the slot's own item. The first half of the added ones are the others on it, by kind from 0x1819A0: the
+// objectives keep their icons, 8 texels wide, and the players' 4 wide squares become dots.
+void MarkRadar(uint32_t slot, uint32_t added, uint32_t count) {
+    constexpr uint32_t kItemUw = 0x34;
+    constexpr int16_t kPlayerSquare = 4;
+    uint32_t items = slot ? kernel::R32(slot + kSlotItems) : 0;
+    uint32_t radar = items ? kernel::R32(items) : 0;
+    auto mark = [](uint32_t item, bool minimal, game::Sharp what) {
+        if (!item) return;
+        if (minimal) return game::MarkSharp(item, what);
+        if (game::SharpItem(item) == what) game::ForgetSharp(item);
+    };
+    bool minimal = game::Opt().radar != 0;
+    mark(radar, minimal, game::Sharp::Radar);
+    for (uint32_t i = 0; added && i < count / 2; i++) {
+        uint32_t item = kernel::R32(added + i * 4);
+        if (!item) continue;
+        mark(item, minimal && kernel::G<int16_t>(item + kItemUw) == kPlayerSquare, game::Sharp::RadarDot);
+    }
+}
+
 }  // namespace
 
 // a player's multiplayer names and radar, cdecl (player, slot, descriptor)
@@ -353,6 +374,7 @@ X86_FUNC(sub_000B54D0) {
     g_names_view = controller ? kernel::G<int8_t>(controller + kControllerPlayer) : 0;
     __imp__sub_000B54D0(ctx, base);
     game::ColourNames(uint32_t(g_names_view), added, count);
+    MarkRadar(slot, added, count);
 }
 
 void NameOnWorld(X86Context& ctx, uint8_t*) { CenterOnWorld(ctx.ecx, kernel::G<float>(ctx.esp + kNameHalfWidth)); }

@@ -639,6 +639,12 @@ std::string StepNameColours(Settings&, int step) {
     return colours ? "FRIEND OR ENEMY" : "TEAM (DEFAULT)";
 }
 
+std::string StepRadar(Settings&, int step) {
+    uint32_t& radar = game::Opt().radar;
+    if (step) radar = radar ? 0 : 1;
+    return radar ? "MINIMAL" : "RED (DEFAULT)";
+}
+
 constexpr int kImpactSizeStep = 25;
 
 // the dust and smoke at a shot's hit, in percent; it stops at either end
@@ -762,6 +768,7 @@ enum RowId {
     kStrokeColourRow,
     kHealthBarRow,
     kNameColoursRow,
+    kRadarRow,
     kFmvScaleRow,
     kAntiAliasingRow,
     kSmaaRow,
@@ -840,6 +847,7 @@ constexpr StepFn kSteps[] = {
     StepStrokeColour,
     StepHealthBar,
     StepNameColours,
+    StepRadar,
     StepFmvScale,
     StepAntiAliasing,
     StepToggle<&game::Options::smaa>,
@@ -938,6 +946,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kStrokeColourRow, "CROSSHAIR STROKE COLOUR"},
     {Kind::Value, kHealthBarRow, "SINGLE PLAYER HEALTH BAR"},
     {Kind::Value, kNameColoursRow, "MULTIPLAYER NAME COLOURS"},
+    {Kind::Value, kRadarRow, "MULTIPLAYER RADAR"},
     {Kind::Heading, -1, "EFFECTS"},
     {Kind::Value, kImpactEffectsRow, "IMPACT EFFECTS"},
     {Kind::Value, kImpactSizeRow, "IMPACT SIZE"},
@@ -1228,6 +1237,7 @@ void RestoreDefaults(int page) {
     game::Opt().crosshair_stroke_colour = game::Options{}.crosshair_stroke_colour;
     game::Opt().health_bar = game::Options{}.health_bar;
     game::Opt().name_colours = game::Options{}.name_colours;
+    game::Opt().radar = game::Options{}.radar;
     game::Opt().fps_counter = game::Options{}.fps_counter;
     game::Opt().fmv_scale = game::Options{}.fmv_scale;
     game::Opt().sharp_movies = game::Options{}.sharp_movies;
