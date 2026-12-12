@@ -50,3 +50,16 @@ __pycache__/
 *.ttf
 hitmarker.wav
 achievements.toml
+
+# logins and keys
+.env
+.env.*
+.dev.vars*
+.npmrc
+.netrc
+.wrangler/
+credentials*
+*.pem
+*.key
+*.pfx
+*.p12

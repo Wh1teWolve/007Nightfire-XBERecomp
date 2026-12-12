@@ -1,10 +1,63 @@
 # 007: Nightfire - XBE Recomp
-An unofficial native PC port of the original Xbox version of 007: Nightfire, with extended graphics options, keyboard and mouse support, and other enhancements.
+The ultimate way to play 007: Nightfire: the original Xbox version running natively on your PC, with checkpoints, local, LAN and online multiplayer, updated visuals, new multiplayer options, and optional maps, guns and characters from the PC version of the game.
+
+![The Nightshift level at a high resolution, with HD textures](docs/screenshots/mission.jpg)
 
 This is a fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp), the original port, which was created using the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool. It adds gameplay, graphics and menu features, many of them from [007 Nightfire Remastered](https://github.com/papand7/007-Nightfire-Remastered) by papand7 and Harry. See [Credits](#credits).
 
 > [!NOTE]
 > This project does not include any game assets. You must provide the files from your own legally acquired copy of the Xbox version to install or build. The maps, guns and characters of the PC version are optional, and are made from your own copy of that version too: see [PC Content](#pc-content-optional).
+
+## What This Fork Adds
+Running the Xbox game on a PC at all, with its renderers, widescreen, mouse and keyboard and controller support, is [TGP482's work](#credits). On top of it, this fork adds the following. Everything is described under [Features](#features).
+
+### Single player
+- **[Checkpoints](#general)**: go back to the last one, or start from any part of a mission, from the pause menu.
+- **Quick save and quick load** anywhere in a mission, on foot and driving.
+- **36 achievements**, a photo mode, a list of every cheat, and a choice of the assisted or the manual Paris drive.
+
+| Checkpoints | Achievements |
+|---|---|
+| ![The list of a mission's parts in the pause menu](docs/screenshots/checkpoints.jpg) | ![The achievements page](docs/screenshots/achievements.jpg) |
+
+### Weapon wheel
+Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner one. It was inspired by the weapon wheel in [Dokken1337's NightFire Xbox - PC Version](https://github.com/Dokken1337/NightfireXboxPCVersion), another project built on TGP482's port.
+
+![The weapon wheel with ten weapons](docs/screenshots/weapon-wheel.jpg)
+
+### Multiplayer
+- **Split screen** with computer players, as on the Xbox, with more to set up: your own six weapons for a match, radar style, colour and size, name colours for friends and enemies, and score style.
+- **[LAN and online](#general)** for up to seven PCs. Online, the host gets a six-letter code and friends join with it.
+
+> [!WARNING]
+> LAN and online play are untested. They are included for you to try, but expect problems.
+
+| Split screen | LAN and online |
+|---|---|
+| ![Two players in split screen on Fort Knox Grounds](docs/screenshots/split-screen.jpg) | ![The LAN and online page](docs/screenshots/lan-and-online.jpg) |
+
+### Visuals
+- **Bloom, contact shadows, light from shots and explosions, floor reflections, water, snow and bumpy surfaces**, each with its own switch.
+- **Blood, ragdolls, bullet impacts and feet that stand on slopes and steps.**
+- **Sharp text, HUD, crosshair and scopes** at your screen's resolution, with crosshair type, colour, size and width to choose.
+- **X-ray glasses** that show guards as skeletons, and an optional [HD texture pack](#hd-textures-optional) you make from your own game files.
+
+| Snow and footprints | X-ray glasses |
+|---|---|
+| ![Guards outside the castle in the snow](docs/screenshots/snow.jpg) | ![Guards seen through the x-ray glasses](docs/screenshots/x-ray.jpg) |
+
+### From the PC version (optional)
+If you also own the PC version, [a script](#pc-content-optional) converts its content for this port: **twelve multiplayer maps** with working doors, lifts and computer players, the **P90, silenced MP9 and minigun**, and its **characters**, Q and Zoe among them. None of it is included here.
+
+| Casino | Fort Knox Grounds |
+|---|---|
+| ![The Casino map](docs/screenshots/pc-map-casino.jpg) | ![The Fort Knox Grounds map](docs/screenshots/pc-map-fort-knox.jpg) |
+| **Japanese Estate** | **Romania** |
+| ![The Japanese Estate map](docs/screenshots/pc-map-japanese-estate.jpg) | ![The Romania map](docs/screenshots/pc-map-romania.jpg) |
+
+| A custom weapon set, with a PC gun in it |
+|---|
+| ![The Custom Weapons page](docs/screenshots/custom-weapons.jpg) |
 
 ## Installation
 The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBERecomp/releases) can be found in the Releases page. The original port has [releases of its own](https://github.com/TGP482/007Nightfire-XBERecomp/releases), without this fork's features.
@@ -83,7 +136,7 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - **X-Ray Filter** - X-ray vision looks like x-ray film: black and white with hard contrast. Off, the scene keeps its own colours.
 
 ### Weapon Wheel
-- Hold **Tab** (rebindable as WEAPON WHEEL) and point the mouse at a weapon on the outer ring or a gadget on the inner ring, then let go to take it out. The game's own switching rules apply, so the wheel doesn't open where the game wouldn't let you switch. Icons from [game-icons.net](https://game-icons.net) (CC BY 3.0) by Skoll, Delapouite and Lorc; see [tools/wheel_icons](tools/wheel_icons).
+- Hold **Tab** (rebindable as WEAPON WHEEL) and point the mouse at a weapon on the outer ring or a gadget on the inner ring, then let go to take it out. The game's own switching rules apply, so the wheel doesn't open where the game wouldn't let you switch. Inspired by the wheel in [Dokken1337's NightFire Xbox - PC Version](https://github.com/Dokken1337/NightfireXboxPCVersion). Icons from [game-icons.net](https://game-icons.net) (CC BY 3.0) by Skoll, Delapouite and Lorc; see [tools/wheel_icons](tools/wheel_icons).
 
 ### Textures
 - **Texture Replacement** - Replaces the game's textures with your own `.dds` or `.png` images in the `textures\replacement` folder in [resources](resources/README.md). They go before HD Textures where both have one.
@@ -103,8 +156,8 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - **Checkpoints** - The pause menu's OPTIONS tab has a CHECKPOINTS page during a mission. LAST CHECKPOINT goes back to the start of the current part of the mission with the health, armour and weapons you had there, as the retry after dying does. The mission's parts are listed below it, and picking one starts the mission from that part with its starting loadout.
 - **Tighter Movement** - Jumps keep their height with a quicker rise and fall, and grenades fly faster and go off sooner. On by default; off, they are as in the original.
 - **Mission Pistol** - picks the pistol you start missions with, among those your codename has won: the PPK, the gold PPK, the P99 or the gold P99. By default it is the last upgrade, as in the original. GOLD PISTOLS IN MULTIPLAYER, off, keeps both pistols plain in matches. Both take effect as the next level starts.
-- **LAN And Online** - Multiplayer on up to seven PCs, from LAN AND ONLINE on the multiplayer screen, which otherwise starts a local match. One player hosts, picks the mode, map, rules and computer players as usual, and starts the match once the others are there; the others choose a team and character and wait. Each PC can bring split-screen players of its own, seven players and computer players in all at most. Hits, kills, scores, the clock and the radar setting are shared, so Arena and Team Arena are the modes it is made for: flags and other objectives are each PC's own. Everyone needs this version of the game.
-  - **Online** - HOST ONLINE gives a six-letter code and copies it, ready to paste to your friends. They pick JOIN WITH A CODE, where a code they have copied is filled in already. No router settings are needed: the PCs connect to each other directly where they can, and through the room server where they cannot. PCs connected directly know each other's IP address, so share codes with people you trust.
+- **LAN And Online** - Untested so far, so expect problems. Multiplayer on up to seven PCs, from LAN AND ONLINE on the multiplayer screen, which otherwise starts a local match. One player hosts, picks the mode, map, rules and computer players as usual, and starts the match once the others are there; the others choose a team and character and wait. Each PC can bring split-screen players of its own, seven players and computer players in all at most. Hits, kills, scores, the clock and the radar setting are shared, so Arena and Team Arena are the modes it is made for: flags and other objectives are each PC's own. Everyone needs this version of the game.
+  - **Online** - HOST ONLINE gives a six-letter code and copies it, ready to paste to your friends. They pick JOIN WITH A CODE, where a code they have copied is filled in already. No router settings are needed: the PCs connect to each other directly where they can, and through the room server where they cannot. PCs connected directly know each other's IP address, so share codes with people you trust. The room server this fork runs is on a free plan with a daily limit, shared by everyone, so online play may stop until the next day when it is used up. To use your own, set one up as [server/README.md](server/README.md) describes and put its address in `online_server` in `settings.toml` on every PC.
   - **On one network** - the others find the host's game in the list. Windows asks once to let the game through the firewall (UDP port 27788). Where a game isn't found by itself, put the host's address in `lan_address` in `settings.toml`.
 - **Achievements** - 36 achievements, each with a picture from the game's own menus. 20 are for finishing missions, earning medals, playing on 00 Agent and finding Bond Moves; the other 16 are for Bond moments and how you play, such as cutting the castle's searchlights, three enemies with one explosion or a picture in photo mode. Winning one shows its picture and plays one of the game's own stings. They have a screen of their own, under Achievements on the main menu and in the pause menu's OPTIONS tab, which also shows what each mission's medals unlock, and are kept in `achievements.toml` beside the exe.
 - **Paris Prelude, assisted or manual** - the first mission asks how to drive each time it starts: the guided version with automatic driving, scoping and slow motion, which the game only gives a new codename once, or the full one. Retries keep the answer.
@@ -186,6 +239,7 @@ The project comes without an icon. Put one of your own in `resources` as `icon.i
 ## Credits
 - **[TGP482](https://github.com/TGP482)** made the [original port](https://github.com/TGP482/007Nightfire-XBERecomp) this is a fork of, and the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool under it, with **[Joshhhuaaa](https://github.com/Joshhhuaaa)**. The renderers, the settings overlay, widescreen, mouse and keyboard, controller support, MSAA, SMAA, HDR and much else are theirs. The Sponsor button on this page goes to them.
 - **[007 Nightfire Remastered](https://github.com/papand7/007-Nightfire-Remastered)** by **papand7** and **Harry** (MIT) is where Sharp Movies, Sharp Text And HUD, Modern Button Pictures, Water and Snow Effects, Photo Mode, Ragdolls, Feet On Slopes And Steps, Tighter Movement, the network play that LAN And Online is built on and 19 of the achievements come from.
+- **[NightFire Xbox - PC Version](https://github.com/Dokken1337/NightfireXboxPCVersion)** by **[Dokken1337](https://github.com/Dokken1337)** inspired the weapon wheel.
 - **[game-icons.net](https://game-icons.net)**: the weapon wheel's icons, by **Skoll**, **Delapouite** and **Lorc** (CC BY 3.0).
 - **[AMD FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK)**: FSR 3 (MIT).
 - **[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)** enlarges the textures of the optional HD pack. It is not included.
