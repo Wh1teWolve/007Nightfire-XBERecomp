@@ -27,6 +27,7 @@
 #include "game/main_menu.h"
 #include "game/options_label.h"
 #include "game/options_menu.h"
+#include "game/paris_drive.h"
 #include "game/pc_fighters.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
@@ -253,7 +254,10 @@ X86_FUNC(sub_00072630) {
                    R32(widget + kId) == kMainMenuId;
     uint32_t id = pressed ? R32(a + kId) : 0;
     __imp__sub_00072630(ctx, base);
-    if (message == kPressed && b == 0 && widget && a) game::PickCheat(ctx, widget, a);
+    if (message == kPressed && b == 0 && widget && a) {
+        game::PickCheat(ctx, widget, a);
+        game::PickParisDrive(ctx, widget, a);
+    }
     if (id == kQuitId && !g_asking) AskToQuit(ctx, widget);
     if (id == kAchievementsId && !g_asking && !app::MenuOpen()) game::OpenAchievementsScreen(ctx, 0);
 }

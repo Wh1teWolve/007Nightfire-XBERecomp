@@ -7,7 +7,6 @@ CELL = 0.2     # metres
 HIGH = 0.1     # height of a layer
 BESIDE = 6.0, 4.0, 2.5, 1.5  # what a cell at an edge costs on a way, and those next to it
 STEP = 0.5     # what a player walks up
-JUMP = 0.75    # and what one jumps up: the game's jump rises 0.78
 KNEE, HEAD = 0.55, 1.6
 FLOOR = 0.7    # least upward part of a floor's normal
 
@@ -110,28 +109,6 @@ class Ground:
                 return False
             y = f
         return abs(y - b[1]) < 0.6
-
-    def got_to(self, begins, ladders):
-        """Every cell a player gets to from these, walking, jumping, falling and on ladders (boxes)."""
-        climbs = []
-        for lo, hi in ladders:
-            (x0, z0), (x1, z1) = self.at(lo - 1), self.at(hi + 1)
-            climbs.append({(x, z, f) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1) for f in self.floors.get((x, z), ()) if lo[1] - 1.5 <= f <= hi[1] + 1})
-        seen = set(begins)
-        todo, sides = list(seen), [(i, j) for i in range(-2, 3) for j in range(-2, 3)]
-        while todo:
-            x, z, y = c = todo.pop()
-            for i, j in sides:
-                for f in self.floors.get((x + i, z + j), ()):
-                    if f - y <= JUMP and (n := (x + i, z + j, f)) not in seen:
-                        seen.add(n)
-                        todo.append(n)
-            for climb in climbs:
-                if c in climb:
-                    todo += climb - seen
-                    seen |= climb
-                    climb.clear()
-        return seen
 
     def near(self, p, reach=0.6):
         """The cell that can be reached next to a point: (x, z, height), or None."""

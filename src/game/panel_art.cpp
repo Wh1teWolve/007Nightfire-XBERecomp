@@ -19,8 +19,8 @@ Colour Mix(Colour x, Colour y, float t) {
     return {x.r + (y.r - x.r) * t, x.g + (y.g - x.g) * t, x.b + (y.b - x.b) * t, x.a + (y.a - x.a) * t};
 }
 
-constexpr Colour kGlass{0.16f, 0.03f, 0.03f, 0.80f};
-constexpr Colour kGlassLit{0.33f, 0.06f, 0.05f, 0.74f};
+constexpr Colour kGlass{0.16f, 0.03f, 0.03f, 0.90f};
+constexpr Colour kGlassLit{0.33f, 0.06f, 0.05f, 0.86f};
 constexpr Colour kRim{0.80f, 0.29f, 0.10f, 1.0f};
 constexpr Colour kRimDark{0.45f, 0.14f, 0.07f, 1.0f};
 constexpr Colour kGold{0.85f, 0.62f, 0.36f, 1.0f};

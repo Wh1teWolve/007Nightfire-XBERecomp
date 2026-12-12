@@ -3,8 +3,10 @@
 #include "common/guest_call.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "game/bot_routes.h"
 #include "game/feats.h"
 #include "game/photo_mode.h"
+#include "game/ravine.h"
 #include "xdk/hle.h"
 
 // The debug page runs what the game's own debug menu (0x81B50 to 0x81C10) does, which the release never opens. Bond's
@@ -81,6 +83,8 @@ void DebugFrame(X86Context& ctx, uint8_t*) {
     game::AchievementsFrame();
     game::FeatsFrame();
     game::PhotoFrame(ctx);
+    game::BotRoutesFrame(ctx);
+    game::RavineFrame(ctx);
     if (!game::kDebug) return;
     game::Options& o = game::Opt();
     kernel::W32(kInvincible, o.invincibility);
