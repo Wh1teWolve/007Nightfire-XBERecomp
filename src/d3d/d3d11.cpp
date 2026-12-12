@@ -61,7 +61,7 @@ constexpr int kLateCopies = 3;           // copies in flight per surface locked 
 constexpr uint64_t kStaleFrames = 8;     // frames a target may go unused and still be read back
 constexpr UINT kRingBytes = 64u << 20;   // vertices and indices between wraps
 constexpr size_t kStateObjectsMax = 4000;  // Direct3D 11 keeps at most 4096 of each kind
-constexpr UINT kPassConstantBytes = 256;
+constexpr UINT kPassConstantBytes = 512;
 constexpr uint32_t kQueries = 8192;  // occlusion queries in flight, several frames of counted draws
 constexpr uint32_t kNoQuery = ~0u;
 // TAA's targets: its motion, the motion the scene's draws wrote, then the history pair
@@ -259,6 +259,7 @@ struct PassDraw {
     uint32_t h;
     ID3D11ShaderResourceView* src[3] = {};
     float p[8] = {};
+    Onto onto = Onto::Replace;
 };
 
 // a precomputed SMAA lookup: format, size, bytes per texel and the texels
@@ -401,28 +402,30 @@ private:
     void WaitIdle();
 
     // ambient occlusion: a pass's shader entry, target and what it reads; depth: the scene's, read by the first
-    // pass; src: the pass before; multiply: onto the scene
+    // pass; src: the pass before; scene: its colour; onto: the scene
     struct AoPass {
         const char* entry;
         ID3D11RenderTargetView* rtv;
-        bool multiply = false;
+        Onto onto = Onto::Replace;
         Target* depth = nullptr;
         ID3D11ShaderResourceView* src = nullptr;
+        ID3D11ShaderResourceView* scene = nullptr;
         float step_x = 0;
         float step_y = 0;
     };
     // what the passes share: kAoHlsl's constants, the scene rectangle and viewport, the depth's sample count
     struct AoFrame {
-        float c[20];
+        float c[kAoConstants];
         D3D11_RECT rect;
         D3D11_VIEWPORT vp;
         uint32_t depth_samples;
-        bool gtao;
+        int kind;  // AoKind
     };
     // Occlusion, in order, each callee right after its caller
-    void Occlusion(const State& s, const float p[kOcclusionParams]);
+    void Occlusion(const State& s, const float p[kOcclusionMostParams]);
     bool EnsureAoTargets(uint32_t w, uint32_t h);
     void DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f);
+    void DrawLights(Target& rt, Target& ds, const AoFrame& f);
     bool DrawAoPass(const AoFrame& f, const AoPass& pass);
     ID3D11ShaderResourceView* StencilView(Target& t);
 
@@ -431,6 +434,8 @@ private:
     void SceneEnd(const State& s);
     void ResolveScene(const State& s);
     void SmaaScene(const State& s);
+    bool EnsureBloomTargets(uint32_t w, uint32_t h);
+    void BloomScene(const State& s);
     void XrayScene(const State& s, const uint8_t* rect);  // a view of the scene as x-ray film
     void OpenScene(const State& s, const SceneView& v);
     bool SceneTarget(const Target& t) const;
@@ -564,7 +569,7 @@ private:
     ComPtr<ID3D11DepthStencilState> clear_depth_[4];  // by kClearZ | kClearStencil
     ComPtr<ID3D11BlendState> over_blend_;
     ComPtr<ID3D11BlendState> no_colour_;
-    ComPtr<ID3D11BlendState> multiply_blend_;  // ambient occlusion onto the scene
+    ComPtr<ID3D11BlendState> onto_blend_[3];  // by Onto, none for Replace
     ComPtr<ID3D11SamplerState> blit_samplers_[4];  // linear at slot 0, point at 1 to 3
     std::unordered_map<uint64_t, Pass> passes_;
     ComPtr<ID3D11Query> idle_;  // Flush waits for it
@@ -605,6 +610,9 @@ private:
     bool wide_box_ = false;  // draws between the game's 16:9 box marks
     float wide_box_side_ = kBoxMiddle;
     bool characters_ = false;  // draws between the game's character marks
+    PassTarget bloom_[kBloomLevels];
+    uint32_t bloom_w_ = 0;
+    uint32_t bloom_h_ = 0;
     PassTarget ao_[2];         // occlusion, then blurred across
     uint32_t ao_w_ = 0;
     uint32_t ao_h_ = 0;
@@ -621,6 +629,7 @@ private:
     } taa_;
     SceneOutput draw_output_ = SceneOutput::None;  // what the draw being bound writes beside its colour
     bool bound_output_ = false;                    // the drawn motion is bound beside bound_rt_
+    bool bloom_scene_ = false;                     // bloom too, after it
     bool smaa_scene_ = false;                      // SMAA goes over the open scene at SceneEnd
 
     ComPtr<ID3D11Texture2D> lut_;
@@ -825,7 +834,10 @@ void D3D11Backend::CreatePassStates() {
     m.SrcBlend = m.SrcBlendAlpha = D3D11_BLEND_ZERO;
     m.DestBlend = D3D11_BLEND_SRC_COLOR;
     m.DestBlendAlpha = D3D11_BLEND_ONE;
-    dev_->CreateBlendState(&mul, &multiply_blend_);
+    dev_->CreateBlendState(&mul, &onto_blend_[int(Onto::Multiply)]);
+    m.SrcBlend = D3D11_BLEND_INV_DEST_COLOR;
+    m.DestBlend = D3D11_BLEND_ONE;
+    dev_->CreateBlendState(&mul, &onto_blend_[int(Onto::Screen)]);
     for (int i = 0; i < 4; i++) {
         D3D11_SAMPLER_DESC sd{};
         sd.Filter = i == 0 ? D3D11_FILTER_MIN_MAG_MIP_LINEAR : D3D11_FILTER_MIN_MAG_MIP_POINT;
@@ -980,6 +992,7 @@ bool D3D11Backend::RunPass(const PassDraw& d) {
     ID3D11ShaderResourceView* views[4] = {d.src[0], d.src[1], d.src[2], nullptr};
     ctx_->PSSetShaderResources(0, 4, views);
     BindPass(*pass, d.p, sizeof(d.p));
+    ctx_->OMSetBlendState(onto_blend_[int(d.onto)].Get(), nullptr, 0xFFFFFFFF);
     ctx_->Draw(3, 0);
     return true;
 }
@@ -2075,9 +2088,9 @@ void D3D11Backend::ClearRects(Target& t, const ClearArgs& c, const float col[4],
 
 void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z,
                          uint32_t stencil) {
-    if (flags == kClearOcclusion && count == kOcclusionRects && rects) {
-        float p[kOcclusionParams];
-        std::memcpy(p, rects, sizeof(p));
+    if (flags == kClearOcclusion && count >= kOcclusionRects && rects) {
+        float p[kOcclusionMostParams] = {};
+        std::memcpy(p, rects, std::min<size_t>(sizeof(p), size_t(count) * 16));
         return Occlusion(s, p);
     }
     if (flags == kClearCharacters) {
@@ -2149,15 +2162,15 @@ bool D3D11Backend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
     ctx_->OMSetRenderTargets(1, &pass.rtv, nullptr);
     ID3D11ShaderResourceView* depth = pass.depth ? pass.depth->srv.Get() : nullptr;
     ID3D11ShaderResourceView* stencil = pass.depth ? StencilView(*pass.depth) : nullptr;
-    ID3D11ShaderResourceView* views[4] = {depth, pass.src, stencil, nullptr};
+    ID3D11ShaderResourceView* views[4] = {depth, pass.src, stencil, pass.scene};
     ctx_->PSSetShaderResources(0, 4, views);
-    float c[20];
+    float c[kAoConstants];
     std::memcpy(c, f.c, sizeof(c));
     // kAoHlsl's opt.zw: this pass's blur step
     c[14] = pass.step_x;
     c[15] = pass.step_y;
     BindPass(*shaders, c, sizeof(c));
-    if (pass.multiply) ctx_->OMSetBlendState(multiply_blend_.Get(), nullptr, 0xFFFFFFFF);
+    ctx_->OMSetBlendState(onto_blend_[int(pass.onto)].Get(), nullptr, 0xFFFFFFFF);
     ctx_->RSSetViewports(1, &f.vp);
     ctx_->RSSetScissorRects(1, &f.rect);
     ctx_->Draw(3, 0);
@@ -2167,19 +2180,31 @@ bool D3D11Backend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
 // occlusion from ds's depth, blurred across, then blurred down and multiplied into rt
 void D3D11Backend::DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f) {
     bound_rt_ = bound_ds_ = nullptr;
-    const char* entry = f.gtao ? "gtao" : "occlusion";
+    const char* entry = kAoEntries[f.kind];
     AoPass occlusion{.entry = entry, .rtv = ao_[0].rtv.Get(), .depth = &ds};
     if (!DrawAoPass(f, occlusion)) return;
     AoPass blur{.entry = "occlusion_blur", .rtv = ao_[1].rtv.Get(), .src = ao_[0].srv.Get(), .step_x = 1};
     if (!DrawAoPass(f, blur)) return;
-    AoPass apply{.entry = "occlusion_apply", .rtv = rt.rtv.Get(), .multiply = true, .src = ao_[1].srv.Get(),
+    AoPass apply{.entry = "occlusion_apply", .rtv = rt.rtv.Get(), .onto = Onto::Multiply, .src = ao_[1].srv.Get(),
                  .step_y = 1};
     DrawAoPass(f, apply);
     rt.drawn = true;
     rt.resolved = false;
 }
 
-void D3D11Backend::Occlusion(const State& s, const float p[kOcclusionParams]) {
+// the passing lights added to rt, over a copy of it
+void D3D11Backend::DrawLights(Target& rt, Target& ds, const AoFrame& f) {
+    ID3D11ShaderResourceView* scene = Feedback(rt);
+    if (!scene) return;
+    bound_rt_ = bound_ds_ = nullptr;
+    AoPass lights{.entry = kAoEntries[kAoLights], .rtv = rt.rtv.Get(), .onto = Onto::Screen, .depth = &ds,
+                  .scene = scene};
+    DrawAoPass(f, lights);
+    rt.drawn = true;
+    rt.resolved = false;
+}
+
+void D3D11Backend::Occlusion(const State& s, const float p[kOcclusionMostParams]) {
     Target* rt = FindTarget(s.rt, false);
     Target* ds = FindTarget(s.zs, true);
     // the frame's own scene only, views drawn to smaller targets are left
@@ -2209,11 +2234,13 @@ void D3D11Backend::Occlusion(const State& s, const float p[kOcclusionParams]) {
     }
     AoFrame f{.c = {p[0], p[1], p[2], p[3], p[4] * zr, v.min_z + p[5] * zr, w_scale, w_view,
                     float(rect.left), float(rect.top), rect_w, rect_h, kAoRadius, kAoMaxSpan * rect_h, 0, 0,
-                    p[6], p[7], p[8], 0},
+                    p[6], p[7], p[8], p[11]},
               .rect = rect,
               .vp = {0, 0, float(rt->w), float(rt->h), 0, 1},
               .depth_samples = ds->samples,
-              .gtao = p[9] != 0};
+              .kind = int(p[9])};
+    std::memcpy(f.c + 20, p + kOcclusionParams, kOcclusionMoreRects * 4 * sizeof(float));
+    if (f.kind == kAoLights) return DrawLights(*rt, *ds, f);
     DrawOcclusionPasses(*rt, *ds, f);
 }
 
@@ -2401,6 +2428,47 @@ void D3D11Backend::SmaaScene(const State& s) {
     SetBlitTarget(t->rtv.Get(), t->w, t->h);
     const float all[4] = {0, 0, 1, 1};
     Blit(blended, all, {.alpha = true, .rtv = t->fmt});
+    t->drawn = true;
+    t->resolved = false;
+}
+
+bool D3D11Backend::EnsureBloomTargets(uint32_t w, uint32_t h) {
+    if (bloom_[kBloomLevels - 1].srv && bloom_w_ == w && bloom_h_ == h) return true;
+    bloom_w_ = bloom_h_ = 0;
+    for (int i = 0; i < kBloomLevels; i++) {
+        if (!CreatePassTarget(bloom_[i], kBloomFormat, BloomSide(w, i), BloomSide(h, i))) return false;
+    }
+    bloom_w_ = w;
+    bloom_h_ = h;
+    return true;
+}
+
+// the scene's bright parts spread over it, before the HUD draws on it
+void D3D11Backend::BloomScene(const State& s) {
+    Target* t = FindTarget(s.rt, false);
+    if (!t || t->gw != guest_w_ || t->gh != guest_h_ || !EnsureBloomTargets(t->w, t->h)) return;
+    ID3D11ShaderResourceView* scene = ReadableTarget(*t).srv;
+    if (!scene) return;
+    // one level into another, -1 the scene
+    auto draw = [&](const char* entry, int to, int from, Onto onto, float share) {
+        PassDraw d{.hlsl = kBloomHlsl,
+                   .ps = entry,
+                   .rtv = to < 0 ? t->rtv.Get() : bloom_[to].rtv.Get(),
+                   .w = BloomSide(t->w, to),
+                   .h = BloomSide(t->h, to),
+                   .src = {from < 0 ? scene : bloom_[from].srv.Get()},
+                   .p = {1.0f / BloomSide(t->w, from), 1.0f / BloomSide(t->h, from), kBloomFrom, share},
+                   .onto = onto};
+        return RunPass(d);
+    };
+    if (!draw("bright", 0, -1, Onto::Replace, 0)) return;
+    for (int i = 1; i < kBloomLevels; i++) {
+        if (!draw("down", i, i - 1, Onto::Replace, 0)) return;
+    }
+    for (int i = kBloomLevels - 1; i > 0; i--) {
+        if (!draw("up", i - 1, i, Onto::Screen, kBloomWider)) return;
+    }
+    draw("glow", -1, 0, Onto::Screen, 1);
     t->drawn = true;
     t->resolved = false;
 }
@@ -2637,6 +2705,7 @@ SceneOutput D3D11Backend::SceneDrawOutput(const State& s, const DrawShaders& sh,
 void D3D11Backend::SceneEnd(const State& s) {
     ResolveScene(s);
     if (std::exchange(smaa_scene_, false)) SmaaScene(s);
+    if (std::exchange(bloom_scene_, false)) BloomScene(s);
 }
 
 // a view of the scene; the first opens it
@@ -2646,6 +2715,7 @@ void D3D11Backend::OpenScene(const State& s, const SceneView& v) {
     if (!rt || rt->gw != guest_w_ || rt->gh != guest_h_) return;
     // SMAA goes over a multisampled scene too
     smaa_scene_ = smaa_scene_ || game::Opt().smaa;
+    bloom_scene_ = bloom_scene_ || game::Opt().bloom;
     if ((!game::Opt().taa && !game::Opt().fsr) || !SceneTarget(*rt)) return;
     taa_frame_.View(v, s.viewport, presents_);
 }

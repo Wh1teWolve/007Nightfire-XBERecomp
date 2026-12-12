@@ -41,7 +41,7 @@ void EndScene() {
 // at 0x97042, once the view's camera is current; the view in esi
 void DrivingSceneView(X86Context& ctx, uint8_t*) {
     uint32_t camera = R32(ctx.esi + kViewCamera);
-    if ((!game::Opt().taa && !game::Opt().fsr && !game::Opt().smaa) || !camera) return;
+    if (!game::SendsScene() || !camera) return;
     gpu::SceneView v{};
     ReadTransposed(camera + kCameraProjection, v.projection);
     ReadTransposed(camera + kCameraView, v.camera);

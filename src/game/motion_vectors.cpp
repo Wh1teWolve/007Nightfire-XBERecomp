@@ -1,4 +1,4 @@
-// The scene TAA, FSR and SMAA take: 0xDD950 sets a view's projection, camera and viewport before each of its passes,
+// The scene TAA, FSR, SMAA and bloom take: 0xDD950 sets a view's projection, camera and viewport before each of its passes,
 // and the frame's views (0xDAC20) draw the world through the players' views and the cutscene camera before any 2D layer
 // (0xD9410) of theirs. The scene ends at the first 2D layer, else once the frame's views are drawn.
 #include "common/options.h"
@@ -63,7 +63,7 @@ X86_FUNC(sub_000DD950) {
     uint32_t view = R32(ctx.esp + 4);
     __imp__sub_000DD950(ctx, base);
     if (game::XrayFiltered(view) && WorldView(view) < kWorldViews) d3d::XrayView();
-    if (!game::Opt().taa && !game::Opt().fsr && !game::Opt().smaa) return;
+    if (!game::SendsScene()) return;
     uint32_t id = WorldView(view);
     if (id < kWorldViews) SendView(id);
 }

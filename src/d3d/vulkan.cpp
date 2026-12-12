@@ -56,7 +56,7 @@ constexpr uint64_t kUploadSize = 64ull << 20;
 constexpr uint64_t kUploadReserve = 8ull << 20;
 constexpr VkDeviceSize kBlockBytes = 64ull << 20;  // device memory taken at a time
 constexpr size_t kSamplersMax = 2048;
-constexpr uint32_t kPassConstantBytes = 256;
+constexpr uint32_t kPassConstantBytes = 512;
 constexpr uint32_t kStages = 4;
 constexpr uint64_t kStaleFrames = 8;  // frames a target may go unused and still be read back
 constexpr uint32_t kQueries = 8192;  // occlusion queries in flight, several frames of counted draws
@@ -476,7 +476,7 @@ struct PassKey {
     VkFormat format;
     uint32_t samples = 1;
     bool over = false;      // premultiplied colour over the target, which keeps its alpha
-    bool multiply = false;  // colour times the target's, its alpha kept
+    Onto onto = Onto::Replace;
 };
 
 // Shrink's settings past the source and the size
@@ -528,6 +528,7 @@ struct PassDraw {
     Image* out;
     Image* src[3] = {};
     float p[8] = {};
+    Onto onto = Onto::Replace;
 };
 
 // a precomputed SMAA lookup: format, size, bytes per texel and the texels
@@ -717,27 +718,29 @@ private:
     void DrawGeometry(const Assembled& a);
 
     // ambient occlusion: a pass's shader entry, target and what it reads; depth: the scene's, read by the first
-    // pass; src: the pass before; multiply: onto the scene
+    // pass; src: the pass before; scene: its colour; onto: the scene
     struct AoPass {
         const char* entry;
         Image* out;
-        bool multiply = false;
+        Onto onto = Onto::Replace;
         Target* depth = nullptr;
         Image* src = nullptr;
+        VkImageView scene = VK_NULL_HANDLE;
         float step_x = 0;
         float step_y = 0;
     };
     // what the passes share: kAoHlsl's constants, the scene rectangle, the depth's sample count
     struct AoFrame {
-        float c[20];
+        float c[kAoConstants];
         RECT rect;
         uint32_t depth_samples;
-        bool gtao;
+        int kind;  // AoKind
     };
     // Occlusion, in order, each callee right after its caller
-    void Occlusion(const State& s, const float p[kOcclusionParams]);
+    void Occlusion(const State& s, const float p[kOcclusionMostParams]);
     bool EnsureAoTargets(uint32_t w, uint32_t h);
     void DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f);
+    void DrawLights(Target& rt, Target& ds, const AoFrame& f);
     bool DrawAoPass(const AoFrame& f, const AoPass& pass);
     VkImageView StencilView(Image& img);
 
@@ -746,6 +749,8 @@ private:
     void SceneEnd(const State& s);
     void ResolveScene(const State& s);
     void SmaaScene(const State& s);
+    bool EnsureBloomTargets(uint32_t w, uint32_t h);
+    void BloomScene(const State& s);
     void XrayScene(const State& s, const uint8_t* rect);  // a view of the scene as x-ray film
     bool SceneTarget(const Target& t) const;
     SceneOutput SceneDrawOutput(const State& s, const DrawShaders& sh, const Assembled& a, const DrawRange& r);
@@ -947,6 +952,7 @@ private:
     bool wide_box_ = false;  // draws between the game's 16:9 box marks
     float wide_box_side_ = kBoxMiddle;
     bool characters_ = false;  // draws between the game's character marks
+    Image bloom_[kBloomLevels];
     Image ao_[2];              // occlusion, then blurred across
     // TAA: the frame's scene, and its targets at its size
     TaaFrame taa_frame_;
@@ -964,6 +970,7 @@ private:
     Image upscaled_;  // FSR's output
     SceneOutput draw_output_ = SceneOutput::None;  // what the draw being bound writes beside its colour
     bool bound_output_ = false;                    // the drawn motion is attached beside bound_rt_
+    bool bloom_scene_ = false;                     // bloom too, after it
     bool smaa_scene_ = false;                      // SMAA goes over the open scene at SceneEnd
 
     // surfaces locked without a wait: copies in flight, the newest finished one goes to guest memory
@@ -1877,7 +1884,7 @@ uint64_t PassHash(const PassKey& k) {
     uint64_t h = Hash(&k.hlsl, sizeof(k.hlsl));
     h = Hash(k.vs, std::strlen(k.vs), h);
     h = Hash(k.ps, std::strlen(k.ps), h);
-    const uint32_t tail[4] = {uint32_t(k.format), k.samples, uint32_t(k.over), uint32_t(k.multiply)};
+    const uint32_t tail[4] = {uint32_t(k.format), k.samples, uint32_t(k.over), uint32_t(k.onto)};
     return Hash(tail, sizeof(tail), h);
 }
 
@@ -1909,10 +1916,11 @@ VkPipeline VulkanBackend::EnsurePassPipeline(const PassKey& k) {
         blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     }
     // the alpha the game's blends read stays
-    if (k.multiply) {
+    if (k.onto != Onto::Replace) {
+        bool multiply = k.onto == Onto::Multiply;
         blend.blendEnable = VK_TRUE;
-        blend.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-        blend.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
+        blend.srcColorBlendFactor = multiply ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
+        blend.dstColorBlendFactor = multiply ? VK_BLEND_FACTOR_SRC_COLOR : VK_BLEND_FACTOR_ONE;
         blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
         blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     }
@@ -1974,7 +1982,7 @@ void VulkanBackend::ClearImage(Image& img, VkClearColorValue colour) {
 
 // false when its shaders can't be made; what it reads is made readable before its target opens
 bool VulkanBackend::RunPass(const PassDraw& d) {
-    VkPipeline p = EnsurePassPipeline({d.hlsl, d.vs, d.ps, d.out->format, d.out->samples});
+    VkPipeline p = EnsurePassPipeline({d.hlsl, d.vs, d.ps, d.out->format, d.out->samples, false, d.onto});
     if (!p) return false;
     VkImageView views[kStages] = {};
     for (int i = 0; i < 3; i++) {
@@ -3062,9 +3070,9 @@ void VulkanBackend::ClearTarget(Target& t, const State& s, const ClearArgs& c, s
 
 void VulkanBackend::Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color,
                           float z, uint32_t stencil) {
-    if (flags == kClearOcclusion && count == kOcclusionRects && rects) {
-        float p[kOcclusionParams];
-        std::memcpy(p, rects, sizeof(p));
+    if (flags == kClearOcclusion && count >= kOcclusionRects && rects) {
+        float p[kOcclusionMostParams] = {};
+        std::memcpy(p, rects, std::min<size_t>(sizeof(p), size_t(count) * 16));
         return Occlusion(s, p);
     }
     if (flags == kClearCharacters) {
@@ -3126,7 +3134,7 @@ bool VulkanBackend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
     bool ms = pass.depth && f.depth_samples > 1;
     const char* hlsl = ms ? ms_hlsl.c_str() : kAoHlsl;
     PassKey k{hlsl, "vs", pass.entry, pass.out->format, pass.out->samples};
-    k.multiply = pass.multiply;
+    k.onto = pass.onto;
     VkPipeline p = EnsurePassPipeline(k);
     if (!p) return false;
     VkImageView views[kStages] = {};
@@ -3140,10 +3148,11 @@ bool VulkanBackend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
         Transition(*pass.src, kReadOnly);
         views[1] = pass.src->view;
     }
+    views[3] = pass.scene;
     BeginRendering(pass.out, nullptr);
     SetViewport(0, 0, float(pass.out->w), float(pass.out->h));
     SetScissor(f.rect);
-    float c[20];
+    float c[kAoConstants];
     std::memcpy(c, f.c, sizeof(c));
     // kAoHlsl's opt.zw: this pass's blur step
     c[14] = pass.step_x;
@@ -3154,18 +3163,29 @@ bool VulkanBackend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
 
 // occlusion from ds's depth, blurred across, then blurred down and multiplied into rt
 void VulkanBackend::DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f) {
-    const char* entry = f.gtao ? "gtao" : "occlusion";
+    const char* entry = kAoEntries[f.kind];
     AoPass occlusion{.entry = entry, .out = &ao_[0], .depth = &ds};
     if (!DrawAoPass(f, occlusion)) return;
     AoPass blur{.entry = "occlusion_blur", .out = &ao_[1], .src = &ao_[0], .step_x = 1};
     if (!DrawAoPass(f, blur)) return;
-    AoPass apply{.entry = "occlusion_apply", .out = &rt.img, .multiply = true, .src = &ao_[1], .step_y = 1};
+    AoPass apply{.entry = "occlusion_apply", .out = &rt.img, .onto = Onto::Multiply, .src = &ao_[1], .step_y = 1};
     DrawAoPass(f, apply);
     rt.drawn = true;
     rt.resolved = false;
 }
 
-void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionParams]) {
+// the passing lights added to rt, over a copy of it
+void VulkanBackend::DrawLights(Target& rt, Target& ds, const AoFrame& f) {
+    VkImageView scene = Feedback(rt);
+    if (!scene) return;
+    AoPass lights{.entry = kAoEntries[kAoLights], .out = &rt.img, .onto = Onto::Screen, .depth = &ds,
+                  .scene = scene};
+    DrawAoPass(f, lights);
+    rt.drawn = true;
+    rt.resolved = false;
+}
+
+void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionMostParams]) {
     Target* rt = FindTarget(s.rt, false);
     Target* ds = FindTarget(s.zs, true);
     // the frame's own scene only, views drawn to smaller targets are left
@@ -3195,10 +3215,12 @@ void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionParams]) {
     }
     AoFrame f{.c = {p[0], p[1], p[2], p[3], p[4] * zr, v.min_z + p[5] * zr, w_scale, w_view,
                     float(rect.left), float(rect.top), rect_w, rect_h, kAoRadius, kAoMaxSpan * rect_h, 0, 0,
-                    p[6], p[7], p[8], 0},
+                    p[6], p[7], p[8], p[11]},
               .rect = rect,
               .depth_samples = ds->samples,
-              .gtao = p[9] != 0};
+              .kind = int(p[9])};
+    std::memcpy(f.c + 20, p + kOcclusionParams, kOcclusionMoreRects * 4 * sizeof(float));
+    if (f.kind == kAoLights) return DrawLights(*rt, *ds, f);
     DrawOcclusionPasses(*rt, *ds, f);
 }
 
@@ -3525,6 +3547,42 @@ void VulkanBackend::SmaaScene(const State& s) {
     t->resolved = false;
 }
 
+bool VulkanBackend::EnsureBloomTargets(uint32_t w, uint32_t h) {
+    const Image& last = bloom_[kBloomLevels - 1];
+    if (last.image && bloom_[0].w == BloomSide(w, 0) && bloom_[0].h == BloomSide(h, 0)) return true;
+    for (int i = 0; i < kBloomLevels; i++) {
+        if (!CreatePassImage(bloom_[i], kBloomFormat, BloomSide(w, i), BloomSide(h, i))) return false;
+    }
+    return true;
+}
+
+// the scene's bright parts spread over it, before the HUD draws on it
+void VulkanBackend::BloomScene(const State& s) {
+    Target* t = FindTarget(s.rt, false);
+    if (!t || t->gw != guest_w_ || t->gh != guest_h_ || !EnsureBloomTargets(t->w, t->h)) return;
+    Image* scene = ReadableTarget(*t);
+    if (!scene) return;
+    auto draw = [&](const char* entry, Image& to, Image& from, Onto onto, float share) {
+        PassDraw d{.hlsl = kBloomHlsl,
+                   .ps = entry,
+                   .out = &to,
+                   .src = {&from},
+                   .p = {1.0f / float(from.w), 1.0f / float(from.h), kBloomFrom, share},
+                   .onto = onto};
+        return RunPass(d);
+    };
+    if (!draw("bright", bloom_[0], *scene, Onto::Replace, 0)) return;
+    for (int i = 1; i < kBloomLevels; i++) {
+        if (!draw("down", bloom_[i], bloom_[i - 1], Onto::Replace, 0)) return;
+    }
+    for (int i = kBloomLevels - 1; i > 0; i--) {
+        if (!draw("up", bloom_[i - 1], bloom_[i], Onto::Screen, kBloomWider)) return;
+    }
+    draw("glow", t->img, bloom_[0], Onto::Screen, 1);
+    t->drawn = true;
+    t->resolved = false;
+}
+
 void VulkanBackend::XrayScene(const State& s, const uint8_t* rect) {
     Target* t = FindTarget(s.rt, false);
     if (!t || t->gw != guest_w_ || t->gh != guest_h_) return;
@@ -3756,6 +3814,7 @@ SceneOutput VulkanBackend::SceneDrawOutput(const State& s, const DrawShaders& sh
 void VulkanBackend::SceneEnd(const State& s) {
     ResolveScene(s);
     if (std::exchange(smaa_scene_, false)) SmaaScene(s);
+    if (std::exchange(bloom_scene_, false)) BloomScene(s);
 }
 
 // the scene's motion from its draws and depth, its colour resolved over the history, then sharpened back into it, or
@@ -3932,6 +3991,7 @@ void VulkanBackend::OpenScene(const State& s, const SceneView& v) {
     if (!rt || rt->gw != guest_w_ || rt->gh != guest_h_) return;
     // SMAA goes over a multisampled scene too
     smaa_scene_ = smaa_scene_ || game::Opt().smaa;
+    bloom_scene_ = bloom_scene_ || game::Opt().bloom;
     if ((!game::Opt().taa && !game::Opt().fsr) || !SceneTarget(*rt)) return;
     bool open = taa_frame_.Open();
     bool fsr = Fsr();

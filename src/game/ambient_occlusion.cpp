@@ -1,5 +1,10 @@
-// Ambient occlusion goes in once a view's opaque list is drawn: the world and its models are lit and in the depth
+// Ambient occlusion, contact shadows and the passing lights go in once a view's opaque list is drawn: the world and its models are lit and in the depth
 // buffer, and the sky's front layer, the additive and last lists, the effects and the HUD land on top.
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+
 #include "common/options.h"
 #include "d3d/occlusion.h"
 #include "kernel/memory.h"
@@ -8,9 +13,10 @@
 namespace {
 
 using kernel::G;
+using kernel::R16;
+using kernel::R32;
 
 constexpr uint16_t kOpaqueList = 0;  // 0xDA890's lists: opaque, additive, then the last ones
-constexpr uint32_t kGtao = 2;        // game::Options::ambient_occlusion
 
 // the projection as 0xE84A0 makes it, its columns 16 bytes apart; the draws use it times 0x2FF26C
 constexpr uint32_t kProjection = 0x2FF0EC;
@@ -29,6 +35,25 @@ constexpr uint32_t kFogOn = 0x2C6FBC;
 constexpr uint32_t kFogSlope = 0x2FF33C;   // 1 / (end - start)
 constexpr uint32_t kFogOffset = 0x2FF340;  // start / (end - start)
 
+constexpr uint32_t kCamera = 0x2FF1AC;  // world to view, its rows
+
+// the game's lights, a list: those placed with the level are in its own lighting, those with frames left pass
+constexpr uint32_t kLights = 0x21570C;
+constexpr uint32_t kNextLight = 0x04;
+constexpr uint32_t kLightAt = 0x08;
+constexpr uint32_t kLightFrames = 0x14;  // 16 bits, 0 for good
+constexpr uint32_t kLightReach = 0x30;
+constexpr uint32_t kLightPower = 0x34;
+constexpr uint32_t kLightColour = 0x38;  // a byte each
+constexpr uint32_t kLightKind = 0x3B;
+constexpr uint32_t kOwnerOnly = 2;  // lights its owner's model alone
+constexpr uint32_t kLightOn = 0x3C;
+constexpr int kMostListed = 256;
+constexpr uint64_t kShotFadeMs = 100;
+constexpr float kLightShare = 0.5f;  // of the power the game lights its characters with
+
+using Params = std::array<float, gpu::kOcclusionMostParams>;
+
 float Projection(uint32_t i) { return G<float>(kProjection + i * 4); }
 
 bool Perspective() {
@@ -36,23 +61,153 @@ bool Perspective() {
     return w_is_z && Projection(kScaleX) != 0 && Projection(kScaleY) != 0;
 }
 
-void ApplyOcclusion(bool gtao) {
+// a world place, or with w 0 a direction, in the view
+void ToView(const float (&world)[3], float w, float* out) {
+    for (uint32_t row = 0; row < 3; row++) {
+        float sum = G<float>(kCamera + (row * 4 + 3) * 4) * w;
+        for (uint32_t i = 0; i < 3; i++) sum += G<float>(kCamera + (row * 4 + i) * 4) * world[i];
+        out[row] = sum;
+    }
+}
+
+bool Passing(uint32_t light) {
+    bool lit = G<uint8_t>(light + kLightOn) && G<float>(light + kLightReach) > 0;
+    return lit && R16(light + kLightFrames) && G<uint8_t>(light + kLightKind) != kOwnerOnly;
+}
+
+// an explosion (0x690A0) makes no light of its own in the game: its arguments off esp, the place an address
+constexpr uint32_t kExplosionAt = 8;
+constexpr uint32_t kExplosionRadius = 0x14;
+constexpr uint64_t kExplosionFadeMs = 600;
+constexpr float kExplosionReach = 2.5f;  // times its radius, within these
+constexpr float kLeastReach = 6;
+constexpr float kMostReach = 25;
+constexpr float kExplosionColour[3] = {3.0f, 1.7f, 0.7f};
+constexpr float kExplosionRise = 0.5f;  // off the floor it lies on
+
+// a gunshot's light lives one frame: it is kept here and faded out over a few more
+struct Flash {
+    uint32_t light = 0;  // the game's, or an explosion's place's address; 0 for none
+    uint64_t fade = kShotFadeMs;
+    uint64_t seen = 0;   // ms
+    float at[3] = {};
+    float reach = 0;
+    float colour[3] = {};
+};
+std::array<Flash, gpu::kMostLights> g_flashes;
+
+// the light's own, else the one seen longest ago
+Flash& FlashOf(uint32_t light) {
+    Flash* oldest = &g_flashes[0];
+    for (Flash& f : g_flashes) {
+        if (f.light == light) return f;
+        if (f.seen < oldest->seen) oldest = &f;
+    }
+    return *oldest;
+}
+
+uint64_t NowMs() {
+    using std::chrono::milliseconds;
+    auto since_boot = std::chrono::steady_clock::now().time_since_epoch();
+    return uint64_t(std::chrono::duration_cast<milliseconds>(since_boot).count());
+}
+
+void AddExplosion(uint32_t at, float radius) {
+    Flash& f = FlashOf(at);
+    f.light = at;
+    f.seen = NowMs();
+    f.fade = kExplosionFadeMs;
+    f.reach = std::clamp(radius * kExplosionReach, kLeastReach, kMostReach);
+    for (uint32_t i = 0; i < 3; i++) {
+        f.at[i] = G<float>(at + i * 4);
+        f.colour[i] = kExplosionColour[i];
+    }
+    f.at[1] += kExplosionRise;
+}
+
+void FindFlashes(uint64_t now) {
+    uint32_t light = R32(kLights);
+    for (int i = 0; light && i < kMostListed; i++, light = R32(light + kNextLight)) {
+        if (!Passing(light)) continue;
+        Flash& f = FlashOf(light);
+        f.light = light;
+        f.seen = now;
+        f.fade = kShotFadeMs;
+        f.reach = G<float>(light + kLightReach);
+        for (uint32_t c = 0; c < 3; c++) {
+            f.at[c] = G<float>(light + kLightAt + c * 4);
+            f.colour[c] = G<float>(light + kLightPower) * G<uint8_t>(light + kLightColour + c) / 256.0f;
+        }
+    }
+}
+
+// the passing lights after the base parameters; how many
+uint32_t AddLights(Params& p) {
+    uint64_t now = NowMs();
+    FindFlashes(now);
+    uint32_t count = 0;
+    for (const Flash& f : g_flashes) {
+        uint64_t age = now - f.seen;
+        if (!f.light || age >= f.fade) continue;
+        float left = 1 - float(age) / float(f.fade);
+        float* out = &p[gpu::kOcclusionParams + count * 8];
+        ToView(f.at, 1, out);
+        out[3] = f.reach;
+        for (uint32_t c = 0; c < 3; c++) out[4 + c] = f.colour[c] * left * kLightShare;
+        count++;
+    }
+    return count;
+}
+
+Params BaseParams() {
     float fog_on = G<uint32_t>(kFogOn) ? 1.0f : 0.0f;
     float fog_slope = G<float>(kFogSlope) * G<float>(kProjectionScale);
-    const float p[gpu::kOcclusionParams] = {
+    return {
         1 / Projection(kScaleX), 1 / Projection(kScaleY), Projection(kCentreX), Projection(kCentreY),
         Projection(kDepthOffset), Projection(kDepthScale), fog_slope, -G<float>(kFogOffset), fog_on,
-        gtao ? 1.0f : 0.0f, 1 / G<float>(kProjectionScale)};
-    d3d::Occlusion(p);
+        0, 1 / G<float>(kProjectionScale)};
+}
+
+void ApplyOcclusion() {
+    Params p = BaseParams();
+    p[9] = game::Opt().ambient_occlusion == 1 ? gpu::kAoSsao : gpu::kAoGtao;
+    d3d::Occlusion(p.data(), gpu::kOcclusionRects);
+}
+
+void ApplyContactShadows() {
+    Params p = BaseParams();
+    p[9] = gpu::kAoContact;
+    ToView({0, 1, 0}, 0, &p[gpu::kOcclusionParams]);
+    d3d::Occlusion(p.data(), gpu::kOcclusionRects + 1);
+}
+
+void ApplyLights() {
+    Params p = BaseParams();
+    uint32_t count = AddLights(p);
+    if (!count) return;
+    p[9] = gpu::kAoLights;
+    p[11] = float(count);
+    d3d::Occlusion(p.data(), gpu::kOcclusionRects + count * 2);
 }
 
 }  // namespace
+
+// an explosion, cdecl
+X86_EXTERN_FUNC(__imp__sub_000690A0);
+X86_FUNC(sub_000690A0) {
+    uint32_t at = R32(ctx.esp + kExplosionAt);
+    float radius = G<float>(ctx.esp + kExplosionRadius);
+    if (at && radius > 0) AddExplosion(at, radius);
+    __imp__sub_000690A0(ctx, base);
+}
 
 // one of a view's sorted lists (view, list), cdecl
 X86_EXTERN_FUNC(__imp__sub_000DA890);
 X86_FUNC(sub_000DA890) {
     uint16_t list = kernel::R16(ctx.esp + 8);
     __imp__sub_000DA890(ctx, base);
-    uint32_t mode = game::Opt().ambient_occlusion;
-    if (mode && list == kOpaqueList && Perspective()) ApplyOcclusion(mode == kGtao);
+    if (list != kOpaqueList || !Perspective()) return;
+    if (game::Opt().ambient_occlusion) ApplyOcclusion();
+    if (game::Opt().contact_shadows) ApplyContactShadows();
+    if (game::Opt().shot_lights) ApplyLights();
 }

@@ -152,7 +152,7 @@ float4 smaa_blend(SmaaBlendV i) : SV_Target { return SMAANeighborhoodBlendingPS(
 // from the scene's depth: occlusion pass, then a blur across and one down that multiplies it into the colour
 // the sky is far enough that nothing reaches it
 inline constexpr const char* kAoHlsl = R"(
-cbuffer A : register(b1) { float4 proj; float4 zp; float4 vp; float4 opt; float4 fog; };
+cbuffer A : register(b1) { float4 proj; float4 zp; float4 vp; float4 opt; float4 fog; float4 more[16]; };
 // stencil bit 6: a character, left unoccluded itself but still occluding what is behind it
 #ifdef MS
 Texture2DMS<float> depth : register(t0);
@@ -166,6 +166,7 @@ float Raw(int2 p) { return depth.Load(int3(p, 0)); }
 bool Character(float2 px) { return stencil.Load(int3(px, 0)).g & 0x40; }
 #endif
 Texture2D<float2> ao : register(t1);
+Texture2D scene : register(t3);
 float4 vs(uint id : SV_VertexID) : SV_Position { return float4(float2((id << 1) & 2, id & 2) * float2(2, -2) + float2(-1, 1), 0, 1); }
 // view space position of a pixel from reversed depth d. proj: 1 / scale xy, centre xy; zp: z = x / (1 - d - y), or
 // w / (d + z) when z is set (a w buffer); vp: viewport in pixels
@@ -176,12 +177,14 @@ float3 View(float2 px) {
     return float3((ndc - proj.zw) * proj.xy * z, z);
 }
 static const float kDither[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
-// normal from the nearer neighbour each way: no bend over depth edges
+// normal from the nearer neighbour each way, for no bend over depth edges; past the view's edge there is none
 float3 Normal(float2 px, float3 c) {
     float3 l = View(px - float2(1, 0)), r = View(px + float2(1, 0));
     float3 u = View(px - float2(0, 1)), d = View(px + float2(0, 1));
-    float3 dx = abs(r.z - c.z) < abs(c.z - l.z) ? r - c : c - l;
-    float3 dy = abs(d.z - c.z) < abs(c.z - u.z) ? d - c : c - u;
+    bool right = l.x == c.x || (r.x != c.x && abs(r.z - c.z) < abs(c.z - l.z));
+    bool down = u.y == c.y || (d.y != c.y && abs(d.z - c.z) < abs(c.z - u.z));
+    float3 dx = right ? r - c : c - l;
+    float3 dy = down ? d - c : c - u;
     return normalize(cross(dx, dy));
 }
 // opt: world radius, most pixels it may span; out: occlusion, view z
@@ -252,6 +255,44 @@ float2 gtao(float4 pos : SV_Position) : SV_Target {
     }
     return float2(pow(saturate(vis / 3), 2.2), c.z);
 }
+// contact shadows: a short march from the pixel towards the world's up (more[0]); what it passes behind, within a
+// thickness, shades it, more the nearer it is
+float2 contact(float4 pos : SV_Position) : SV_Target {
+    static const int kSteps = 12;
+    static const float kReach = 0.4, kShade = 0.5, kFar = 40;
+    float3 c = View(pos.xy);
+    if (c.z > kFar || Character(pos.xy)) return float2(1, c.z);
+    int2 cell = int2(pos.xy) & 3;
+    float start = (kDither[cell.y * 4 + cell.x] + 0.5) / 16;
+    float bias = 0.01 + 0.004 * c.z, thick = 0.5 + 0.02 * c.z, lit = 1;
+    for (int i = 0; i < kSteps; i++) {
+        float t = (i + start) / kSteps;
+        float3 at = c + more[0].xyz * (kReach * t + bias);
+        float2 px = ((at.xy / at.z / proj.xy + proj.zw) * float2(0.5, -0.5) + 0.5) * vp.zw + vp.xy;
+        if (any(px < vp.xy) || any(px >= vp.xy + vp.zw)) break;
+        float behind = at.z - View(px).z;
+        if (behind > bias && behind < thick) {
+            lit = 1 - kShade * (1 - t * 0.6) * (1 - c.z / kFar);
+            break;
+        }
+    }
+    return float2(lit, c.z);
+}
+// the passing lights (fog.w of them) over the scene, coloured by what they fall on; the game lights characters itself
+float4 lights(float4 pos : SV_Position) : SV_Target {
+    if (Character(pos.xy)) return 0;
+    float3 c = View(pos.xy), n = Normal(pos.xy, c), sum = 0;
+    for (int i = 0; i < int(fog.w); i++) {
+        float3 to = more[i * 2].xyz - c;
+        float far = saturate(dot(to, to) / (more[i * 2].w * more[i * 2].w));
+        float facing = saturate(dot(n, to) / max(length(to), 1e-3));
+        sum += more[i * 2 + 1].rgb * ((1 - far) * (1 - far) * (0.2 + 0.8 * facing));
+    }
+    float3 under = scene.Load(int3(pos.xy, 0)).rgb;
+    float3 paint = under / (max(under.r, max(under.g, under.b)) + 0.2);
+    float fogged = fog.z * saturate(fog.x * c.z + fog.y);
+    return float4(sum * paint * (1 - fogged), 0);
+}
 // opt.zw: step; 5 taps average the 4 pixel dither, depth edges left out
 float Smooth(float2 pos, out float z) {
     int2 p = int2(pos), lo = int2(vp.xy), hi = int2(vp.xy + vp.zw) - 1;
@@ -305,6 +346,46 @@ float2 motion(float4 pos : SV_Position) : SV_Target {
     float4 last = mul(reproject, float4((ndc - proj.zw) * proj.xy * z, z, 1));
     if (last.w <= 0) return 2;
     return clamp((last.xy / last.w - ndc) * float2(0.5, -0.5) * vp.zw / jit.zw, -2, 2);
+}
+)";
+
+// bloom: the scene past a brightness halved level by level, then each added to the one above it and the first to the
+// scene. p0: the source's texel, the brightness it starts at, the share added
+inline constexpr const char* kBloomHlsl = R"(
+cbuffer P : register(b1) { float4 p0; };
+Texture2D src : register(t0);
+SamplerState ls : register(s0);
+struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+V vs(uint id : SV_VertexID) {
+    V o;
+    o.uv = float2((id << 1) & 2, id & 2);
+    o.pos = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
+    return o;
+}
+float3 tap(float2 uv, float x, float y) { return src.SampleLevel(ls, uv + float2(x, y) * p0.xy, 0).rgb; }
+// Jimenez's 13 taps: five overlapping boxes, so small lights don't flicker as they move
+float3 halved(float2 uv) {
+    float3 inner = tap(uv, -1, -1) + tap(uv, 1, -1) + tap(uv, -1, 1) + tap(uv, 1, 1);
+    float3 sides = tap(uv, 0, -2) + tap(uv, -2, 0) + tap(uv, 2, 0) + tap(uv, 0, 2);
+    float3 corners = tap(uv, -2, -2) + tap(uv, 2, -2) + tap(uv, -2, 2) + tap(uv, 2, 2);
+    return (inner + tap(uv, 0, 0)) * 0.125 + sides * 0.0625 + corners * 0.03125;
+}
+float4 bright(V i) : SV_Target {
+    float3 c = halved(i.uv);
+    float over = saturate((max(c.r, max(c.g, c.b)) - p0.z) / (1 - p0.z));
+    return float4(c * over * over, 1);
+}
+float4 down(V i) : SV_Target { return float4(halved(i.uv), 1); }
+float3 spread(float2 uv) {
+    float3 sides = tap(uv, 0, -1) + tap(uv, -1, 0) + tap(uv, 1, 0) + tap(uv, 0, 1);
+    float3 corners = tap(uv, -1, -1) + tap(uv, 1, -1) + tap(uv, -1, 1) + tap(uv, 1, 1);
+    return (tap(uv, 0, 0) * 4 + sides * 2 + corners) / 16 * p0.w;
+}
+float4 up(V i) : SV_Target { return float4(spread(i.uv), 0); }
+// levelled off, so a lamp's faint halo shows and a bright sky's doesn't wash the scene out
+float4 glow(V i) : SV_Target {
+    float3 c = spread(i.uv);
+    return float4(c / (max(c.r, max(c.g, c.b)) + 0.1), 0) * 0.25;
 }
 )";
 

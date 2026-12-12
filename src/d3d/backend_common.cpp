@@ -681,7 +681,7 @@ void KeyDepthStencil(const State& s, const Assembled& a, const TargetBase* ds, P
 }
 
 bool MarksCharacters(const PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_h) {
-    if (!game::Opt().ambient_occlusion || k.sten || !k.zen || !k.zwrite) return false;
+    if (!game::MarksCharacters() || k.sten || !k.zen || !k.zwrite) return false;
     return ds && ds->gw == guest_w && ds->gh == guest_h;
 }
 

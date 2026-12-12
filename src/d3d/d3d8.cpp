@@ -357,10 +357,10 @@ void VerticalBlank(X86Context& ctx) {
 gpu::State& State() { return g_state; }
 std::recursive_mutex& Lock() { return g_lock; }
 
-void Occlusion(const float (&p)[gpu::kOcclusionParams]) {
+void Occlusion(const float* p, uint32_t rects) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    const auto* rects = reinterpret_cast<const uint8_t*>(p);
-    if (g_backend) g_backend->Clear(g_state, gpu::kOcclusionRects, rects, gpu::kClearOcclusion, 0, 0, 0);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(p);
+    if (g_backend) g_backend->Clear(g_state, rects, bytes, gpu::kClearOcclusion, 0, 0, 0);
 }
 
 void MarkCharacters(bool on) {
