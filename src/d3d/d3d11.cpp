@@ -422,6 +422,7 @@ private:
     void SceneEnd(const State& s);
     void ResolveScene(const State& s);
     void SmaaScene(const State& s);
+    void XrayScene(const State& s, const uint8_t* rect);  // a view of the scene as x-ray film
     void OpenScene(const State& s, const SceneView& v);
     bool SceneTarget(const Target& t) const;
     SceneOutput SceneDrawOutput(const State& s, const DrawShaders& sh, const Assembled& a, const DrawRange& r);
@@ -938,6 +939,7 @@ void D3D11Backend::Blit(ID3D11ShaderResourceView* src, const float uvrect[4], co
         for (int row = 0; row < 3; row++) std::memcpy(c + 8 + row * 4, o.colour + row * 3, 3 * sizeof(float));
         c[11] = 1.0f;
     }
+    if (o.xray) c[11] = 2.0f;
     ID3D11ShaderResourceView* views[2] = {src, lut_srv_.Get()};
     ctx_->PSSetShaderResources(0, 2, views);
     BindPass(*pass, c, sizeof(c));
@@ -2041,6 +2043,7 @@ void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
         return OpenScene(s, v);
     }
     if (flags == kClearSceneEnd) return SceneEnd(s);
+    if (flags == kClearXray && count == 1 && rects) return XrayScene(s, rects);
     PerfScope perf_clear{g_perf.clear};
     if (cap_.file) {
         CapStep(s.rt);
@@ -2342,6 +2345,21 @@ void D3D11Backend::SmaaScene(const State& s) {
     SetBlitTarget(t->rtv.Get(), t->w, t->h);
     const float all[4] = {0, 0, 1, 1};
     Blit(blended, all, {.alpha = true, .rtv = t->fmt});
+    t->drawn = true;
+    t->resolved = false;
+}
+
+void D3D11Backend::XrayScene(const State& s, const uint8_t* rect) {
+    Target* t = FindTarget(s.rt, false);
+    if (!t || t->gw != guest_w_ || t->gh != guest_h_) return;
+    RECT r = XrayRect(rect, *t);
+    if (r.right <= r.left || r.bottom <= r.top) return;
+    ID3D11ShaderResourceView* scene = Feedback(*t);
+    if (!scene) return;
+    SetBlitTarget(t->rtv.Get(), t->w, t->h);
+    ctx_->RSSetScissorRects(1, &r);
+    const float all[4] = {0, 0, 1, 1};
+    Blit(scene, all, {.alpha = true, .rtv = t->fmt, .xray = true});
     t->drawn = true;
     t->resolved = false;
 }

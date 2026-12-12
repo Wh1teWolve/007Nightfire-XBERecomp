@@ -5,6 +5,8 @@
 
 namespace game {
 
+bool XrayFiltered(uint32_t view);  // x-ray vision is on in it, with X-RAY FILTER
+
 // the character whose mesh draws, 0 after: from the draw of a character's mesh (0xE0960, stains.cpp)
 void SetDrawnCharacter(uint32_t object);
 

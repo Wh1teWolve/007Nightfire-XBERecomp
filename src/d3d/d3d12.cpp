@@ -354,6 +354,7 @@ private:
     void SceneEnd(const State& s);
     void ResolveScene(const State& s);
     void SmaaScene(const State& s);
+    void XrayScene(const State& s, const uint8_t* rect);  // a view of the scene as x-ray film
     bool SceneTarget(const Target& t) const;
     SceneOutput SceneDrawOutput(const State& s, const DrawShaders& sh, const Assembled& a, const DrawRange& r);
     bool EnsureTaaTargets(const Target& rt);
@@ -1348,6 +1349,7 @@ void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect
         for (int row = 0; row < 3; row++) std::memcpy(c + 8 + row * 4, o.colour + row * 3, 3 * sizeof(float));
         c[11] = 1.0f;
     }
+    if (o.xray) c[11] = 2.0f;
     std::memcpy(cb.cpu, c, sizeof(c));
     DrawFullScreen(EnsureBlitPipeline(o.rtv, o.over, o.samples), cb.gpu, slot, si);
 }
@@ -2391,6 +2393,7 @@ void D3D12Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
         return OpenScene(s, v);
     }
     if (flags == kClearSceneEnd) return SceneEnd(s);
+    if (flags == kClearXray && count == 1 && rects) return XrayScene(s, rects);
     PerfScope perf_clear{g_perf.clear};
     if (cap_.file) {
         CapStep(s.rt);
@@ -3231,6 +3234,22 @@ void D3D12Backend::SmaaScene(const State& s) {
     SetBlitTarget(Cpu(rtv_heap_.Get(), t->view, rtv_inc_), t->w, t->h);
     float all[4] = {0, 0, 1, 1};
     Blit(blended, t->fmt, all, {.alpha = true, .rtv = t->fmt, .samples = SampleCount(*t)});
+    t->drawn = true;
+}
+
+void D3D12Backend::XrayScene(const State& s, const uint8_t* rect) {
+    Target* t = FindTarget(s.rt, false);
+    if (!t || t->gw != guest_w_ || t->gh != guest_h_) return;
+    RECT r = XrayRect(rect, *t);
+    if (r.right <= r.left || r.bottom <= r.top) return;
+    ID3D12Resource* scene = Feedback(*t);
+    if (!scene) return;
+    Transition(scene, t->fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Transition(t->res.Get(), t->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    SetBlitTarget(Cpu(rtv_heap_.Get(), t->view, rtv_inc_), t->w, t->h);
+    cl_->RSSetScissorRects(1, &r);
+    const float all[4] = {0, 0, 1, 1};
+    Blit(scene, t->fmt, all, {.alpha = true, .rtv = t->fmt, .samples = SampleCount(*t), .xray = true});
     t->drawn = true;
 }
 

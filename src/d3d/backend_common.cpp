@@ -438,6 +438,17 @@ RECT ScaledViewportRect(const Viewport& v, const TargetBase& rt) {
     return {x0, y0, x1, y1};
 }
 
+RECT XrayRect(const uint8_t* rect, const TargetBase& rt) {
+    float p[4];
+    std::memcpy(p, rect, sizeof(p));
+    Viewport v{};
+    v.x = decltype(v.x)(p[0]);
+    v.y = decltype(v.y)(p[1]);
+    v.w = decltype(v.w)(p[2]);
+    v.h = decltype(v.h)(p[3]);
+    return ScaledViewportRect(v, rt);
+}
+
 ViewRect ViewportScissorRect(const State& s, uint32_t gw, float w, float h, bool wide, float side) {
     ViewRect vp{0, 0, w, h, {}};
     float sc = w / gw;

@@ -3,6 +3,7 @@
 // (0xD9410) of theirs. The scene ends at the first 2D layer, else once the frame's views are drawn.
 #include "common/options.h"
 #include "d3d/d3d8.h"
+#include "game/xray.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -48,9 +49,9 @@ void SendView(uint32_t id) {
 namespace game {
 
 void EndScene() {
-    if (!g_open) return;
+    if (g_open) d3d::SceneEnd();
     g_open = false;
-    d3d::SceneEnd();
+    d3d::XrayApply();
 }
 
 }  // namespace game
@@ -60,6 +61,7 @@ X86_EXTERN_FUNC(__imp__sub_000DD950);
 X86_FUNC(sub_000DD950) {
     uint32_t view = R32(ctx.esp + 4);
     __imp__sub_000DD950(ctx, base);
+    if (game::XrayFiltered(view) && WorldView(view) < kWorldViews) d3d::XrayView();
     if (!game::Opt().taa && !game::Opt().fsr && !game::Opt().smaa) return;
     uint32_t id = WorldView(view);
     if (id < kWorldViews) SendView(id);

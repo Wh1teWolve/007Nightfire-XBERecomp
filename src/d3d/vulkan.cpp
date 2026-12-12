@@ -737,6 +737,7 @@ private:
     void SceneEnd(const State& s);
     void ResolveScene(const State& s);
     void SmaaScene(const State& s);
+    void XrayScene(const State& s, const uint8_t* rect);  // a view of the scene as x-ray film
     bool SceneTarget(const Target& t) const;
     SceneOutput SceneDrawOutput(const State& s, const DrawShaders& sh, const Assembled& a, const DrawRange& r);
     bool EnsureTaaTargets(const Target& rt);
@@ -1941,6 +1942,7 @@ void VulkanBackend::Blit(VkImageView src, const float uvrect[4], const BlitOptio
         for (int row = 0; row < 3; row++) std::memcpy(c + 8 + row * 4, o.colour + row * 3, 3 * sizeof(float));
         c[11] = 1.0f;
     }
+    if (o.xray) c[11] = 2.0f;
     const VkImageView views[kStages] = {src, lut_.view};
     DrawFullScreen(p, c, sizeof(c), views);
 }
@@ -3029,6 +3031,7 @@ void VulkanBackend::Clear(const State& s, uint32_t count, const uint8_t* rects, 
         return OpenScene(s, v);
     }
     if (flags == kClearSceneEnd) return SceneEnd(s);
+    if (flags == kClearXray && count == 1 && rects) return XrayScene(s, rects);
     PerfScope perf_clear{g_perf.clear};
     if (cap_.file) {
         CapStep(s.rt);
@@ -3463,6 +3466,21 @@ void VulkanBackend::SmaaScene(const State& s) {
     SetBlitTarget(t->img);
     const float all[4] = {0, 0, 1, 1};
     Blit(blended->view, all, {.alpha = true, .rtv = t->fmt, .samples = t->samples});
+    t->drawn = true;
+    t->resolved = false;
+}
+
+void VulkanBackend::XrayScene(const State& s, const uint8_t* rect) {
+    Target* t = FindTarget(s.rt, false);
+    if (!t || t->gw != guest_w_ || t->gh != guest_h_) return;
+    RECT r = XrayRect(rect, *t);
+    if (r.right <= r.left || r.bottom <= r.top) return;
+    VkImageView scene = Feedback(*t);
+    if (!scene) return;
+    SetBlitTarget(t->img);
+    SetScissor(r);
+    const float all[4] = {0, 0, 1, 1};
+    Blit(scene, all, {.alpha = true, .rtv = t->fmt, .samples = t->samples, .xray = true});
     t->drawn = true;
     t->resolved = false;
 }

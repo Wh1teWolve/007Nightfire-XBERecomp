@@ -156,6 +156,9 @@ constexpr uint32_t kLowAlphaRef = 1;
 constexpr uint32_t kViewPosition = 0xB8;  // three floats, in a view
 constexpr uint32_t kPosition = 0x24;      // three floats, in an object
 constexpr float kSeeThrough = 0.4f;       // a body's alpha over its skeleton
+constexpr float kSeeThroughFilm = 0.25f;  // with X-RAY FILTER
+constexpr uint32_t kBoneLight = 0x60;     // a skeleton's light on x-ray film, whatever the room's
+constexpr uint32_t kGunLight = 0xFF;      // and a hidden gun's: metal is the whitest
 constexpr float kGunPull = 0.6f;          // how far a gun under clothes is drawn towards the eye, in metres
 
 // the D3D texture a number stands for
@@ -166,6 +169,7 @@ std::vector<Model> g_models;
 std::vector<Loaded> g_meshes;
 std::vector<Picture> g_pictures;
 uint32_t g_gun_matrix = 0;
+float g_body_alpha = kSeeThrough;
 bool g_see_through = false;  // a see-through body is being drawn
 bool g_on = false;
 uint32_t g_drawn = 0;  // the character being drawn
@@ -511,22 +515,10 @@ X86_FUNC(sub_000B4EC0) {
 // A glasses panel's full-screen layers are toned down to this much of the game's. Its items are at +8, an item's
 // colour at +0x10 with the alpha in the low byte.
 constexpr float kFilter = 0.6f;
-constexpr float kXrayFilter = 0.5f;  // x-ray's, of infrared's
-constexpr uint32_t kXrayGrey = 0x474E58;
-constexpr uint32_t kInfraredBlue = 0x0000FF;
-constexpr uint8_t kBlendOver = 0, kBlendAdd = 1;  // an item's blend, at +0x23
 
 void SetLayer(uint32_t panel, int i, float alpha) {
     uint32_t items = R32(panel + 8), item = items ? R32(items + i * 4) : 0;
     if (item) W32(item + 0x10, (R32(item + 0x10) & ~0xFFu) | uint32_t(alpha + 0.5f));
-}
-
-// its colour (red in the top byte, the alpha kept) and how it goes over the scene
-void PaintLayer(uint32_t panel, int i, uint32_t colour, uint8_t blend) {
-    uint32_t items = R32(panel + 8), item = items ? R32(items + i * 4) : 0;
-    if (!item) return;
-    W32(item + 0x10, colour << 8 | (R32(item + 0x10) & 0xFF));
-    G<uint8_t>(item + 0x23) = blend;
 }
 
 // the noise: its alpha is drawn anew each frame the game isn't paused
@@ -549,7 +541,7 @@ X86_FUNC(sub_000B3DA0) {
 }
 
 // the infrared panel each frame (player, panel), cdecl: noise and a blue layer added. X-ray borrows it for the charge
-// bar, without the noise: its layer is grey, half as strong and blended over the scene, which takes colour out of it
+// bar, with neither: its filter is the renderer's, over the scene alone (d3d::XrayApply)
 X86_EXTERN_FUNC(__imp__sub_000B3EE0);
 X86_FUNC(sub_000B3EE0) {
     uint32_t player = R32(ctx.esp + 4);
@@ -564,13 +556,7 @@ X86_FUNC(sub_000B3EE0) {
         SetLayer(panel, 0, 0);
     else
         SoftenNoise(panel);
-    if (xray) {
-        PaintLayer(panel, 1, kXrayGrey, kBlendOver);
-        SetLayer(panel, 1, game::Opt().xray_filter ? 0xFF * kFilter * kXrayFilter : 0);
-    } else {
-        PaintLayer(panel, 1, kInfraredBlue, kBlendAdd);
-        SetLayer(panel, 1, 0xFF * kFilter);
-    }
+    SetLayer(panel, 1, xray ? 0 : 0xFF * kFilter);
 }
 
 // a mesh record loaded (cdecl, a load item whose +4 holds the record, and on return the mesh's number)
@@ -591,8 +577,10 @@ X86_FUNC(sub_000DE220) {
 }
 
 uint32_t game::AlphaReference(uint32_t asked) {
-    return g_see_through ? uint32_t(float(asked) * kSeeThrough) + kLowAlphaRef : asked;
+    return g_see_through ? uint32_t(float(asked) * g_body_alpha) + kLowAlphaRef : asked;
 }
+
+bool game::XrayFiltered(uint32_t view) { return Opt().xray_filter && G<uint16_t>(view + kVisionMode) == kXray; }
 
 void game::SetDrawnCharacter(uint32_t object) { g_drawn = object; }
 
@@ -681,11 +669,15 @@ X86_FUNC(sub_000DDE50) {
         if (gun) draw(gun, PulledMatrix(matrix, g_drawn, kGunPull));
         return;
     }
-    draw(bones, matrix);
-    if (gun) draw(gun, matrix);
     uint32_t colour[4], blend = R32(kBlendSet), reference = R32(kAlphaRefSet);
     for (uint32_t i = 0; i < 4; i++) colour[i] = G<uint8_t>(kColour + i);
-    kernel::CallGuest(ctx, kSetColour, {uint32_t(float(colour[0]) * kSeeThrough), colour[1], colour[2], colour[3]});
+    bool film = game::Opt().xray_filter;
+    if (film) kernel::CallGuest(ctx, kSetColour, {colour[0], kBoneLight, kBoneLight, kBoneLight});
+    draw(bones, matrix);
+    if (film && gun) kernel::CallGuest(ctx, kSetColour, {colour[0], kGunLight, kGunLight, kGunLight});
+    if (gun) draw(gun, matrix);
+    g_body_alpha = film ? kSeeThroughFilm : kSeeThrough;
+    kernel::CallGuest(ctx, kSetColour, {uint32_t(float(colour[0]) * g_body_alpha), colour[1], colour[2], colour[3]});
     g_see_through = true;
     draw(body, matrix);
     g_see_through = false;
