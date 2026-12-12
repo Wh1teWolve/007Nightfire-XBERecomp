@@ -1796,7 +1796,7 @@ constexpr float kPhotoValueAt = 16.0f;  // ems across
 constexpr float kNoticeScale = 1.5f;  // the panel's text is small to glance at
 
 // a line of its own over the game, which takes no input: at is the part of the frame across and down it hangs from
-void DrawNotice(const char* id, ImVec2 at, const std::string& heading, const std::string& text) {
+void DrawNotice(const char* id, ImVec2 at, const std::string& text) {
     float em = ImGui::GetFontSize();
     ImVec2 size = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos(ImVec2(size.x * at.x + em * (0.5f - at.x) * 2, size.y * at.y + em), ImGuiCond_Always,
@@ -1807,20 +1807,13 @@ void DrawNotice(const char* id, ImVec2 at, const std::string& heading, const std
                                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
     if (ImGui::Begin(id, nullptr, kFlags)) {
         ImGui::SetWindowFontScale(kNoticeScale);
-        if (!heading.empty()) ImGui::TextColored(kHeading, "%s", heading.c_str());
         ImGui::TextUnformatted(text.c_str());
     }
     ImGui::End();
 }
 
 void DrawNotices() {
-    std::string title;
-    uint32_t points = 0;
-    if (game::UnlockToShow(title, points)) {
-        DrawNotice("##unlock", ImVec2(1, 0), game::PanelText("ACHIEVEMENT UNLOCKED"),
-                   title + " (" + std::to_string(points) + ")");
-    }
-    if (game::ScreenshotJustSaved()) DrawNotice("##screenshot", ImVec2(0.5f, 0), {}, game::PanelText("SCREENSHOT SAVED"));
+    if (game::ScreenshotJustSaved()) DrawNotice("##screenshot", ImVec2(0.5f, 0), game::PanelText("SCREENSHOT SAVED"));
 }
 
 // photo mode's, at the bottom left: no picture has it

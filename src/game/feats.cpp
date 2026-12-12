@@ -20,7 +20,6 @@ using kernel::R32;
 constexpr uint32_t kMultiplayer = 0x260018;
 constexpr uint32_t kLevel = 0x1F658C;
 constexpr uint32_t kMenusLevel = 0x07000048;
-constexpr uint32_t kMission = 0x25FE20;  // the one being played, its first level
 
 // player 1
 constexpr uint32_t kPlayer = 0x1F6654;
@@ -29,9 +28,7 @@ constexpr uint32_t kVisionMode = 0x206;  // u16, in the view
 constexpr uint16_t kXray = 3;
 constexpr uint32_t kPosition = 0x24;  // an object's
 constexpr uint32_t kObjectData = 0xBC;
-constexpr uint32_t kPlayerState = 0xBC;  // what he carries and his health
-constexpr uint32_t kHealth = 0x824;      // float, of 100
-constexpr uint32_t kArmour = 0x840;
+constexpr uint32_t kPlayerState = 0xBC;  // what he carries
 constexpr uint32_t kSlots = 0x15C;  // a weapon's, the rounds in it first, u16
 constexpr uint32_t kSlotSize = 12;
 
@@ -60,8 +57,20 @@ constexpr uint32_t kLastWeapon = 0x5E;
 
 constexpr float kLongShot = 60;         // meters
 constexpr uint32_t kDiesWithin = 90;    // frames: a death shows a few after its hit
-constexpr float kFullHealth = 100;
-constexpr float kBarelyAlive = 10;
+
+// a level's switches, bytes; those from 0x65 to 0x6E are its Bond Moves (0xD3950)
+constexpr uint32_t kSwitches = 0x1DF138;
+struct Moment {
+    const char* id;
+    uint32_t level;
+    uint32_t done;  // its switch
+};
+constexpr Moment kMoments[] = {
+    {"trojan_horse", 0x07000005, 0x65},
+    {"lights_out", 0x07000006, 0x67},
+    {"high_wire", 0x07000008, 0x68},
+    {"ducts", 0x0700000A, 0x67},
+};
 
 struct Hit {
     uint32_t character;
@@ -83,18 +92,6 @@ struct Blast {
     int kills = 0;
 };
 Blast g_blast;
-
-// the mission as played since it was chosen
-struct Run {
-    uint32_t mission = 0;
-    bool played = false;  // player 1 was in it, here rather than in Driving.xbe
-    bool died = false;
-    bool hurt = false;
-    uint32_t frame = 0;
-    float health = 0;
-    float armour = 0;
-};
-Run g_run;
 
 uint32_t Record(int weapon) { return kRecords + uint32_t(weapon) * kRecordSize; }
 
@@ -166,30 +163,18 @@ void WatchHits(uint32_t frame) {
     });
 }
 
-void WatchRun(uint32_t player) {
-    uint32_t mission = R32(kMission);
-    if (mission != g_run.mission || R32(kLevel) == kMenusLevel) g_run = {.mission = mission};
-    uint32_t state = player ? R32(player + kPlayerState) : 0;
-    if (!state) return;
-    float health = G<float>(state + kHealth), armour = G<float>(state + kArmour);
-    g_run.played = true;
-    g_run.died |= health <= 0;
-    uint32_t frame = R32(game::kFrameCount);
-    if (frame < g_run.frame) {  // a level starts and sets them
-        if (R32(kLevel) == mission) g_run.hurt = health < kFullHealth;  // from the beginning, or a checkpoint there
-    } else {
-        g_run.hurt |= health < g_run.health || armour < g_run.armour;
+// each is won as its switch goes on, not where a checkpoint brings it back on
+void WatchMoments(uint32_t level) {
+    static uint32_t watched = 0;
+    static bool off[std::size(kMoments)] = {};
+    if (level != watched) std::ranges::fill(off, false);
+    watched = level;
+    for (size_t i = 0; i < std::size(kMoments); i++) {
+        if (kMoments[i].level != level) continue;
+        bool done = G<uint8_t>(kSwitches + kMoments[i].done);
+        if (done && off[i]) game::Achieve(kMoments[i].id);
+        off[i] = !done;
     }
-    g_run.frame = frame;
-    g_run.health = health;
-    g_run.armour = armour;
-}
-
-void MissionDone() {
-    if (!g_run.played) return;
-    if (g_run.died) game::Achieve("only_live_twice");
-    if (!g_run.hurt) game::Achieve("no_time_to_die");
-    if (g_run.health > 0 && g_run.health <= kBarelyAlive) game::Achieve("die_another_day");
 }
 
 }  // namespace
@@ -237,6 +222,5 @@ void game::FeatsFrame() {
         if (player && level != kMenusLevel) CountOnce("world_is_not_enough", pc_map ? pc_map : level);
         return;
     }
-    if (MissionResultsUp()) return MissionDone();
-    WatchRun(player);
+    WatchMoments(player ? R32(kLevel) : 0);
 }

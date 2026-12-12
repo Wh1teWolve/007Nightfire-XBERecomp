@@ -298,10 +298,11 @@ void Point(X86Context& ctx, uint32_t record, uint32_t page) {
     bool moved = x != last_x || y != last_y;
     last_x = x;
     last_y = y;
-    if (!moved && !click) return;
     Rect p = RectOf(page);
     int px = x - p.x;
     int py = y - p.y;
+    if (game::PointAtAchievementsBar(ctx, page, px, py, down, click)) return;
+    if (!moved && !click) return;
     // Coming onto a carousel row brings the item it shows then into the band; the pointer stays. A click accepts the
     // band's.
     uint32_t row = CarouselRowAt(page, px, py);

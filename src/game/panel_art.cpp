@@ -1,0 +1,117 @@
+#include "game/panel_art.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <functional>
+#include <map>
+#include <utility>
+#include <vector>
+
+namespace {
+
+struct Colour {
+    float r, g, b, a;  // of 1
+};
+
+Colour Mix(Colour x, Colour y, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return {x.r + (y.r - x.r) * t, x.g + (y.g - x.g) * t, x.b + (y.b - x.b) * t, x.a + (y.a - x.a) * t};
+}
+
+constexpr Colour kGlass{0.16f, 0.03f, 0.03f, 0.80f};
+constexpr Colour kGlassLit{0.33f, 0.06f, 0.05f, 0.74f};
+constexpr Colour kRim{0.80f, 0.29f, 0.10f, 1.0f};
+constexpr Colour kRimDark{0.45f, 0.14f, 0.07f, 1.0f};
+constexpr Colour kGold{0.85f, 0.62f, 0.36f, 1.0f};
+constexpr Colour kBandLeft{0.88f, 0.42f, 0.14f, 1.0f};
+constexpr Colour kBandRight{0.42f, 0.19f, 0.08f, 1.0f};
+constexpr Colour kGrey{0.63f, 0.60f, 0.60f, 0.50f};
+constexpr Colour kTrack{0.10f, 0.03f, 0.02f, 0.65f};
+constexpr Colour kOrange{0.94f, 0.56f, 0.12f, 1.0f};
+constexpr Colour kOrangeDark{0.74f, 0.36f, 0.07f, 1.0f};
+
+// how far into a box with round corners a point is, below 0 outside of it
+float Inside(float x, float y, float w, float h, float radius) {
+    float dx = std::abs(x - w / 2) - (w / 2 - radius), dy = std::abs(y - h / 2) - (h / 2 - radius);
+    float corner = std::hypot(std::max(dx, 0.0f), std::max(dy, 0.0f)) + std::min(std::max(dx, dy), 0.0f);
+    return radius - corner;
+}
+
+using Paint = std::function<Colour(float x, float y, float inside)>;  // in the shape's units
+
+// a texture of the sides given for a shape of wide by tall
+game::KeyPicture Draw(int width, int height, float wide, float tall, float radius, const Paint& paint) {
+    std::vector<uint32_t> bgra(size_t(width) * size_t(height));
+    float step_x = wide / float(width), step_y = tall / float(height), step = std::max(step_x, step_y);
+    for (int v = 0; v < height; v++) {
+        for (int u = 0; u < width; u++) {
+            float x = (float(u) + 0.5f) * step_x, y = (float(v) + 0.5f) * step_y;
+            float inside = Inside(x, y, wide, tall, radius);
+            Colour c = paint(x, y, inside);
+            auto byte = [](float f) { return uint32_t(std::clamp(f, 0.0f, 1.0f) * 255.0f + 0.5f); };
+            float edge = std::clamp(inside / step + 0.5f, 0.0f, 1.0f);
+            bgra[size_t(v) * size_t(width) + size_t(u)] =
+                byte(c.a * edge) << 24 | byte(c.r) << 16 | byte(c.g) << 8 | byte(c.b);
+        }
+    }
+    return game::MakePicture(width, height, std::move(bgra));
+}
+
+int Side(int units) { return int(std::bit_ceil(uint32_t(units * 2))); }  // sharp up to twice the console's frame
+
+const game::KeyPicture* Kept(std::map<std::pair<int, int>, game::KeyPicture>& made, int wide, int tall, float radius,
+                             const Paint& paint) {
+    auto [it, fresh] = made.try_emplace({wide, tall});
+    if (fresh) it->second = Draw(Side(wide), Side(tall), float(wide), float(tall), radius, paint);
+    return &it->second;
+}
+
+}  // namespace
+
+const game::KeyPicture* game::NoticePanel() {
+    constexpr float kW = kNoticeWide, kH = kNoticeTall, kRound = 22, kEdge = 2.2f, kBand = 19;
+    static const KeyPicture picture = Draw(1024, 256, kW, kH, kRound, [](float x, float y, float inside) {
+        if (inside < kEdge) return Mix(kRim, kRimDark, y / kH);
+        if (y < kBand) return Mix(Mix(kBandLeft, kGold, x / (kW * 0.45f)), kBandLeft, (x - kW * 0.6f) / (kW * 0.4f));
+        if (y < kBand + 1) return kRimDark;
+        Colour glass = Mix(kGlassLit, kGlass, (y - kBand) / (kH - kBand));
+        glass.a = 0.92f;
+        return glass;
+    });
+    return &picture;
+}
+
+const game::KeyPicture* game::PauseFrame() {
+    constexpr float kW = kPauseFrameWide, kH = kPauseFrameTall, kRound = 52, kEdge = 3.5f;
+    static const KeyPicture picture = Draw(2048, 1024, kW, kH, kRound, [](float x, float y, float inside) {
+        if (inside < kEdge) return Mix(kRim, kRimDark, 0.5f * (1 - std::cos(6.2832f * (x / kW + y / kH))));
+        if (y > kH - kPauseFoot) {
+            float shade = 0.80f + 0.20f * std::sin(3.1416f * (y - (kH - kPauseFoot)) / kPauseFoot);
+            Colour band = Mix(Mix(kBandLeft, kGold, x / (kW * 0.5f)), kBandRight, (x - kW * 0.55f) / (kW * 0.45f));
+            return Colour{band.r * shade, band.g * shade, band.b * shade, 1.0f};
+        }
+        if (y > kH - kPauseFoot - 1.5f) return kRimDark;
+        if (std::abs(y - kPauseHead) < 0.9f) return Mix(kRim, kGold, 1 - std::abs(x / kW * 2 - 1));
+        Colour glass = Mix(kGlassLit, kGlass, std::hypot(x / kW - 0.5f, y / kH - 0.5f) * 1.6f);
+        if (y < kPauseHead) glass = Mix(glass, kGlass, 0.7f);
+        return glass;
+    });
+    return &picture;
+}
+
+const game::KeyPicture* game::GlassPanel(int wide, int tall) {
+    static std::map<std::pair<int, int>, KeyPicture> made;
+    return Kept(made, wide, tall, 3, [](float, float, float) { return kGrey; });
+}
+
+const game::KeyPicture* game::BarTrack(int wide, int tall) {
+    static std::map<std::pair<int, int>, KeyPicture> made;
+    return Kept(made, wide, tall, float(wide) / 2, [](float, float, float) { return kTrack; });
+}
+
+const game::KeyPicture* game::BarThumb(int wide, int tall) {
+    static std::map<std::pair<int, int>, KeyPicture> made;
+    float w = float(wide);
+    return Kept(made, wide, tall, w / 2, [w](float x, float, float) { return Mix(kOrange, kOrangeDark, x / w); });
+}

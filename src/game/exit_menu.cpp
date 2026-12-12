@@ -218,6 +218,7 @@ X86_FUNC(sub_00092C40) {
         g_codenames = {};
         for (uint32_t i = 0; i < kAddedCount; i++) MakeButton(ctx, record, i, codenames.sent);
         game::MakeOptionsLabel(ctx, record);
+        game::LoadAchievementImages(ctx);
         return;
     }
     bool stock = message == kMakeWidget && a && StockButton(R32(a + kDefId)) && BuildingMainMenu(record);
