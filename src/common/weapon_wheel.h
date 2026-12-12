@@ -14,6 +14,7 @@ struct Item {
     bool gadget = false;
     bool silenced = false;  // its silencer is on
     bool scoped = false;    // the SG5 with the sight, which shares its name with the one without
+    int pc_gun = -1;        // one of the PC version's: the P90, the silenced MP9 or the minigun
     bool usable = false;   // has the ammo to be taken out
     bool current = false;  // in hand
 };
