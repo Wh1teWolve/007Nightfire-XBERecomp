@@ -29,6 +29,9 @@
 // registers it; the swap is then built in contiguous memory beside it with the game's own vertex and index buffer
 // calls, and drawn in place of the original (0xDDE50) while x-ray is on. Its new textures get records of their own in
 // free slots at the top of the texture table. Level loads (0xE02E0) and the buffer reset (0xE7370) let them go.
+//
+// The castle's guards are the PC's skeletons with a pistol under the jacket. The pistol is a group of its own, left
+// out once the guard has a weapon in hand.
 namespace {
 
 using kernel::G;
@@ -43,6 +46,7 @@ constexpr uint32_t kHud = 0x770;          // in the player; the infrared panel's
 constexpr uint32_t kInfraredShown = 0x204;
 constexpr uint32_t kInfraredMade = 0x207;
 constexpr uint32_t kInfraredTime = 0x202;
+constexpr uint32_t kPanelShown = 0x1C;  // byte, in a panel
 constexpr uint32_t kActionStates = 0x1FE7D4;  // player 1's action state bytes, 0x158 apart
 constexpr uint32_t kPlayerStates = 0x158;
 constexpr uint32_t kVisionAction = 13;
@@ -80,6 +84,7 @@ struct MeshSwap {
         std::vector<uint8_t> dxt;
     };
     std::vector<Texture> textures;
+    int holstered = -1;  // the group that is a hidden weapon
 };
 
 struct Built {
@@ -87,7 +92,13 @@ struct Built {
     uint32_t vertex_buffer, index_buffer;
     std::vector<uint32_t> slots;     // its textures' records' table slots
     std::vector<uint32_t> textures;  // and their numbers in the engine's table
+    uint32_t holstered = 0;          // the hidden weapon's entry in the group table
+    uint32_t holstered_count = 0;    // and its triangles
 };
+
+constexpr uint32_t kCharacter = 0xB8;       // in an object: its weapon in hand a signed byte at +0x52
+constexpr uint32_t kWeaponInHand = 0x52;
+constexpr int kUnarmed = 1;
 
 constexpr uint32_t kMeshMagic = 0x0645584B;  // "KXE" 6
 constexpr uint32_t kMeshes = 0x2A0E68;      // the loaded meshes' records
@@ -112,6 +123,7 @@ std::vector<Swap> g_swaps;
 std::vector<MeshSwap> g_meshes;
 std::vector<Built> g_built;
 bool g_on = false;
+uint32_t g_drawn = 0;  // the character being drawn
 std::vector<Applied> g_applied;
 bool g_loaded = false;
 
@@ -159,7 +171,8 @@ uint32_t Hash(const uint8_t* p, size_t n) {
 }
 
 // xray\<name>.xrm: "XRM1", vertices, indices, hash of the console mesh; the record's size and bytes; the group count
-// and each group's texture (i16, -1 the original's); the texture count and each: like_group, width, height, size, DXT1
+// and each group's texture (i16, -1 the original's); the texture count and each: like_group, width, height, size, DXT1;
+// then, if it has one, the hidden weapon's group, whose strip starts with an empty triangle
 void LoadMeshes() {
     WIN32_FIND_DATAW f;
     std::wstring dir = Folder();
@@ -196,6 +209,8 @@ void LoadMeshes() {
             ok = u32(x.like_group) && u32(x.width) && u32(x.height) && u32(size) && bytes(x.dxt, size);
             m.textures.push_back(std::move(x));
         }
+        uint32_t holstered;
+        if (ok && u32(holstered) && holstered < groups) m.holstered = int(holstered);
         if (ok && m.record.size() >= 0x60)
             g_meshes.push_back(std::move(m));
         else
@@ -284,6 +299,10 @@ void Build(X86Context& ctx, const MeshSwap& m, uint32_t mesh, uint32_t original)
         int16_t t = m.group_texture[g];
         G<uint16_t>(mine + g * 12) = t < 0 ? G<uint16_t>(table + g * 12) : uint16_t(b.slots[t]);
         G<uint16_t>(mine + g * 12 + 2) = G<uint16_t>(table + g * 12 + 2);
+    }
+    if (m.holstered >= 0) {
+        b.holstered = mine + m.holstered * 12;
+        b.holstered_count = R32(b.holstered + 4);
     }
     b.vertex_buffer = R32(r + 0x4C);
     b.index_buffer = R32(r + 0x50);
@@ -401,7 +420,36 @@ X86_FUNC(sub_000B4EC0) {
         Restore();
 }
 
-// the infrared panel each frame (player, panel), cdecl: its screen tint, for x-ray too in a colour of its own
+// A glasses panel's full-screen layers are toned down to this much of the game's. Its items are at +8, an item's
+// colour at +0x10 with the alpha in the low byte.
+constexpr float kFilter = 0.6f;
+
+void SetLayer(uint32_t panel, int i, float alpha) {
+    uint32_t items = R32(panel + 8), item = items ? R32(items + i * 4) : 0;
+    if (item) W32(item + 0x10, (R32(item + 0x10) & ~0xFFu) | uint32_t(alpha + 0.5f));
+}
+
+// the noise: its alpha is drawn anew each frame the game isn't paused
+void SoftenNoise(uint32_t panel) {
+    uint32_t items = R32(panel + 8), item = items ? R32(items) : 0;
+    if (item && !G<uint8_t>(R32(0x1F662C) + 0x29)) SetLayer(panel, 0, float(R32(item + 0x10) & 0xFF) * kFilter);
+}
+
+// the night vision panel each frame (player, panel), cdecl: noise, a white layer added, red and blue taken away
+X86_EXTERN_FUNC(__imp__sub_000B3DA0);
+X86_FUNC(sub_000B3DA0) {
+    uint32_t panel = R32(ctx.esp + 8);
+    __imp__sub_000B3DA0(ctx, base);
+    if (!G<uint8_t>(panel + kPanelShown)) return;
+    SoftenNoise(panel);
+    SetLayer(panel, 1, 0x7F * kFilter);
+    // this blend pays no heed to alpha, and 0x7F is already all of a colour
+    uint32_t taken = uint32_t(0x7F * kFilter), item = R32(R32(panel + 8) + 8);
+    W32(item + 0x10, taken << 24 | taken << 8 | 0xFF);
+}
+
+// the infrared panel each frame (player, panel), cdecl: noise and a blue layer added. X-ray borrows it for the charge
+// bar, with neither, so its bodies are seen as they are
 X86_EXTERN_FUNC(__imp__sub_000B3EE0);
 X86_FUNC(sub_000B3EE0) {
     uint32_t player = R32(ctx.esp + 4);
@@ -410,11 +458,13 @@ X86_FUNC(sub_000B3EE0) {
     bool xray = view && G<uint16_t>(view + kVisionMode) == kXray;
     if (xray) G<uint16_t>(view + kVisionMode) = kInfrared;
     __imp__sub_000B3EE0(ctx, base);
-    if (!xray) return;
-    G<uint16_t>(view + kVisionMode) = kXray;
-    uint32_t items = R32(panel + 8);
-    uint32_t item = items ? R32(items) : 0;
-    if (item) G<uint32_t>(item + 0x10) = (G<uint32_t>(item + 0x10) & 0xFF) | 0x60B0FF00;
+    if (xray) G<uint16_t>(view + kVisionMode) = kXray;
+    if (!G<uint8_t>(panel + kPanelShown)) return;
+    if (xray)
+        SetLayer(panel, 0, 0);
+    else
+        SoftenNoise(panel);
+    SetLayer(panel, 1, xray ? 0 : 0xFF * kFilter);
 }
 
 // a mesh record loaded (cdecl, a load item whose +4 holds the record, and on return the mesh's number)
@@ -429,6 +479,14 @@ X86_FUNC(sub_000DE220) {
     if (m && mesh && R32(kMeshes + mesh * 4) == record) Build(ctx, *m, mesh, record);
 }
 
+// a character's mesh drawn (mesh, matrix, object, bones)
+X86_EXTERN_FUNC(__imp__sub_000E0960);
+X86_FUNC(sub_000E0960) {
+    g_drawn = R32(ctx.esp + 12);
+    __imp__sub_000E0960(ctx, base);
+    g_drawn = 0;
+}
+
 // a mesh drawn, its number at +4 of the object (esi): the x-ray one in its place while x-ray is on
 X86_EXTERN_FUNC(__imp__sub_000DDE50);
 X86_FUNC(sub_000DDE50) {
@@ -436,8 +494,13 @@ X86_FUNC(sub_000DDE50) {
         __imp__sub_000DDE50(ctx, base);
         return;
     }
-    for (const Built& b : g_built)
-        if (R32(kMeshes + b.mesh * 4) == b.original) W32(kMeshes + b.mesh * 4, b.record);
+    uint32_t character = g_drawn ? R32(g_drawn + kCharacter) : 0;
+    bool armed = character && G<int8_t>(character + kWeaponInHand) > kUnarmed;
+    for (const Built& b : g_built) {
+        if (R32(kMeshes + b.mesh * 4) != b.original) continue;
+        W32(kMeshes + b.mesh * 4, b.record);
+        if (b.holstered) W32(b.holstered + 4, armed ? 1 : b.holstered_count);
+    }
     __imp__sub_000DDE50(ctx, base);
     for (const Built& b : g_built)
         if (R32(kMeshes + b.mesh * 4) == b.record) W32(kMeshes + b.mesh * 4, b.original);
