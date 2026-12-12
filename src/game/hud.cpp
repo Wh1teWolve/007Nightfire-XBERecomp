@@ -10,6 +10,7 @@
 #include "common/options.h"
 #include "game/fpsfixes/animated_textures.h"
 #include "game/health_bar.h"
+#include "game/name_colours.h"
 #include "game/sharp_hud.h"
 #include "xdk/hle.h"
 
@@ -340,13 +341,14 @@ X86_FUNC(sub_000B54D0) {
     uint32_t slot = kernel::R32(ctx.esp + 8);
     uint32_t descriptor = slot ? kernel::R32(slot) : 0;
     uint32_t added = slot ? kernel::R32(slot + kSlotAdded) : 0;
-    if (added && descriptor) {
-        uint32_t count = kernel::G<uint16_t>(descriptor + kDescriptorAdded);
+    uint32_t count = descriptor ? kernel::G<uint16_t>(descriptor + kDescriptorAdded) : 0;
+    if (added) {
         std::lock_guard<std::mutex> lock(g_lock);
         for (uint32_t i = 0; i < count; i++) g_markers.erase(kernel::R32(added + i * 4));
     }
     g_names_view = controller ? kernel::G<int8_t>(controller + kControllerPlayer) : 0;
     __imp__sub_000B54D0(ctx, base);
+    game::ColourNames(uint32_t(g_names_view), added, count);
 }
 
 void NameOnWorld(X86Context& ctx, uint8_t*) { CenterOnWorld(ctx.ecx, kernel::G<float>(ctx.esp + kNameHalfWidth)); }

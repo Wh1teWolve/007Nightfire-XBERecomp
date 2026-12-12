@@ -1,0 +1,49 @@
+// The names panel (0xB54D0) gives each name its team's colour, the same for every player who sees it: red for team 0,
+// blue for team 1, and teal for all without teams. Here a name is blue for the players on its team and red for the
+// rest, so without teams all are red. A name's item points at the text in its player's record, which says whose it is.
+#include "game/name_colours.h"
+
+#include "common/options.h"
+#include "xdk/hle.h"
+
+namespace {
+
+using kernel::G;
+using kernel::R32;
+
+// the match's players, bots after the four players
+constexpr uint32_t kRecords = 0x25FE38;  // starts with the name
+constexpr uint32_t kRecordSize = 0x30;
+constexpr uint32_t kRecordCount = 10;
+constexpr uint32_t kRecordTeam = 0x20;
+constexpr uint32_t kNoTeam = 2;
+// two players are on one side as 0x9DF20 has it
+constexpr uint32_t kTeamPlay = 0x260024;
+constexpr uint32_t kMode = 0x26003C;
+constexpr uint32_t kAssassination = 0x400;  // has sides without team play
+
+// 2D item
+constexpr uint32_t kItemColour = 0x10;  // red, green, blue, alpha from the top
+constexpr uint32_t kItemText = 0x18;
+// the game's own for its two teams
+constexpr uint32_t kRed = 0x5A1414FF;
+constexpr uint32_t kBlue = 0x14145AFF;
+
+uint32_t TeamOf(uint32_t player) { return R32(kRecords + player * kRecordSize + kRecordTeam); }
+
+bool Friends(uint32_t a, uint32_t b) {
+    if (!R32(kTeamPlay) && R32(kMode) != kAssassination) return false;
+    return TeamOf(a) != kNoTeam && TeamOf(a) == TeamOf(b);
+}
+
+}  // namespace
+
+void game::ColourNames(uint32_t player, uint32_t items, uint32_t count) {
+    if (!Opt().name_colours || !items || player >= kRecordCount) return;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t item = R32(items + i * 4);
+        uint32_t record = item ? R32(item + kItemText) - kRecords : UINT32_MAX;
+        if (record >= kRecordCount * kRecordSize || record % kRecordSize) continue;
+        G<uint32_t>(item + kItemColour) = Friends(player, record / kRecordSize) ? kBlue : kRed;
+    }
+}

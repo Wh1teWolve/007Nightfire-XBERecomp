@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <unordered_map>
 
 #include "game/fpsfixes/step.h"
@@ -9,9 +10,13 @@
 // step is at least half its radius, else a sphere of its radius, then moves on its step; a hit stops it where it moved
 // to. On the console that is one test per 60 fps step, so a grapple shot (step 0.67) stopped up to a step further on
 // than a short high frame rate step, and held Bond lower in a shaft, and past 277 fps a Ronin shot (radius 6.7) took
-// the sphere, which loses its hit on Bond. A shot tests once per 60 fps frame, from where it is, with the 60 fps step
-// cut by its range as that step is: a short ranged stunner shot otherwise took a long thin sweep where the console
-// takes its sphere. Testing from where it was a 60 fps frame ago tested the first step twice and never the last.
+// the sphere, which loses its hit on Bond. A shot tests once per 60 fps frame, from where it is to where the console's
+// step ends, cut by its range as that step is: a short ranged stunner shot otherwise took a long thin sweep where the
+// console takes its sphere. Testing from where it was a 60 fps frame ago tested the first step twice and never the last.
+// The tests leave no gap: the next one comes in the frame that would pass the end of the last. Frames rarely begin where
+// a console step does, and a test one step long from wherever the frame began left gaps between the tests: a tenth of the
+// path at 144 fps, a sixth at 90 and half at 30, always at the same distances from the gun. What stood in one was not
+// hit, and a sniper's bullet (step 13.2) had gaps of 3 at 144 fps.
 // A hit from a test stops the shot where its 60 fps step from the test ends, as on the console, which is the grapple's
 // point (0x22C7A); a short step stopped it up to 0.8 lower in a vent and Bond hung below its floor.
 namespace {
@@ -36,7 +41,14 @@ constexpr uint16_t kStuck = 2;
 
 using Vector = std::array<float, 3>;
 
-std::unordered_map<uint32_t, double> g_due;          // shot -> 60 fps frames since its last test
+// in 60 fps frames since the shot was fired
+struct Flight {
+    double now = 0.0;     // where this frame begins
+    double tested = 0.0;  // where the last test ended, a whole number
+};
+constexpr double kSlack = 1e-4;  // the steps' rounding
+
+std::unordered_map<uint32_t, Flight> g_flights;       // by shot
 std::unordered_map<uint32_t, Vector> g_console_ends;  // shot -> where its 60 fps step from its last test ends
 
 float TravelledBefore(X86Context& ctx) { return G<float>(ctx.esi + kTravelled) - G<float>(ctx.esp + kMove); }
@@ -48,8 +60,17 @@ float ConsoleStep(X86Context& ctx) {
     return std::min(step, left);
 }
 
+// from here to where the test ends, up to the range; the shot's frame has been counted
+float TestLength(X86Context& ctx) {
+    float scale = G<float>(game::kStepScale);
+    const Flight& flight = g_flights[ctx.edi];
+    float steps = float(flight.tested - (flight.now - scale));
+    float left = G<float>(kernel::R32(ctx.esi + kRecord) + kRange) - TravelledBefore(ctx);
+    return std::min(G<float>(ctx.esp + kMove) / scale * steps, left);
+}
+
 void LatchConsoleEnd(X86Context& ctx) {
-    float step = ConsoleStep(ctx);
+    float step = TestLength(ctx);
     Vector& end = g_console_ends[ctx.edi];
     for (uint32_t i = 0; i < end.size(); i++) {
         end[i] = G<float>(ctx.edi + kPosition + i * 4) + G<float>(ctx.esi + kDirection + i * 4) * step;
@@ -60,18 +81,15 @@ void LatchConsoleEnd(X86Context& ctx) {
 
 // at 0x23DC3, before the test; true skips it (shot in edi, its data in esi)
 bool ShotWaits(X86Context& ctx, uint8_t*) {
-    double& due = g_due[ctx.edi];
-    if (TravelledBefore(ctx) == 0.0f) {
-        due = 0.0;
-        LatchConsoleEnd(ctx);
-        return false;
-    }
-    due += G<float>(game::kStepScale);
-    if (due < 1.0) {
+    Flight& flight = g_flights[ctx.edi];
+    if (TravelledBefore(ctx) == 0.0f) flight = {};
+    flight.now += G<float>(game::kStepScale);
+    double untested = flight.now - flight.tested - kSlack;
+    if (untested <= 0.0) {
         g_console_ends.erase(ctx.edi);
         return true;
     }
-    due -= 1.0;
+    flight.tested += std::ceil(untested);
     LatchConsoleEnd(ctx);
     return false;
 }
@@ -94,7 +112,7 @@ bool ShotSweeps(X86Context& ctx, uint8_t*) {
 
 // at 0x23F32, the sweep's length is set
 void ShotSweepFrom(X86Context& ctx, uint8_t*) {
-    float length = std::max(ConsoleStep(ctx), kShortestSweep);
+    float length = std::max(TestLength(ctx), kShortestSweep);
     G<float>(ctx.esp + kSweepLength) = length;
     G<float>(ctx.esi + kSweepReach) = length;
 }
