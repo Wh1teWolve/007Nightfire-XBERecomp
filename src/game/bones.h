@@ -73,8 +73,11 @@ struct Hit {
     bool met = false;
     V at;
     V normal = kUp;
+    uint32_t on = 0;  // the object met, none for the level itself
 };
-Hit Ray(X86Context& ctx, uint32_t object, V a, V b);
+inline constexpr uint32_t kFloorPasses = 0x0C;  // a player's floor
+inline constexpr uint32_t kLevelOnly = 0x90;    // past objects and the rooms' furnishings
+Hit Ray(X86Context& ctx, uint32_t object, V a, V b, uint32_t passes = kFloorPasses);
 
 // true for an instance with the human skeleton; parents has a byte a bone, kNoParent in its low 7 bits for none
 bool Human(uint32_t instance, uint32_t& parents);
@@ -93,7 +96,9 @@ void FeetOnGround(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t 
 bool BodyFalls(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents);
 // a bullet that went into a body at a place, its way (unit)
 void ShoveBody(uint32_t object, const float at[3], const float way[3]);
-// at becomes where a body laid here is, which its object isn't moved to; left alone for any other
+// an explosion, for the bodies lying in its reach and those who die of it
+void BlastBodies(X86Context& ctx, const float at[3], float radius);
+// at becomes where a body laid here is; left alone for any other
 void BodyPlace(uint32_t object, float at[3]);
 
 }  // namespace game

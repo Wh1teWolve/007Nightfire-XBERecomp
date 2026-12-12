@@ -57,7 +57,6 @@ constexpr int kAchievementsPage = 3;
 constexpr int kDebugPage = 4;
 int PageCount() { return game::kDebug ? int(std::size(kPages)) : kDebugPage; }
 int g_page = 0;
-std::atomic<bool> g_select_page{false};  // g_page was set from outside the panel: its tab goes with it
 
 // the key binding in progress: its keys must be let go before the next press binds
 struct Capture {
@@ -611,6 +610,15 @@ std::string StepCrosshairSize(Settings&, int step) {
     return std::to_string(size) + "%";
 }
 
+std::string StepCrosshairWidth(Settings&, int step) {
+    uint32_t& width = game::Opt().crosshair_width;
+    constexpr int most = int(game::kMaxCrosshairWidth);
+    int value = int(std::min(width, game::kMaxCrosshairWidth));
+    if (step) value = std::clamp(value + step, 0, most);
+    width = uint32_t(value);
+    return width ? std::to_string(width) + " PX" : "AUTOMATIC";
+}
+
 std::string StepCrosshairStroke(Settings&, int step) {
     bool& stroke = game::Opt().crosshair_stroke;
     if (step) stroke = !stroke;
@@ -659,7 +667,7 @@ std::string StepRadarColour(Settings&, int step) {
     return kRadarColours[colour];
 }
 
-constexpr int kRadarSizeStep = 10;
+constexpr int kRadarSizeStep = 5;
 
 std::string StepRadarSize(Settings&, int step) {
     uint32_t& size = game::Opt().radar_size;
@@ -667,6 +675,12 @@ std::string StepRadarSize(Settings&, int step) {
     if (step) value = std::clamp(value + step * kRadarSizeStep, int(game::kMinRadar), int(game::kMaxRadar));
     size = uint32_t(value);
     return std::to_string(size) + "%";
+}
+
+std::string StepRadarDots(Settings&, int step) {
+    uint32_t& dots = game::Opt().radar_dots;
+    if (step) dots = dots ? 0 : 1;
+    return dots ? "RED" : "WHITE (DEFAULT)";
 }
 
 std::string StepScoreEdge(Settings&, int step) {
@@ -801,6 +815,7 @@ enum RowId {
     kCrosshairTypeRow,
     kCrosshairColourRow,
     kCrosshairSizeRow,
+    kCrosshairWidthRow,
     kCrosshairStrokeRow,
     kStrokeColourRow,
     kHealthBarRow,
@@ -808,6 +823,7 @@ enum RowId {
     kRadarRow,
     kRadarColourRow,
     kRadarSizeRow,
+    kRadarDotsRow,
     kScoreEdgeRow,
     kFmvScaleRow,
     kAntiAliasingRow,
@@ -890,6 +906,7 @@ constexpr StepFn kSteps[] = {
     StepCrosshairType,
     StepCrosshairColour,
     StepCrosshairSize,
+    StepCrosshairWidth,
     StepCrosshairStroke,
     StepStrokeColour,
     StepHealthBar,
@@ -897,6 +914,7 @@ constexpr StepFn kSteps[] = {
     StepRadar,
     StepRadarColour,
     StepRadarSize,
+    StepRadarDots,
     StepScoreEdge,
     StepFmvScale,
     StepAntiAliasing,
@@ -1007,6 +1025,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kCrosshairTypeRow, "CROSSHAIR TYPE"},
     {Kind::Value, kCrosshairColourRow, "CROSSHAIR COLOUR"},
     {Kind::Value, kCrosshairSizeRow, "CROSSHAIR SIZE"},
+    {Kind::Value, kCrosshairWidthRow, "CROSSHAIR WIDTH"},
     {Kind::Value, kCrosshairStrokeRow, "CROSSHAIR STROKE"},
     {Kind::Value, kStrokeColourRow, "CROSSHAIR STROKE COLOUR"},
     {Kind::Value, kHealthBarRow, "SINGLE PLAYER HEALTH BAR"},
@@ -1014,6 +1033,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kRadarRow, "MULTIPLAYER RADAR STYLE"},
     {Kind::Value, kRadarColourRow, "MULTIPLAYER RADAR COLOUR"},
     {Kind::Value, kRadarSizeRow, "MULTIPLAYER RADAR SIZE"},
+    {Kind::Value, kRadarDotsRow, "MULTIPLAYER RADAR DOTS"},
     {Kind::Value, kScoreEdgeRow, "MULTIPLAYER SCORE STYLE"},
     {Kind::Heading, -1, "EFFECTS"},
     {Kind::Value, kImpactEffectsRow, "IMPACT EFFECTS"},
@@ -1300,6 +1320,7 @@ void RestoreDefaults(int page) {
     game::Opt().crosshair_type = game::Options{}.crosshair_type;
     game::Opt().crosshair_colour = game::Options{}.crosshair_colour;
     game::Opt().crosshair_size = game::Options{}.crosshair_size;
+    game::Opt().crosshair_width = game::Options{}.crosshair_width;
     game::Opt().crosshair_stroke = game::Options{}.crosshair_stroke;
     game::Opt().crosshair_stroke_colour = game::Options{}.crosshair_stroke_colour;
     game::Opt().health_bar = game::Options{}.health_bar;
@@ -1307,6 +1328,7 @@ void RestoreDefaults(int page) {
     game::Opt().radar = game::Options{}.radar;
     game::Opt().radar_colour = game::Options{}.radar_colour;
     game::Opt().radar_size = game::Options{}.radar_size;
+    game::Opt().radar_dots = game::Options{}.radar_dots;
     game::Opt().score_edge = game::Options{}.score_edge;
     game::Opt().fps_counter = game::Options{}.fps_counter;
     game::Opt().fmv_scale = game::Options{}.fmv_scale;
@@ -1681,7 +1703,6 @@ void DrawTabs() {
     // a selection made here shows from the next frame, the tab drawn this one still reads as selected
     int step = TabStep();
     bool stepped = step != 0 && BindingSettled();
-    bool selected = g_select_page.exchange(false);
     if (stepped) g_page = StepIndex(g_page, step, PageCount());
     ImGui::PushStyleColor(ImGuiCol_Tab, kField);
     ImGui::PushStyleColor(ImGuiCol_TabHovered, kFieldHovered);
@@ -1692,7 +1713,7 @@ void DrawTabs() {
         int count = PageCount();
         float spacing = ImGui::GetStyle().ItemInnerSpacing.x * float(count - 1);
         float width = (ImGui::GetContentRegionAvail().x - spacing) / float(count);
-        for (int page = 0; page < count; page++) DrawTab(page, width, stepped || selected);
+        for (int page = 0; page < count; page++) DrawTab(page, width, stepped);
         ImGui::EndTabBar();
     }
     ImGui::PopStyleVar();
@@ -1902,12 +1923,6 @@ void ToggleMenu() {
     CancelCapture();
     input::Settle();
     RefreshCursor();
-}
-
-void OpenAchievements() {
-    g_page = kAchievementsPage;
-    g_select_page = true;
-    if (!MenuOpen()) ToggleMenu();
 }
 
 void ToggleTextureReplacement() {

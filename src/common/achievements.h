@@ -1,10 +1,11 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
-// Achievements, the set of 007 Nightfire Remastered (third_party/nightfire_remastered/LICENSE). Every mission is scored
-// by default.xbe, the driving ones too, so it alone awards them; Driving.xbe shows the same list. Unlocks are kept in
+// Achievements: the missions' and medals' are the set of 007 Nightfire Remastered
+// (third_party/nightfire_remastered/LICENSE), the rest this fork's. Every mission is scored by default.xbe, the driving ones too, so it alone awards them; Driving.xbe shows the same list. Unlocks are kept in
 // achievements.toml beside the exe.
 namespace game {
 
@@ -12,6 +13,7 @@ struct Achievement {
     std::string title;
     std::string description;
     uint32_t points = 0;
+    uint32_t image = 0;  // one of the menus' own, by its hash
     bool unlocked = false;
     std::string when;   // the day it was unlocked
     std::string state;  // UNLOCKED, else how far it is or LOCKED
@@ -25,11 +27,18 @@ struct AchievementTotals {
 };
 
 void AchievementsFrame();  // default.xbe's game thread, once a frame
+bool MissionResultsUp();   // a mission completed shows its results
+// the feats default.xbe watches for itself (game/feats.cpp), by id: won, or one step on towards their goal; CountOnce
+// takes each thing once
+void Achieve(std::string_view id);
+void CountTowards(std::string_view id);
+void CountOnce(std::string_view id, uint32_t thing);
 std::vector<Achievement> Achievements();
 AchievementTotals CountAchievements(const std::vector<Achievement>& list);
 std::string AchievementsSummary(const std::vector<Achievement>& list);  // "3 of 19 unlocked, 45 of 480 points"
 bool UnlockToShow(std::string& title, uint32_t& points);  // the pop-up's, false when none is due
 
 bool ScoresMissions();  // each image's: the scores are in this image's memory
+bool HasAchievementsScreen();  // each image's: the list has a page of its own (game/achievements_screen.h)
 
 }  // namespace game

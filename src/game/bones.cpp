@@ -16,10 +16,10 @@ constexpr uint32_t kSkeletonBones = 2;
 // cdecl (from, to, room, object to pass, 0, contacts out, 0, what to pass, 8), as the game looks for a player's floor
 constexpr uint32_t kRay = 0x2C4E0;
 constexpr uint32_t kFreeContacts = 0x294D0;
-constexpr uint32_t kFloorPasses = 0x0C;
 constexpr uint32_t kFloorWay = 8;
 constexpr uint32_t kContactNormal = 0x10;
 constexpr uint32_t kContactPosition = 0x38;
+constexpr uint32_t kContactObject = 0x4C;
 
 }  // namespace
 
@@ -66,7 +66,7 @@ M TurnAbout(V a, V b, V pivot) {
     return q;
 }
 
-Hit Ray(X86Context& ctx, uint32_t object, V a, V b) {
+Hit Ray(X86Context& ctx, uint32_t object, V a, V b, uint32_t passes) {
     static const uint32_t scratch = mem::AllocSystem(sizeof(V) * 2 + 4);
     constexpr uint32_t kTo = sizeof(V);
     constexpr uint32_t kOut = sizeof(V) * 2;
@@ -75,12 +75,13 @@ Hit Ray(X86Context& ctx, uint32_t object, V a, V b) {
     kernel::W32(scratch + kOut, 0);
     Hit hit;
     uint32_t met = kernel::CallGuest(
-        ctx, kRay, {scratch, scratch + kTo, R32(object + kRoom), object, 0, scratch + kOut, 0, kFloorPasses, kFloorWay});
+        ctx, kRay, {scratch, scratch + kTo, R32(object + kRoom), object, 0, scratch + kOut, 0, passes, kFloorWay});
     uint32_t contact = R32(scratch + kOut);
     if (!contact) return hit;
     if (met & 0xFF) {
         hit.at = G<V>(contact + kContactPosition);
         hit.normal = Unit(G<V>(contact + kContactNormal));
+        hit.on = R32(contact + kContactObject);
         hit.met = Finite(hit.at) && Finite(hit.normal) && Length(hit.normal) > 0.5f;
     }
     kernel::CallGuest(ctx, kFreeContacts, {scratch + kOut});

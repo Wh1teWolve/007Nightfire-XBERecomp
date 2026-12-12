@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -70,17 +71,8 @@ constexpr uint32_t kRecordSize = 0x10C;
 constexpr uint32_t kRecordWorldMesh = 0x80;
 
 constexpr uint32_t kMultiplayer = 0x260018;
-constexpr uint32_t kWeaponSet = 0x26004C;
-constexpr uint32_t kRandomSet = 10;
-constexpr uint32_t kOurRow = kRandomSet + 1;
-constexpr uint32_t kSetWidget = 0x10000084;
-constexpr uint32_t kRandomWeapons = 0x17E63C;  // 5 words: the starting weapon first
-constexpr uint32_t kText = 0x6D460;            // (id, 0)
-constexpr uint32_t kTellWidget = 0x72820;
 constexpr uint32_t kFindResource = 0x6B610;  // (id), what it is loaded as or 0
 constexpr uint32_t kFirstText = 0x1000820;   // past the game's texts and the fighters': a name and a short one each
-constexpr uint32_t kSetText = kFirstText + 6;
-constexpr uint32_t kSetMeaning = kSetText + 1;
 constexpr uint32_t kTableSize = 0x800;
 
 constexpr uint32_t kMeshes = 0x2A0E68;
@@ -190,9 +182,9 @@ Gun g_guns[] = {
      {4, 1, {-0.05f, -0.02f, 0}}, true},
 };
 constexpr size_t kGuns = std::size(g_guns);
-static_assert(kSetText == kFirstText + kGuns * 2);
-constexpr uint32_t kPistol = 0x06;  // the console's own P2K, to start with
-constexpr uint32_t kSniper = 0x1E;  // and its Winter Tactical Sniper
+static_assert(kGuns == game::kPcGuns);
+// for a gun whose own lender is in the match as itself: loaded in every match, and none a gun starts as
+constexpr uint32_t kOtherLenders[] = {0x16, 0x0E, 0x10, 0x1C};
 
 // the P90 in the missions: a weapon of its own beside the console's, in the record of a second Korsakov K5 which the
 // game never hands out. It lends the figure, animations and ammunition of a gun the level has loaded.
@@ -205,6 +197,8 @@ constexpr uint32_t kMissionSlot = 0x7F0;                    // of the mesh table
 constexpr uint32_t kResourceSize = 0x60;
 Gun& g_mission_gun = g_guns[0];
 uint32_t g_mission_lender = 0;    // 0 while it is not in the level
+uint32_t g_rounds = 0;            // the mission gun's sheet of rounds, once it was in hand in the level
+uint32_t g_game_rounds = 0;       // the one it is made from
 uint32_t g_mission_resource = 0;  // the lender's mesh resource, with our mesh
 
 // what a player's hands show
@@ -221,8 +215,7 @@ struct Hands {
 };
 Hands g_hands[4];
 
-bool g_chosen = false;  // the PC's set, in the menu
-bool g_active = false;  // and in the match
+bool g_active = false;  // in the match
 
 struct Drawing {
     Gun* gun = nullptr;
@@ -499,14 +492,6 @@ void Skin(const Gun& gun, const std::vector<Bone>& pose, uint32_t to) {
 
 uint32_t Record(uint32_t weapon) { return kRecords + weapon * kRecordSize; }
 
-bool Offered() {
-    for (Gun& gun : g_guns) {
-        if (!gun.read) Read(gun);
-        if (!gun.good) return false;
-    }
-    return true;
-}
-
 // the records lent, as they were
 struct Lent {
     uint32_t record;
@@ -552,13 +537,6 @@ void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
     G<uint16_t>(r + 0x92) = t.clip;
     constexpr uint32_t kHeldAt = 0xE0;
     for (uint32_t i = 0; i < 3; i++) gun.stand[i] = G<float>(r + kHeldAt + i * 4);
-}
-
-void LendSet() {
-    if (!Offered()) return;
-    for (Gun& gun : g_guns) LendRecord(gun, gun.lender, gun.traits.like);
-    g_active = true;
-    LOGR("pc guns: in play");
 }
 
 // the level has the weapon's figure and its animations
@@ -608,6 +586,33 @@ void Sound(X86Context& ctx, uint32_t player, size_t gun, Role before, Role now, 
         case kHolster: return game::StopGunSound(player);
         default: return;  // a reload's last click may outlast its animation
     }
+}
+
+// A copy of the sheet of rounds, where 36 of the 9 mm ones stand at the top and others follow: the gun's 50 need more of
+// them below. Its slot in the texture table, or 0.
+uint32_t MakeRounds(X86Context& ctx, uint32_t sheet) {
+    constexpr uint32_t kWidth = 64, kHeight = 256, kBytes = kWidth * kHeight / 2;  // DXT1
+    constexpr uint32_t kRound = kWidth * 4 / 2, kRounds = 36;                      // a row of blocks each
+    constexpr uint32_t kOffWidth = 0x0C, kOffHeight = 0x10, kOffNumber = 0x54;     // in a texture's record
+    constexpr uint32_t kD3DTextures = 0x2CC400, kD3DTextureSize = 0x24;            // by number
+    uint32_t record = R32(kTextures + sheet * 4);
+    if (!record || R32(record + kOffWidth) != kWidth || R32(record + kOffHeight) != kHeight) return 0;
+    uint32_t texture = R32(kD3DTextures + R32(record + kOffNumber) * kD3DTextureSize);
+    if (!texture) return 0;
+    const uint8_t* from = &G<uint8_t>(mem::VirtualFromPhysical(R32(texture + 4)));
+    std::vector<uint8_t> dxt(from, from + kBytes);
+    std::copy_n(from, kBytes - kRounds * kRound, dxt.begin() + kRounds * kRound);
+    // the smaller levels a picture here comes with: every other block of the one before
+    uint32_t last = 0;
+    for (uint32_t w = kWidth / 8, h = kHeight / 8; w; w /= 2, h /= 2) {
+        uint32_t level = uint32_t(dxt.size());
+        dxt.resize(level + w * h * 8);
+        for (uint32_t y = 0; y < h; y++)
+            for (uint32_t x = 0; x < w; x++)
+                std::memcpy(&dxt[level + (y * w + x) * 8], &dxt[last + (y * 2 * w * 2 + x * 2) * 8], 8);
+        last = level;
+    }
+    return game::MakePictureSlot(ctx, kWidth, kHeight, dxt, record);
 }
 
 }  // namespace
@@ -757,6 +762,7 @@ bool game::DrawHeldGun(X86Context& ctx, uint32_t item) {
 uint32_t game::WorldGun(X86Context& ctx, uint32_t mesh) {
     if (!g_active || !mesh) return 0;
     for (Gun& gun : g_guns) {
+        if (!gun.record) continue;
         if (!gun.world_mesh) {
             uint32_t found = kernel::CallGuest(ctx, kFindResource, {R32(Record(gun.record) + kRecordWorldMesh)});
             gun.world_mesh = found ? R32(found + 4) : kTableSize;
@@ -766,22 +772,60 @@ uint32_t game::WorldGun(X86Context& ctx, uint32_t mesh) {
     return 0;
 }
 
-uint32_t game::PcGunTextAt(uint32_t id, uint32_t from) {
-    constexpr uint32_t kRandomText = 0x1B2, kMatchPage = 0x89587;  // the set's name before a match
-    if (id == kRandomText && from == kMatchPage && g_chosen) id = kSetText;
+uint32_t game::PcGunText(uint32_t id) {
     constexpr uint32_t kTextSize = 0x40;
-    if (id < kFirstText || id > kSetMeaning) return 0;
+    if (id < kFirstText || id >= kFirstText + kGuns * 2) return 0;
     static uint32_t texts = 0;
     if (!texts) {
-        texts = mem::AllocSystem((kSetMeaning - kFirstText + 1) * kTextSize);
+        texts = mem::AllocSystem(uint32_t(kGuns) * 2 * kTextSize);
         for (uint32_t i = 0; i < kGuns * 2; i++) {
             const Traits& t = g_guns[i / 2].traits;
             strcpy_s(&G<char>(texts + i * kTextSize), kTextSize, i % 2 ? t.brief : t.name);
         }
-        strcpy_s(&G<char>(texts + kGuns * 2 * kTextSize), kTextSize, "PC Weapons");
-        strcpy_s(&G<char>(texts + (kSetMeaning - kFirstText) * kTextSize), kTextSize, "Fight with guns from the PC version.");
     }
     return texts + (id - kFirstText) * kTextSize;
+}
+
+uint32_t game::PcGunName(size_t gun) { return PcGunText(kFirstText + uint32_t(gun) * 2); }
+
+bool game::PcGunsOffered() {
+    for (Gun& gun : g_guns) {
+        if (!gun.read) Read(gun);
+        if (!gun.good) return false;
+    }
+    return true;
+}
+
+uint32_t game::OwnWeaponWord(uint32_t weapon, uint32_t offset) {
+    for (const Lent& l : g_lent)
+        if (l.record == weapon) return *reinterpret_cast<const uint32_t*>(l.own.data() + offset);
+    return R32(Record(weapon) + offset);
+}
+
+void game::TakeBackPcGuns() { TakeBack(); }
+
+void game::LendPcGuns(std::span<uint32_t> weapons) {
+    if (!PcGunsOffered()) return;
+    auto taken = [&](uint32_t record) {
+        uint32_t mesh = R32(Record(record) + kRecordWorldMesh);
+        for (uint32_t w : weapons)
+            if (w == record || (w < kPcGun && R32(Record(w) + kRecordWorldMesh) == mesh)) return true;
+        return std::ranges::any_of(g_guns, [&](const Gun& gun) { return gun.record == record; });
+    };
+    for (size_t g = 0; g < kGuns; g++) {
+        Gun& gun = g_guns[g];
+        if (std::ranges::find(weapons, kPcGun + uint32_t(g)) == weapons.end()) continue;
+        uint32_t record = gun.lender;
+        for (uint32_t other : kOtherLenders)
+            if (taken(record)) record = other;
+        // the mesh on the ground tells whose it is, so it stays the lender's
+        uint32_t mesh = R32(Record(record) + kRecordWorldMesh);
+        LendRecord(gun, record, gun.traits.like);
+        W32(Record(record) + kRecordWorldMesh, mesh);
+        std::ranges::replace(weapons, kPcGun + uint32_t(g), record);
+        g_active = true;
+        LOGR("pc guns: %s in play as weapon %X", gun.traits.name, record);
+    }
 }
 
 void game::FreePcGuns(X86Context& ctx) {
@@ -794,6 +838,7 @@ void game::FreePcGuns(X86Context& ctx) {
         gun.world_mesh = 0;
     }
     for (Hands& hands : g_hands) hands.gun = nullptr;
+    g_rounds = 0;
     if (!g_mission_lender) return;
     W32(kMeshes + kMissionSlot * 4, 0);
     TakeBack();
@@ -802,21 +847,6 @@ void game::FreePcGuns(X86Context& ctx) {
 void game::ForgetPcGunBuffers() {
     for (Gun& gun : g_guns)
         for (Model* m : {&gun.held, &gun.world}) m->vertex_buffer = m->index_buffer = 0;
-}
-
-// the Random set filled for a match: the PC's weapons stand there instead when they were chosen
-X86_EXTERN_FUNC(__imp__sub_000A8030);
-X86_FUNC(sub_000A8030) {
-    __imp__sub_000A8030(ctx, base);
-    if (!R32(kMultiplayer) && g_mission_lender) return;
-    TakeBack();
-    if (g_chosen && R32(kMultiplayer) && R32(kWeaponSet) == kRandomSet) LendSet();
-    if (!g_active) return;
-    // five places: the console's pistol and sniper rifle about the PC's guns
-    static_assert(kGuns == 3);
-    G<uint16_t>(kRandomWeapons) = kPistol;
-    for (uint32_t i = 0; i < kGuns; i++) G<uint16_t>(kRandomWeapons + 2 + i * 2) = uint16_t(g_guns[i].record);
-    G<uint16_t>(kRandomWeapons + 2 + kGuns * 2) = kSniper;
 }
 
 uint32_t game::LendMissionGun(X86Context& ctx) {
@@ -847,40 +877,31 @@ uint32_t game::MissionGunLender() { return g_mission_lender; }
 
 bool game::MissionGunInHand() { return g_mission_lender && g_hands[0].gun == &g_mission_gun; }
 
+void game::ShowPcGunRounds(X86Context& ctx, uint32_t panel, uint32_t player) {
+    constexpr uint32_t kItemCount = 0x18, kItems = 8;       // in the panel
+    constexpr uint32_t kRoundsLeft = 5, kRoundsOfClip = 6;  // items
+    constexpr uint32_t kItemTexture = 0x0C;                 // in an item: a slot of the texture table
+    if (R32(kMultiplayer) || G<uint16_t>(panel + kItemCount) <= kRoundsOfClip) return;
+    uint32_t character = R32(player + kPlayerCharacter);
+    bool held = g_mission_lender && character && G<uint8_t>(character + kWeaponInHand) == kMissionGun;
+    if (!held && !g_rounds) return;
+    for (uint32_t i : {kRoundsLeft, kRoundsOfClip}) {
+        uint32_t item = R32(R32(panel + kItems) + i * 4), sheet = item ? R32(item + kItemTexture) : 0;
+        if (!sheet || sheet >= kTableSize || held == (sheet == g_rounds)) continue;
+        if (held && !g_rounds) {
+            g_rounds = MakeRounds(ctx, sheet);
+            if (!g_rounds) return;
+            g_game_rounds = sheet;
+        }
+        W32(item + kItemTexture, held ? g_rounds : g_game_rounds);
+    }
+}
+
 // what a resource is loaded as, cdecl (id)
 X86_EXTERN_FUNC(__imp__sub_0006B610);
 X86_FUNC(sub_0006B610) {
     if (g_mission_lender && R32(ctx.esp + 4) == kMissionMesh) return kernel::Return(ctx, g_mission_resource, 0);
     __imp__sub_0006B610(ctx, base);
-}
-
-void game::TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, uint8_t*)) {
-    constexpr uint32_t kAddRow = 0x10, kSelect = 0x1E, kSelected = 0x35;
-    uint32_t page = R32(ctx.esp + 4), message = R32(ctx.esp + 12), value = R32(ctx.esp + 20);
-    if (R32(ctx.esp + 8) != kSetWidget || !Offered()) return tell(ctx, base);
-    if (message == kSelect && R32(ctx.esp + 16) == kRandomSet && g_chosen) W32(ctx.esp + 16, kOurRow);
-    tell(ctx, base);
-    if (message == kAddRow && value == kRandomSet) {
-        const X86Context after = ctx;
-        uint32_t text = kernel::CallGuest(ctx, kText, {kSetText, 0});
-        kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, text, kOurRow});
-        ctx = after;
-    } else if (message == kSelected) {
-        g_chosen = ctx.eax == kOurRow;
-        if (g_chosen) ctx.eax = kRandomSet;
-    }
-}
-
-bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
-    constexpr uint32_t kLine = 0x25FC18, kChosenWidget = 0xAC, kWidgetId = 0x18;
-    constexpr uint32_t kTell = 0x72630, kSelected = 0x35, kSetLine = 0x18;
-    uint32_t line = R32(kLine), widget = line && page ? R32(page + kChosenWidget) : 0;
-    if (!widget || R32(widget + kWidgetId) != kSetWidget) return false;
-    const X86Context before = ctx;
-    bool ours = kernel::CallGuest(ctx, kTell, {widget, kSelected, 0, 0}) == kOurRow;
-    if (ours) kernel::CallGuest(ctx, kTell, {line, kSetLine, PcGunTextAt(kSetMeaning, 0), 0});
-    ctx = before;
-    return ours;
 }
 
 void game::HoldFire(X86Context& ctx, uint16_t player, uint32_t action, uint32_t which) {

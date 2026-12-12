@@ -14,6 +14,7 @@
 #include "game/blood.h"
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
+#include "game/level_start.h"
 #include "game/pc_fighters.h"
 #include "game/stains.h"
 #include "kernel/memory.h"
@@ -161,10 +162,9 @@ void DiedAgain(One& one) {
 }  // namespace
 
 void game::UpdateMatchBodies(X86Context&) {
-    static uint32_t last_frame = 0;
-    uint32_t frame = R32(kFrameCount);
-    bool fresh = frame < last_frame;  // a level's start
-    last_frame = frame;
+    static uint32_t last = 0;
+    bool fresh = LevelStarts() != last;
+    last = LevelStarts();
     if (fresh || !R32(kMultiplayer)) {
         ForgetAll();
         return;

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "d3d/key_art.h"
 
@@ -17,5 +18,6 @@ struct KeyPicture {
 };
 
 const KeyPicture& KeyPictureOf(const std::string& key);  // a name of key_art's
+KeyPicture MakePicture(int width, int height, std::vector<uint32_t> bgra);  // of any picture, its sides powers of two
 
 }  // namespace game

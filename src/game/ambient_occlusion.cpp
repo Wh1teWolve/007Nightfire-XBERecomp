@@ -7,6 +7,7 @@
 
 #include "common/options.h"
 #include "d3d/occlusion.h"
+#include "game/bones.h"
 #include "game/scene_pass.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -197,7 +198,11 @@ X86_EXTERN_FUNC(__imp__sub_000690A0);
 X86_FUNC(sub_000690A0) {
     uint32_t at = R32(ctx.esp + kExplosionAt);
     float radius = G<float>(ctx.esp + kExplosionRadius);
-    if (at && radius > 0) AddExplosion(at, radius);
+    if (at && radius > 0) {
+        AddExplosion(at, radius);
+        float place[3] = {G<float>(at), G<float>(at + 4), G<float>(at + 8)};
+        game::BlastBodies(ctx, place, radius);
+    }
     __imp__sub_000690A0(ctx, base);
 }
 
