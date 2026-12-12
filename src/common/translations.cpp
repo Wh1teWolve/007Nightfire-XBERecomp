@@ -45,6 +45,8 @@ constexpr Entry kEntries[] = {
     {"FADED", {u"Délavé", u"Verblasst", u"Sbiadito", u"Desvaído", u"Vervaagd", u"Blek"}},
     {"BLACK AND WHITE", {u"Noir et blanc", u"Schwarzweiß", u"Bianco e nero", u"Blanco y negro", u"Zwart-wit", u"Svartvitt"}},
     {"SEPIA", {u"Sépia", u"Sepia", u"Seppia", u"Sepia", u"Sepia", u"Sepia"}},
+    {"RAGDOLLS", {u"Corps désarticulés", u"Ragdolls", u"Corpi inerti", u"Cuerpos inertes", u"Ragdolls", u"Trasdockor"}},
+    {"FEET ON SLOPES AND STEPS", {u"Pieds sur pentes et marches", u"Füße auf Schrägen und Stufen", u"Piedi su pendii e gradini", u"Pies en cuestas y escalones", u"Voeten op hellingen en treden", u"Fötter på sluttningar och trappsteg"}},
     {"TIGHTER MOVEMENT", {u"Déplacements plus vifs", u"Strafferes Bewegen", u"Movimenti più reattivi", u"Movimiento más ágil", u"Strakkere beweging", u"Stramare rörelser"}},
     {"DISPLAY", {u"Affichage", u"Anzeige", u"Video", u"Pantalla", u"Weergave", u"Bild"}},
     {"GRAPHICS", {u"Graphismes", u"Grafik", u"Grafica", u"Gráficos", u"Grafisch", u"Grafik"}},
