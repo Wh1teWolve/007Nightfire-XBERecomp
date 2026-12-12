@@ -267,13 +267,13 @@ float4 beneath(float4 pos : SV_Position) : SV_Target {
 }
 
 float3 Reflected(float2 px, float3 c, float3 n, float3 up, int kind, float wet, float3 col) {
-    static const float kMirror[8] = {0, 0, 0.6, 0.45, 0, 0.5, 0.5, 0.35};
+    static const float kMirror[8] = {0, 0, 0.6, 0.8, 0, 0.5, 0.5, 0.45};
     if (dot(n, up) < 0.75 && kind != kMetal) return col;
     float share = kMirror[kind] * (kind == kGround || kind == kStone ? wet : 1);
     if (share < 0.01) return col;
     float3 v = normalize(c), hit;
     float met = March(c, reflect(v, n), px, 32, hit);
-    float fresnel = 0.25 + 0.75 * pow(1 - saturate(dot(-v, n)), 3);
+    float fresnel = 0.35 + 0.65 * pow(1 - saturate(dot(-v, n)), 3);
     return lerp(col, hit, saturate(share * fresnel * met));
 }
 

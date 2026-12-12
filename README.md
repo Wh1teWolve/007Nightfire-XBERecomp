@@ -41,6 +41,10 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Contact Shadows** - Adds small shadows right under and beside things, on foot and while driving.
 - **Shot and Explosion Lights** - Muzzle flashes and explosions light up the walls and floor around them, on foot.
 - **Bloom** - Bright lights, flashes and skies glow softly. The HUD is left alone.
+- **Water Effects** - Waves, reflections, depth, glints and foam on water, on foot.
+- **Floor Reflections** - Marble, polished floors and metal mirror the room, and so does wet ground in the rain, on foot.
+- **Snow Effects** - More flakes where it snows, footprints, and snow that sparkles, on foot.
+- **Bumpy Surfaces** - Stone, metal, ground and snow are lit as if their textures were raised, on foot.
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 
