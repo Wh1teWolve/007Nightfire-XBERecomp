@@ -48,7 +48,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Crosshair Stroke Colour** - Black (the default), white, red, green, cyan, blue, yellow, orange or pink.
 - **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses, with its original art read from your game files. It is for the missions on foot.
 - **Multiplayer Name Colours** - Team (the original) gives the names over players their team's colour. Friend or Enemy makes enemies red and the players on your side blue; without teams everyone else is an enemy.
-- The crosshair and the sniper scopes, the opening mission's among them, are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
+- The crosshair, the mark on grapple points and the sniper scopes, the opening mission's among them, are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
 
 ### Effects
 - **Impact Effects** - Bullets kick up dust and smoke in the surface's colour on every solid material, where most of them only flashed.

@@ -3,11 +3,11 @@
 
 struct X86Context;
 
-// The crosshair and the sniper scope drawn for the screen's own pixels, in place of small pictures stretched over it,
+// The crosshair, the sniper scope and the mark on a grapple point drawn for the screen's own pixels, in place of small pictures stretched over it,
 // and the line of health, whose pictures single player has no texture numbers for.
 namespace game {
 
-enum class Sharp : uint8_t { No, Crosshair, Scope, BarFrame, BarHealth, BarArmour };
+enum class Sharp : uint8_t { No, Crosshair, Scope, GrapplePoint, BarFrame, BarHealth, BarArmour };
 
 void MarkSharp(uint32_t item, Sharp what);  // a 2D item, until it is made anew
 void ForgetSharp(uint32_t item);
