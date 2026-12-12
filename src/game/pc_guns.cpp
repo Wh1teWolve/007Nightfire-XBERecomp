@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -10,12 +11,14 @@
 #include <vector>
 
 #include "core/log.h"
+#include "game/bones.h"
 #include "game/pc_guns.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
 // The PC version's guns in first person. A console weapon lends its record and the game runs its figure as ever; the
-// figure's hands and gun parts are not drawn, and one mesh of the PC's gun and hands is drawn where the figure stands.
+// figure's gun parts are not drawn, and the PC's gun is drawn where the figure stands. The figure's arms, which are the
+// character's own, are put on the bones of the PC's hands; a file that doesn't say how has the PC's hands drawn instead.
 // Which PC animation shows, and how far in, follows the console animation the figure plays, so reloads, weapon changes
 // and shots keep the game's own timing. The mesh is skinned here each draw, into the next of a ring of vertex copies:
 // the renderer reads the vertices after the draw is recorded.
@@ -44,6 +47,19 @@ constexpr uint32_t kRigPartCount = 0x29;  // byte
 constexpr uint32_t kAnimationId = 0x70;
 constexpr uint32_t kAnimationFrame = 0x8C;  // float, from 1
 constexpr uint32_t kAnimationFrames = 0xAC;
+
+// the figure's instance (bones.h): its arms are one mesh, a character's, which every weapon's skeleton starts with
+constexpr uint32_t kInstance = 0x58;        // in the +0xB8
+constexpr uint32_t kArmsMesh = 0x30;        // in the instance, the character's
+constexpr uint32_t kSkeletons = 0x1D7578;
+constexpr uint32_t kModelSkeleton = 0x2C;   // byte, in the model
+constexpr uint32_t kSkeletonBones = 2;      // byte
+constexpr uint32_t kArmBones = 37;          // the root, then 18 a side: upper arm, forearm, hand, the fingers
+constexpr uint32_t kArmSide = 18;
+constexpr uint32_t kLeftForearm = 2;
+constexpr uint32_t kLeftSleeve = 37;        // after them, in every weapon's
+constexpr uint32_t kModelRest = 0x24;       // in the model: a matrix a bone, its place the other way round
+constexpr uint32_t kSkinMade = 8;           // in bones::kMade
 
 constexpr uint32_t kGameState = 0x1F662C;
 constexpr uint32_t kPaused = 0x29;  // byte
@@ -86,6 +102,13 @@ enum Role {
 
 struct Bone {
     float m[3][4];
+};
+
+// a bone of the console's first-person arms: the PC bone it goes with, and what takes a point from its joint to where
+// that bone has it at rest
+struct ArmBone {
+    uint32_t bone;
+    Bone fit;
 };
 
 struct Sequence {
@@ -150,6 +173,8 @@ struct Gun {
     } muzzle{}, shells{};  // where the flash and the spent shells come from, at rest
     uint32_t bones = 0;
     Sequence sequences[kRoles];
+    std::vector<ArmBone> arms;  // the console arms' bones, in their order; none if the file hasn't them
+    uint32_t own_groups = 0;    // of the mesh in hand: the gun's, with the PC's sleeves and hands after them
     uint32_t copy = 0;
     uint32_t world_mesh = 0;  // the number of the console mesh its own stands in for
 };
@@ -203,6 +228,7 @@ struct Drawing {
     Gun* gun = nullptr;
     uint32_t figure = 0, player = 0;
     bool drawn = false, inside = false;
+    bool arms = false;  // the figure's own arms are drawn, on the PC's bones
 } g_drawing;
 
 struct Reader {
@@ -267,7 +293,8 @@ void Place(const Placing& p, Bone& bone) {
 
 // "PCG3"; the model in hand; its vertices' count, places at rest and weights, and bones; the bone and place of the
 // muzzle and of the spent shells; the bone count, the animation count and each: frames, frames a second, every bone's
-// matrix by frame, from the place at rest; the model for others' hands and the ground
+// matrix by frame, from the place at rest; the model for others' hands and the ground. Then, if it has them, "ARMS", how
+// many of the first model's groups are the gun, and the console arms' bones
 void Read(Gun& gun) {
     gun.read = true;
     wchar_t path[MAX_PATH];
@@ -298,6 +325,14 @@ void Read(Gun& gun) {
     bool bones = gun.muzzle.bone < gun.bones && gun.shells.bone < gun.bones &&
                  std::all_of(gun.vertex_bones.begin(), gun.vertex_bones.end(), [&](uint8_t b) { return b < gun.bones; });
     gun.good = whole && bones && count == Word(gun.held, 8) && ReadModel(r, gun.world);
+    constexpr uint32_t kArms = 0x534D5241;
+    if (gun.good && r.b.size() - r.p >= 12 && r.Word() == kArms) {
+        gun.own_groups = r.Word();
+        r.Many(gun.arms, r.Word());
+        bool fits = r.ok && gun.arms.size() == kArmBones && gun.own_groups && gun.own_groups <= Word(gun.held, 16) &&
+                    std::all_of(gun.arms.begin(), gun.arms.end(), [&](const ArmBone& a) { return a.bone < gun.bones; });
+        if (!fits) gun.arms.clear();
+    }
     LOGR("pc guns: %ls %s", gun.file, gun.good ? "read" : "is not a gun for this version");
 }
 
@@ -553,6 +588,14 @@ uint32_t EyeMatrix(const Gun& gun, uint32_t figure) {
     return matrix;
 }
 
+bool HasArms(uint32_t figure) {
+    uint32_t body = R32(figure + kFigure), instance = body ? body + kInstance : 0;
+    uint32_t model = instance ? R32(instance + bones::kModel) : 0;
+    if (!model || !R32(instance + kArmsMesh)) return false;
+    uint32_t skeleton = R32(kSkeletons + G<uint8_t>(model + kModelSkeleton) * 4u);
+    return skeleton && G<uint8_t>(skeleton + kSkeletonBones) > kLeftSleeve;
+}
+
 // the sounds that go with an animation's start, and stop with it
 void Sound(X86Context& ctx, uint32_t player, size_t gun, Role before, Role now, uint32_t place) {
     if (before == now) return game::MoveGunSound(player, place);
@@ -597,7 +640,7 @@ void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
         Follow(g_hands[i], gun, Record(gun.record), object,
                G<int16_t>(controller + kRounds + gun.record * kRoundsSize));
         Sound(ctx, i, size_t(&gun - g_guns), before, g_hands[i].role, object + kObjectMatrix + 48);
-        g_drawing = {&gun, object, i, false, false};
+        g_drawing = {&gun, object, i, false, false, !gun.arms.empty() && HasArms(object)};
         return;
     }
     if (g_hands[i].gun) StopGunSound(i);
@@ -649,12 +692,51 @@ void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uin
     for (uint32_t k = 0; k < 3; k++) G<float>(matrix + 48 + k * 4) = at[k];
 }
 
+bool game::PosesHeldArms(uint32_t object) { return g_drawing.arms && g_drawing.figure == object; }
+
+void game::PoseHeldArms(uint32_t instance) {
+    const Gun& gun = *g_drawing.gun;
+    const std::vector<Bone>& pose = g_hands[g_drawing.player].pose;
+    const bones::M eyes = bones::Load(EyeMatrix(gun, g_drawing.figure));
+    uint32_t world = R32(instance + bones::kWorld);
+    if (!world || pose.size() != gun.bones) return;
+    auto columns = [](const Bone& b) {
+        auto column = [&](int c) { return bones::V{b.m[0][c], b.m[1][c], b.m[2][c]}; };
+        return bones::M{{column(0), column(1), column(2)}, column(3)};
+    };
+    std::array<bones::M, kArmBones> placed;
+    for (uint32_t i = 0; i < kArmBones; i++)
+        placed[i] = bones::Then(bones::Then(columns(gun.arms[i].fit), columns(pose[gun.arms[i].bone])), eyes);
+    // the PC's sleeves stay as they are while the hands turn in them, which would wring a wrist: the arm turns as well,
+    // about its length, the bones' z
+    for (uint32_t side : {0u, kArmSide}) {
+        const bones::M fore = placed[side + 2], &hand = placed[side + 3];
+        auto along = [&](int f, int h) { return bones::Dot(bones::Unit(fore.r[f]), bones::Unit(hand.r[h])); };
+        float turn = std::atan2(along(1, 0) - along(0, 1), along(0, 0) + along(1, 1));
+        float c = std::cos(turn), n = std::sin(turn);
+        for (uint32_t bone : {side + 1, side + 2}) {
+            const bones::V x = placed[bone].r[0], y = placed[bone].r[1];
+            placed[bone].r[0] = x * c + y * n;
+            placed[bone].r[1] = y * c - x * n;
+        }
+    }
+    for (uint32_t i = 0; i < kArmBones; i++) bones::Store(world + i * bones::kMatrixSize, placed[i]);
+    // Bond's left sleeve in the missions is partly on a bone of its own, hinged far to the side of the forearm
+    uint32_t rest = R32(R32(instance + bones::kModel) + kModelRest);
+    bones::M sleeve = placed[kLeftForearm];
+    bones::V at = bones::Load(rest + kLeftForearm * bones::kMatrixSize).t -
+                  bones::Load(rest + kLeftSleeve * bones::kMatrixSize).t;
+    sleeve.t = sleeve.t + sleeve.r[0] * at.x + sleeve.r[1] * at.y + sleeve.r[2] * at.z;
+    bones::Store(world + kLeftSleeve * bones::kMatrixSize, sleeve);
+    W32(instance + bones::kMade, R32(instance + bones::kMade) & ~kSkinMade);
+}
+
 void game::EndHeldGun() { g_drawing = {}; }
 
 bool game::DrawHeldGun(X86Context& ctx, uint32_t item) {
     if (!g_drawing.gun || g_drawing.inside) return false;
     uint32_t mesh = item ? R32(item + 4) : 0;
-    if (g_drawing.drawn || !mesh) return true;
+    if (g_drawing.drawn || !mesh) return !g_drawing.arms;
     g_drawing.drawn = true;
     Gun& gun = *g_drawing.gun;
     Layout l(gun.held);
@@ -664,11 +746,12 @@ bool game::DrawHeldGun(X86Context& ctx, uint32_t item) {
     W32(kVertexBuffers + gun.held.vertex_buffer * 0x24 + 4, vertices);
     uint32_t own = R32(kMeshes + mesh * 4);
     W32(kMeshes + mesh * 4, gun.held.data);
+    W32(gun.held.data + 0x10, g_drawing.arms ? gun.own_groups : l.groups);
     g_drawing.inside = true;
     kernel::CallGuest(ctx, kDrawMesh, {item, EyeMatrix(gun, g_drawing.figure), 0});
     g_drawing.inside = false;
     W32(kMeshes + mesh * 4, own);
-    return true;
+    return !g_drawing.arms;  // which the game draws next
 }
 
 uint32_t game::WorldGun(X86Context& ctx, uint32_t mesh) {

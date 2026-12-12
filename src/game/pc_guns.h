@@ -53,6 +53,10 @@ uint32_t LendMissionGun(X86Context& ctx);  // the level is loaded: its mesh's re
 uint32_t MissionGunLender();               // the console weapon whose figure and sounds it uses, 0 while it is not there
 bool MissionGunInHand();
 
+// the figure's bones have just been posed for its draw: its arms go where the PC's hands are
+bool PosesHeldArms(uint32_t object);
+void PoseHeldArms(uint32_t instance);
+
 void FreePcGuns(X86Context& ctx);  // the level's tables are about to empty
 void ForgetPcGunBuffers();         // the engine let every buffer go
 
