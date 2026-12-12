@@ -19,9 +19,9 @@
 // outfit), as DXT1 files in xray\ beside nightfire.exe that tools/xray/make_xray.py makes from the player's own PC
 // disc. They are the game's art, so they are not in git.
 //
-// A loaded texture keeps its "KXT" record in memory: the name at +0x34, and at +0x54 the D3D texture the loader
-// (0xDDF90) made over the pixels that follow. The pixels are written over in place and the texture marked for
-// upload again; turning x-ray off puts the saved pixels back.
+// A loaded texture keeps its "KXT" record in memory: the name at +0x34, and at +0x54 the number of the texture the
+// loader (0xDDF90) made over the pixels that follow, in the engine's table of D3D textures (0x2CC400). The pixels are written over in place and
+// the texture marked for upload again; turning x-ray off puts the saved pixels back.
 //
 // Where the console's clothes hide no body (the party girls' floor-length gowns), x-ray draws another mesh instead:
 // the console character with the PC's underwear body in place of the gown, skinned to the console skeleton, from
@@ -53,6 +53,7 @@ constexpr uint16_t kXray = 3;
 constexpr uint32_t kRecordMagic = 0x0654584B;  // "KXT" 6
 constexpr uint32_t kRecordName = 0x34;
 constexpr uint32_t kRecordTexture = 0x54;
+constexpr uint32_t kD3DTextures = 0x2CC400;  // the engine's textures by number, 0x24 apart
 constexpr uint32_t kNameSize = 0x20;
 constexpr uint32_t kDxt1 = 0x0C;
 
@@ -84,7 +85,8 @@ struct MeshSwap {
 struct Built {
     uint32_t mesh, original, record, memory, size;
     uint32_t vertex_buffer, index_buffer;
-    std::vector<uint32_t> slots;  // its textures' table slots
+    std::vector<uint32_t> slots;     // its textures' records' table slots
+    std::vector<uint32_t> textures;  // and their numbers in the engine's table
 };
 
 constexpr uint32_t kMeshMagic = 0x0645584B;  // "KXE" 6
@@ -94,11 +96,17 @@ constexpr uint32_t kTextureCount = 0x19480C;
 constexpr uint32_t kTableSize = 0x800;
 constexpr uint32_t kMakeVertexBuffer = 0xE4680;  // (count, data, skinned, 0)
 constexpr uint32_t kMakeIndexBuffer = 0xE4890;   // (count, data)
+constexpr uint32_t kMakeTexture = 0xE4400;       // (width, height, format, levels, pixels, 0), a number or 0
+constexpr uint32_t kFreeTexture = 0xE4F00;       // (number)
+constexpr uint32_t kMakeDxt1 = 3;
 constexpr uint32_t kFreeVertexBuffer = 0xE64C0;  // (buffer)
 constexpr uint32_t kRelease = 0x1050B0;          // a D3D resource, stdcall
 constexpr uint32_t kIndexBuffers = 0x2F0CF8;     // 0x1C apart; the resource first, its size at +8
 constexpr uint32_t kIndexBufferBytes = 0x2C6FD8;
 constexpr uint32_t kVertexSize = 32;
+
+// the D3D texture a number stands for
+uint32_t D3DTexture(uint32_t number) { return number && number < kTableSize ? R32(kD3DTextures + number * 0x24) : 0; }
 
 std::vector<Swap> g_swaps;
 std::vector<MeshSwap> g_meshes;
@@ -238,34 +246,29 @@ void Build(X86Context& ctx, const MeshSwap& m, uint32_t mesh, uint32_t original)
         return;
     }
     std::memcpy(&G<uint8_t>(memory), m.record.data(), m.record.size());
-    Built b{mesh, original, memory, memory, uint32_t(at), 0, 0, {}};
+    Built b{mesh, original, memory, memory, uint32_t(at), 0, 0, {}, {}};
     for (size_t i = 0; i < m.textures.size(); i++) {
         const auto& t = m.textures[i];
         uint32_t like = R32(kTextures + G<uint16_t>(table + t.like_group * 12) * 4);
-        uint32_t header = like ? R32(like + kRecordTexture) : 0;
         uint32_t slot = FreeSlot();
-        int wbits = std::countr_zero(t.width), hbits = std::countr_zero(t.height);
-        if (!header || !slot || (1u << wbits) != t.width || (1u << hbits) != t.height) {
-            LOGR("xray: no texture for a mesh to copy, or no slot for it");
+        // the record copied from one of the mesh's own; levels down to 4 pixels, as the game's textures have
+        uint32_t record = memory + uint32_t(heads + i * 0x80), data = memory + uint32_t(pixels[i]);
+        uint32_t levels = std::max(std::bit_width(std::min(t.width, t.height)), 3) - 2;
+        std::memcpy(&G<uint8_t>(data), t.dxt.data(), t.dxt.size());
+        uint32_t number = like && slot ? kernel::CallGuest(ctx, kMakeTexture, {t.width, t.height, kMakeDxt1, levels, data, 0}) : 0;
+        if (!number) {
+            LOGR("xray: no room for a mesh's texture");
             for (uint32_t s : b.slots) W32(kTextures + s * 4, 0);
+            for (uint32_t n : b.textures) kernel::CallGuest(ctx, kFreeTexture, {n});
             mem::FreeContiguous(memory);
             return;
         }
-        // the record and D3D header copied from one of the mesh's own, as a DXT1 texture of this size, every level
-        uint32_t record = memory + uint32_t(heads + i * 0x80), head = record + 0x60, data = memory + uint32_t(pixels[i]);
-        std::memcpy(&G<uint8_t>(record), &G<uint8_t>(like), 0x58);
+        std::memcpy(&G<uint8_t>(record), &G<uint8_t>(like), 0x54);
         W32(record + 0x24, 1);  // one picture
         W32(record + 0x28, 1);
-        W32(record + kRecordTexture, head);
-        std::memcpy(&G<uint8_t>(head), &G<uint8_t>(header), 20);
-        uint32_t levels = std::min(std::max(wbits, hbits) + 1, 15);
-        W32(head + 4, mem::PhysicalFromVirtual(data));
-        W32(head + 12, (R32(header + 12) & 0xFF) | kDxt1 << 8 | levels << 16 | wbits << 20 | hbits << 24 | (R32(header + 12) & 0xF0000000));
-        W32(head + 16, 0);
-        gpu::TextureDesc d;
-        gpu::Describe(head, d);
-        std::memcpy(&G<uint8_t>(data), t.dxt.data(), std::min<size_t>(gpu::TotalSize(d), t.dxt.size()));
-        gpu::MarkDirty(head);
+        W32(record + kRecordTexture, number);
+        gpu::MarkDirty(D3DTexture(number));
+        b.textures.push_back(number);
         W32(kTextures + slot * 4, record);
         b.slots.push_back(slot);
     }
@@ -298,6 +301,7 @@ void FreeBuilt(X86Context& ctx) {
             W32(slot, 0);
             W32(slot + 8, 0);
         }
+        for (uint32_t n : b.textures) kernel::CallGuest(ctx, kFreeTexture, {n});
         for (uint32_t s : b.slots)
             if (R32(kTextures + s * 4) - b.memory < b.size) W32(kTextures + s * 4, 0);
         mem::FreeContiguous(b.memory);
@@ -324,7 +328,7 @@ void Apply() {
                 const Swap& s = g_swaps[i];
                 if (s.name != name) continue;
                 gpu::TextureDesc d;
-                uint32_t texture = R32(record + kRecordTexture);
+                uint32_t texture = D3DTexture(R32(record + kRecordTexture));
                 if (!gpu::Describe(texture, d) || d.format != kDxt1 || d.width != s.width || d.height != s.height) {
                     LOGR("xray: %s is not a %ux%u DXT1 texture here", name, s.width, s.height);
                     break;
@@ -350,7 +354,7 @@ void Restore() {
             std::memcmp(&G<uint8_t>(a.data), s.dxt.data(), a.saved.size()))
             continue;
         std::memcpy(&G<uint8_t>(a.data), a.saved.data(), a.saved.size());
-        gpu::MarkDirty(R32(a.record + kRecordTexture));
+        gpu::MarkDirty(D3DTexture(R32(a.record + kRecordTexture)));
     }
     g_applied.clear();
 }
@@ -439,11 +443,14 @@ X86_FUNC(sub_000DDE50) {
         if (R32(kMeshes + b.mesh * 4) == b.record) W32(kMeshes + b.mesh * 4, b.original);
 }
 
-// every vertex and index buffer let go: the swaps' with them
+// every texture, vertex and index buffer let go: the swaps' with them
 X86_EXTERN_FUNC(__imp__sub_000E7370);
 X86_FUNC(sub_000E7370) {
     __imp__sub_000E7370(ctx, base);
-    for (Built& b : g_built) b.vertex_buffer = b.index_buffer = 0;
+    for (Built& b : g_built) {
+        b.vertex_buffer = b.index_buffer = 0;
+        b.textures.clear();
+    }
 }
 
 // the mesh and texture tables emptied for a level
