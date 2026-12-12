@@ -116,6 +116,7 @@ struct Options {
     bool infinite_ammo = false;
     bool noclip = false;
     uint32_t debug_level = 0;  // the level the debug page asked for, default.xbe's id, until default.xbe starts it
+    uint32_t driving_cheats = 0;  // those on, DrivingCheat (common/driving_cheats.h)
     // the HUD (src/game/sharp_hud.cpp, src/game/health_bar.cpp, src/game/name_colours.cpp)
     uint32_t crosshair_colour = 0;  // 0 the game's red, then green, cyan, blue, yellow, orange, pink, white, black
     uint32_t crosshair_size = 100;  // percent of the game's, 50 to 300
