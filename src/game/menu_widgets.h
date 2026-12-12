@@ -8,7 +8,7 @@
 // from a definition, then sent their properties and finished.
 namespace game::widgets {
 
-enum Type : uint8_t { kText = 5, kList = 6, kRegion = 13 };  // a text can show a picture instead
+enum Type : uint8_t { kText = 5, kList = 6, kSelector = 9, kRegion = 13 };  // a text can show a picture instead
 
 struct Place {
     int x, y, w, h;
@@ -21,7 +21,8 @@ constexpr uint32_t kTextColour = 0x1B;
 constexpr uint32_t kSelectedColour = 0x1C;
 constexpr uint32_t kOutline = 0x62;  // 0: no dark copies around a text or a list's rows
 constexpr uint32_t kSetFlags = 0x2B;
-constexpr uint32_t kSelectable = 4;
+constexpr uint32_t kSelectable = 4, kStill = 6, kAway = 7;  // not to be selected, and hidden too
+constexpr uint32_t kSetStyle = 0x23;
 
 constexpr uint32_t kPlainId = 0x10000001;  // the file's still texts and images
 constexpr uint32_t kSand = 0x645A49FF;     // what the loader makes of the file's text colour

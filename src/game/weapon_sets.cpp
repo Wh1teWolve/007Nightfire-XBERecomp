@@ -1,6 +1,8 @@
 // PC Weapons and Custom among the multiplayer weapon sets. The game keeps either as Random, whose five weapons it picks
 // anew for each match and which are ours instead. Custom's are picked on the Player Mods page itself: confirmed with
-// Custom chosen, it opens again with a weapon in each of its five rows.
+// Custom chosen, it opens again with a weapon in each of its five rows and in a sixth of ours. The sixth weapon is the
+// word after the set's five, which the game leaves empty; it counts to five everywhere, so what it does with the others
+// is done for it here.
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -9,11 +11,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "app/app.h"
 #include "common/options.h"
 #include "common/translations.h"
 #include "core/log.h"
+#include "game/menu_widgets.h"
 #include "game/pc_guns.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
@@ -27,8 +31,10 @@ using kernel::W32;
 constexpr uint32_t kMultiplayer = 0x260018;
 constexpr uint32_t kWeaponSet = 0x26004C;
 constexpr uint32_t kRandomSet = 10;
-constexpr uint32_t kRandomWeapons = 0x17E63C;  // 5 words: the starting weapon first
-constexpr uint32_t kPlaces = 5;
+constexpr uint32_t kRandomWeapons = 0x17E63C;  // 5 words: the starting weapon first; then an unused one
+constexpr uint32_t kGamePlaces = 5, kPlaces = 6;
+constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C;
+constexpr uint32_t kRecordBase = 0x02;  // word: the weapon it is a mode of
 constexpr uint32_t kRecordName = 0x38;
 
 constexpr uint32_t kText = 0x6D460;        // (id, 0)
@@ -59,7 +65,8 @@ struct Row {
                               {kSetWidget, kWeaponSet},
                               {0x10000080, 0x260054},
                               {0x1000008C, 0x260060},
-                              {0x1000008D, 0x26005C}};
+                              {0x1000008D, 0x26005C},
+                              {0x10000A60, 0}};  // ours, hidden among the mods
 constexpr uint32_t kTitleId = 0x10000001;  // the first label with it; the next is the line of buttons
 
 // widgets
@@ -80,6 +87,7 @@ bool g_to_top = false;                                       // and starts on it
 
 constexpr uint32_t kRonin = 0x52;       // nobody starts with one
 constexpr uint32_t kScopedSg552 = 0x19;  // named as the one without
+constexpr uint32_t kP99 = 0x06, kTacticalSniper = 0x1E;
 // what Custom offers: those Random draws from, which every match has loaded, and the PC's
 constexpr uint32_t kChoices[] = {
     0x02, 0x06, 0x0A, 0x0C, 0x0E, 0x10, 0x42,        // pistols
@@ -139,7 +147,8 @@ std::array<uint32_t, kPlaces + 1> g_own_labels{};  // the game's own texts, 0 wh
 
 void Relabel(X86Context& ctx, uint32_t page, bool picking) {
     constexpr std::string_view kOurs[] = {"Custom Weapons", "Starting Weapon", "Weapon 2",
-                                          "Weapon 3",       "Weapon 4",        "Weapon 5"};
+                                          "Weapon 3",       "Weapon 4",        "Weapon 5",
+                                          "Weapon 6"};
     static_assert(std::size(kOurs) == kPlaces + 1);
     for (uint32_t i = 0; i <= kPlaces; i++) {
         uint32_t label = Child(page, i ? kRows[i - 1].widget : kTitleId, kLabel);
@@ -151,7 +160,15 @@ void Relabel(X86Context& ctx, uint32_t page, bool picking) {
     }
 }
 
+void ShowSixthRow(X86Context& ctx, uint32_t page, bool shown) {
+    using namespace game::widgets;
+    uint32_t id = kRows[kGamePlaces].widget;
+    Post(ctx, Child(page, id, kLabel), kSetFlags, shown ? kStill : kAway);
+    Post(ctx, Child(page, id, ::kSelector), kSetFlags, shown ? kSelectable : kAway);
+}
+
 void ShowPicks(X86Context& ctx, uint32_t player, uint32_t page) {
+    ShowSixthRow(ctx, page, true);
     for (uint32_t place = 0; place < kPlaces; place++) {
         uint32_t widget = kRows[place].widget;
         kernel::CallGuest(ctx, kTellWidget, {player, widget, kClearRows, 0, 0});
@@ -170,7 +187,198 @@ void KeepPicks(X86Context& ctx, uint32_t player) {
     app::Save();
 }
 
+// of a set of ours
+game::MatchWeapons OwnWeapons() {
+    game::MatchWeapons weapons = {kP99, game::kPcGun, game::kPcGun + 1, game::kPcGun + 2, kTacticalSniper, 0};
+    if (g_set == kCustom)
+        for (uint32_t place = 0; place < kPlaces; place++) weapons[place] = Choice(place);
+    return weapons;
+}
+
+// the match's, by its record; 0 for a set without
+uint32_t SixthWeapon() {
+    if (!R32(kMultiplayer) || R32(kWeaponSet) != kRandomSet) return 0;
+    return G<uint16_t>(kRandomWeapons + kGamePlaces * 2);
+}
+
+// a level's things are records one after the other: kind, position, then pairs of a trait and its value
+constexpr uint32_t kThingKind = 0x08, kThingAt = 0x0C, kThingTraits = 0x48, kThingSize = 0x4C;
+constexpr uint32_t kPickup = 0xF0;
+// what lies there, a pickup's trait 0: a place of the set, the starting weapon's first. The sixth is ours.
+constexpr uint32_t kWhat = 0, kFirstPlace = 7, kSixthPlace = kFirstPlace + kGamePlaces;
+constexpr uint32_t kOtherPlace = kFirstPlace + 1;  // any the game knows
+bool g_laying_sixth = false;
+
+struct Spot {
+    uint32_t what;  // where its trait is
+    uint32_t was;
+    std::array<float, 3> at;
+    uint32_t place;  // of the set, from 0
+};
+std::vector<Spot> g_changed;
+
+std::vector<Spot> Spots(uint32_t list, uint32_t size) {
+    std::vector<Spot> spots;
+    for (uint32_t r = list, end = list + size; r + kThingSize <= end; r += kThingSize + R32(r + kThingTraits) * 8) {
+        for (uint32_t i = 0; G<uint16_t>(r + kThingKind) == kPickup && i < R32(r + kThingTraits); i++) {
+            uint32_t pair = r + kThingSize + i * 8, what = R32(pair + 4);
+            if (R32(pair) != kWhat || what < kFirstPlace || what >= kSixthPlace) continue;
+            spots.push_back({pair + 4, what, {G<float>(r + kThingAt), G<float>(r + kThingAt + 4), G<float>(r + kThingAt + 8)}, what - kFirstPlace});
+        }
+    }
+    return spots;
+}
+
+// One more spot for a weapon, from the one with the most, the last of which only the starting weapon gives up: the spot
+// farthest from those it has. The same on every copy of a LAN match.
+bool TakeSpot(std::vector<Spot>& spots, uint32_t place) {
+    std::array<uint32_t, kPlaces> count{};
+    for (const Spot& s : spots) count[s.place]++;
+    uint32_t from = kPlaces;
+    for (uint32_t p = 0; p < kGamePlaces; p++)
+        if (p != place && count[p] > (p ? 1u : 0u) && (from == kPlaces || count[p] > count[from])) from = p;
+    if (from == kPlaces) return false;
+    Spot* best = nullptr;
+    float farthest = -1;
+    for (Spot& s : spots) {
+        if (s.place != from) continue;
+        float nearest = 1e12f;
+        for (const Spot& other : spots) {
+            if (other.place != place) continue;
+            float square = 0;
+            for (size_t a = 0; a < 3; a++) square += (s.at[a] - other.at[a]) * (s.at[a] - other.at[a]);
+            nearest = (std::min)(nearest, square);
+        }
+        if (nearest > farthest) best = &s, farthest = nearest;
+    }
+    best->place = place;
+    return true;
+}
+
+// what a player or a computer player carries, 12 bytes a weapon: the rounds in it, a word, then whether he has it
+constexpr uint32_t kType = 0xDB, kComputer = 2, kPlayer = 3;
+constexpr uint32_t kHandWeapon = 0xB8, kOwn = 0xBC;
+uint32_t Carried(uint32_t who, uint32_t weapon) {
+    uint32_t own = R32(who + kOwn), base = G<uint16_t>(kRecords + weapon * kRecordSize + kRecordBase);
+    return (G<uint8_t>(who + kType) == kPlayer ? own + 0x15C : R32(own + 0x974) + 0x138) + base * 12;
+}
+bool Has(uint32_t who, uint32_t weapon) { return G<uint8_t>(Carried(who, weapon) + 2); }
+
+// the weapons to find he has, a bit each
+uint32_t Found(uint32_t who) {
+    uint32_t found = 0;
+    for (uint32_t place = 1; place < kGamePlaces; place++)
+        if (Has(who, G<uint16_t>(kRandomWeapons + place * 2))) found |= 1u << place;
+    return found;
+}
+
+void GiveSixth(X86Context& ctx, uint32_t who, uint32_t sixth) {
+    constexpr uint32_t kOneAtATime = 0x260054;  // the mod: a weapon found takes the last one's place
+    constexpr uint32_t kGive = 0xBA5E0, kGiveComputer = 0x1E6F0;  // (its own, weapon, rounds)
+    constexpr uint32_t kTakeOut = 0x1E470;                        // (its own, weapon, 0, 0)
+    constexpr uint32_t kRounds = 999, kInHand = 0x52, kWanted = 0x53;
+    bool player = G<uint8_t>(who + kType) == kPlayer;
+    uint32_t own = R32(who + kOwn), last = G<uint16_t>(kRandomWeapons + (kGamePlaces - 1) * 2);
+    if (!(kernel::CallGuest(ctx, player ? kGive : kGiveComputer, {own, sixth, kRounds}) & 0xFF)) return;
+    if (R32(kOneAtATime) && Has(who, last)) {
+        uint32_t carried = Carried(who, last), hand = R32(who + kHandWeapon);
+        G<uint16_t>(carried) = 0;
+        G<uint8_t>(carried + 2) = 0;
+        if (player && G<uint8_t>(hand + kInHand) == last) G<uint8_t>(hand + kWanted) = uint8_t(sixth);
+    }
+    if (!player) kernel::CallGuest(ctx, kTakeOut, {own, sixth, 0, 0});
+}
+
 }  // namespace
+
+void game::AddSixthRow(X86Context& ctx, uint32_t record, uint32_t finished) {
+    using namespace game::widgets;
+    constexpr uint32_t kRecordPage = 0x1BC;
+    constexpr uint32_t kChosen = 0x73330FC0;  // the colour of the row that is
+    // a font, and a selector's are centered
+    static constexpr char kRowStyle[] = "\xFF\x03", kChoiceStyle[] = "\xFF\x03\xFE\x03";
+    constexpr Place kLabelAt = {54, 303, 227, 16, 26}, kChoiceAt = {321, 303, 246, 16, 25};  // the rows are 32 apart
+    constexpr uint32_t kMoves = 3;  // left and right change it
+    const Row& sixth = kRows[kGamePlaces];
+    if (R32(finished + kId) != kRows[kGamePlaces - 1].widget || G<uint8_t>(finished + kClass) != ::kSelector) return;
+    uint32_t page = R32(record + kRecordPage);
+    if (!page || R32(page + kId) != kModsPage || Child(page, sixth.widget, ::kSelector)) return;
+    static const uint32_t styles = [] {
+        uint32_t at = mem::AllocSystem(sizeof kRowStyle + sizeof kChoiceStyle);
+        std::memcpy(&G<char>(at), kRowStyle, sizeof kRowStyle);
+        std::memcpy(&G<char>(at + sizeof kRowStyle), kChoiceStyle, sizeof kChoiceStyle);
+        return at;
+    }();
+    for (bool choice : {false, true}) {
+        uint32_t widget = Make(ctx, record, sixth.widget, choice ? Type::kSelector : Type::kText, choice ? kChoiceAt : kLabelAt, choice ? kMoves : 0);
+        Post(ctx, widget, kSetStyle, choice ? styles + uint32_t(sizeof kRowStyle) : styles);
+        Post(ctx, widget, kTextColour, kSand);
+        Post(ctx, widget, kSelectedColour, kChosen);
+        Post(ctx, widget, kSetFlags, kAway);
+        Finish(ctx, record, widget);
+    }
+}
+
+// Custom's sixth weapon gets its share of the spots the level has for the others, and one that has none, as on some of
+// the PC version's maps, gets two
+void game::ShareWeaponPlaces(uint32_t list, uint32_t size) {
+    constexpr uint32_t kLeast = 2;
+    if (!SixthWeapon()) return;
+    std::vector<Spot> spots = Spots(list, size);
+    for (uint32_t place = 1; place < kPlaces; place++) {
+        if (std::ranges::any_of(spots, [&](const Spot& s) { return s.place == place; })) continue;
+        uint32_t share = place < kGamePlaces ? kLeast : (std::max)(kLeast, uint32_t(spots.size() + kPlaces / 2) / kPlaces);
+        for (uint32_t i = 0; i < share; i++) TakeSpot(spots, place);
+    }
+    std::array<uint32_t, kPlaces> count{};
+    for (const Spot& s : spots) {
+        count[s.place]++;
+        if (s.place + kFirstPlace == s.was) continue;
+        W32(s.what, s.place + kFirstPlace);
+        g_changed.push_back(s);
+    }
+    if (!spots.empty())
+        LOGR("weapon sets: places for each weapon %u %u %u %u %u %u", count[0], count[1], count[2], count[3], count[4], count[5]);
+}
+
+void game::PutBackWeaponPlaces() {
+    for (const Spot& s : g_changed) W32(s.what, s.was);
+    g_changed.clear();
+}
+
+// lays a pickup, cdecl (where, turned, 0, mesh, what, weapon, rounds, ...): the sixth goes the way of the others
+X86_EXTERN_FUNC(__imp__sub_000A7380);
+X86_FUNC(sub_000A7380) {
+    uint32_t what = ctx.esp + 0x14;
+    g_laying_sixth = SixthWeapon() && R32(what) == kSixthPlace;
+    if (g_laying_sixth) W32(what, kOtherPlace);
+    __imp__sub_000A7380(ctx, base);
+    g_laying_sixth = false;
+}
+
+// and one of the set's, cdecl (matrix, where, its place in the set from 7), which looks it up among the set's words
+X86_EXTERN_FUNC(__imp__sub_000A80B0);
+X86_FUNC(sub_000A80B0) {
+    if (g_laying_sixth) W32(ctx.esp + 0x0C, kSixthPlace);
+    __imp__sub_000A80B0(ctx, base);
+}
+
+// a team scores, cdecl (what with, the score, ...): who did it gets the set's next weapon, the sixth after the others
+X86_EXTERN_FUNC(__imp__sub_000A0EC0);
+X86_FUNC(sub_000A0EC0) {
+    constexpr uint32_t kScorer = 0x08, kState = 0xD0, kUp = 1;
+    constexpr uint32_t kIsDown = 0x1A190;  // (a computer player)
+    uint32_t who = R32(R32(ctx.esp + 8) + kScorer), sixth = SixthWeapon();
+    uint8_t type = who ? G<uint8_t>(who + kType) : 0;
+    if (!sixth || (type != kPlayer && type != kComputer)) return __imp__sub_000A0EC0(ctx, base);
+    uint32_t found = Found(who);
+    __imp__sub_000A0EC0(ctx, base);
+    if (Found(who) != found || Has(who, sixth)) return;
+    const X86Context after = ctx;
+    bool up = type == kPlayer ? G<uint16_t>(who + kState) == kUp : !(kernel::CallGuest(ctx, kIsDown, {who}) & 0xFF);
+    if (up) GiveSixth(ctx, who, sixth);
+    ctx = after;
+}
 
 void game::TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, uint8_t*)) {
     uint32_t page = R32(ctx.esp + 4), message = R32(ctx.esp + 12), value = R32(ctx.esp + 20);
@@ -204,7 +412,7 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
     } else if (id == kSetWidget) {
         uint32_t chosen = kernel::CallGuest(ctx, kTell, {widget, kSelected, 0, 0});
         if (chosen == kPc) text = Text("Fight with guns from the PC version.");
-        if (chosen == kCustom) text = Text("Five weapons of your choice. Confirm to pick them.");
+        if (chosen == kCustom) text = Text("Six weapons of your choice. Confirm to pick them.");
     }
     if (text) kernel::CallGuest(ctx, kTell, {line, kSetText, text, 0});
     ctx = before;
@@ -229,8 +437,10 @@ game::MatchWeapons game::PickMatchWeapons(X86Context& ctx) {
     kernel::CallGuest(ctx, kFillRandom, {});
     W32(kMultiplayer, multiplayer);
     ctx = before;
-    MatchWeapons weapons;
-    for (uint32_t place = 0; place < kPlaces; place++) weapons[place] = G<uint16_t>(kRandomWeapons + place * 2);
+    // the PC guns by their own numbers, not the records lent to them
+    if (g_set == kCustom || (g_set == kPc && game::PcGunsOffered())) return OwnWeapons();
+    MatchWeapons weapons{};
+    for (uint32_t place = 0; place < kGamePlaces; place++) weapons[place] = G<uint16_t>(kRandomWeapons + place * 2);
     return weapons;
 }
 
@@ -254,6 +464,7 @@ X86_FUNC(sub_0008A3F0) {
             return kernel::Return(ctx, 1, 0);
         }
         Relabel(ctx, page, false);
+        ShowSixthRow(ctx, page, false);
         ctx = before;
     } else if (message == kConfirmed && g_picking) {
         KeepPicks(ctx, player);
@@ -264,7 +475,7 @@ X86_FUNC(sub_0008A3F0) {
         uint32_t set = kernel::CallGuest(ctx, kTellWidget, {player, kSetWidget, kSelected, 0, 0});
         if (set == kRandomSet && g_set == kCustom) {
             for (const Row& row : kRows)
-                W32(row.value, kernel::CallGuest(ctx, kTellWidget, {player, row.widget, kSelected, 0, 0}));
+                if (row.value) W32(row.value, kernel::CallGuest(ctx, kTellWidget, {player, row.widget, kSelected, 0, 0}));
             g_pick_next = true;
             kernel::CallGuest(ctx, kTellMenus, {menus, kOpenPage, kModsPage, 0});
             g_to_top = true;
@@ -280,15 +491,12 @@ X86_FUNC(sub_0008A3F0) {
 X86_EXTERN_FUNC(__imp__sub_000A8030);
 X86_FUNC(sub_000A8030) {
     __imp__sub_000A8030(ctx, base);
+    G<uint16_t>(kRandomWeapons + kGamePlaces * 2) = 0;
     if (!R32(kMultiplayer) && game::MissionGunLender()) return;
     game::TakeBackPcGuns();
     if (!R32(kMultiplayer) || R32(kWeaponSet) != kRandomSet || (g_set == kRandom && !g_given)) return;
-    constexpr uint32_t kP99 = 0x06, kTacticalSniper = 0x1E;
-    std::array<uint32_t, kPlaces> weapons = {kP99, game::kPcGun, game::kPcGun + 1, game::kPcGun + 2, kTacticalSniper};
     if (g_set == kPc && !g_given && !game::PcGunsOffered()) return;
-    if (g_set == kCustom)
-        for (uint32_t place = 0; place < kPlaces; place++) weapons[place] = Choice(place);
-    if (g_given) weapons = *g_given;
+    game::MatchWeapons weapons = g_given ? *g_given : OwnWeapons();
     for (uint32_t& weapon : weapons)
         if (weapon >= game::kPcGun && !game::PcGunsOffered()) weapon = kP99;
     game::LendPcGuns(weapons);

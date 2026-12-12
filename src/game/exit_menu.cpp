@@ -235,6 +235,7 @@ X86_FUNC(sub_00092C40) {
         // the pause menu's OPTIONS tab is made the same way, from SCORE (options_menu.cpp)
         if (message == kMakeWidget && a) game::LatchScoreTab(record, a, ctx.eax);
         if (message == kFinishWidget && a) game::EnsureRecompTab(ctx, record, a);
+        if (message == kFinishWidget && a) game::AddSixthRow(ctx, record, a);
         return;
     }
     uint32_t id = R32(a + kDefId);

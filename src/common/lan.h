@@ -35,7 +35,7 @@ struct Rules {
     uint8_t options[kOptionsSize];  // the game's own block
     uint32_t pc_map;                // 0 none
     uint32_t weapon_set;
-    std::array<uint32_t, 5> weapons;  // for the sets the game keeps as Random
+    std::array<uint32_t, 6> weapons;  // for the sets the game keeps as Random, the last 0 but for Custom
     uint32_t tight_movement;
 };
 

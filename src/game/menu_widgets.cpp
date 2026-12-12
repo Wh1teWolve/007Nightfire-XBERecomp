@@ -19,12 +19,8 @@ constexpr uint32_t kPostMessage = 0x72630;    // (widget, message, a, b)
 constexpr uint32_t kPageMessage = 0x95820;    // (page, message, a, b)
 constexpr uint32_t kMakeWidget = 0x42;
 constexpr uint32_t kFinishWidget = 0x51;
-constexpr uint32_t kSetStyle = 0x23;
 constexpr uint32_t kSetImage = 0x24;
 constexpr uint32_t kImagePart = 0x2D;  // (left << 16 | top, width - 1 << 16 | height - 1)
-// flags: 1 hidden, 2 not selectable
-constexpr uint32_t kStill = 6;
-constexpr uint32_t kAway = 7;
 constexpr uint32_t kPlainImage = 0x7F7F7FFF;
 
 constexpr uint32_t kDefSize = 0x24;  // a widget's definition, as 0x70D40 reads it

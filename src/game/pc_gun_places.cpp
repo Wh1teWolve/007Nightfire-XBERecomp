@@ -3,6 +3,7 @@
 
 #include "core/log.h"
 #include "game/pc_guns.h"
+#include "game/weapon_sets.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -97,7 +98,9 @@ X86_FUNC(sub_000A66F0) {
         if (mesh && p.level == R32(kLevel)) place = &p;
     if (mesh) LikeItsLender();
     if (place && size > 4) ArmGuards(*place, list + 4, size - 4);
+    if (size > 4) game::ShareWeaponPlaces(list + 4, size - 4);
     __imp__sub_000A66F0(ctx, base);
+    game::PutBackWeaponPlaces();
     if (!place) return;
     const X86Context after = ctx;
     Lay(ctx, *place, mesh);

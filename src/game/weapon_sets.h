@@ -18,8 +18,14 @@ bool ExplainWeaponSet(X86Context& ctx, uint32_t page);
 // the set's name where the page before a match asks for Random's, 0 for the game's own
 uint32_t WeaponSetText(uint32_t id, uint32_t from);
 
+// Custom has a weapon more than the game's sets: a row for it on the Player Mods page, made as the loader finishes the
+// page's last (exit_menu.cpp), and places in the level, whose records (pc_gun_places.cpp) are changed while they are read
+void AddSixthRow(X86Context& ctx, uint32_t record, uint32_t finished);
+void ShareWeaponPlaces(uint32_t list, uint32_t size);
+void PutBackWeaponPlaces();
+
 // for a LAN match, whose weapons everyone has from the host
-using MatchWeapons = std::array<uint32_t, 5>;
+using MatchWeapons = std::array<uint32_t, 6>;  // the last 0 but for Custom
 uint32_t MatchWeaponSet();  // which of those the game keeps as Random
 void SetMatchWeaponSet(uint32_t set);
 MatchWeapons PickMatchWeapons(X86Context& ctx);      // what Random would have for the next match

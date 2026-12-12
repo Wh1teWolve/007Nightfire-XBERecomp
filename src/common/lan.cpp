@@ -31,7 +31,7 @@ namespace {
 
 using namespace lan;
 
-constexpr uint32_t kMagic = 0x314C464E;  // NFL and the version: copies of another do not meet
+constexpr uint32_t kMagic = 0x324C464E;  // NFL and the version: copies of another do not meet
 constexpr uint16_t kPort = 27788;
 constexpr int64_t kBodiesEvery = 33, kListsEvery = 400, kPingEvery = 500, kHelloEvery = 500, kQueryEvery = 1000;  // ms
 constexpr int64_t kGone = 5000, kHostQuiet = 2500, kGameGone = 3500;
