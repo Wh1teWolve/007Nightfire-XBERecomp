@@ -27,6 +27,7 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "game/bones.h"
+#include "game/pc_guns.h"
 #include "game/pc_maps.h"
 #include "game/tight_movement.h"
 #include "game/weapon_sets.h"
@@ -71,7 +72,7 @@ constexpr int kMostHits = 64;
 
 constexpr uint32_t kWeapons = 0x18CFA0, kWeaponSize = 0x10C, kLastWeapon = 0x5E;
 
-constexpr int64_t kLateHit = 400;      // ms: no one is shot that long after reaching cover
+constexpr int64_t kLateHit = 400, kLateHitOnline = 800;  // ms: no one is shot that long after reaching cover
 constexpr int64_t kKeepScores = 4000;  // ms: the game counts a puppet's death too, in its own way
 constexpr int64_t kHitterFor = 2000;
 
@@ -321,10 +322,30 @@ void SendHits(uint32_t object, int slot) {
     }
 }
 
+bool AllFinite(const uint8_t* data, size_t floats) {
+    for (size_t i = 0; i < floats; i++) {
+        float value;
+        std::memcpy(&value, data + i * 4, sizeof value);
+        if (!std::isfinite(value)) return false;
+    }
+    return true;
+}
+
+// what comes over the internet may be anything
+bool SoundHit(const lan::Event& e) {
+    constexpr uint32_t kVectors[] = {0x10, 0x2C, 0x38};
+    constexpr float kMostDamage = 10000;
+    float damage;
+    std::memcpy(&damage, e.data, sizeof damage);
+    return damage > 0 && damage <= kMostDamage && AllFinite(e.data + kHitTime - kDamage, 1) &&
+           std::ranges::all_of(kVectors, [&](uint32_t at) { return AllFinite(e.data + at - kDamage, 3); });
+}
+
 void TakeHit(const lan::Event& e) {
     int slot = SlotOf(e.victim_peer, e.victim_local), by = SlotOf(e.by_peer, e.by_local);
     uint32_t victim = slot >= 0 ? ObjectIn(slot) : 0, shooter = by >= 0 ? ObjectIn(by) : 0;
-    if (!victim || !shooter || lan::Clock() - int64_t(e.time) > kLateHit) return;
+    int64_t late = lan::Online() ? kLateHitOnline : kLateHit;
+    if (!victim || !shooter || lan::Clock() - int64_t(e.time) > late || !SoundHit(e)) return;
     Pending hit{StandIn(by, shooter, e.weapon), {}};
     std::memcpy(hit.record, e.data, kHitSize);
     g_pending[victim].push_back(hit);
@@ -358,7 +379,7 @@ void TakeShot(X86Context& ctx, const lan::Event& e) {
     constexpr uint32_t kMakeRound = 0x211F0;
     int by = SlotOf(e.by_peer, e.by_local);
     uint32_t shooter = Puppet(by) ? ObjectIn(by) : 0;
-    if (!shooter) return;
+    if (!shooter || !AllFinite(e.data, 6)) return;
     static const uint32_t ways = mem::AllocSystem(24);  // origin and direction
     std::memcpy(&G<uint8_t>(ways), e.data, 24);
     uint16_t sound;
@@ -693,6 +714,8 @@ lan::Rules game::LanRules() {
 }
 
 bool game::TakeLanRules(const lan::Rules& rules) {
+    for (uint32_t weapon : rules.weapons)
+        if (weapon > kLastWeapon && weapon - kPcGun >= kPcGuns) return false;
     uint32_t humans = R32(kHumans), bots = R32(kBots);
     std::memcpy(&G<uint8_t>(kOptions), rules.options, sizeof rules.options);
     W32(kHumans, humans);

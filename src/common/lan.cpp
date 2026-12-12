@@ -1,6 +1,7 @@
-// The network side of a LAN match: one UDP socket and its thread. Places go 30 times a second and may be lost; hits,
-// shots and deaths are sent again until they are acknowledged. Each place carries the host's clock, which the guests
-// keep from pings, and each player is drawn as far in the past as their packets need to arrive in time.
+// The network side of a LAN match, over the internet too (online.h): one UDP socket and its thread. Places go 30 times
+// a second and may be lost; hits, shots and deaths are sent again until they are acknowledged. Each place carries the
+// host's clock, which the guests keep from pings, and each player is drawn as far in the past as their packets need to
+// arrive in time.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -24,6 +25,7 @@
 #include <set>
 #include <thread>
 
+#include "common/online.h"
 #include "common/options.h"
 #include "core/log.h"
 
@@ -35,7 +37,7 @@ constexpr uint32_t kMagic = 0x334C464E;  // NFL and the version: copies of anoth
 constexpr uint16_t kPort = 27788;
 constexpr int64_t kBodiesEvery = 33, kListsEvery = 400, kPingEvery = 500, kHelloEvery = 500, kQueryEvery = 1000;  // ms
 constexpr int64_t kGone = 5000, kHostQuiet = 2500, kGameGone = 3500;
-constexpr int64_t kResend = 120, kGiveUp = 3000;
+constexpr int64_t kResend = 120, kResendOnline = 250, kGiveUp = 4800;  // less than until a copy is gone
 constexpr float kLeastDelay = 60, kMostDelay = 350;
 constexpr int64_t kMostGuess = 250;  // past the newest place
 constexpr size_t kKeptPlaces = 32;
@@ -121,7 +123,7 @@ struct Session {
 std::mutex g_lock;
 Session g_session;
 std::thread g_thread;
-std::atomic<bool> g_on{false}, g_hosting{false}, g_quit{false};
+std::atomic<bool> g_on{false}, g_hosting{false}, g_online{false}, g_quit{false};
 std::atomic<int> g_me{-1};
 std::atomic<int64_t> g_ahead{0};  // the host's clock over ours
 
@@ -172,7 +174,8 @@ public:
         bytes_.insert(bytes_.end(), bytes, bytes + sizeof value);
     }
     void SendTo(SOCKET s, const sockaddr_in& to) const {
-        if (bytes_.size() <= kMostPacket)
+        if (bytes_.size() > kMostPacket) return;
+        if (!g_online || !online::Send(s, to, bytes_.data(), bytes_.size()))
             sendto(s, bytes_.data(), int(bytes_.size()), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
     }
 
@@ -249,13 +252,19 @@ std::vector<Player> Everyone(const Session& s) {
     return all;
 }
 
-bool Finite(const Body& b) {
-    return std::isfinite(b.at[0]) && std::isfinite(b.at[1]) && std::isfinite(b.at[2]) && std::isfinite(b.yaw) &&
-           std::isfinite(b.pitch) && std::isfinite(b.crouch);
+int64_t Resend() { return g_online ? kResendOnline : kResend; }
+
+// what the game can take, whoever sent it
+bool Sound(const Body& b) {
+    constexpr float kFar = 5000;  // metres
+    for (float at : b.at)
+        if (!(std::abs(at) < kFar)) return false;
+    constexpr uint16_t kPostures = 0x77;
+    return b.posture < kPostures && std::abs(b.yaw) < 100 && std::abs(b.pitch) <= 1 && b.crouch >= 0 && b.crouch <= 1;
 }
 
 void KeepPlace(Session& s, const Entry& e) {
-    if (e.peer == uint8_t(g_me.load()) || !Finite(e.body)) return;
+    if (e.peer == uint8_t(g_me.load()) || !Sound(e.body)) return;
     Track& t = s.tracks[Key(e.peer, e.local)];
     if (!t.places.empty() && int64_t(e.time) <= t.places.back().time) return;
     t.places.push_back({int64_t(e.time), e.body});
@@ -274,7 +283,7 @@ void Post(Session& s, const Event& e, const sockaddr_in& to) {
     Packet packet(Type::Event, Now());
     packet.Add(e);
     packet.SendTo(s.socket, to);
-    s.waiting.push_back({e, to, Now() + kResend, Now() + kGiveUp});
+    s.waiting.push_back({e, to, Now() + Resend(), Now() + kGiveUp});
 }
 
 // to everyone but the copy it came from
@@ -292,7 +301,7 @@ void SendAgain(Session& s) {
         Packet packet(Type::Event, now);
         packet.Add(w.event);
         packet.SendTo(s.socket, w.to);
-        w.next = now + kResend;
+        w.next = now + Resend();
     }
 }
 
@@ -413,7 +422,32 @@ void GuestTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from
     }
 }
 
+void Take(Session& s, const char* data, size_t size, const sockaddr_in& from) {
+    Reader in(data, size);
+    Header h = in.Take<Header>();
+    if (!in.Good() || h.magic != kMagic) return;
+    if (h.type == Type::Event) {
+        Event e = in.Take<Event>();
+        auto peer = s.peers.find(e.origin);
+        bool known = g_hosting ? peer != s.peers.end() && Same(peer->second.address, from) : Same(from, s.host);
+        if (in.Good() && known) TakeEvent(s, e, from);
+    } else if (h.type == Type::Ack) {
+        uint32_t id = in.Take<uint32_t>();
+        std::erase_if(s.waiting, [&](const Unacknowledged& w) { return IdOf(w.event) == id && Same(w.to, from); });
+    } else if (g_hosting) {
+        HostTakes(s, h, in, from);
+    } else {
+        GuestTakes(s, h, in, from);
+    }
+}
+
 void Receive(Session& s) {
+    if (g_online) {
+        online::Tick(s.socket);
+        std::vector<char> passed;
+        sockaddr_in from{};
+        while (online::TakePassed(passed, from)) Take(s, passed.data(), passed.size(), from);
+    }
     char data[kMostPacket];
     for (;;) {
         sockaddr_in from{};
@@ -422,21 +456,8 @@ void Receive(Session& s) {
         // a copy that has gone makes the next read fail, not those after it
         if (size < 0 && WSAGetLastError() == WSAECONNRESET) continue;
         if (size < 0) return;
-        Reader in(data, size_t(size));
-        Header h = in.Take<Header>();
-        if (!in.Good() || h.magic != kMagic) continue;
-        if (h.type == Type::Event) {
-            Event e = in.Take<Event>();
-            bool known = g_hosting ? s.peers.count(e.origin) && Same(s.peers[e.origin].address, from) : Same(from, s.host);
-            if (in.Good() && known) TakeEvent(s, e, from);
-        } else if (h.type == Type::Ack) {
-            uint32_t id = in.Take<uint32_t>();
-            std::erase_if(s.waiting, [&](const Unacknowledged& w) { return IdOf(w.event) == id && Same(w.to, from); });
-        } else if (g_hosting) {
-            HostTakes(s, h, in, from);
-        } else {
-            GuestTakes(s, h, in, from);
-        }
+        if (g_online && !online::Sort(s.socket, data, size_t(size), from)) continue;
+        Take(s, data, size_t(size), from);
     }
 }
 
@@ -530,10 +551,11 @@ void Run() {
     }
 }
 
-void Open(bool host, uint32_t ip, uint16_t port) {
+void Open(bool host, uint32_t ip, uint16_t port, bool over_internet = false) {
     Leave();
     if (!StartSockets()) return;
     SOCKET s = OpenSocket(host ? kPort : 0);
+    if (s == INVALID_SOCKET && over_internet) s = OpenSocket(0);
     if (s == INVALID_SOCKET) {
         LOGE("lan: UDP port %u could not be opened (%d)", host ? kPort : 0, WSAGetLastError());
         return;
@@ -548,6 +570,7 @@ void Open(bool host, uint32_t ip, uint16_t port) {
         g_session.host_heard = Now();
     }
     g_hosting = host;
+    g_online = over_internet;
     g_me = host ? 0 : -1;
     g_ahead = 0;
     g_quit = false;
@@ -634,6 +657,7 @@ void Find() {
 }  // namespace
 
 bool lan::On() { return g_on; }
+bool lan::Online() { return g_on && g_online; }
 bool lan::Hosting() { return g_on && g_hosting; }
 uint8_t lan::Me() { return uint8_t(std::max(0, g_me.load())); }
 int64_t lan::Clock() { return Now() + g_ahead; }
@@ -646,6 +670,18 @@ bool lan::Connected() {
 void lan::Host() { Open(true, 0, 0); }
 void lan::Join(uint32_t ip, uint16_t port) { Open(false, ip, port); }
 
+// copies of another version do not meet: the server tells them so
+void lan::HostOnline() {
+    Open(true, 0, 0, true);
+    if (g_on) online::Host(std::to_string(kMagic));
+}
+
+void lan::JoinOnline(const std::string& code) {
+    sockaddr_in host = online::HostAddress();
+    Open(false, host.sin_addr.s_addr, ntohs(host.sin_port), true);
+    if (g_on) online::Join(code, std::to_string(kMagic));
+}
+
 void lan::Leave() {
     if (!g_on) return;
     g_quit = true;
@@ -653,8 +689,9 @@ void lan::Leave() {
     std::lock_guard lock(g_lock);
     if (!g_hosting) Packet(Type::Bye, Now()).SendTo(g_session.socket, g_session.host);
     closesocket(g_session.socket);
+    online::Leave();
     g_session = {};
-    g_on = false;
+    g_on = g_online = false;
     g_hosting = false;
     g_me = -1;
     LOGR("lan: left");

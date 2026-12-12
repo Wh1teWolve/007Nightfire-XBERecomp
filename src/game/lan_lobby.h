@@ -10,6 +10,7 @@ namespace game {
 // that page takes a message (0x891E0 as page: player, page, id, message, ...)
 void LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, uint8_t*));
 void LanLobbyFrame(X86Context& ctx);  // each frame, the menus not in an update
+void PutLanNote(X86Context& ctx, uint32_t record, uint32_t page);  // an online match's code, or that a guest waits
 uint32_t LanPage(uint32_t id);        // the page to show for one asked for: a guest chooses its character, no match
 
 }  // namespace game

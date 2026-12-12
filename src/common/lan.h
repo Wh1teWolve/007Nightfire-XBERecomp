@@ -78,6 +78,10 @@ bool Connected();  // a guest: the host has answered lately
 int64_t Clock();   // the host's, ms
 void Host();
 void Join(uint32_t ip, uint16_t port);
+// the same over the internet, with a code for the others to join by (src/common/online.h)
+void HostOnline();
+void JoinOnline(const std::string& code);
+bool Online();
 void Leave();
 
 void Search(bool on);
