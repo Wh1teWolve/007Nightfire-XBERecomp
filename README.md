@@ -39,7 +39,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 ### HUD
 - **Crosshair Colour** - Red (the original), green, cyan, blue, yellow, orange, pink, white or black.
 - **Crosshair Size** - From 50% to 300% of the original.
-- **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses.
+- **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses. These three are for the missions on foot; the driving ones keep their own.
 - The crosshair and the sniper scope are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
 
 ### Effects
