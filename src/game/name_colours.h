@@ -1,9 +1,11 @@
 #pragma once
 #include <cstdint>
 
-// The names over players in multiplayer, red for enemies and blue for friends: game::Options::name_colours.
+// The names over players in multiplayer, Phoenix's red for enemies and MI6's blue for friends: game::Options::name_colours.
 namespace game {
 
 void ColourNames(uint32_t player, uint32_t items, uint32_t count);  // the player's names panel was placed
+
+void ColourBlip(uint32_t player, uint32_t item);  // someone on the player's radar, as the names
 
 }  // namespace game

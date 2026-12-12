@@ -126,12 +126,20 @@ struct Traits {
     bool silenced = false;
 };
 
+// from where the PC has a gun before the eyes to where the console's are: further aside, its muzzle turned in
+struct Placing {
+    float yaw, pitch;  // degrees, to the left and up, about the eyes
+    float move[3];     // then left, up, forward
+};
+
 struct Gun {
     const wchar_t* file;
-    uint32_t record;  // the console weapon that lends itself, its place in the multiplayer set too
-    float stand[3];   // where its figure stands from the eyes, at rest
+    uint32_t lender;  // the console weapon that lends itself in the multiplayer set, and its place there
     Traits traits;
+    Placing placing;
     bool spins = false;
+    uint32_t record = 0;  // the weapon it is now, 0 while not in play
+    float stand[3] = {};  // where its figure stands from the eyes, at rest
     bool read = false, good = false;
     Model held, world;  // in the player's hands, and in others' or on the ground
     std::vector<SkinVertex> vertices;
@@ -149,14 +157,30 @@ struct Gun {
 constexpr uint32_t kAuto = 0x5000006;  // text
 constexpr uint32_t kUntilReleased = 0x3E7;
 Gun g_guns[] = {
-    {L"p90.pcg", 0x14, {-0.028f, 0.0735f, -0.866f}, {0x15, "P90", "P90", kAuto, 3.5f, 12.0f, kUntilReleased, 50, 0x427, 4}},
-    {L"mp9s.pcg", 0x12, {0.028f, 0.267f, -0.945f},
-     {0x12, "MP9 Silenced", "MP9", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 0x426, 5, true}},
-    {L"minigun.pcg", 0x19, {0.028f, 0.413f, -0.744f}, {0x19, "Minigun", "Minigun", kAuto, 6.0f, 24.0f, kUntilReleased, 100, 0x430, 3}, true},
+    {L"p90.pcg", 0x14, {0x15, "P90", "P90", kAuto, 3.5f, 12.0f, kUntilReleased, 50, 0x427, 4},
+     {3, 1, {-0.03f, -0.01f, 0.03f}}},
+    {L"mp9s.pcg", 0x12, {0x12, "MP9 Silenced", "MP9", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 0x426, 5, true},
+     {6, 1, {-0.09f, 0, -0.06f}}},
+    {L"minigun.pcg", 0x19, {0x19, "Minigun", "Minigun", kAuto, 6.0f, 24.0f, kUntilReleased, 100, 0x430, 3},
+     {4, 1, {-0.05f, -0.02f, 0}}, true},
 };
 constexpr size_t kGuns = std::size(g_guns);
 static_assert(kSetText == kFirstText + kGuns * 2);
 constexpr uint32_t kPistol = 0x06;  // the console's own P2K, to start with
+constexpr uint32_t kSniper = 0x1E;  // and its Winter Tactical Sniper
+
+// the P90 in the missions: a weapon of its own beside the console's, in the record of a second Korsakov K5 which the
+// game never hands out. It lends the figure, animations and ammunition of a gun the level has loaded.
+struct Lender {
+    uint32_t weapon;
+    uint32_t mesh;  // the weapon whose mesh the level has for it
+} constexpr kMissionLenders[] = {{0x15, 0x15}, {0x15, 0x14}, {0x12, 0x12}, {0x16, 0x16}, {0x19, 0x19}};
+constexpr uint32_t kMissionMesh = 0x02000FF0;               // a resource of ours
+constexpr uint32_t kMissionSlot = 0x7F0;                    // of the mesh table, far past a level's
+constexpr uint32_t kResourceSize = 0x60;
+Gun& g_mission_gun = g_guns[0];
+uint32_t g_mission_lender = 0;    // 0 while it is not in the level
+uint32_t g_mission_resource = 0;  // the lender's mesh resource, with our mesh
 
 // what a player's hands show
 struct Hands {
@@ -229,6 +253,18 @@ uint32_t Word(const Model& m, uint32_t at) {
     return v;
 }
 
+void Place(const Placing& p, Bone& bone) {
+    constexpr float kDegrees = 57.29578f;
+    float cy = std::cos(p.yaw / kDegrees), sy = std::sin(p.yaw / kDegrees);
+    float cp = std::cos(p.pitch / kDegrees), sp = std::sin(p.pitch / kDegrees);
+    const float turn[3][3] = {{cy, -sy * sp, sy * cp}, {0, cp, sp}, {-sy, -cy * sp, cy * cp}};
+    const Bone own = bone;
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 4; c++)
+            bone.m[r][c] = turn[r][0] * own.m[0][c] + turn[r][1] * own.m[1][c] + turn[r][2] * own.m[2][c] +
+                           (c == 3 ? p.move[r] : 0);
+}
+
 // "PCG3"; the model in hand; its vertices' count, places at rest and weights, and bones; the bone and place of the
 // muzzle and of the spent shells; the bone count, the animation count and each: frames, frames a second, every bone's
 // matrix by frame, from the place at rest; the model for others' hands and the ground
@@ -257,6 +293,7 @@ void Read(Gun& gun) {
         r.Take(&seq.rate, 4);
         r.Many(seq.bones, size_t(seq.frames) * gun.bones);
         whole = seq.frames > 1;
+        for (Bone& bone : seq.bones) Place(gun.placing, bone);
     }
     bool bones = gun.muzzle.bone < gun.bones && gun.shells.bone < gun.bones &&
                  std::all_of(gun.vertex_bones.begin(), gun.vertex_bones.end(), [&](uint8_t b) { return b < gun.bones; });
@@ -435,45 +472,65 @@ bool Offered() {
     return true;
 }
 
-// the console weapons' records become the PC's, or their own again
-void Lend(bool lend) {
-    static std::vector<uint8_t> own[kGuns];
-    if (g_active) {
-        for (size_t i = 0; i < kGuns; i++) std::memcpy(&G<uint8_t>(Record(g_guns[i].record)), own[i].data(), kRecordSize);
+// the records lent, as they were
+struct Lent {
+    uint32_t record;
+    std::vector<uint8_t> own;
+};
+std::vector<Lent> g_lent;
+
+void TakeBack() {
+    for (const Lent& l : g_lent) std::memcpy(&G<uint8_t>(Record(l.record)), l.own.data(), kRecordSize);
+    g_lent.clear();
+    for (Gun& gun : g_guns) gun.record = 0;
+    g_active = false;
+    g_mission_lender = 0;
+}
+
+// the record becomes the PC weapon's, otherwise as the console weapon it is like
+void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
+    const Traits& t = gun.traits;
+    uint32_t r = Record(record), name = kFirstText + uint32_t(&gun - g_guns) * 2;
+    const uint8_t* at = &G<uint8_t>(r);
+    g_lent.push_back({record, {at, at + kRecordSize}});
+    gun.record = record;
+    std::memmove(&G<uint8_t>(r), &G<uint8_t>(Record(like)), kRecordSize);
+    G<uint16_t>(r) = G<uint16_t>(r + 2) = uint16_t(record);
+    W32(r + 4, (R32(Record(like) + 4) & 0xFF0000) | 1);  // no other mode
+    G<float>(r + 0x0C) = t.damage;
+    G<float>(r + 0x24) = t.spread;
+    G<uint16_t>(r + 0x28) = uint16_t(t.burst);
+    W32(r + 0x30, t.mode);
+    W32(r + 0x38, name);
+    W32(r + 0x3C, name + 1);
+    W32(r + 0x60, t.sound);
+    if (t.pause) W32(r + 0x40, t.pause);
+    if (t.silenced) {  // no flash, light or noise, as the console's silenced weapons have it
+        W32(r + 0x48, 0);
+        W32(r + 0x4C, 0);
+        W32(r + 0x50, R32(r + 0x50) & 0xFF);
+        W32(r + 0x54, 0);
+        W32(r + 0x58, 0);
+        W32(r + 0x64, 0);
+        W32(r + 0x68, R32(r + 0x68) | 0x880);
     }
-    g_active = lend && Offered();
-    if (!g_active) return;
-    for (size_t i = 0; i < kGuns; i++) {
-        const uint8_t* at = &G<uint8_t>(Record(g_guns[i].record));
-        own[i].assign(at, at + kRecordSize);
-    }
-    for (uint32_t i = 0; i < kGuns; i++) {
-        const Gun& gun = g_guns[i];
-        const Traits& t = gun.traits;
-        uint32_t r = Record(gun.record), steps = R32(r + 4);
-        std::memcpy(&G<uint8_t>(r), &G<uint8_t>(Record(t.like)), kRecordSize);
-        G<uint16_t>(r) = G<uint16_t>(r + 2) = uint16_t(gun.record);
-        W32(r + 4, (steps & 0xFF0000) | 1);  // no other mode
-        G<float>(r + 0x0C) = t.damage;
-        G<float>(r + 0x24) = t.spread;
-        G<uint16_t>(r + 0x28) = uint16_t(t.burst);
-        W32(r + 0x30, t.mode);
-        W32(r + 0x38, kFirstText + i * 2);
-        W32(r + 0x3C, kFirstText + i * 2 + 1);
-        W32(r + 0x60, t.sound);
-        if (t.pause) W32(r + 0x40, t.pause);
-        if (t.silenced) {  // no flash, light or noise, as the console's silenced weapons have it
-            W32(r + 0x48, 0);
-            W32(r + 0x4C, 0);
-            W32(r + 0x50, R32(r + 0x50) & 0xFF);
-            W32(r + 0x54, 0);
-            W32(r + 0x58, 0);
-            W32(r + 0x64, 0);
-            W32(r + 0x68, R32(r + 0x68) | 0x880);
-        }
-        G<uint16_t>(r + 0x92) = t.clip;
-    }
+    G<uint16_t>(r + 0x92) = t.clip;
+    constexpr uint32_t kHeldAt = 0xE0;
+    for (uint32_t i = 0; i < 3; i++) gun.stand[i] = G<float>(r + kHeldAt + i * 4);
+}
+
+void LendSet() {
+    if (!Offered()) return;
+    for (Gun& gun : g_guns) LendRecord(gun, gun.lender, gun.traits.like);
+    g_active = true;
     LOGR("pc guns: in play");
+}
+
+// the level has the weapon's figure and its animations
+bool Loaded(X86Context& ctx, uint32_t weapon) {
+    for (uint32_t field : {0xA0u, 0xA4u, 0xB0u, 0xC0u, 0xC4u, 0xC8u, 0xCCu, 0xDCu})
+        if (!kernel::CallGuest(ctx, kFindResource, {R32(Record(weapon) + field)})) return false;
+    return true;
 }
 
 // the player whose first-person figure this is, 4 if none's
@@ -534,7 +591,7 @@ void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
     uint32_t player = R32(kPlayers + i * 4), controller = R32(player + kPlayerController);
     int weapon = G<int8_t>(R32(player + kPlayerCharacter) + kWeaponInHand);
     for (Gun& gun : g_guns) {
-        if (!g_active || weapon < 0 || uint32_t(weapon) != gun.record) continue;
+        if (weapon <= 0 || uint32_t(weapon) != gun.record) continue;
         if (!Build(ctx, gun.held, kCopies)) return;
         Role before = g_hands[i].gun == &gun ? g_hands[i].role : kIdle;
         Follow(g_hands[i], gun, Record(gun.record), object,
@@ -549,6 +606,12 @@ void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
 
 bool game::PcGunsInPlay() { return g_active; }
 
+int game::PcGunAt(uint32_t record) {
+    for (size_t g = 0; record && g < kGuns; g++)
+        if (g_guns[g].record == record) return int(g);
+    return -1;
+}
+
 int game::PcGunChanging(bool up) {
     constexpr uint32_t kChange = 0xD0;  // word, in the first-person figure
     constexpr int kGoingDown = 2, kComingUp = 4;
@@ -559,13 +622,14 @@ int game::PcGunChanging(bool up) {
         if (!figure || G<int16_t>(figure + kChange) != (up ? kComingUp : kGoingDown)) continue;
         int weapon = G<int8_t>(R32(player + kPlayerCharacter) + kWeaponInHand);
         for (size_t g = 0; g < kGuns; g++)
-            if (weapon >= 0 && uint32_t(weapon) == g_guns[g].record) return int(g);
+            if (weapon > 0 && uint32_t(weapon) == g_guns[g].record) return int(g);
     }
     return -1;
 }
 
 void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uint32_t matrix) {
     constexpr uint32_t kShells = 2;  // 0 and 4 are muzzles
+    constexpr float kFlashAway = 1.6f;  // the PC's guns are shorter: as far as the console's, or the flash looks too big
     uint32_t i = point <= 4 ? PlayerOf(object) : 4;
     if (i == 4 || !g_hands[i].gun || g_hands[i].pose.empty()) return;
     const Gun& gun = *g_hands[i].gun;
@@ -574,6 +638,8 @@ void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uin
     uint32_t eyes = EyeMatrix(gun, object);
     float local[3], at[3];
     for (int r = 0; r < 3; r++) local[r] = m[r][0] * p.at[0] + m[r][1] * p.at[1] + m[r][2] * p.at[2] + m[r][3];
+    if (point != kShells)
+        for (float& v : local) v *= kFlashAway;  // on the same line from the eyes
     for (uint32_t k = 0; k < 3; k++) {
         at[k] = G<float>(eyes + 48 + k * 4);
         for (uint32_t axis = 0; axis < 3; axis++) at[k] += local[axis] * G<float>(eyes + axis * 16 + k * 4);
@@ -645,6 +711,9 @@ void game::FreePcGuns(X86Context& ctx) {
         gun.world_mesh = 0;
     }
     for (Hands& hands : g_hands) hands.gun = nullptr;
+    if (!g_mission_lender) return;
+    W32(kMeshes + kMissionSlot * 4, 0);
+    TakeBack();
 }
 
 void game::ForgetPcGunBuffers() {
@@ -656,11 +725,50 @@ void game::ForgetPcGunBuffers() {
 X86_EXTERN_FUNC(__imp__sub_000A8030);
 X86_FUNC(sub_000A8030) {
     __imp__sub_000A8030(ctx, base);
-    Lend(g_chosen && R32(kMultiplayer) && R32(kWeaponSet) == kRandomSet);
+    if (!R32(kMultiplayer) && g_mission_lender) return;
+    TakeBack();
+    if (g_chosen && R32(kMultiplayer) && R32(kWeaponSet) == kRandomSet) LendSet();
     if (!g_active) return;
-    // a pistol and three guns for the five places: the first gun, the P90, lies in two of them
+    // five places: the console's pistol and sniper rifle about the PC's guns
+    static_assert(kGuns == 3);
     G<uint16_t>(kRandomWeapons) = kPistol;
-    for (uint32_t i = 1; i < 5; i++) G<uint16_t>(kRandomWeapons + i * 2) = uint16_t(g_guns[(i - 1) % kGuns].record);
+    for (uint32_t i = 0; i < kGuns; i++) G<uint16_t>(kRandomWeapons + 2 + i * 2) = uint16_t(g_guns[i].record);
+    G<uint16_t>(kRandomWeapons + 2 + kGuns * 2) = kSniper;
+}
+
+uint32_t game::LendMissionGun(X86Context& ctx) {
+    TakeBack();
+    Gun& gun = g_mission_gun;
+    if (!gun.read) Read(gun);
+    if (!gun.good || R32(kMultiplayer)) return 0;
+    for (const Lender& lender : kMissionLenders) {
+        uint32_t theirs = kernel::CallGuest(ctx, kFindResource, {R32(Record(lender.mesh) + kRecordWorldMesh)});
+        if (!theirs || !Loaded(ctx, lender.weapon)) continue;
+        if (R32(kMeshes + kMissionSlot * 4) || !Build(ctx, gun.world, 1)) return 0;
+        if (!g_mission_resource) g_mission_resource = mem::AllocSystem(kResourceSize);
+        for (uint32_t i = 0; i < kResourceSize; i += 4) W32(g_mission_resource + i, R32(theirs + i));
+        W32(g_mission_resource + 4, kMissionSlot);
+        W32(kMeshes + kMissionSlot * 4, gun.world.data);
+        LendRecord(gun, kMissionGun, lender.weapon);
+        W32(Record(kMissionGun) + kRecordWorldMesh, kMissionMesh);
+        W32(Record(kMissionGun) + 0x60, kMissionShot);
+        constexpr uint32_t kAmmo = 0x90, k9mm = 2;  // whose rounds in the corner of the screen are enough for its clip
+        G<uint8_t>(Record(kMissionGun) + kAmmo) = k9mm;
+        g_mission_lender = lender.weapon;
+        return g_mission_resource;
+    }
+    return 0;
+}
+
+uint32_t game::MissionGunLender() { return g_mission_lender; }
+
+bool game::MissionGunInHand() { return g_mission_lender && g_hands[0].gun == &g_mission_gun; }
+
+// what a resource is loaded as, cdecl (id)
+X86_EXTERN_FUNC(__imp__sub_0006B610);
+X86_FUNC(sub_0006B610) {
+    if (g_mission_lender && R32(ctx.esp + 4) == kMissionMesh) return kernel::Return(ctx, g_mission_resource, 0);
+    __imp__sub_0006B610(ctx, base);
 }
 
 void game::TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, uint8_t*)) {

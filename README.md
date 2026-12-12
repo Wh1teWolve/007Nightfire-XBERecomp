@@ -50,9 +50,11 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Crosshair Stroke** - A line one pixel wide around the crosshair, so that it stands out on any background. Off by default.
 - **Crosshair Stroke Colour** - Black (the default), white, red, green, cyan, blue, yellow, orange or pink.
 - **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses, with its original art read from your game files. It is for the missions on foot.
-- **Multiplayer Name Colours** - Team (the original) gives the names over players their team's colour. Friend or Enemy makes enemies red and the players on your side blue; without teams everyone else is an enemy.
-- **Multiplayer Radar** - Red (the original) or Minimal, a see-through dark disc in the style of the weapon wheel with round dots for the players.
-- **Multiplayer Radar Size** - From 100% (the original) to 200%, for either radar.
+- **Multiplayer Name Colours** - Team (the original) gives the names over players their team's colour. Friend or Enemy makes enemies Phoenix red and the players on your side MI6 blue, on the radar too; without teams everyone else is an enemy.
+- **Multiplayer Radar Style** - Original or Modern, a see-through disc with sections in the style of the weapon wheel and round dots for the players.
+- **Multiplayer Radar Colour** - Red (the original), green, blue, black or gold, for either style.
+- **Multiplayer Radar Size** - From 100% (the original) to 150%, for either radar.
+- **Multiplayer Score Style** - Team Outline (the original) draws your score with an outline in your team's colour. Shadow gives it the dark shadow the ammo has.
 - The crosshair, the mark on grapple points and the sniper scopes, the opening mission's among them, are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
 
 ### Effects
@@ -66,7 +68,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 ### Characters
 - **Character Models** - Xbox or PC. PC draws the PC version's characters, with their heads and clothes, where the `xray` folder beside the exe has them.
 - **Q and Zoe** - two of the PC version's multiplayer characters, after the Xbox's own in the player and bot lists, where the `xray` folder has them.
-- **PC Weapons** - one more weapon set for multiplayer: the PC version's P90, silenced MP9 and minigun, with their own sounds, where the `xray` folder has them.
+- **PC Weapons** - one more weapon set for multiplayer: the PC version's P90, silenced MP9 and minigun, with their own sounds, beside the P2K and the sniper rifle, where the `xray` folder has them. The P90 also lies in The Nightshift, Chain Reaction, Phoenix Fire and Countdown, where some of Drake's guards carry it.
 - **X-Ray Skeletons** - The x-ray glasses show guards see-through with a skeleton inside. Off, guards stay as they are and only their hidden guns show.
 - **X-Ray Filter** - X-ray vision looks like x-ray film: black and white with hard contrast. Off, the scene keeps its own colours.
 

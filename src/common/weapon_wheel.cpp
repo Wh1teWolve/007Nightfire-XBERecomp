@@ -268,6 +268,8 @@ int IconFor(const Item& item) {
     // a weapon's firing modes are records of their own: the pistols' second has the silencer on, the M9K's first
     // does. The SG5 is two weapons of one name, the second with a sight.
     const bool silenced = item.silenced;
+    constexpr int kPcGuns[] = {kP90, kMp9Silenced, kMinigun};
+    if (item.pc_gun >= 0 && item.pc_gun < int(std::size(kPcGuns))) return kPcGuns[item.pc_gun];
     if (item.scoped) return kRifle;
     if (Has(n, {"melee", "unarmed", "fist"})) return kMelee;
     if (Has(n, {"golden gun"})) return kGoldenGun;

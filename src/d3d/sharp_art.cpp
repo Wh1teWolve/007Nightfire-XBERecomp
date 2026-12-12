@@ -8,11 +8,13 @@
 #include <optional>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "common/options.h"
 #include "core/log.h"
 #include "d3d/button_art.h"
+#include "d3d/icon_art.h"
 #include "gpu/shaders.h"
 
 namespace gpu::sharp {
@@ -32,6 +34,8 @@ constexpr uint32_t kLargest = 512;
 constexpr uint64_t kStillFrames = 4;  // a texture rewritten every frame, as a film's, gets no copy
 constexpr uint32_t kFontScale = 8;
 constexpr uint32_t kPictureScale = 4;
+constexpr uint32_t kSmallScale = 8;  // of pictures up to kSmallSide
+constexpr uint32_t kSmallSide = 128;
 constexpr uint32_t kLargeScale = 2;  // of pictures past kLargeSide
 constexpr uint32_t kLargeSide = 256;
 constexpr size_t kBudget = size_t(512) << 20;  // the copies' bytes, each kept for the run
@@ -154,17 +158,22 @@ bool Decode(const Job& job, Picture& p) {
 
 constexpr int kTaps = 4;
 
-// Catmull-Rom's taps for each output pixel of a side
+// the taps for each output pixel of a side
 struct Taps {
     int first;
     float weight[kTaps];
 };
-std::vector<Taps> SideTaps(uint32_t size, uint32_t scale) {
+enum class Curve { Straight, CatmullRom };
+std::vector<Taps> SideTaps(uint32_t size, uint32_t scale, Curve curve) {
     std::vector<Taps> out(size_t(size) * scale);
     for (size_t i = 0; i < out.size(); i++) {
         float at = (float(i) + 0.5f) / float(scale) - 0.5f;
         float whole = std::floor(at);
         float t = at - whole;
+        if (curve == Curve::Straight) {
+            out[i] = {int(whole) - 1, {0, 1 - t, t, 0}};
+            continue;
+        }
         float t2 = t * t;
         float t3 = t2 * t;
         out[i] = {int(whole) - 1,
@@ -200,18 +209,6 @@ Texel Blend(const Texel* const (&from)[kTaps], const float (&weight)[kTaps]) {
     return out;
 }
 
-// edges and not glows: most of what shows is fully there, so its outline can be cut firm
-bool HardEdged(const Picture& p) {
-    size_t seen = 0;
-    size_t partial = 0;
-    for (uint32_t c : p.px) {
-        uint32_t a = c >> 24;
-        seen += a > 8;
-        partial += a > 8 && a < 247;
-    }
-    return seen && seen < p.px.size() && partial * 4 < seen;
-}
-
 uint32_t Pack(const Texel& t, float firmness) {
     constexpr float kClear = 1e-3f;
     uint32_t out = 0;
@@ -224,28 +221,127 @@ uint32_t Pack(const Texel& t, float firmness) {
     return out | uint32_t(a * 255 + 0.5f) << 24;
 }
 
-Picture Enlarge(const Picture& p, uint32_t scale, float firmness) {
-    std::vector<Texel> in = Floats(p);
-    std::vector<Taps> across = SideTaps(p.w, scale);
-    std::vector<Taps> down = SideTaps(p.h, scale);
+std::vector<Texel> Resample(const std::vector<Texel>& in, uint32_t w, uint32_t h, uint32_t scale, Curve curve) {
+    std::vector<Taps> across = SideTaps(w, scale, curve);
+    std::vector<Taps> down = SideTaps(h, scale, curve);
     auto clamped = [](int i, uint32_t size) { return size_t(std::clamp(i, 0, int(size) - 1)); };
     // the rows first, then the columns
-    std::vector<Texel> wide(across.size() * p.h);
-    for (size_t y = 0; y < p.h; y++) {
+    std::vector<Texel> wide(across.size() * h);
+    for (size_t y = 0; y < h; y++) {
         for (size_t x = 0; x < across.size(); x++) {
             const Texel* from[kTaps];
-            for (int t = 0; t < kTaps; t++) from[t] = &in[y * p.w + clamped(across[x].first + t, p.w)];
+            for (int t = 0; t < kTaps; t++) from[t] = &in[y * w + clamped(across[x].first + t, w)];
             wide[y * across.size() + x] = Blend(from, across[x].weight);
         }
     }
-    Picture out{uint32_t(across.size()), uint32_t(down.size()), {}};
-    out.px.resize(across.size() * down.size());
+    std::vector<Texel> out(across.size() * down.size());
     for (size_t y = 0; y < down.size(); y++) {
         for (size_t x = 0; x < across.size(); x++) {
             const Texel* from[kTaps];
-            for (int t = 0; t < kTaps; t++) from[t] = &wide[clamped(down[y].first + t, p.h) * across.size() + x];
-            out.px[y * across.size() + x] = Pack(Blend(from, down[y].weight), firmness);
+            for (int t = 0; t < kTaps; t++) from[t] = &wide[clamped(down[y].first + t, h) * across.size() + x];
+            out[y * across.size() + x] = Blend(from, down[y].weight);
         }
+    }
+    return out;
+}
+
+// how much a texel stands out, 0 to 382: its brightness and half of how solid it is
+float Weight(const Texel& t) { return 0.2f * t[0] + 0.45f * t[1] + 0.35f * t[2] + 127.5f * t[3]; }
+
+// The two sides of the edge through each texel, and how much of an edge it is: all the way where one step between two
+// texels makes most of the difference around, none where the picture fades, as a glow's.
+struct Sides {
+    std::vector<Texel> high, low;  // the colours; high's fifth is the edge's share
+};
+Sides FindSides(const std::vector<Texel>& in, int w, int h) {
+    constexpr int kHard = 4;
+    std::vector<float> weight(in.size());
+    for (size_t i = 0; i < in.size(); i++) weight[i] = Weight(in[i]);
+    auto at = [w, h](int x, int y) { return size_t(std::clamp(y, 0, h - 1)) * size_t(w) + size_t(std::clamp(x, 0, w - 1)); };
+    Sides out{in, in};
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            size_t self = at(x, y), high = self, low = self;
+            float step = 0;
+            for (auto [dx, dy] : {std::pair{-1, 0}, {1, 0}, {0, -1}, {0, 1}}) {
+                size_t i = at(x + dx, y + dy);
+                step = std::max(step, std::fabs(weight[i] - weight[self]));
+                if (weight[i] > weight[high]) high = i;
+                if (weight[i] < weight[low]) low = i;
+            }
+            float most = weight[high], least = weight[low];
+            for (int dy = -2; dy <= 2; dy++) {
+                for (int dx = -2; dx <= 2; dx++) {
+                    if (std::abs(dx) + std::abs(dy) > 3) continue;
+                    most = std::max(most, weight[at(x + dx, y + dy)]);
+                    least = std::min(least, weight[at(x + dx, y + dy)]);
+                }
+            }
+            float range = most - least;
+            out.high[self] = in[high];
+            out.low[self] = in[low];
+            out.high[self][kHard] = std::clamp((step / std::max(range, 1.0f) - 0.35f) / 0.25f, 0.0f, 1.0f) *
+                                    std::clamp((range - 8) / 16, 0.0f, 1.0f);
+        }
+    }
+    return out;
+}
+
+// a blur of `sigma` pixels, across and down
+void Smooth(std::vector<float>& v, int w, int h, float sigma) {
+    int reach = std::max(1, int(sigma * 2.5f + 0.5f));
+    std::vector<float> share(size_t(reach) * 2 + 1);
+    float sum = 0;
+    for (int i = -reach; i <= reach; i++) sum += share[size_t(i + reach)] = std::exp(-float(i * i) / (2 * sigma * sigma));
+    for (float& s : share) s /= sum;
+    std::vector<float> from;
+    for (bool down : {false, true}) {
+        from = v;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                float total = 0;
+                for (int i = -reach; i <= reach; i++) {
+                    int fx = down ? x : std::clamp(x + i, 0, w - 1), fy = down ? std::clamp(y + i, 0, h - 1) : y;
+                    total += share[size_t(i + reach)] * from[size_t(fy) * size_t(w) + size_t(fx)];
+                }
+                v[size_t(y) * size_t(w) + size_t(x)] = total;
+            }
+        }
+    }
+}
+
+// a font: one colour, so its outline alone is cut firm
+Picture EnlargeFont(const Picture& p, uint32_t scale) {
+    std::vector<Texel> soft = Resample(Floats(p), p.w, p.h, scale, Curve::CatmullRom);
+    Picture out{p.w * scale, p.h * scale, {}};
+    out.px.resize(soft.size());
+    for (size_t i = 0; i < soft.size(); i++) out.px[i] = Pack(soft[i], kFirmness);
+    return out;
+}
+
+// any other picture: its edges, in colour or in alpha, cut firm between their two sides, the rest smooth
+Picture Enlarge(const Picture& p, uint32_t scale) {
+    constexpr float kStairs = 0.4f;  // the blur that takes the texels' stairs off a slanted edge, in texels
+    std::vector<Texel> in = Floats(p);
+    Sides sides = FindSides(in, int(p.w), int(p.h));
+    std::vector<Texel> soft = Resample(in, p.w, p.h, scale, Curve::CatmullRom);
+    std::vector<Texel> high = Resample(sides.high, p.w, p.h, scale, Curve::Straight);
+    std::vector<Texel> low = Resample(sides.low, p.w, p.h, scale, Curve::Straight);
+    Picture out{p.w * scale, p.h * scale, {}};
+    out.px.resize(soft.size());
+    float slope = float(scale) / 2;
+    auto firm = [slope](float v) { return std::clamp((v - 0.5f) * slope + 0.5f, 0.0f, 1.0f); };
+    std::vector<float> side(soft.size());  // 0 low to 1 high
+    for (size_t i = 0; i < side.size(); i++) {
+        float least = Weight(low[i]);
+        side[i] = firm(std::clamp((Weight(soft[i]) - least) / std::max(Weight(high[i]) - least, 1.0f), 0.0f, 1.0f));
+    }
+    Smooth(side, int(out.w), int(out.h), kStairs * float(scale));
+    for (size_t i = 0; i < side.size(); i++) {
+        float edge = high[i][4], s = firm(side[i]);
+        Texel t = soft[i];
+        for (size_t c = 0; c < 4; c++) t[c] += (low[i][c] + (high[i][c] - low[i][c]) * s - t[c]) * edge;
+        out.px[i] = Pack(t, 1.0f);
     }
     return out;
 }
@@ -292,7 +388,8 @@ bool Font(const TextureDesc& d) {
 
 uint32_t Scale(const TextureDesc& d) {
     if (Font(d)) return kFontScale;
-    return std::max(d.width, d.height) <= kLargeSide ? kPictureScale : kLargeScale;
+    uint32_t side = std::max(d.width, d.height);
+    return side <= kSmallSide ? kSmallScale : side <= kLargeSide ? kPictureScale : kLargeScale;
 }
 
 Image Make(const Job& job) {
@@ -302,7 +399,8 @@ Image Make(const Job& job) {
     uint32_t scale = Scale(job.d);
     Picture p;
     if (job.enlarge) {
-        p = Enlarge(texels, scale, Font(job.d) ? kFirmness : HardEdged(texels) ? float(scale) / 2 : 1.0f);
+        p = Font(job.d) ? EnlargeFont(texels, scale) : Enlarge(texels, scale);
+        DrawIcon(job.d, job.bytes, texels.px, scale, p.px);
     } else {
         p = Repeat(texels, scale);
     }

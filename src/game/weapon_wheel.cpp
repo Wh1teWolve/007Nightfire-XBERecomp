@@ -16,6 +16,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/weapon_wheel.h"
+#include "game/pc_guns.h"
 #include "game/reload_cancel.h"
 #include "game/weapon_wheel.h"
 #include "kernel/memory.h"
@@ -153,7 +154,8 @@ void Add(X86Context& ctx, uint32_t controller, int in_hand, int first, int last,
         item.name = Text(ctx, R32(Record(r) + kRecordName));
         if (item.name.empty()) item.name = Text(ctx, R32(Record(base) + kRecordName));
         item.silenced = R32(Record(r) + kRecordMode) == kSilenced;
-        item.scoped = base == kScopedSg5;
+        item.pc_gun = game::PcGunAt(uint32_t(base));
+        item.scoped = base == kScopedSg5 && item.pc_gun < 0;
         if (item.silenced) item.name += " Silenced";
         if (item.scoped) item.name += " Scoped";
         item.ammo = Ammo(controller, base, r);

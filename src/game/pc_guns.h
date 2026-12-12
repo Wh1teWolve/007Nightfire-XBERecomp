@@ -43,7 +43,15 @@ void StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound kind,
 void MoveGunSound(uint32_t player, uint32_t place);
 void StopGunSound(uint32_t player);
 bool PcGunsInPlay();
+int PcGunAt(uint32_t record);  // the PC gun a weapon record is now, in a match or a mission; -1 if none
 int PcGunChanging(bool up);  // the PC gun a player is raising, or putting away; -1 if none
+
+// the P90 in a mission, beside the console's weapons (pc_gun_places.cpp puts it there)
+constexpr uint32_t kMissionGun = 0x44;     // its record
+constexpr uint32_t kMissionShot = 0x0FF1;  // its shot, a sound of ours
+uint32_t LendMissionGun(X86Context& ctx);  // the level is loaded: its mesh's resource, 0 if the level cannot have it
+uint32_t MissionGunLender();               // the console weapon whose figure and sounds it uses, 0 while it is not there
+bool MissionGunInHand();
 
 void FreePcGuns(X86Context& ctx);  // the level's tables are about to empty
 void ForgetPcGunBuffers();         // the engine let every buffer go
