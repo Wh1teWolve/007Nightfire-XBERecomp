@@ -23,6 +23,7 @@
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/achievements_screen.h"
+#include "game/cheats_screen.h"
 #include "game/main_menu.h"
 #include "game/options_label.h"
 #include "game/options_menu.h"
@@ -47,6 +48,7 @@ constexpr uint32_t kRecords = 0x25F1D0;
 constexpr uint32_t kRecordSize = 0x1D8;
 constexpr uint32_t kRecordMessage = 0x92C40;
 constexpr uint32_t kRecordPage = 0x1BC;
+constexpr uint32_t kShowPage = 0x44;      // (id, how)
 constexpr uint32_t kMakeWidget = 0x42;    // (definition): make a widget on that page
 constexpr uint32_t kFinishWidget = 0x51;  // (widget): the loader is done with it
 // widget and page messages, (widget, message, a, b); a page is told of a finished widget too
@@ -206,6 +208,9 @@ X86_FUNC(sub_00092C40) {
     uint32_t record = R32(ctx.esp + 4);
     uint32_t message = R32(ctx.esp + 8);
     uint32_t a = R32(ctx.esp + 12);
+    // SECRET UNLOCKS shows the list of the codes while the keyboard and mouse play, not as the loader makes the pages
+    bool opens = message == kShowPage && !R32(ctx.esp + 16);
+    if (opens && game::ShowCheatsInstead(ctx, record, a)) return kernel::Return(ctx, 0, 0);
     bool finished = message == kFinishWidget && a && a == g_codenames.widget;
     if (finished) {
         __imp__sub_00092C40(ctx, base);
@@ -247,6 +252,7 @@ X86_FUNC(sub_00072630) {
                    R32(widget + kId) == kMainMenuId;
     uint32_t id = pressed ? R32(a + kId) : 0;
     __imp__sub_00072630(ctx, base);
+    if (message == kPressed && b == 0 && widget && a) game::PickCheat(ctx, widget, a);
     if (id == kQuitId && !g_asking) AskToQuit(ctx, widget);
     if (id == kAchievementsId && !g_asking && !app::MenuOpen()) game::OpenAchievementsScreen(ctx, 0);
 }

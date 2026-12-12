@@ -95,7 +95,9 @@ void FeetOnGround(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t 
 bool BodyFalls(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents);
 // a bullet that went into a body at a place, its way (unit)
 void ShoveBody(uint32_t object, const float at[3], const float way[3]);
-// at becomes where a body laid here is, which its object isn't moved to; left alone for any other
+// an explosion, for the bodies lying in its reach and those who die of it
+void BlastBodies(X86Context& ctx, const float at[3], float radius);
+// at becomes where a body laid here is; left alone for any other
 void BodyPlace(uint32_t object, float at[3]);
 
 }  // namespace game
