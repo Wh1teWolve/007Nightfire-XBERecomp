@@ -36,9 +36,10 @@ MAX_SHAPES = 5000
 
 
 class Texture:
-    def __init__(self, fmt, width, height, texels, palette, name, tiles):
+    def __init__(self, fmt, width, height, texels, palette, name, flat, driving):
         self.fmt, self.width, self.height = fmt, width, height
-        self.texels, self.palette, self.name, self.tiles = texels, palette, name, tiles
+        self.texels, self.palette, self.name = texels, palette, name
+        self.flat, self.driving = flat, driving  # flat: a 2D picture, of a menu or the HUD
         self.key = key_of(fmt, width, height, texels, palette)
 
     @property
@@ -140,7 +141,7 @@ def in_file(b):
         if len(texels) < level_bytes(fmt, width, height):
             continue
         name = b[at + KXT_NAME:at + KXT_TEXELS].split(b"\0")[0].decode("latin1")
-        yield fmt, width, height, texels, None, name, ident == WORLD
+        yield fmt, width, height, texels, None, name, ident != WORLD, False
 
 
 def unpacked(archive, exe):
@@ -255,7 +256,7 @@ def in_set(d, start):
         palette = palette_after(d, at) if fmt == P8 else None
         texels = d[at + SHPX_TEXELS:at + SHPX_TEXELS + level_bytes(fmt, width, height)]
         if len(texels) == level_bytes(fmt, width, height) and (palette or fmt != P8):
-            yield fmt, width, height, texels, palette, tag.decode("latin1"), True
+            yield fmt, width, height, texels, palette, tag.decode("latin1"), False, True
 
 
 def driving(assets):
@@ -269,10 +270,10 @@ def driving(assets):
 
 
 def once(found):
-    """Each different picture once."""
+    """Each different picture once for each use."""
     seen = set()
     for parts in found:
-        what = parts[:5]
+        what = parts[:5] + parts[6:]
         if what not in seen:
             seen.add(what)
             yield Texture(*parts)

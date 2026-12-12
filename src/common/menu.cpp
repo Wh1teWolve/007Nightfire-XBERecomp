@@ -412,6 +412,12 @@ std::string StepAo(Settings&, int step) {
 
 std::string StepAniso(Settings& s, int step) { return kAnisoNames[StepTable(kAnisoValues, s.aniso, step)]; }
 
+std::string StepHdTextures(Settings&, int step) {
+    bool& on = game::Opt().hd_textures;
+    if (step) on = !on;
+    return OnOff(on);
+}
+
 std::string StepTextureReplacement(Settings& s, int step) {
     if (step) s.custom_textures = !s.custom_textures;
     return OnOff(s.custom_textures);
@@ -848,6 +854,7 @@ enum RowId {
     kGyroButtonModeRow,
     kGyroRecenterRow,
     kGyroCalibrateRow,
+    kHdTexturesRow,
     kTextureReplacementRow,
     kTextureDumpingRow,
     kDumpFormatRow,
@@ -939,6 +946,7 @@ constexpr StepFn kSteps[] = {
     StepGyroButtonMode,
     StepGyroRecenter,
     StepGyroCalibrate,
+    StepHdTextures,
     StepTextureReplacement,
     StepTextureDumping,
     StepDumpFormat,
@@ -1003,13 +1011,13 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kMaxFpsRow, "MAX FRAME RATE"},
     {Kind::Value, kFpsCounterRow, "FPS COUNTER"},
     {Kind::Value, kFmvScaleRow, "FMV SCALE"},
-    {Kind::Value, kSharpMoviesRow, "SHARP MOVIES"},
-    {Kind::Value, kSharpArtRow, "SHARP TEXT AND HUD"},
-    {Kind::Value, kXboxButtonsRow, "MODERN BUTTON PICTURES"},
     {Kind::Value, kColourBlindRow, "COLOUR BLIND MODE"},
     {Kind::Heading, -1, "GRAPHICS"},
     {Kind::Value, kRendererRow, "RENDERER"},
-    {Kind::Value, kTextureReplacementRow, "HD TEXTURES"},
+    {Kind::Value, kHdTexturesRow, "HD TEXTURES"},
+    {Kind::Value, kSharpArtRow, "SHARP TEXT AND HUD"},
+    {Kind::Value, kXboxButtonsRow, "MODERN BUTTON PICTURES"},
+    {Kind::Value, kSharpMoviesRow, "SHARP MOVIES"},
     {Kind::Value, kAoRow, "AMBIENT OCCLUSION"},
     {Kind::Value, kContactShadowsRow, "CONTACT SHADOWS"},
     {Kind::Value, kShotLightsRow, "SHOT AND EXPLOSION LIGHTS"},
@@ -1058,6 +1066,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kPlayer3Row, "PLAYER 3"},
     {Kind::Value, kPlayer4Row, "PLAYER 4"},
     {Kind::Heading, -1, "TEXTURES"},
+    {Kind::Value, kTextureReplacementRow, "TEXTURE REPLACEMENT"},
     {Kind::Value, kTextureDumpingRow, "TEXTURE DUMPING"},
     {Kind::Value, kDumpFormatRow, "DUMP FORMAT"},
 };
@@ -1925,8 +1934,8 @@ void ToggleMenu() {
     RefreshCursor();
 }
 
-void ToggleTextureReplacement() {
-    Get().custom_textures = !Get().custom_textures;
+void ToggleHdTextures() {
+    game::Opt().hd_textures = !game::Opt().hd_textures;
     Save();
 }
 
