@@ -1,0 +1,16 @@
+#include "game/level_start.h"
+
+#include "xdk/hle.h"
+
+namespace {
+uint32_t g_starts = 0;
+}
+
+uint32_t game::LevelStarts() { return g_starts; }
+
+// clears the last level's state for the next, once the memory for objects is emptied; every way into a level gets here
+X86_EXTERN_FUNC(__imp__sub_000BEC90);
+X86_FUNC(sub_000BEC90) {
+    g_starts++;
+    __imp__sub_000BEC90(ctx, base);
+}

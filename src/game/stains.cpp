@@ -25,7 +25,7 @@
 #include "core/log.h"
 #include "game/blood_texture.h"
 #include "game/character_hit.h"
-#include "game/fpsfixes/step.h"
+#include "game/level_start.h"
 #include "game/xray.h"
 #include "kernel/memory.h"
 
@@ -432,16 +432,16 @@ void Paint(X86Context& ctx, uint32_t character, V at, V out, float reach) {
     g_paintings.push_back(std::move(painting));
 }
 
-// a level's start frees the last one's characters and counts its frames from 1
+// a level's start, a restart too, frees the last one's characters; the next are at the same addresses
 void ForgetLastLevel() {
-    static uint32_t last_frame = 0;
-    uint32_t frame = R32(game::kFrameCount);
-    if (frame < last_frame) {
+    static uint32_t last = 0;
+    uint32_t level = game::LevelStarts();
+    if (level != last) {
         game::ForgetAllStains();
         g_meshes.clear();
         g_to_learn.clear();
     }
-    last_frame = frame;
+    last = level;
 }
 
 }  // namespace

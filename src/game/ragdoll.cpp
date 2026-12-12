@@ -4,7 +4,8 @@
 //
 // At the first dead frame the bones' matrices are kept and 17 joints become points that move on as they moved. The
 // points fall in steps of a sixtieth, keep their distances, the torso as one piece, and meet the level along the game's
-// ray. A bone's matrix is then its kept one, moved as its joint moved: the torso turned with its points, a limb's bone
+// ray. Arms and legs stay within what a shoulder, hip, knee and ankle allow, their swinging dies out, and a body holds
+// the pose it has against small pushes, more so once it has lain still. A bone's matrix is then its kept one, moved as its joint moved: the torso turned with its points, a limb's bone
 // aimed at its next joint, and hands, face and clothes carried with what they hang from. A body that lies still sleeps,
 // until a bullet goes into it or someone walks into it. Set to AFTER, the death animation plays to its end first.
 #include <iterator>
@@ -16,6 +17,7 @@
 #include "game/bones.h"
 #include "game/feats.h"
 #include "game/fpsfixes/step.h"
+#include "game/level_start.h"
 
 namespace {
 
@@ -33,16 +35,17 @@ constexpr uint32_t kBoneOf[kJoints] = {0, 3, 5, 19, 20, 21, 31, 32, 33, 49, 50, 
 constexpr float kRadius[kJoints] = {0.12f, 0.12f, 0.1f,  0.07f, 0.05f, 0.05f, 0.07f, 0.05f, 0.05f,
                                     0.08f, 0.06f, 0.05f, 0.04f, 0.08f, 0.06f, 0.05f, 0.04f};
 constexpr Joint kTorso[] = {kPelvis, kChest, kShoulderL, kShoulderR, kHipL, kHipR};
+constexpr Joint kHeld[] = {kElbowL, kHandL, kElbowR, kHandR, kKneeL, kAnkleL, kKneeR, kAnkleR};
 
 constexpr float kStep = 1.0f / 60;
 constexpr float kGravity = 11.0f;   // units a second squared
-constexpr float kKept = 0.995f;     // a step's motion kept into the next
-constexpr float kSliding = 0.55f;   // and of a point's on the ground
+constexpr float kKept = 0.985f;     // a step's motion kept into the next
+constexpr float kSliding = 0.35f;   // and of a point's on the ground
 constexpr float kSticks = 0.004f;   // a step's sliding less than this stops
-constexpr float kMostLiving = 6.0f;  // units a second: what moved faster was put there
-constexpr float kMostFalling = 9.0f;
+constexpr float kMostLiving = 3.0f;  // units a second: what moved faster was put there
+constexpr float kMostFalling = 7.0f;
 constexpr int kPasses = 10;
-constexpr float kPush = 3.5f;  // the killing shot's, a second, where it went in
+constexpr float kPush = 1.4f;  // the killing shot's, a second, where it went in
 constexpr float kPushReach = 0.08f;
 constexpr float kPushAll = 0.25f;  // the share of it the whole body takes
 constexpr float kPushUp = 0.15f;
@@ -54,6 +57,7 @@ constexpr int kAnchorSteps = 30;  // or the pelvis and head hardly moved in this
 constexpr int kMostSteps = 480;
 constexpr int kMostAtOnce = 4;
 constexpr float kFloorSlope = 0.3f;
+constexpr float kSunk = 0.1f;  // a point further under a surface is beside or below it, not on it
 
 // AFTER: the death animation is over once the joints stay this slow for this long
 constexpr float kPlayedSpeed = 0.25f;
@@ -62,8 +66,8 @@ constexpr float kPlayedLeast = 0.5f;  // seconds, as a fall can start slowly
 constexpr float kPlayedMost = 6.0f;
 
 // a bullet into a body on the ground: what of its way is level, and a hop, as the floor would take the rest
-constexpr float kHop = 0.4f;
-constexpr float kBodyPush = 8.0f;  // a second, where it went in
+constexpr float kHop = 0.1f;
+constexpr float kBodyPush = 3.0f;  // a second, where it went in
 constexpr float kMostStray = 1.2f;  // from its object, which says whether it is drawn
 
 // someone walking into one: upright, round, about the object's middle
@@ -72,7 +76,26 @@ constexpr float kWalkerFeet = 0.95f;  // below it
 constexpr float kWalkerTop = 0.6f;
 constexpr float kWalks = 0.4f;        // units a second: slower ones are stood on
 constexpr float kMostWalks = 12.0f;   // faster was put there
-constexpr float kShoved = 0.5f;       // of the way out of them, a step
+constexpr float kShoved = 0.25f;      // of the way out of them, a step
+constexpr float kTorsoShoved = 0.08f;  // and of a torso's, which is heavy
+constexpr float kMostShoved = 0.012f;
+
+// how a torso's weight shares a limb's pull
+constexpr float kTorsoGives = 0.2f;
+constexpr float kNeckHolds = 0.5f;
+
+// of how a limb moves apart from what it hangs from, lost a step
+constexpr float kJointDrag = 0.05f;
+
+// of a knee or foot that points backwards, put right a step
+constexpr float kRoundShare = 0.2f;
+constexpr float kRoundMost = 0.02f;
+
+// the pose a body holds: what of the way back to it a step takes, and how fast it gives in to the new one
+constexpr float kLimpHolds = 0.002f;
+constexpr float kLimpYields = 0.2f;
+constexpr float kLainHolds = 0.04f;
+constexpr float kLainYields = 0.01f;
 constexpr uint32_t kObjects = 0x1DF34C;
 constexpr uint32_t kNextObject = 0x14;
 
@@ -120,6 +143,21 @@ Joint JointOf(uint32_t bone) {
     return Joint(std::find(std::begin(kBoneOf), std::end(kBoneOf), bone) - std::begin(kBoneOf));
 }
 
+// how far an upper arm and a thigh turn from their middle, in the torso's axes; out is away from the body
+struct Reach {
+    Joint from;
+    Joint to;
+    float side;
+    float up;
+    float front;
+    float degrees;
+};
+constexpr Reach kReaches[] = {{kShoulderL, kElbowL, 0.8f, -0.5f, 0.5f, 88},
+                              {kShoulderR, kElbowR, -0.8f, -0.5f, 0.5f, 88},
+                              // the hips' bones are named for the other side
+                              {kHipL, kKneeL, -0.15f, -1, 0.55f, 58},
+                              {kHipR, kKneeR, 0.15f, -1, 0.55f, 58}};
+
 struct Axes {
     V side;
     V up;
@@ -132,6 +170,16 @@ Axes TorsoAxes(const V (&at)[kJoints]) {
     return {side, up, Cross(side, up)};
 }
 
+// from the body as it was to its new axes
+M TurnTo(const Axes& was, const Axes& to) {
+    auto part = [&](float side, float up, float front) { return to.side * side + to.up * up + to.front * front; };
+    M turn = kSame;
+    turn.r[0] = part(was.side.x, was.up.x, was.front.x);
+    turn.r[1] = part(was.side.y, was.up.y, was.front.y);
+    turn.r[2] = part(was.side.z, was.up.z, was.front.z);
+    return turn;
+}
+
 struct Body {
     uint32_t holder = 0;
     uint32_t frame = 0;  // the last counted
@@ -142,8 +190,10 @@ struct Body {
     V at[kJoints];
     V last[kJoints];    // a step ago, as the next step takes it
     V before[kJoints];  // a step ago, as it was
+    float radius[kJoints];
     bool posed[kJoints];
     std::vector<float> lengths;  // of Links
+    std::vector<float> held;     // the pose it holds: from each of kHeld to each of kTorso
     Axes axes;                   // at the start
     V anchor[2];
     float owed = 0;  // seconds not stepped yet
@@ -151,6 +201,8 @@ struct Body {
     int steps = 0;
     bool asleep = false;
     bool whole = true;  // it has a torso to fall with
+    bool measured = false;  // radius is
+    bool lain = false;      // still once, or its death animation played
 };
 
 struct Living {
@@ -251,11 +303,27 @@ void Start(Body& b, uint32_t object, uint32_t holder, uint32_t world, uint32_t f
         b.lengths.push_back(length);
     }
     b.axes = TorsoAxes(b.at);
+    std::copy(std::begin(kRadius), std::end(kRadius), b.radius);
+    for (Joint limb : kHeld) {
+        for (Joint torso : kTorso) b.held.push_back(Length(b.at[limb] - b.at[torso]));
+    }
+    b.lain = game::Opt().ragdolls == game::kRagdollsAfter;
+    if (b.lain) {
+        std::copy(std::begin(b.at), std::end(b.at), b.before);
+        return;
+    }
     if (auto it = g_living.find(object); it != g_living.end()) MoveOn(b, it->second);
     if (auto it = g_shots.find(object); it != g_shots.end()) Push(b, it->second);
     std::copy(std::begin(b.at), std::end(b.at), b.before);
     static int logged = 0;
     if (logged++ < 8) LOGR("ragdoll: %08X falls, %zu bodies", object, g_bodies.size());
+}
+
+// what is solid to a body: not people, who would carry it on their heads as they walk into it
+Hit Solid(X86Context& ctx, uint32_t object, V from, V to) {
+    Hit hit = Ray(ctx, object, from, to);
+    uint8_t type = hit.on ? G<uint8_t>(hit.on + kObjectType) : 0;
+    return type == kCharacter || type == kPlayer ? Ray(ctx, object, from, to, kLevelOnly) : hit;
 }
 
 // what each point meets this step: on the way it moved, else the ground under it, from above so one that sank comes up
@@ -264,18 +332,20 @@ void Meet(X86Context& ctx, uint32_t object, const Body& b, Hit (&hits)[kJoints])
         if (!b.posed[i]) continue;
         V moved = b.at[i] - b.last[i];
         if (Length(moved) > 0.005f) {
-            Hit hit = Ray(ctx, object, b.last[i], b.at[i] + Unit(moved) * kRadius[i]);
+            Hit hit = Solid(ctx, object, b.last[i], b.at[i] + Unit(moved) * b.radius[i]);
             if (hit.met && Dot(hit.normal, moved) > 0) hit.normal = hit.normal * -1;
             hits[i] = hit;
         }
         if (hits[i].met) continue;
-        Hit floor = Ray(ctx, object, b.at[i] + kUp * 0.35f, b.at[i] - kUp * (kRadius[i] + 0.05f));
-        if (floor.normal.y > kFloorSlope) hits[i] = floor;
+        Hit floor = Solid(ctx, object, b.at[i] + kUp * kSunk, b.at[i] - kUp * (b.radius[i] + 0.05f));
+        // what it was under already, as a rail, doesn't lift it
+        bool was_over = b.steps == 0 || Dot(b.last[i] - floor.at, floor.normal) > 0;
+        if (floor.normal.y > kFloorSlope && was_over) hits[i] = floor;
     }
 }
 
 float Over(const Body& b, const Hit& hit, int joint) {
-    return Dot(b.at[joint] - hit.at, hit.normal) - kRadius[joint];
+    return Dot(b.at[joint] - hit.at, hit.normal) - b.radius[joint];
 }
 
 void KeepOut(Body& b, const Hit (&hits)[kJoints]) {
@@ -285,16 +355,103 @@ void KeepOut(Body& b, const Hit (&hits)[kJoints]) {
     }
 }
 
-void BendKneesForward(Body& b) {
+// the game's poses sink a little into the floor: a joint that starts so stays so, and isn't lifted off it
+void Measure(Body& b, const Hit (&hits)[kJoints]) {
+    constexpr float kLeast = 0.01f;
+    for (int i = 0; i < kJoints; i++) {
+        if (hits[i].met) b.radius[i] = std::clamp(b.radius[i] + Over(b, hits[i], i), kLeast, b.radius[i]);
+    }
+    b.measured = true;
+}
+
+bool OfTorso(Joint joint) { return std::find(std::begin(kTorso), std::end(kTorso), joint) != std::end(kTorso); }
+
+// the torso's points back where one piece has them, and the head nearly
+void OnePiece(Body& b) {
+    M turn = TurnTo(b.axes, TorsoAxes(b.at));
+    V middle{};
+    for (Joint i : kTorso) middle = middle + b.at[i] - Turned(b.start[i] - b.start[kPelvis], turn);
+    middle = middle * (1.0f / float(std::size(kTorso)));
+    for (Joint i : kTorso) b.at[i] = middle + Turned(b.start[i] - b.start[kPelvis], turn);
+    if (!b.posed[kHead]) return;
+    V head = middle + Turned(b.start[kHead] - b.start[kPelvis], turn);
+    b.at[kHead] = Mix(b.at[kHead], head, kNeckHolds);
+}
+
+void WithinReach(Body& b) {
+    Axes axes = TorsoAxes(b.at);
+    for (const Reach& r : kReaches) {
+        if (!b.posed[r.from] || !b.posed[r.to]) continue;
+        V middle = Unit(axes.side * r.side + axes.up * r.up + axes.front * r.front);
+        V limb = b.at[r.to] - b.at[r.from];
+        V way = Unit(limb);
+        float most = r.degrees * 3.14159265f / 180;
+        float along = Dot(way, middle);
+        if (along >= std::cos(most)) continue;
+        V aside = Unit(way - middle * along);
+        V allowed = (middle * std::cos(most) + aside * std::sin(most)) * Length(limb);
+        V back = (allowed - limb) * 0.5f;
+        Joint end = Joint(r.to + 1);
+        b.at[r.to] = b.at[r.to] + back * (1 - kTorsoGives);
+        if (b.posed[end]) b.at[end] = b.at[end] + back * (1 - kTorsoGives);
+        b.at[r.from] = b.at[r.from] - back * kTorsoGives;
+    }
+}
+
+// towards the pose it holds, which gives in a little to where the limbs are. Each pull has its equal on the torso, so
+// that a body doesn't lift or roll itself
+void Hold(Body& b) {
+    float holds = b.lain ? kLainHolds : kLimpHolds;
+    float yields = b.lain ? kLainYields : kLimpYields;
+    size_t next = 0;
+    for (Joint limb : kHeld) {
+        for (Joint torso : kTorso) {
+            float& held = b.held[next++];
+            if (!b.posed[limb]) continue;
+            V apart = b.at[limb] - b.at[torso];
+            float length = Length(apart);
+            if (length < 1e-4f) continue;
+            V pull = apart * ((held - length) / length * holds);
+            b.at[limb] = b.at[limb] + pull * (1 - kTorsoGives);
+            b.at[torso] = b.at[torso] - pull * kTorsoGives;
+            held += (length - held) * yields;
+        }
+    }
+}
+
+// a limb swings less and less about what it hangs from
+void SlowJoints(Body& b) {
+    for (const Link& l : Links()) {
+        if (l.least > 0 || OfTorso(l.b) || !b.posed[l.a] || !b.posed[l.b]) continue;
+        V apart = (b.at[l.b] - b.last[l.b]) - (b.at[l.a] - b.last[l.a]);
+        b.last[l.b] = b.last[l.b] + apart * kJointDrag;
+        if (!OfTorso(l.a)) b.last[l.a] = b.last[l.a] - apart * (kJointDrag * 0.5f);
+    }
+}
+
+// a joint that points the wrong way comes round a little each step, without gaining speed by it
+void ComeRound(Body& b, Joint joint, V ahead, float behind) {
+    if (behind >= 0) return;
+    V by = ahead * std::min(-behind * kRoundShare, kRoundMost);
+    b.at[joint] = b.at[joint] + by;
+    b.last[joint] = b.last[joint] + by;
+}
+
+// knees bend forward and toes point that way
+void BendForward(Body& b) {
     V front = TorsoAxes(b.at).front;
     for (Joint hip : {kHipL, kHipR}) {
         Joint knee = Joint(hip + 1);
         Joint ankle = Joint(hip + 2);
+        Joint toe = Joint(hip + 3);
         if (!b.posed[knee] || !b.posed[ankle]) continue;
         V way = Unit(b.at[ankle] - b.at[hip]);
         V ahead = Unit(front - way * Dot(front, way));
-        float bent = Dot(b.at[knee] - b.at[hip], ahead);
-        if (bent < 0) b.at[knee] = b.at[knee] - ahead * bent;
+        ComeRound(b, knee, ahead, Dot(b.at[knee] - b.at[hip], ahead));
+        if (!b.posed[toe]) continue;
+        V shin = Unit(b.at[ankle] - b.at[knee]);
+        ahead = Unit(front - shin * Dot(front, shin));
+        ComeRound(b, toe, ahead, Dot(b.at[toe] - b.at[ankle], ahead));
     }
 }
 
@@ -339,28 +496,35 @@ void Shoved(uint32_t object, Body& b) {
             V off = b.at[i] - w.at;
             off.y = 0;
             float deep = kWalkerRadius + kRadius[i] - Length(off);
-            b.at[i] = b.at[i] + Within(object, b, Unit(off) * (deep * kShoved));
+            float share = OfTorso(Joint(i)) ? kTorsoShoved : kShoved;
+            V shove = Within(object, b, Unit(off) * std::clamp(deep * share, 0.0f, kMostShoved));
+            b.at[i] = b.at[i] + shove;
+            b.last[i] = b.last[i] + shove;  // moved aside, not thrown
         }
     }
 }
 
 void Solve(Body& b, const Hit (&hits)[kJoints]) {
     const std::vector<Link>& links = Links();
+    BendForward(b);
     for (int pass = 0; pass < kPasses; pass++) {
         for (size_t i = 0; i < links.size(); i++) {
             const Link& l = links[i];
-            if (!b.posed[l.a] || !b.posed[l.b]) continue;
+            bool heavy_a = OfTorso(l.a);
+            bool heavy_b = OfTorso(l.b);
+            if (!b.posed[l.a] || !b.posed[l.b] || (heavy_a && heavy_b)) continue;
             V apart = b.at[l.b] - b.at[l.a];
             float length = Length(apart);
             if (length < 1e-5f || (l.least > 0 && length >= b.lengths[i])) continue;
-            V half = apart * ((length - b.lengths[i]) / length * 0.5f);
-            b.at[l.a] = b.at[l.a] + half;
-            b.at[l.b] = b.at[l.b] - half;
+            V over = apart * ((length - b.lengths[i]) / length);
+            float share = heavy_a == heavy_b ? 0.5f : heavy_a ? kTorsoGives : 1 - kTorsoGives;
+            b.at[l.a] = b.at[l.a] + over * share;
+            b.at[l.b] = b.at[l.b] - over * (1 - share);
         }
+        WithinReach(b);
+        OnePiece(b);
         KeepOut(b, hits);
     }
-    BendKneesForward(b);
-    KeepOut(b, hits);
 }
 
 // on a surface: no bounce off it, and little sliding
@@ -377,7 +541,9 @@ void Drag(Body& b, const Hit (&hits)[kJoints]) {
 
 void Rest(Body& b) {
     float most = 0;
-    for (int i = 0; i < kJoints; i++) most = std::max(most, Length(b.at[i] - b.before[i]));
+    for (int i = 0; i < kJoints; i++) {
+        if (b.posed[i]) most = std::max(most, Length(b.at[i] - b.before[i]));
+    }
     b.still = most < kStill ? b.still + 1 : 0;
     bool settled = false;  // a limb on an edge can tremble for good
     if (b.steps % kAnchorSteps == 0) {
@@ -386,18 +552,23 @@ void Rest(Body& b) {
         b.anchor[1] = b.at[kHead];
     }
     b.asleep = ++b.steps > kMostSteps || b.still > kStillSteps || settled;
+    b.lain |= b.asleep;
 }
 
 void Step(X86Context& ctx, uint32_t object, Body& b) {
     std::copy(std::begin(b.at), std::end(b.at), b.before);
+    SlowJoints(b);
     for (int i = 0; i < kJoints; i++) {
+        if (!b.posed[i]) continue;
         V moved = b.at[i] - b.last[i];
         b.last[i] = b.at[i];
         b.at[i] = b.at[i] + moved * kKept - kUp * (kGravity * kStep * kStep);
     }
+    Hold(b);
     Shoved(object, b);
     Hit hits[kJoints];
     Meet(ctx, object, b, hits);
+    if (!b.measured) Measure(b, hits);
     Solve(b, hits);
     Drag(b, hits);
     bool sound = true;
@@ -405,6 +576,9 @@ void Step(X86Context& ctx, uint32_t object, Body& b) {
         V moved = b.at[i] - b.last[i];
         constexpr float kMost = kMostFalling * kStep;
         if (Length(moved) > kMost) b.last[i] = b.at[i] - Unit(moved) * kMost;
+        // nor does what it met or hangs from throw it further
+        V jump = b.at[i] - b.before[i];
+        if (Length(jump) > kMost) b.at[i] = b.before[i] + Unit(jump) * kMost;
         sound &= Finite(b.at[i]);
     }
     if (!sound) {
@@ -420,11 +594,7 @@ void Lay(Body& b, uint32_t parents) {
     float share = b.asleep ? 1.0f : b.owed / kStep;
     for (int i = 0; i < kJoints; i++) at[i] = Mix(b.before[i], b.at[i], share);
     Axes to = TorsoAxes(at);
-    auto part = [&](float side, float up, float front) { return to.side * side + to.up * up + to.front * front; };
-    M torso;
-    torso.r[0] = part(b.axes.side.x, b.axes.up.x, b.axes.front.x);
-    torso.r[1] = part(b.axes.side.y, b.axes.up.y, b.axes.front.y);
-    torso.r[2] = part(b.axes.side.z, b.axes.up.z, b.axes.front.z);
+    M torso = TurnTo(b.axes, to);
     torso.t = at[kPelvis] - Turned(b.start[kPelvis], torso);
     M moved[kBones];  // from each bone's kept place to its new one
     for (uint32_t i = 0; i < kBones; i++) {
@@ -444,10 +614,9 @@ void Lay(Body& b, uint32_t parents) {
     }
 }
 
-// a level's start counts its frames from 1
 void ForgetLastLevel(uint32_t frame) {
     static uint32_t last = 0;
-    if (frame < last) {
+    if (game::LevelStarts() != last) {  // a restart too
         g_bodies.clear();
         g_living.clear();
         g_shots.clear();
@@ -455,7 +624,7 @@ void ForgetLastLevel(uint32_t frame) {
         g_stood.clear();
         g_walkers.clear();
     }
-    last = frame;
+    last = game::LevelStarts();
     constexpr uint32_t kForgotten = 600;
     if (frame % kForgotten) return;
     std::erase_if(g_living, [&](const auto& l) { return frame - l.second.frame > kForgotten; });

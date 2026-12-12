@@ -73,8 +73,11 @@ struct Hit {
     bool met = false;
     V at;
     V normal = kUp;
+    uint32_t on = 0;  // the object met, none for the level itself
 };
-Hit Ray(X86Context& ctx, uint32_t object, V a, V b);
+inline constexpr uint32_t kFloorPasses = 0x0C;  // a player's floor
+inline constexpr uint32_t kLevelOnly = 0x90;    // past objects and the rooms' furnishings
+Hit Ray(X86Context& ctx, uint32_t object, V a, V b, uint32_t passes = kFloorPasses);
 
 // true for an instance with the human skeleton; parents has a byte a bone, kNoParent in its low 7 bits for none
 bool Human(uint32_t instance, uint32_t& parents);

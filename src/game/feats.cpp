@@ -8,6 +8,7 @@
 #include "common/screenshot.h"
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
+#include "game/pc_maps.h"
 #include "game/photo_mode.h"
 #include "kernel/kernel.h"
 
@@ -232,8 +233,8 @@ void game::FeatsFrame() {
     WatchHits(R32(game::kFrameCount));
     if (PhotoActive() && ScreenshotJustSaved()) Achieve("say_cheese");
     if (R32(kMultiplayer)) {
-        uint32_t level = R32(kLevel);
-        if (player && level != kMenusLevel) CountOnce("world_is_not_enough", level);
+        uint32_t level = R32(kLevel), pc_map = PcMapNumber();
+        if (player && level != kMenusLevel) CountOnce("world_is_not_enough", pc_map ? pc_map : level);
         return;
     }
     if (MissionResultsUp()) return MissionDone();

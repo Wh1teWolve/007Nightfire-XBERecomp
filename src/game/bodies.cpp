@@ -10,6 +10,7 @@
 
 #include "game/blood.h"
 #include "game/impacts.h"
+#include "game/level_start.h"
 #include "game/mp_bodies.h"
 #include "game/stains.h"
 #include "core/log.h"
@@ -183,6 +184,13 @@ std::vector<Seen> g_seen;
 
 X86_EXTERN_FUNC(__imp__sub_0002DD00);
 X86_FUNC(sub_0002DD00) {
+    static uint32_t last = 0;
+    if (game::LevelStarts() != last) {  // a restart too: none of these are there any more
+        g_bodies.clear();
+        g_released.clear();
+        g_seen.clear();
+    }
+    last = game::LevelStarts();
     __imp__sub_0002DD00(ctx, base);
     static int logged = 0;
     for (uint32_t object : g_bodies) {

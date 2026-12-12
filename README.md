@@ -46,15 +46,17 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 
 ### HUD
 - **Crosshair Type** - Cross (the original), dot, ring, or cross and dot.
-- **Crosshair Colour** - Red (the original), green, cyan, blue, yellow, orange, pink, white or black.
+- **Crosshair Colour** - Red (the original), green, cyan, blue, yellow, orange, pink, white or black. In multiplayer games with teams it is the player's team's colour instead.
 - **Crosshair Size** - From 50% to 300% of the original. The crosshair settings apply in single player on foot and in multiplayer; the driving missions keep their own.
+- **Crosshair Width** - How thick the lines are, from 1 to 12 pixels whatever the size, or Automatic (the default), which follows the size. The dot has no lines, so it follows the size alone.
 - **Crosshair Stroke** - A line one pixel wide around the crosshair, so that it stands out on any background. Off by default.
 - **Crosshair Stroke Colour** - Black (the default), white, red, green, cyan, blue, yellow, orange or pink.
 - **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses, with its original art read from your game files. It is for the missions on foot.
 - **Multiplayer Name Colours** - Team (the original) gives the names over players their team's colour. Friend or Enemy makes enemies Phoenix red and the players on your side MI6 blue, on the radar too; without teams everyone else is an enemy.
 - **Multiplayer Radar Style** - Original, Modern 1 or Modern 2. The last two are see-through with a beam ahead and round dots for the players: Modern 1 has a thin rim and two circles, Modern 2 a rim in four parts over a dial of ticks.
 - **Multiplayer Radar Colour** - Red (the original), green, blue, black or gold, for either style.
-- **Multiplayer Radar Size** - From 100% (the original) to 150%, for either radar.
+- **Multiplayer Radar Size** - From 100% (the original) to 150% in steps of 5%, for every radar.
+- **Multiplayer Radar Dots** - White (the original) or red for the other players in matches without teams. With teams they keep the team or the friend and enemy colours.
 - **Multiplayer Score Style** - Team Outline (the original) draws your score with an outline in your team's colour. Shadow gives it the dark shadow the ammo has.
 - The crosshair, the mark on grapple points and the sniper scopes, the opening mission's among them, are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
 
@@ -70,6 +72,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Feet On Slopes And Steps** - Characters bend their legs so that both feet rest on the ground under them.
 - **Q and Zoe** - two of the PC version's multiplayer characters, after the Xbox's own in the player and bot lists, where the `xray` folder has them.
 - **PC Weapons** - one more weapon set for multiplayer: the PC version's P90, silenced MP9 and minigun, with their own sounds, beside the P2K and the sniper rifle, where the `xray` folder has them. The P90 also lies in The Nightshift, Chain Reaction, Phoenix Fire and Countdown, where some of Drake's guards carry it.
+- **Custom weapon set** - pick a multiplayer match's five weapons yourself, from all of the console's and the PC guns: choose Custom under Player Mods and confirm. The choice is kept.
 - **X-Ray Skeletons** - The x-ray glasses show guards see-through with a skeleton inside. Off, guards stay as they are and only their hidden guns show.
 - **X-Ray Filter** - X-ray vision looks like x-ray film: black and white with hard contrast. Off, the scene keeps its own colours.
 

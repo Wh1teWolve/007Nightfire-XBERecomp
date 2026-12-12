@@ -26,6 +26,7 @@ inline constexpr uint32_t kMinImpactSize = 100;  // percent, of dust and smoke a
 inline constexpr uint32_t kMaxImpactSize = 400;
 inline constexpr uint32_t kMinCrosshair = 50;  // percent of the game's size
 inline constexpr uint32_t kMaxCrosshair = 300;
+inline constexpr uint32_t kMaxCrosshairWidth = 12;  // pixels
 inline constexpr uint32_t kMinRadar = 100;  // percent of the game's size
 inline constexpr uint32_t kMaxRadar = 150;
 // crosshair_type
@@ -118,6 +119,7 @@ struct Options {
     // the HUD (src/game/sharp_hud.cpp, src/game/health_bar.cpp, src/game/name_colours.cpp)
     uint32_t crosshair_colour = 0;  // 0 the game's red, then green, cyan, blue, yellow, orange, pink, white, black
     uint32_t crosshair_size = 100;  // percent of the game's, 50 to 300
+    uint32_t crosshair_width = 0;  // its lines', in pixels; 0 follows the size
     uint32_t health_bar = 0;  // in single player: 0 the game's wheel, 1 the multiplayer's line
     uint32_t crosshair_type = 0;  // kCrosshairCross and on
     bool crosshair_stroke = false;  // a line one pixel wide around it
@@ -126,6 +128,9 @@ struct Options {
     uint32_t radar = 0;  // in multiplayer: 0 the game's, 1 and 2 modern, see-through: two circles, four arcs
     uint32_t radar_colour = 0;  // of either: red, green, blue, black, gold
     uint32_t radar_size = 100;  // percent of the game's, 100 to 150, either look
+    uint32_t radar_dots = 0;  // the others on the radar without teams: 0 white, 1 red
+    // the Custom weapon set (src/game/weapon_sets.cpp): the starting weapon, then four to find; its numbers
+    std::array<uint32_t, 5> custom_weapons = {0x06, 0x14, 0x1A, 0x1C, 0x1E};
     uint32_t score_edge = 0;  // round the multiplayer score: 0 an outline in the team's colour, 1 a dark shadow
 };
 Options& Opt();
