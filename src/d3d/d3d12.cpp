@@ -2140,7 +2140,8 @@ void D3D12Backend::SetTextureViewsAndSamplers(const State& s, const Assembled& a
 void D3D12Backend::SetViewportScissor(const State& s, uint32_t gw) {
     const Target* bound = bound_rt_ ? bound_rt_ : bound_ds_;
     bool screen = bound->gw == guest_w_ && bound->gh == guest_h_;
-    ViewRect v = ViewportScissorRect(s, gw, float(bound->w), float(bound->h), wide_box_ && screen, wide_box_side_);
+    ViewRect v = ViewportScissorRect(s, gw, bound->gh, float(bound->w), float(bound->h), wide_box_ && screen,
+                                     wide_box_side_);
     D3D12_VIEWPORT vp{v.x, v.y, v.w, v.h, 0, 1};
     if (taa_frame_.Open() && SceneTarget(*bound)) {
         vp.TopLeftX += taa_frame_.Jitter()[0];

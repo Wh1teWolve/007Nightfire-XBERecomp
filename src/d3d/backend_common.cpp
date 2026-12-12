@@ -80,7 +80,7 @@ bool OffsetsPolygons(const State& s, Topology topology) {
 
 // polygon offset slopes are per console pixel, an upscaled target's pixels are smaller
 float HostSlopeScale(const State& s, const TargetBase* ds) {
-    return Bits(SimpleState(s, kMSlopeScale)) * (ds ? float(ds->w) / ds->gw : 1.0f);
+    return Bits(SimpleState(s, kMSlopeScale)) * (ds ? float(ds->h) / ds->gh : 1.0f);
 }
 
 constexpr uint32_t kStencilAlways = 0x207;    // D3DCMP_ALWAYS
@@ -421,20 +421,22 @@ uint64_t TargetMapKey(uint32_t data, bool depth) { return uint64_t(data) << 1 | 
 
 // a guest rect scaled to the target and clamped to it
 RECT ScaledRect(const TargetBase& t, int x0, int y0, int x1, int y1) {
-    float sc = float(t.w) / t.gw;
-    return {std::clamp<LONG>(LONG(x0 * sc), 0, t.w), std::clamp<LONG>(LONG(y0 * sc), 0, t.h),
-            std::clamp<LONG>(LONG(x1 * sc), 0, t.w), std::clamp<LONG>(LONG(y1 * sc), 0, t.h)};
+    float sx = float(t.w) / t.gw;
+    float sy = float(t.h) / t.gh;
+    return {std::clamp<LONG>(LONG(x0 * sx), 0, t.w), std::clamp<LONG>(LONG(y0 * sy), 0, t.h),
+            std::clamp<LONG>(LONG(x1 * sx), 0, t.w), std::clamp<LONG>(LONG(y1 * sy), 0, t.h)};
 }
 
 // the viewport in the target's pixels, clamped to it
 RECT ScaledViewportRect(const Viewport& v, const TargetBase& rt) {
-    float sc = float(rt.w) / float(rt.gw);
+    float sx = float(rt.w) / float(rt.gw);
+    float sy = float(rt.h) / float(rt.gh);
     LONG w = LONG(rt.w);
     LONG h = LONG(rt.h);
-    LONG x0 = std::clamp<LONG>(LONG(v.x * sc), 0, w);
-    LONG y0 = std::clamp<LONG>(LONG(v.y * sc), 0, h);
-    LONG x1 = std::clamp<LONG>(LONG((v.x + v.w) * sc), 0, w);
-    LONG y1 = std::clamp<LONG>(LONG((v.y + v.h) * sc), 0, h);
+    LONG x0 = std::clamp<LONG>(LONG(v.x * sx), 0, w);
+    LONG y0 = std::clamp<LONG>(LONG(v.y * sy), 0, h);
+    LONG x1 = std::clamp<LONG>(LONG((v.x + v.w) * sx), 0, w);
+    LONG y1 = std::clamp<LONG>(LONG((v.y + v.h) * sy), 0, h);
     return {x0, y0, x1, y1};
 }
 
@@ -449,18 +451,19 @@ RECT XrayRect(const uint8_t* rect, const TargetBase& rt) {
     return ScaledViewportRect(v, rt);
 }
 
-ViewRect ViewportScissorRect(const State& s, uint32_t gw, float w, float h, bool wide, float side) {
+ViewRect ViewportScissorRect(const State& s, uint32_t gw, uint32_t gh, float w, float h, bool wide, float side) {
     ViewRect vp{0, 0, w, h, {}};
-    float sc = w / gw;
-    LONG x0 = LONG(s.viewport.x * sc);
-    LONG y0 = LONG(s.viewport.y * sc);
-    LONG x1 = LONG((s.viewport.x + s.viewport.w) * sc);
-    LONG y1 = LONG((s.viewport.y + s.viewport.h) * sc);
+    float sx = w / gw;
+    float sy = h / gh;
+    LONG x0 = LONG(s.viewport.x * sx);
+    LONG y0 = LONG(s.viewport.y * sy);
+    LONG x1 = LONG((s.viewport.x + s.viewport.w) * sx);
+    LONG y1 = LONG((s.viewport.y + s.viewport.h) * sy);
     if (s.scissor_count) {
-        x0 = std::max(x0, LONG(s.scissors[0] * sc));
-        y0 = std::max(y0, LONG(s.scissors[1] * sc));
-        x1 = std::min(x1, LONG(s.scissors[2] * sc));
-        y1 = std::min(y1, LONG(s.scissors[3] * sc));
+        x0 = std::max(x0, LONG(s.scissors[0] * sx));
+        y0 = std::max(y0, LONG(s.scissors[1] * sy));
+        x1 = std::min(x1, LONG(s.scissors[2] * sx));
+        y1 = std::min(y1, LONG(s.scissors[3] * sy));
     }
     if (wide) FitWideBox(vp, x0, y0, x1, y1, side);
     vp.scissor = {std::clamp<LONG>(x0, 0, LONG(w)), std::clamp<LONG>(y0, 0, LONG(h)), std::clamp<LONG>(x1, 0, LONG(w)),

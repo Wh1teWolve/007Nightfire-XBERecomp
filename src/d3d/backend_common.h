@@ -306,7 +306,7 @@ RECT ScaledViewportRect(const Viewport& v, const TargetBase& rt);
 RECT XrayRect(const uint8_t* rect, const TargetBase& rt);
 // a w x h target's viewport over it all, the guest viewport being in the shader, and the scissor clipping to it;
 // wide: the draw sits in the largest 16:9 box of the target, at side of its spare width
-ViewRect ViewportScissorRect(const State& s, uint32_t gw, float w, float h, bool wide, float side);
+ViewRect ViewportScissorRect(const State& s, uint32_t gw, uint32_t gh, float w, float h, bool wide, float side);
 
 // shaders and pipeline keys
 DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count);

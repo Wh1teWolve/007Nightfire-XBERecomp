@@ -2792,7 +2792,8 @@ void VulkanBackend::SetTextureViewsAndSamplers(const State& s, const Assembled& 
 void VulkanBackend::SetViewportScissor(const State& s, uint32_t gw) {
     const Target* bound = bound_rt_ ? bound_rt_ : bound_ds_;
     bool screen = bound->gw == guest_w_ && bound->gh == guest_h_;
-    ViewRect v = ViewportScissorRect(s, gw, float(bound->w), float(bound->h), wide_box_ && screen, wide_box_side_);
+    ViewRect v = ViewportScissorRect(s, gw, bound->gh, float(bound->w), float(bound->h), wide_box_ && screen,
+                                     wide_box_side_);
     if (taa_frame_.Open() && SceneTarget(*bound)) {
         v.x += taa_frame_.Jitter()[0];
         v.y += taa_frame_.Jitter()[1];
