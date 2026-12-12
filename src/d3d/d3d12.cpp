@@ -679,7 +679,7 @@ private:
     uint32_t beneath_rtv_ = 0;
     bool beneath_view_ = false;
     bool beneath_kept_ = false;
-    surfaces::Weather weather_;
+    surfaces::Seen seen_surfaces_;
     uint32_t beneath_w_ = 0;
     uint32_t beneath_h_ = 0;
     ComPtr<ID3D12Resource> ao_[2];
@@ -1886,7 +1886,7 @@ ID3D12Resource* D3D12Backend::BindGuestTexture(const State& s, int stage, const 
     if (!tx.swap && !tx.pack_key && sharp::Wanted(s, d, fi, tx.sharp, presents_)) LatchSharpCopy(tx, d, colours);
     if (stage == 0 && game::MarksSurfaces()) {
         surfaces::Kind kind = surfaces::Of(tx.surface, d, colours);
-        weather_.Saw(kind, presents_);
+        seen_surfaces_.Saw(kind, presents_);
         stages.surface = uint32_t(kind);
     }
     stages.sharp[stage] = tx.swap && tx.sharp.drawn;
@@ -2897,7 +2897,7 @@ void D3D12Backend::CreateAoViews(uint32_t slot, const AoPass& pass, bool ms) {
         bool scene = i == 3;
         D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
         sv.Format = !r ? kBgra : scene ? pass.scene_format : i == 1 ? pass.src_format : kAoViewFormats[i];
-        sv.ViewDimension = r && ms && !scene ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
+        sv.ViewDimension = r && ms && r == pass.depth ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
         sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         if (sv.ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D) sv.Texture2D.MipLevels = 1;
         if (r && i == kAoStencilView && !ms) sv.Texture2D.PlaneSlice = 1;
@@ -2930,10 +2930,18 @@ bool D3D12Backend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
 void D3D12Backend::DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f) {
     bound_rt_ = bound_ds_ = nullptr;
     Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    Transition(ao_[0].Get(), ao_state_[0], D3D12_RESOURCE_STATE_RENDER_TARGET);
     const char* entry = kAoEntries[f.kind];
     D3D12_CPU_DESCRIPTOR_HANDLE raw = Cpu(rtv_heap_.Get(), ao_rtv_[0], rtv_inc_);
     AoPass occlusion{.entry = entry, .out = kAoFormat, .rtv = raw, .depth = ds.res.Get()};
+    if (f.kind == kAoContact) {
+        Transition(ao_[1].Get(), ao_state_[1], D3D12_RESOURCE_STATE_RENDER_TARGET);
+        AoPass depths{.entry = "depths", .out = kAoFormat, .rtv = Cpu(rtv_heap_.Get(), ao_rtv_[1], rtv_inc_),
+                      .depth = ds.res.Get()};
+        if (!DrawAoPass(f, depths)) return;
+        Transition(ao_[1].Get(), ao_state_[1], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        occlusion.src = ao_[1].Get();
+    }
+    Transition(ao_[0].Get(), ao_state_[0], D3D12_RESOURCE_STATE_RENDER_TARGET);
     if (!DrawAoPass(f, occlusion)) return;
     Transition(ao_[0].Get(), ao_state_[0], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     Transition(ao_[1].Get(), ao_state_[1], D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -3065,10 +3073,8 @@ void D3D12Backend::Occlusion(const State& s, const float p[kOcclusionMostParams]
     if (f.kind == kAoLights) return DrawLights(*rt, *ds, f);
     if (f.kind == kAoSurface) {
         bool late = p[11] != 0;
-        if (late && !beneath_kept_) return;
-        float* weather = f.c + 20 + kSurfaceWeatherAt * 4;
-        weather[1] *= weather_.Snow(presents_);
-        weather[2] *= weather_.Rain(presents_);
+        bool work = seen_surfaces_.Work(f.c + 20, presents_);
+        if (late ? !beneath_kept_ : !work) return;
         return DrawSurfaces(*rt, *ds, f);
     }
     DrawOcclusionPasses(*rt, *ds, f);

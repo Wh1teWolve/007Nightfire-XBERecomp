@@ -261,11 +261,13 @@ float2 gtao(float4 pos : SV_Position) : SV_Target {
     }
     return float2(pow(saturate(vis / 3), 2.2), c.z);
 }
-// contact shadows: short marches from the pixel up (more[0]) and away from its surface, spread over a cone. What one
+// the view's z alone, for contact's marches: far quicker to read here and there than a depth buffer of many samples
+float2 depths(float4 pos : SV_Position) : SV_Target { return float2(0, View(pos.xy).z); }
+// contact shadows, after depths: short marches from the pixel up (more[0]) and away from its surface, spread over a cone. What one
 // passes just behind shades it, more the nearer it is; what it is far behind only hides it from the eye
 float2 contact(float4 pos : SV_Position) : SV_Target {
     static const int kRays = 4, kSteps = 8;
-    static const float kReach = 0.3, kShade = 0.75, kFar = 40, kSpread = 0.9, kThick = 0.05, kEase = 0.12;
+    static const float kReach = 0.3, kShade = 0.75, kFar = 40, kSpread = 0.9, kThick = 0.05, kEase = 0.12, kStepPixels = 4;
     float3 c = View(pos.xy), up = more[0].xyz;
     if (c.z > kFar || Character(pos.xy)) return float2(1, c.z);
     float3 n = Normal(pos.xy, c);
@@ -273,17 +275,19 @@ float2 contact(float4 pos : SV_Position) : SV_Target {
     int2 cell = int2(pos.xy) & 3;
     float turn = kDither[cell.y * 4 + cell.x] / 16, start = (kDither[cell.x * 4 + cell.y] + 0.5) / 16;
     float bias = 0.006 + 0.003 * c.z, thick = kThick + 0.01 * c.z, dark = 0;
+    // no more steps than the reach spans pixels for
+    int steps = clamp(int(kReach * vp.w / (2 * proj.y * c.z * kStepPixels)), 2, kSteps);
     for (int r = 0; r < kRays; r++) {
         float around = (r + turn) / kRays * 6.2831853;
         float3 way = normalize(up + n * 0.5 + (side * cos(around) + ahead * sin(around)) * kSpread);
         if (dot(way, n) < 0.15) continue;
         float most = 0;
-        for (int i = 0; i < kSteps; i++) {
-            float t = (i + start) / kSteps;
+        for (int i = 0; i < steps; i++) {
+            float t = (i + start) / steps;
             float3 at = c + n * bias + way * (kReach * t);
             float2 px = ((at.xy / at.z / proj.xy + proj.zw) * float2(0.5, -0.5) + 0.5) * vp.zw + vp.xy;
             if (any(px < vp.xy) || any(px >= vp.xy + vp.zw)) break;
-            float behind = at.z - View(px).z;
+            float behind = at.z - under.Load(int3(px, 0)).y;
             if (behind > bias) most = max(most, (1 - t) * saturate(1 - (behind - thick) / kEase));
         }
         dark += most / kRays;
@@ -326,7 +330,9 @@ float2 occlusion_blur(float4 pos : SV_Position) : SV_Target {
 float4 occlusion_apply(float4 pos : SV_Position) : SV_Target {
     float z, a = Smooth(pos.xy, z);
     float fogged = fog.z * saturate(fog.x * z + fog.y);
-    return float4(lerp(a, 1, fogged).xxx, 1);
+    a = lerp(a, 1, fogged);
+    if (a > 0.997) discard;  // a multisampled scene is slow to blend
+    return float4(a.xxx, 1);
 }
 )";
 

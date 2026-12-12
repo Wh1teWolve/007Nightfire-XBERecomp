@@ -32,7 +32,7 @@ constexpr uint32_t kLightColour = 0x38;  // a byte each
 constexpr uint32_t kLightOn = 0x3C;
 constexpr int kMostListed = 256;
 
-constexpr float kFlakes = 0.3f;  // the share of cells with one
+constexpr float kFlakes = 1;  // the share of cells with one
 constexpr float kFlakesLit = 0.75f;
 constexpr float kFall[3] = {0.5f, -1.1f, 0.25f};  // metres a second
 

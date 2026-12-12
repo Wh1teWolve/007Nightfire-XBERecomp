@@ -620,7 +620,7 @@ private:
     PassTarget ao_[2];         // occlusion, then blurred across
     PassTarget beneath_;       // the scene and its depth before the view's first water
     bool beneath_kept_ = false;
-    surfaces::Weather weather_;
+    surfaces::Seen seen_surfaces_;
     uint32_t beneath_w_ = 0;
     uint32_t beneath_h_ = 0;
     uint32_t ao_w_ = 0;
@@ -1391,7 +1391,7 @@ ID3D11ShaderResourceView* D3D11Backend::BindGuestTexture(const State& s, int sta
     if (!tx.swap && !tx.pack_key && sharp::Wanted(s, d, fi, tx.sharp, presents_)) LatchSharpCopy(tx, d, colours);
     if (stage == 0 && game::MarksSurfaces()) {
         surfaces::Kind kind = surfaces::Of(tx.surface, d, colours);
-        weather_.Saw(kind, presents_);
+        seen_surfaces_.Saw(kind, presents_);
         stages.surface = uint32_t(kind);
     }
     stages.sharp[stage] = tx.swap && tx.sharp.drawn;
@@ -2196,6 +2196,11 @@ void D3D11Backend::DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f)
     bound_rt_ = bound_ds_ = nullptr;
     const char* entry = kAoEntries[f.kind];
     AoPass occlusion{.entry = entry, .rtv = ao_[0].rtv.Get(), .depth = &ds};
+    if (f.kind == kAoContact) {
+        AoPass depths{.entry = "depths", .rtv = ao_[1].rtv.Get(), .depth = &ds};
+        if (!DrawAoPass(f, depths)) return;
+        occlusion.src = ao_[1].srv.Get();
+    }
     if (!DrawAoPass(f, occlusion)) return;
     AoPass blur{.entry = "occlusion_blur", .rtv = ao_[1].rtv.Get(), .src = ao_[0].srv.Get(), .step_x = 1};
     if (!DrawAoPass(f, blur)) return;
@@ -2292,10 +2297,8 @@ void D3D11Backend::Occlusion(const State& s, const float p[kOcclusionMostParams]
     if (f.kind == kAoLights) return DrawLights(*rt, *ds, f);
     if (f.kind == kAoSurface) {
         bool late = p[11] != 0;
-        if (late && !beneath_kept_) return;
-        float* weather = f.c + 20 + kSurfaceWeatherAt * 4;
-        weather[1] *= weather_.Snow(presents_);
-        weather[2] *= weather_.Rain(presents_);
+        bool work = seen_surfaces_.Work(f.c + 20, presents_);
+        if (late ? !beneath_kept_ : !work) return;
         return DrawSurfaces(*rt, *ds, f);
     }
     DrawOcclusionPasses(*rt, *ds, f);

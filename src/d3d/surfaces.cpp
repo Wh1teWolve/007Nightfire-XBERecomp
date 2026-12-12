@@ -1,7 +1,9 @@
 #include "d3d/surfaces.h"
 
 #include <unordered_map>
+#include <utility>
 
+#include "d3d/occlusion.h"
 #include "gpu/shaders.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
@@ -40,12 +42,33 @@ Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette) {
     return found.kind;
 }
 
-void Weather::Saw(Kind kind, uint64_t present) {
+void Seen::Saw(Kind kind, uint64_t present) {
+    kinds_ |= 1u << uint32_t(kind);
     if (kind == Kind::Flake) seen_[0] = present;
     if (kind == Kind::Ripple) seen_[1] = present;
 }
 
-float Weather::Share(int which, uint64_t present) {
+bool Seen::Work(float* more, uint64_t present) {
+    constexpr float kNoWeather = 0.01f;  // the eased share never quite gets to none
+    constexpr auto bit = [](Kind kind) { return 1u << uint32_t(kind); };
+    constexpr uint32_t kSolid = bit(Kind::Ice) | bit(Kind::Polished) | bit(Kind::Snow) | bit(Kind::Ground) |
+                                bit(Kind::Stone) | bit(Kind::Metal);
+    const float* on = more + (kSurfaceWeatherAt - 1) * 4;
+    float* weather = more + kSurfaceWeatherAt * 4;
+    for (int i = 0; i < 2; i++) {
+        float share = Share(i, present);
+        weather[1 + i] *= share < kNoWeather ? 0 : share;
+    }
+    uint32_t wanted = 0;
+    if (on[1] > 0) wanted |= bit(Kind::Water);
+    if (on[2] > 0) wanted |= bit(Kind::Ice) | bit(Kind::Polished) | bit(Kind::Metal);
+    if (weather[2] > 0) wanted |= bit(Kind::Ground) | bit(Kind::Stone);
+    if (weather[0] > 0) wanted |= bit(Kind::Snow);
+    if (on[3] > 0) wanted |= kSolid;
+    return (std::exchange(kinds_, 0) & wanted) || weather[1] > 0;
+}
+
+float Seen::Share(int which, uint64_t present) {
     constexpr uint64_t kLately = 30;  // presents
     constexpr float kEase = 0.02f;    // of the way, a present
     bool on = seen_[which] && present - seen_[which] < kLately;
