@@ -23,8 +23,6 @@ inline constexpr uint32_t kMaxVibration = 200;
 // the pistol's upgrades, a gold medal each, that the codename has won: default.xbe's, none in Driving.xbe
 inline constexpr uint32_t kPistolUpgrades = 3;
 uint32_t PistolUpgradesWon();
-// ragdolls: in place of the death animations, or once they have played
-inline constexpr uint32_t kRagdollsOff = 0, kRagdollsOn = 1, kRagdollsAfter = 2;
 inline constexpr uint32_t kMinImpactSize = 100;  // percent, of dust and smoke already over the stock size
 inline constexpr uint32_t kMaxImpactSize = 400;
 inline constexpr uint32_t kMinCrosshair = 50;  // percent of the game's size
@@ -89,7 +87,7 @@ struct Options {
     bool impact_effects = true;
     uint32_t impact_size = 200;
     bool blood = true;  // a bullet's hit on a character sprays blood (src/game/blood.cpp)
-    uint32_t ragdolls = kRagdollsOn;  // the dead go limp and fall (src/game/ragdoll.cpp)
+    uint32_t ragdolls = 1;  // not 0: the dead go limp after their death animation (src/game/ragdoll.cpp). Older settings have 2 too
     bool feet_on_ground = true;  // characters' feet follow slopes and steps (src/game/feet.cpp)
     bool hit_sound = true;  // a tick when player 1's shot hits a character, hitmarker.wav beside the exe if there
     bool pc_characters = false;  // the PC version's characters in place of the Xbox's, where xray\ has them (src/game/xray.cpp)

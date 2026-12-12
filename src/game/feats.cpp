@@ -194,7 +194,8 @@ X86_FUNC(sub_00031F80) {
     __imp__sub_00031F80(ctx, base);
 }
 
-void game::SawHit(uint32_t character, uint32_t round) {
+// a character is about to be hurt by a round
+static void SawHit(uint32_t character, uint32_t round) {
     uint32_t player = R32(kPlayer);
     uint32_t data = round ? R32(round + kObjectData) : 0;
     if (!data || !Target(character)) return;
@@ -205,6 +206,17 @@ void game::SawHit(uint32_t character, uint32_t round) {
     hit.last_round = left == 0 || left == 1;
     hit.away = Between(player, character);
     Remember(hit);
+}
+
+// a hit's damage, cdecl (who: an object and its data, hit, scale)
+X86_EXTERN_FUNC(__imp__sub_0003D900);
+X86_FUNC(sub_0003D900) {
+    constexpr uint32_t kHitRound = 0x4C;
+    uint32_t who = R32(ctx.esp + 4);
+    uint32_t hit = R32(ctx.esp + 8);
+    uint32_t round = hit ? R32(hit + kHitRound) : 0;
+    if (who && round) SawHit(R32(who), round);
+    __imp__sub_0003D900(ctx, base);
 }
 
 void game::SawContact(uint32_t round) {
