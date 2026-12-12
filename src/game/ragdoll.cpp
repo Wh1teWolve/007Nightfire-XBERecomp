@@ -67,7 +67,19 @@ constexpr float kPlayedMost = 6.0f;
 // a bullet into a body on the ground: what of its way is level, and a hop, as the floor would take the rest
 constexpr float kHop = 0.1f;
 constexpr float kBodyPush = 3.0f;  // a second, where it went in
-constexpr float kMostStray = 1.2f;  // from its object, which says whether it is drawn
+constexpr float kNextPellet = 0.06f;  // the share of it each further one in a frame gets: a shotgun's
+
+// an explosion: what it throws a body at where it went off, a second, less further out
+constexpr float kBlastOut = 3.5f;
+constexpr float kBlastUp = 2.4f;
+constexpr float kBlastLain = 0.6f;    // of it, for a body that lay there already
+constexpr float kBlastReach = 1.2f;   // times its radius
+constexpr float kBlastSpin = 0.35f;   // how much more the near side of a body gets
+constexpr float kBlastRise = 0.3f;    // off the floor it lies on
+constexpr uint32_t kBlastFrames = 30;  // who dies this soon after died of it
+
+// the object goes with its body, as it says whether the body is drawn, once this far off
+constexpr float kObjectStrays = 0.15f;
 
 // someone walking into one: upright, round, about the object's middle
 constexpr float kWalkerRadius = 0.28f;
@@ -182,6 +194,7 @@ M TurnTo(const Axes& was, const Axes& to) {
 struct Body {
     uint32_t holder = 0;
     uint32_t frame = 0;  // the last counted
+    uint32_t shot = 0;   // the last one it was shot in
     M kept[kBones];
     M away[kBones];  // their inverses
     M laid[kBones];
@@ -217,6 +230,13 @@ struct Shot {
     V at;
     V way;
 };
+
+struct Blast {
+    uint32_t frame = 0;
+    V at;
+    float reach = 0;
+};
+std::vector<Blast> g_blasts;
 
 // by object
 std::unordered_map<uint32_t, Body> g_bodies;
@@ -272,6 +292,31 @@ void Push(Body& b, const Shot& shot, float push = kPush) {
     }
 }
 
+float BlastShare(const Blast& blast, V at) { return std::clamp(1 - Length(at - blast.at) / blast.reach, 0.0f, 1.0f); }
+
+void Throw(Body& b, const Blast& blast, float share) {
+    V out = b.at[kPelvis] - blast.at;
+    out.y = 0;
+    V speed = Unit(out) * kBlastOut + kUp * kBlastUp;
+    float near_by = Length(b.at[kPelvis] - blast.at);
+    for (int i = 0; i < kJoints; i++) {
+        float nearer = std::clamp(near_by - Length(b.at[i] - blast.at), -1.0f, 1.0f);
+        b.last[i] = b.last[i] - speed * (share * (1 + kBlastSpin * nearer) * kStep);
+    }
+}
+
+// true when an explosion killed it
+bool BlownUp(Body& b) {
+    const Blast* worst = nullptr;
+    float most = 0;
+    for (const Blast& blast : g_blasts) {
+        float share = b.frame - blast.frame <= kBlastFrames ? BlastShare(blast, b.at[kPelvis]) : 0;
+        if (share > most) most = share, worst = &blast;
+    }
+    if (worst) Throw(b, *worst, std::sqrt(most));
+    return worst;
+}
+
 void Start(Body& b, uint32_t object, uint32_t holder, uint32_t world, uint32_t frame) {
     b = {};
     b.holder = holder;
@@ -312,7 +357,8 @@ void Start(Body& b, uint32_t object, uint32_t holder, uint32_t world, uint32_t f
         return;
     }
     if (auto it = g_living.find(object); it != g_living.end()) MoveOn(b, it->second);
-    if (auto it = g_shots.find(object); it != g_shots.end()) Push(b, it->second);
+    auto shot = g_shots.find(object);
+    if (!BlownUp(b) && shot != g_shots.end()) Push(b, shot->second);
     std::copy(std::begin(b.at), std::end(b.at), b.before);
     static int logged = 0;
     if (logged++ < 8) LOGR("ragdoll: %08X falls, %zu bodies", object, g_bodies.size());
@@ -478,17 +524,8 @@ bool WalkedInto(const Body& b) {
     return false;
 }
 
-// a push's level part, less what would take the body out of its object's reach
-V Within(uint32_t object, const Body& b, V push) {
-    V stray = b.at[kPelvis] - G<V>(object + kPosition);
-    stray.y = 0;
-    V out = Unit(stray);
-    float further = Dot(push, out);
-    return Length(stray) > kMostStray && further > 0 ? push - out * further : push;
-}
-
 // the joints someone walks into give way, some of it a step
-void Shoved(uint32_t object, Body& b) {
+void Shoved(Body& b) {
     for (const Walker& w : g_walkers) {
         for (int i = 0; i < kJoints; i++) {
             if (!Reaches(w, b.at[i], kRadius[i])) continue;
@@ -496,7 +533,7 @@ void Shoved(uint32_t object, Body& b) {
             off.y = 0;
             float deep = kWalkerRadius + kRadius[i] - Length(off);
             float share = OfTorso(Joint(i)) ? kTorsoShoved : kShoved;
-            V shove = Within(object, b, Unit(off) * std::clamp(deep * share, 0.0f, kMostShoved));
+            V shove = Unit(off) * std::clamp(deep * share, 0.0f, kMostShoved);
             b.at[i] = b.at[i] + shove;
             b.last[i] = b.last[i] + shove;  // moved aside, not thrown
         }
@@ -564,7 +601,7 @@ void Step(X86Context& ctx, uint32_t object, Body& b) {
         b.at[i] = b.at[i] + moved * kKept - kUp * (kGravity * kStep * kStep);
     }
     Hold(b);
-    Shoved(object, b);
+    Shoved(b);
     Hit hits[kJoints];
     Meet(ctx, object, b, hits);
     if (!b.measured) Measure(b, hits);
@@ -613,12 +650,20 @@ void Lay(Body& b, uint32_t parents) {
     }
 }
 
+// the game throws the object its own way, and a body shot about leaves it behind
+void Follow(uint32_t object, const Body& b) {
+    V off = b.at[kPelvis] - G<V>(object + kPosition);
+    off.y = 0;
+    if (Length(off) > kObjectStrays) G<V>(object + kPosition) = G<V>(object + kPosition) + off;
+}
+
 void ForgetLastLevel(uint32_t frame) {
     static uint32_t last = 0;
     if (game::LevelStarts() != last) {  // a restart too
         g_bodies.clear();
         g_living.clear();
         g_shots.clear();
+        g_blasts.clear();
         g_dying.clear();
         g_stood.clear();
         g_walkers.clear();
@@ -683,9 +728,27 @@ void game::ShoveBody(uint32_t object, const float at[3], const float way[3]) {
     auto it = g_bodies.find(object);
     if (it == g_bodies.end() || !it->second.whole) return;
     Body& b = it->second;
-    V level = Within(object, b, {way[0], 0, way[2]});
+    V level{way[0], 0, way[2]};
     Wake(b);
-    Push(b, {.frame = b.frame, .at = {at[0], at[1], at[2]}, .way = level + kUp * kHop}, kBodyPush);
+    uint32_t frame = R32(kFrameCount);
+    float share = b.shot == frame ? kNextPellet : 1;
+    b.shot = frame;
+    Push(b, {.frame = b.frame, .at = {at[0], at[1], at[2]}, .way = level + kUp * kHop}, kBodyPush * share);
+}
+
+void game::BlastBodies(X86Context& ctx, const float at[3], float radius) {
+    if (Opt().ragdolls == kRagdollsOff) return;
+    Blast blast{.frame = R32(kFrameCount), .at = V{at[0], at[1], at[2]} + kUp * kBlastRise, .reach = radius * kBlastReach};
+    if (!Finite(blast.at)) return;
+    std::erase_if(g_blasts, [&](const Blast& b) { return blast.frame - b.frame > kBlastFrames; });
+    g_blasts.push_back(blast);
+    for (auto& [object, b] : g_bodies) {
+        V pelvis = b.at[kPelvis];
+        float share = b.whole ? BlastShare(blast, pelvis) : 0;
+        if (share <= 0 || Ray(ctx, object, blast.at, pelvis + kUp * kBlastRise, kLevelOnly).met) continue;
+        Wake(b);
+        Throw(b, blast, std::sqrt(share) * kBlastLain);
+    }
 }
 
 void game::BodyPlace(uint32_t object, float at[3]) {
@@ -730,6 +793,7 @@ bool game::BodyFalls(X86Context& ctx, uint32_t object, uint32_t instance, uint32
         b.owed = std::min(b.owed, kStep);
         Lay(b, parents);
     }
+    if (b.whole) Follow(object, b);
     for (uint32_t i = 0; i < kBones; i++) Store(world + i * kMatrixSize, b.laid[i]);
     return true;
 }
