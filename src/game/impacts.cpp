@@ -6,8 +6,8 @@
 // character is hit as NONE, which has nothing.
 //
 // IMPACT EFFECTS gives every solid material dust and smoke in its colour and sizes the dust and smoke by IMPACT SIZE.
-// BLOOD fills the unused LAST entry (22) with red mist, smoke and a red flash, and a bullet's contact with a character
-// (object type 2) is made as that material for the call. HIT SOUND plays a short tick on the host when player 1's
+// BLOOD makes a bullet's contact with a character (object type 2) as the unused LAST entry (22), which has nothing,
+// for the call, and sprays blood (blood.cpp) in its place. HIT SOUND plays a short tick on the host when player 1's
 // shot hits a character, hitmarker.wav beside the exe in place of the built in one.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "common/guest_call.h"
+#include "game/blood.h"
 #include "game/bodies.h"
 #include "common/options.h"
 #include "core/log.h"
@@ -126,38 +127,10 @@ constexpr Dust kAddedDust[] = {
     {21, 0x7F7F7F7F},  // GENERIC
 };
 
-// Strong, opaque red. A colour's bytes run to 0xFF (the stock flashes are 0xFFFFFFFF); the flash slot is a third
-// puff, as a flash draws added light, which turns red into pink on a bright wall.
-constexpr Particle kBloodParticles[] = {
-    {kSmokeSprite, kDustKind, 0x5E0806FF, 0x30040280, 0.02f, 0.045f, 12, 1, 0},
-    {kSmokeSprite, kSmokeKind, 0x4A0605D0, 0x20030200, 0.025f, 0.06f, 10, 0, 0},
-    {kSmokeSprite, kDustKind, 0x660907FF, 0x30040280, 0.022f, 0.05f, 7, 0, 1},
-};
-
-// The spray: droplets of the falling kinds out of the far side of the body and a few back towards the shooter. The
-// spawn (0xCD140) takes a velocity in units a second; the world's Y is up.
-constexpr uint32_t kSpawn = 0xCD140;  // cdecl (room, position, velocity, 0, start, end, sprite, kind, colour, end colour, life)
-constexpr uint32_t kContactNormal = 0x10;    // towards the shooter
+constexpr uint32_t kContactNormal = 0x10;  // towards the shooter
 constexpr uint32_t kContactPosition = 0x38;
-constexpr uint32_t kContactRoom = 0x48;
-// kind 0 slows and falls, as the stock sparks (0x68EFB, sizes 0.05 to 0.2); kind 7 rises as smoke
-constexpr uint32_t kDropKind = 0;
-constexpr uint32_t kEndAlpha = 0xA0;  // still mostly solid as they go: a fade to nothing read as see-through
-constexpr uint32_t kDropColour = 0x640806FF;
-constexpr uint32_t kMistColour = 0x4A0605D0;
-constexpr int kExitDrops = 14;
-constexpr int kBackDrops = 3;
-constexpr int kExitMists = 1;
-constexpr float kExitSpeed = 7.0f;
-constexpr float kBackSpeed = 3.0f;
-constexpr float kSpread = 1.6f;
-constexpr float kLift = 1.2f;
-constexpr float kDropStart = 0.022f;
-constexpr float kDropEnd = 0.012f;
-constexpr uint16_t kDropLife = 20;
-constexpr float kMistStart = 0.03f;
-constexpr float kMistEnd = 0.07f;
-constexpr uint16_t kMistLife = 12;
+constexpr uint32_t kContactRoom = 0x48;  // null for a hit on an object, which has its own
+constexpr uint32_t kObjectRoom = 0x20;
 
 uint32_t Darker(uint32_t rgba) {
     uint32_t out = rgba & 0xFF;
@@ -187,7 +160,6 @@ struct Table {
     std::array<uint8_t, kTableSize> stock{};
     bool effects = false;
     uint32_t size = 0;
-    bool blood = false;
 };
 Table g_table;
 
@@ -204,18 +176,12 @@ void ApplyTable() {
     if (!g_table.latched) {
         std::memcpy(g_table.stock.data(), kernel::HostPtr(kMaterials), kTableSize);
         g_table.latched = true;
-    } else if (g_table.effects == effects && g_table.size == size && g_table.blood == o.blood) {
+    } else if (g_table.effects == effects && g_table.size == size) {
         return;
     }
     g_table.effects = effects;
     g_table.size = size;
-    g_table.blood = o.blood;
     std::memcpy(kernel::HostPtr(kMaterials), g_table.stock.data(), kTableSize);
-    if (o.blood) {
-        for (uint32_t slot = 0; slot < std::size(kBloodParticles); slot++) {
-            Write(ParticleAt(kBlood, slot), kBloodParticles[slot]);
-        }
-    }
     if (!effects) return;
     for (const Dust& d : kAddedDust) {
         if (!R32(ParticleAt(d.material, kDust))) {
@@ -229,7 +195,6 @@ void ApplyTable() {
     }
     float scale = float(size) / 100.0f;
     for (uint32_t m = 0; m < kMaterialCount; m++) {
-        if (m == kBlood) continue;  // blood keeps its size: IMPACT SIZE is the surfaces'
         for (uint32_t slot : {kDust, kSmoke}) {
             uint32_t at = ParticleAt(m, slot);
             if (R32(at + kSprite)) Scale(at, scale);
@@ -373,41 +338,14 @@ void PlayHitSound() {
     voice->Start();
 }
 
-uint32_t g_seed = 0x9E3779B9u;
-float Random() {  // -1 to 1
-    g_seed = g_seed * 1664525u + 1013904223u;
-    return float(g_seed >> 8) / float(1u << 23) - 1.0f;
-}
-
 struct Vec {
     float x, y, z;
 };
 
-void Spawn(X86Context& ctx, uint32_t room, const Vec& at, const Vec& velocity, uint32_t kind, uint32_t colour,
-           float start, float end, uint16_t life) {
-    static const uint32_t scratch = mem::AllocSystem(sizeof(Vec) * 2);
-    std::memcpy(kernel::HostPtr(scratch), &at, sizeof(Vec));
-    std::memcpy(kernel::HostPtr(scratch + sizeof(Vec)), &velocity, sizeof(Vec));
-    kernel::CallGuest(ctx, kSpawn,
-                      {room, scratch, scratch + uint32_t(sizeof(Vec)), 0, game::Bits(start),
-                       game::Bits(end), kSmokeSprite, kind, colour, (colour & 0xFFFFFF00u) | kEndAlpha, life});
-}
-
-// n points back towards the shooter
-void Spray(X86Context& ctx, uint32_t room, Vec at, Vec n) {
-    for (int i = 0; i < kExitDrops + kBackDrops; i++) {
-        bool exit = i < kExitDrops;
-        float speed = (exit ? -kExitSpeed : kBackSpeed) * (0.6f + 0.4f * std::abs(Random()));
-        Vec v{n.x * speed + Random() * kSpread, n.y * speed + Random() * kSpread + kLift,
-              n.z * speed + Random() * kSpread};
-        float size = 0.7f + 0.3f * std::abs(Random());
-        Spawn(ctx, room, at, v, kDropKind, kDropColour, kDropStart * size, kDropEnd * size, kDropLife);
-    }
-    for (int i = 0; i < kExitMists; i++) {
-        float speed = -kExitSpeed * 0.25f * float(i + 1);
-        Vec v{n.x * speed + Random() * 0.3f, n.y * speed + Random() * 0.3f, n.z * speed + Random() * 0.3f};
-        Spawn(ctx, room, at, v, kDropKind, kMistColour, kMistStart, kMistEnd, kMistLife);
-    }
+uint32_t RoomOf(uint32_t contact) {
+    uint32_t room = R32(contact + kContactRoom);
+    uint32_t object = R32(contact + kContactObject);
+    return room || !object ? room : R32(object + kObjectRoom);
 }
 
 bool HitsCharacter(uint32_t contact) {
@@ -480,7 +418,8 @@ X86_FUNC(sub_00070430) {
     __imp__sub_00070430(ctx, base);
     if (bleeds || through) {
         uint32_t eax = ctx.eax;
-        Spray(ctx, R32(contact + kContactRoom), G<Vec>(contact + kContactPosition), G<Vec>(contact + kContactNormal));
+        game::SprayBlood(ctx, RoomOf(contact), &G<float>(contact + kContactPosition),
+                         &G<float>(contact + kContactNormal), through);
         ctx.eax = eax;
         G<uint8_t>(contact + kContactMaterial) = material;
         kernel::W32(ctx.esp + 12, flags);
@@ -488,7 +427,8 @@ X86_FUNC(sub_00070430) {
     if (through) {
         G<Vec>(contact + kContactPosition) = position;
         G<Vec>(contact + kContactNormal) = normal;
-    }    // not on a body: its death marks it (0x20) a frame after the killing shot
+    }
+    // not on a body: its death marks it (0x20) a frame after the killing shot
     uint32_t object = contact ? R32(contact + kContactObject) : 0;
     bool body = object && (R32(object + kObjectFlags) & kDeadFlag);
     if (character && !body && o.hit_sound && ShotByPlayer1(shot) && !GadgetShot(shot)) PlayHitSound();
