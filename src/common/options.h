@@ -77,7 +77,7 @@ struct Options {
     uint32_t fmv_scale = 0;  // the full screen films on a wider screen: 0 fill it, 1 in a 4:3 frame
     bool sharp_movies = true;  // the films enlarged with a sharper filter than the game's (FilmHlsl)
     bool hd_textures = true;  // the images in textures\hd (src/gpu/texturedumper.cpp)
-    bool sharp_art = true;  // text, HUD and menu pictures enlarged with sharp edges (src/d3d/sharp_art.cpp)
+    bool sharp_art = true;  // text and HUD enlarged with sharp edges (src/d3d/sharp_art.cpp)
     bool xbox_buttons = true;  // the button pictures as today's Xbox controller has them (src/d3d/button_art.cpp)
     bool tight_movement = false;  // quicker jumps and falls, faster grenades (src/game/tight_movement.cpp)
     uint32_t voice_volume = 100;  // percent of the level the game gives the spoken lines, 0 to 100

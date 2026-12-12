@@ -28,7 +28,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **FPS Counter** - Displays the frame rate on screen.
 - **FMV Scale** - Choose between Fill, which makes the FMVs fill widescreen displays, and 4:3, which shows them in a 4:3 frame as on the original Xbox.
 - **Sharp Movies** - Enlarges the FMVs with a sharper filter than the original's soft stretch.
-- **Sharp Text And HUD** - Enlarges the text, HUD and menu pictures with smooth, sharp edges. The magazines' rounds stay the game's own.
+- **Sharp Text And HUD** - Enlarges the text and HUD with smooth, sharp edges. The magazines' rounds and the menus' pictures stay the game's own.
 - **Modern Button Pictures** - Shows the buttons of today's Xbox controllers in prompts and menus: LB and RB for White and Black, Menu and View for Start and Back.
 - **Keyboard and Mouse Pictures** - Prompts and menus show the keys and mouse buttons themselves while you play with them, and the controller's buttons while you play with one, on foot and driving.
 - **Colour Blind Mode** - Adjusts the colours for Protanopia, Deuteranopia or Tritanopia.
