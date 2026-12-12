@@ -385,6 +385,25 @@ void SceneEnd() {
     if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearSceneEnd, 0, 0, 0);
 }
 
+static std::vector<std::array<float, 4>> g_xray_views;
+
+void XrayView() {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    const auto& v = g_state.viewport;
+    std::array<float, 4> view{float(v.x), float(v.y), float(v.w), float(v.h)};
+    // each of a view's passes sets it again
+    if (std::find(g_xray_views.begin(), g_xray_views.end(), view) == g_xray_views.end()) g_xray_views.push_back(view);
+}
+
+void XrayApply() {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    for (const auto& v : g_xray_views) {
+        const auto* rects = reinterpret_cast<const uint8_t*>(v.data());
+        if (g_backend) g_backend->Clear(g_state, 1, rects, gpu::kClearXray, 0, 0, 0);
+    }
+    g_xray_views.clear();
+}
+
 }  // namespace d3d
 
 using namespace d3d;

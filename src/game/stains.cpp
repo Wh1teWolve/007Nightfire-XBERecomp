@@ -26,6 +26,7 @@
 #include "game/blood_texture.h"
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
+#include "game/xray.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -494,7 +495,9 @@ void game::ForgetStains(uint32_t object) {
 X86_EXTERN_FUNC(__imp__sub_000E0960);
 X86_FUNC(sub_000E0960) {
     uint32_t from = R32(ctx.esp), mesh = R32(ctx.esp + 4), object = R32(ctx.esp + 12);
+    game::SetDrawnCharacter(object);
     __imp__sub_000E0960(ctx, base);
+    game::SetDrawnCharacter(0);
     if (from != kFromCharacterDraw) return;
     if (game::Opt().blood && game::IsCharacter(object) && !g_meshes.contains(mesh) &&
         std::find(g_to_learn.begin(), g_to_learn.end(), object) == g_to_learn.end()) {
@@ -520,7 +523,7 @@ X86_FUNC(sub_000E0960) {
     if (!any) return;
     uint32_t eax = ctx.eax;
     game::DrawStains(ctx, groups, [&] {
-        kernel::CallGuest(ctx, 0xDDE50, {mesh, 0x2ADE8C, 0});  // as 0xE0960 does, less the shadow
+        game::DrawStainedMesh(ctx, mesh, object, 0x2ADE8C);  // as 0xE0960 does, less the shadow
     });
     ctx.eax = eax;
 }

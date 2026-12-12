@@ -1,4 +1,4 @@
-// RECOMP in the pause menu: a tab right of SCORE, a copy of it made as the loader finishes SCORE. Its page is the two
+// OPTIONS in the pause menu: a tab right of SCORE, a copy of it made as the loader finishes SCORE. Its page is the two
 // column list Objectives and Score fill: the categories, then a category's sections, then a section's rows, with the
 // F10 panel's rows, values and wording (src/common/menu.cpp). The tab keeps the focus and the list takes the keys of
 // its id: up and down move in the list, A opens, binds or steps a row, B goes back, left and right change a value.
@@ -130,8 +130,8 @@ constexpr uint32_t kPressedOrRepeating = 4 | 8;
 constexpr uint32_t kSoundLower = 3;
 constexpr uint32_t kSoundHigher = 4;
 
-constexpr char kRecompLabel[] = "RECOMP";
-constexpr char kCheckpointsLabel[] = "CHECKPOINTS";  // the page checkpoints.cpp fills, first of RECOMP's
+constexpr char kRecompLabel[] = "OPTIONS";
+constexpr char kCheckpointsLabel[] = "CHECKPOINTS";  // the page checkpoints.cpp fills, first of OPTIONS'
 
 // MISSION, the first tab: its choices are a list the handlers know by row (0x8160E), CONTINUE, RESTART, QUIT. RESTART
 // CHECKPOINT goes in second, and the handlers are told the stock rows. It asks as RESTART does, which is called RESTART
@@ -157,7 +157,7 @@ constexpr uint32_t kListLinkAt = 0x27C;
 constexpr uint32_t kRowText = 8;  // the first column's
 
 constexpr uint32_t kMaxText = 128;  // a list cell holds 0x84 bytes
-// guest memory: RECOMP's definition, a measured size, its label, the legend, then a text on its way to the list
+// guest memory: OPTIONS' definition, a measured size, its label, the legend, then a text on its way to the list
 constexpr uint32_t kDefAt = 0;
 constexpr uint32_t kSizeAt = kDefSize;  // two floats
 constexpr uint32_t kLabelAt = kSizeAt + 8;
@@ -251,7 +251,7 @@ uint32_t SendToList(X86Context& ctx, uint32_t player, uint32_t message, uint32_t
 uint32_t MakeTab(X86Context& ctx, uint32_t record, const std::vector<Message>& sent) {
     uint32_t tab = kernel::CallGuest(ctx, kRecordMessage, {record, kMakeWidget, Scratch() + kDefAt, 0});
     if (!tab) {
-        LOGE("pause: the RECOMP tab was not made");
+        LOGE("pause: the OPTIONS tab was not made");
         return 0;
     }
     for (uint32_t i = 0; i < kEventSlotCount; i++) kernel::W32(tab + kEventSlots + i * 4, 0);
@@ -283,7 +283,7 @@ float LabelWidth(X86Context& ctx, uint32_t tab) {
     return G<float>(size);
 }
 
-// the shown tabs left to right, RECOMP last
+// the shown tabs left to right, OPTIONS last
 std::vector<TabLabel> ShownTabs(X86Context& ctx, uint32_t player) {
     std::vector<TabLabel> tabs;
     for (uint32_t sub : kTabs) {
@@ -371,7 +371,7 @@ std::string Legend(const Row* selected) {
 
 // Showing the page.
 
-// up and down stay with the tab's list, else they moved the cursor off the row; on RECOMP's rows left and right
+// up and down stay with the tab's list, else they moved the cursor off the row; on OPTIONS' rows left and right
 // change a value instead of moving to the next tab
 void ApplyNav() {
     if (!g_tab.page) return;
@@ -434,7 +434,7 @@ void ApplyLevel(X86Context& ctx, uint32_t player) {
 void SetCheckpoints(X86Context& ctx) {
     std::vector<app::RecompPages::Line> checkpoints = game::CheckpointLines(ctx);
     static int logged = 0;
-    if (logged++ < 16) LOGR("checkpoints: %zu lines for the RECOMP tab", checkpoints.size());
+    if (logged++ < 16) LOGR("checkpoints: %zu lines for the OPTIONS tab", checkpoints.size());
     // the label first: the arguments go right to left here, and the move would leave the lines empty
     std::string label = checkpoints.empty() ? "" : kCheckpointsLabel;
     g_tab.pages.SetExtra(std::move(label), std::move(checkpoints));

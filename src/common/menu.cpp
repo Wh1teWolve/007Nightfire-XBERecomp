@@ -47,7 +47,7 @@ bool g_display_held = false;
 Settings g_display;
 std::string g_display_monitor;  // the held monitor, beside g_display
 
-const char* const kPages[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "DEBUG"};
+const char* const kPages[] = {"GAME SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "DEBUG"};
 constexpr int kInputPage = 1;
 constexpr int kPadPage = 2;
 constexpr int kDebugPage = 3;
@@ -619,6 +619,12 @@ std::string StepToggle(Settings&, int step) {
     return OnOff(on);
 }
 
+std::string StepCharacterModels(Settings&, int step) {
+    bool& pc = game::Opt().pc_characters;
+    if (step) pc = !pc;
+    return pc ? "PC" : "XBOX";
+}
+
 std::string StepGyroAiming(Settings&, int step) {
     bool& on = game::Opt().gyro.enabled;
     if (step) on = !on;
@@ -745,6 +751,9 @@ enum RowId {
     kImpactSizeRow,
     kBloodRow,
     kHitSoundRow,
+    kCharacterModelsRow,
+    kXraySkeletonsRow,
+    kXrayFilterRow,
 };
 
 // in RowId order
@@ -810,6 +819,9 @@ constexpr StepFn kSteps[] = {
     StepImpactSize,
     StepToggle<&game::Options::blood>,
     StepToggle<&game::Options::hit_sound>,
+    StepCharacterModels,
+    StepToggle<&game::Options::xray_skeletons>,
+    StepToggle<&game::Options::xray_filter>,
 };
 
 bool Held(int id) { return id == kMonitorRow || id == kDisplayModeRow || id == kResolutionRow; }
@@ -866,6 +878,10 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kImpactSizeRow, "IMPACT SIZE"},
     {Kind::Value, kBloodRow, "BLOOD"},
     {Kind::Value, kHitSoundRow, "HIT SOUND"},
+    {Kind::Heading, -1, "CHARACTERS"},
+    {Kind::Value, kCharacterModelsRow, "CHARACTER MODELS"},
+    {Kind::Value, kXraySkeletonsRow, "X-RAY SKELETONS"},
+    {Kind::Value, kXrayFilterRow, "X-RAY FILTER"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntrosRow, "SKIP INTROS"},
     {Kind::Value, kPauseOnFocusLossRow, "PAUSE ON FOCUS LOSS"},
@@ -1150,6 +1166,9 @@ void RestoreDefaults(int page) {
     game::Opt().impact_size = game::Options{}.impact_size;
     game::Opt().blood = game::Options{}.blood;
     game::Opt().hit_sound = game::Options{}.hit_sound;
+    game::Opt().pc_characters = game::Options{}.pc_characters;
+    game::Opt().xray_skeletons = game::Options{}.xray_skeletons;
+    game::Opt().xray_filter = game::Options{}.xray_filter;
     game::Opt().language = game::Options{}.language;
     game::Opt().voice_volume = game::Options{}.voice_volume;
     audio::SetOutputMode(s.audio_output);

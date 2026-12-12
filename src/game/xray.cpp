@@ -1,0 +1,713 @@
+#define NOMINMAX
+#include <windows.h>
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "common/options.h"
+#include "core/log.h"
+#include "game/xray.h"
+#include "gpu/texture.h"
+#include "kernel/memory.h"
+#include "xdk/hle.h"
+
+// The PC version's x-ray glasses, back as a third vision mode. On the console, Back cycles the glasses through off,
+// night vision (1) and infrared (2); 0xB4EC0 runs it for a player each frame. Here infrared steps on to x-ray (3) and
+// x-ray back to off. While it is on, some characters' clothes textures show what the PC version showed instead: the
+// PC's own underwear textures where its characters share the console's art (Kiko's party dress, Alura's combat
+// outfit), as DXT1 files in xray\ beside nightfire.exe that tools/xray/make_xray.py makes from the player's own PC
+// disc. They are the game's art, so they are not in git.
+//
+// A loaded texture keeps its "KXT" record in memory: the name at +0x34, and at +0x54 the number of the texture the
+// loader (0xDDF90) made over the pixels that follow, in the engine's table of D3D textures (0x2CC400). The pixels are written over in place and
+// the texture marked for upload again; turning x-ray off puts the saved pixels back.
+//
+// xray\*.xrm are whole bodies from the PC's models, fitted and skinned to a console character's skeleton (.local tools
+// make them). A mesh record ("KXE") is matched by its vertices when the loader (0xDE220) registers it; the bodies the
+// settings call for are then built in memory outside the console's 64 MB, with the game's own vertex, index and texture
+// calls, and drawn in place of the original (0xDDE50). Their textures get records of their own in free slots at the top
+// of the texture table. Level loads (0xE02E0) and the buffer reset (0xE7370) let them go.
+//
+// CHARACTER MODELS picks who is drawn: the console's characters or the PC's. In x-ray the women wear the PC's underwear
+// body; the others go see-through over the PC's skeleton, and a guard's hidden pistol shows until a weapon is in hand.
+// With X-RAY SKELETONS off they stay as they are, the pistol alone showing through the clothes.
+namespace {
+
+using kernel::G;
+using kernel::R32;
+using kernel::W32;
+
+constexpr uint32_t kViews = 0x1F661C;     // a view each player, its vision mode a word at +0x206
+constexpr uint32_t kVisionMode = 0x206;
+constexpr uint32_t kPlayerView = 0x8DE;   // byte, in the player
+constexpr uint32_t kBattery = 0x8B0;      // float, in the player: the glasses' charge left
+constexpr uint32_t kHud = 0x770;          // in the player; the infrared panel's shown byte at +0x204, made at +0x207
+constexpr uint32_t kInfraredShown = 0x204;
+constexpr uint32_t kInfraredMade = 0x207;
+constexpr uint32_t kInfraredTime = 0x202;
+constexpr uint32_t kPanelShown = 0x1C;  // byte, in a panel
+constexpr uint32_t kActionStates = 0x1FE7D4;  // player 1's action state bytes, 0x158 apart
+constexpr uint32_t kPlayerStates = 0x158;
+constexpr uint32_t kVisionAction = 13;
+constexpr uint8_t kPressed = 4;
+constexpr uint16_t kInfrared = 2;
+constexpr uint16_t kXray = 3;
+
+constexpr uint32_t kRecordMagic = 0x0654584B;  // "KXT" 6
+constexpr uint32_t kRecordName = 0x34;
+constexpr uint32_t kRecordTexture = 0x54;
+constexpr uint32_t kD3DTextures = 0x2CC400;  // the engine's textures by number, 0x24 apart
+constexpr uint32_t kNameSize = 0x20;
+constexpr uint32_t kDxt1 = 0x0C;
+
+struct Swap {
+    std::string name;          // the console texture
+    uint32_t width = 0, height = 0;
+    std::vector<uint8_t> dxt;  // its x-ray pixels, every level
+};
+
+struct Applied {
+    uint32_t record, data;
+    size_t swap;
+    std::vector<uint8_t> saved;
+};
+
+// what a body from the PC is for
+enum Use : uint32_t {
+    kXboxXray,    // the console character in the PC's underwear
+    kGuardBones,  // the skeleton of one who hides a weapon
+    kHiddenGun,
+    kPcBody,
+    kPcXray,  // the PC character in underwear
+    kBones,   // the skeleton of one who hides nothing
+    kUses,
+};
+
+// the files for one console mesh
+struct Model {
+    uint32_t vertices = 0, indices = 0, hash = 0;
+    std::wstring files[kUses];
+};
+
+// a body as its file holds it
+struct Body {
+    std::vector<uint8_t> record;         // header, vertices, indices and group table, as the loader reads
+    std::vector<int32_t> group_texture;  // a group's texture: -1 the original's, else one of these
+    struct Texture {
+        uint32_t width = 0, height = 0;
+        std::vector<uint8_t> dxt;
+    };
+    std::vector<Texture> textures;
+};
+
+struct Built {
+    uint32_t record = 0;  // 0 not built
+    uint32_t vertex_buffer = 0, index_buffer = 0;
+    bool tried = false;
+};
+
+// a console mesh in the level that has bodies
+struct Loaded {
+    uint32_t mesh, original;
+    const Model* model;
+    Built built[kUses];
+};
+
+// a picture in the engine's tables, shared by the bodies that use it
+struct Picture {
+    uint32_t hash, size;
+    uint32_t record, data;
+    uint32_t slot;    // its record's, in the table of textures
+    uint32_t number;  // its D3D texture's
+};
+
+constexpr uint32_t kCharacter = 0xB8;       // in an object: its weapon in hand a signed byte at +0x52
+constexpr uint32_t kWeaponInHand = 0x52;
+constexpr int kUnarmed = 1;
+
+constexpr uint32_t kMeshMagic = 0x0645584B;  // "KXE" 6
+constexpr uint32_t kMeshes = 0x2A0E68;      // the loaded meshes' records
+constexpr uint32_t kTextures = 0x2ABE80;    // the loaded textures' records
+constexpr uint32_t kTextureCount = 0x19480C;
+constexpr uint32_t kTableSize = 0x800;
+constexpr uint32_t kMakeVertexBuffer = 0xE4680;  // (count, data, skinned, 0)
+constexpr uint32_t kMakeIndexBuffer = 0xE4890;   // (count, data)
+constexpr uint32_t kMakeTexture = 0xE4400;       // (width, height, format, levels, pixels, 0), a number or 0
+constexpr uint32_t kFreeTexture = 0xE4F00;       // (number)
+constexpr uint32_t kMakeDxt1 = 3;
+constexpr uint32_t kFreeVertexBuffer = 0xE64C0;  // (buffer)
+constexpr uint32_t kRelease = 0x1050B0;          // a D3D resource, stdcall
+constexpr uint32_t kIndexBuffers = 0x2F0CF8;     // 0x1C apart; the resource first, its size at +8
+constexpr uint32_t kIndexBufferBytes = 0x2C6FD8;
+constexpr uint32_t kVertexSize = 32;
+constexpr uint32_t kVertexBuffers = 0x2DECEC;  // 0x24 apart, a D3D vertex buffer first, its data's address at +4
+
+constexpr uint32_t kSetColour = 0xDDF00;  // (alpha, red, green, blue)
+constexpr uint32_t kColour = 0x2ADF2C;    // what it last set, a byte each
+constexpr uint32_t kSetBlend = 0xE5060;
+constexpr uint32_t kBlendSet = 0x2C6F90;
+constexpr uint32_t kSetAlphaRef = 0xE5650;
+constexpr uint32_t kAlphaRefSet = 0x2C6FA0;
+constexpr uint32_t kLowAlphaRef = 1;
+constexpr uint32_t kViewPosition = 0xB8;  // three floats, in a view
+constexpr uint32_t kPosition = 0x24;      // three floats, in an object
+constexpr float kSeeThrough = 0.62f;      // a body's alpha over its skeleton
+constexpr float kSeeThroughFilm = 0.56f;  // with X-RAY FILTER
+constexpr uint32_t kBoneLight = 0x40;      // a skeleton's light on x-ray film, whatever the room's
+constexpr uint32_t kGunLight = 0xFF;      // and a hidden gun's: metal is the whitest
+constexpr uint32_t kGunLightPlain = 0xC0;  // without the filter
+constexpr float kGunPull = 0.6f;          // how far a gun under clothes is drawn towards the eye, in metres
+
+// the D3D texture a number stands for
+uint32_t D3DTexture(uint32_t number) { return number && number < kTableSize ? R32(kD3DTextures + number * 0x24) : 0; }
+
+std::vector<Swap> g_swaps;
+std::vector<Model> g_models;
+std::vector<Loaded> g_meshes;
+std::vector<Picture> g_pictures;
+uint32_t g_gun_matrix = 0;
+float g_body_alpha = kSeeThrough;
+bool g_see_through = false;  // a see-through body is being drawn
+bool g_on = false;
+uint32_t g_drawn = 0;  // the character being drawn
+std::vector<Applied> g_applied;
+bool g_loaded = false;
+
+std::wstring Folder() {
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring s = path;
+    return s.substr(0, s.find_last_of(L"\\/") + 1) + L"xray\\";
+}
+
+// xray\<texture>.xry: "XRY1", width, height, then DXT1 levels down to 1x1
+void LoadMeshes();
+
+void Load() {
+    g_loaded = true;
+    LoadMeshes();
+    WIN32_FIND_DATAW f;
+    std::wstring dir = Folder();
+    HANDLE h = FindFirstFileW((dir + L"*.xry").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) {
+        LOGR("xray: no textures in xray\\ (tools/xray/make_xray.py makes them from the PC disc)");
+        return;
+    }
+    do {
+        std::ifstream in(dir + f.cFileName, std::ios::binary);
+        std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (b.size() < 12 || std::memcmp(b.data(), "XRY1", 4)) continue;
+        Swap s;
+        std::memcpy(&s.width, b.data() + 4, 4);
+        std::memcpy(&s.height, b.data() + 8, 4);
+        s.dxt.assign(b.begin() + 12, b.end());
+        std::wstring n = f.cFileName;
+        n.resize(n.size() - 4);
+        s.name.assign(n.begin(), n.end());
+        g_swaps.push_back(std::move(s));
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+    LOGR("xray: %u textures", unsigned(g_swaps.size()));
+}
+
+uint32_t Hash(const uint8_t* p, size_t n) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+
+// xray\<name>.xrm: "XRM2", what it is for, then the vertices, indices and hash of the console mesh it is made for;
+// the record's size and bytes; the group count and each group's texture (-1 the original's); the texture count and
+// each: width, height, size, DXT1. Only the first part is read here.
+void LoadMeshes() {
+    WIN32_FIND_DATAW f;
+    std::wstring dir = Folder();
+    HANDLE h = FindFirstFileW((dir + L"*.xrm").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return;
+    unsigned count = 0;
+    do {
+        std::ifstream in(dir + f.cFileName, std::ios::binary);
+        uint32_t head[5] = {};
+        in.read(reinterpret_cast<char*>(head), sizeof head);
+        if (head[0] != 0x324D5258 || head[1] >= kUses) {
+            LOGR("xray: %ls is not a body for this version", f.cFileName);
+            continue;
+        }
+        auto m = std::find_if(g_models.begin(), g_models.end(), [&](const Model& x) {
+            return x.vertices == head[2] && x.indices == head[3] && x.hash == head[4];
+        });
+        if (m == g_models.end()) m = g_models.insert(m, Model{head[2], head[3], head[4], {}});
+        m->files[head[1]] = dir + f.cFileName;
+        count++;
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+    LOGR("xray: %u bodies for %u characters", count, unsigned(g_models.size()));
+}
+
+bool ReadBody(const std::wstring& path, Body& body) {
+    std::ifstream in(path, std::ios::binary);
+    std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    size_t p = 20;
+    auto u32 = [&](uint32_t& v) {
+        if (p + 4 > b.size()) return false;
+        std::memcpy(&v, b.data() + p, 4);
+        p += 4;
+        return true;
+    };
+    auto bytes = [&](std::vector<uint8_t>& v) {
+        uint32_t n;
+        if (!u32(n) || n > b.size() - p) return false;
+        v.assign(b.begin() + std::ptrdiff_t(p), b.begin() + std::ptrdiff_t(p + n));
+        p += n;
+        return true;
+    };
+    uint32_t groups, textures;
+    bool ok = bytes(body.record) && body.record.size() >= 0x60 && u32(groups);
+    for (uint32_t g = 0; ok && g < groups; g++) {
+        uint32_t t;
+        ok = u32(t);
+        body.group_texture.push_back(int32_t(t));
+    }
+    ok = ok && u32(textures);
+    for (uint32_t t = 0; ok && t < textures; t++) {
+        Body::Texture x;
+        ok = u32(x.width) && u32(x.height) && bytes(x.dxt);
+        body.textures.push_back(std::move(x));
+    }
+    return ok;
+}
+
+const Model* MatchMesh(uint32_t record) {
+    if (!record || R32(record) != kMeshMagic) return nullptr;
+    uint32_t vertices = R32(record + 8), indices = R32(record + 12), hash = 0;
+    for (const Model& m : g_models) {
+        if (m.vertices != vertices || m.indices != indices) continue;
+        if (!hash) hash = Hash(&G<uint8_t>(record + 0x60), size_t(vertices) * kVertexSize);
+        if (m.hash == hash) return &m;
+    }
+    return nullptr;
+}
+
+uint32_t FreeSlot() {
+    for (uint32_t s = kTableSize - 1; s > R32(kTextureCount) && s > 0; s--)
+        if (!R32(kTextures + s * 4)) return s;
+    return 0;
+}
+
+// the table slot of a picture's record, made if no body has it yet; 0 if there is no room. like is a record to copy
+uint32_t PictureSlot(X86Context& ctx, const Body::Texture& t, uint32_t like) {
+    constexpr uint32_t kRecordSize = 0x80;
+    uint32_t hash = Hash(t.dxt.data(), t.dxt.size()), size = uint32_t(t.dxt.size());
+    for (const Picture& p : g_pictures)
+        if (p.hash == hash && p.size == size) return p.slot;
+    uint32_t slot = FreeSlot();
+    uint32_t data = slot ? mem::AllocSystem(size, 0x1000) : 0;
+    uint32_t record = data ? mem::AllocSystem(kRecordSize) : 0;
+    // levels down to 4 pixels, as the game's textures have
+    uint32_t levels = uint32_t(std::max(std::bit_width(std::min(t.width, t.height)), 3) - 2);
+    if (record) std::memcpy(&G<uint8_t>(data), t.dxt.data(), size);
+    uint32_t number = record ? kernel::CallGuest(ctx, kMakeTexture, {t.width, t.height, kMakeDxt1, levels, data, 0}) : 0;
+    if (!number) {
+        LOGR("xray: no room for a body's texture");
+        if (data) mem::FreeSystem(data);
+        if (record) mem::FreeSystem(record);
+        return 0;
+    }
+    // the engine keeps 28 bits of the address
+    W32(D3DTexture(number) + 4, data);
+    gpu::MarkDirty(D3DTexture(number));
+    std::memset(&G<uint8_t>(record), 0, kRecordSize);
+    std::memcpy(&G<uint8_t>(record), &G<uint8_t>(like), kRecordTexture);
+    W32(record + 0x24, 1);  // one picture
+    W32(record + 0x28, 1);
+    W32(record + kRecordTexture, number);
+    W32(kTextures + slot * 4, record);
+    g_pictures.push_back({hash, size, record, data, slot, number});
+    return slot;
+}
+
+void Build(X86Context& ctx, Loaded& l, Use use) {
+    Built& b = l.built[use];
+    if (b.tried || l.model->files[use].empty()) return;
+    b.tried = true;
+    Body body;
+    if (!ReadBody(l.model->files[use], body)) {
+        LOGR("xray: %ls is cut short", l.model->files[use].c_str());
+        return;
+    }
+    uint32_t count, indices, groups;
+    std::memcpy(&count, body.record.data() + 8, 4);
+    std::memcpy(&indices, body.record.data() + 12, 4);
+    std::memcpy(&groups, body.record.data() + 16, 4);
+    if (body.group_texture.size() != groups) return;
+    uint32_t table = R32(l.original + 0x54), table_groups = R32(l.original + 0x10);
+    uint32_t like = R32(kTextures + G<uint16_t>(table) * 4);
+    std::vector<uint16_t> slots;
+    for (const auto& t : body.textures) {
+        uint32_t slot = like ? PictureSlot(ctx, t, like) : 0;
+        if (!slot) return;
+        slots.push_back(uint16_t(slot));
+    }
+    uint32_t r = mem::AllocSystem(uint32_t(body.record.size()), 0x1000);
+    if (!r) return;
+    std::memcpy(&G<uint8_t>(r), body.record.data(), body.record.size());
+    b.vertex_buffer = kernel::CallGuest(ctx, kMakeVertexBuffer, {count, r + 0x60, 1, 0});
+    uint32_t index_data = r + 0x60 + count * kVertexSize + 3;
+    b.index_buffer = kernel::CallGuest(ctx, kMakeIndexBuffer, {indices, index_data});
+    if (!b.vertex_buffer || !b.index_buffer) {
+        LOGR("xray: no buffers for a body");
+        return;
+    }
+    W32(kVertexBuffers + b.vertex_buffer * 0x24 + 4, r + 0x60);  // the engine keeps 28 bits of it
+    W32(r + 0x4C, b.vertex_buffer);
+    W32(r + 0x50, b.index_buffer);
+    uint32_t mine = index_data + indices * 2 + 3;
+    W32(r + 0x54, mine);
+    W32(r + 0x58, R32(l.original + 0x58));  // the bone palettes and face shapes stay the original's
+    W32(r + 0x5C, use == kXboxXray ? R32(l.original + 0x5C) : 0);
+    for (uint32_t g = 0; g < groups; g++) {
+        int32_t t = body.group_texture[g];
+        if (t >= int32_t(slots.size()) || (t < 0 && g >= table_groups)) return;
+        G<uint16_t>(mine + g * 12) = t < 0 ? G<uint16_t>(table + g * 12) : slots[size_t(t)];
+        G<uint16_t>(mine + g * 12 + 2) = t < 0 ? G<uint16_t>(table + g * 12 + 2) : uint16_t(0xFFFF);
+    }
+    b.record = r;
+}
+
+// the bodies the settings call for
+void BuildWanted(X86Context& ctx, Loaded& l) {
+    for (Use use : {kGuardBones, kBones, kHiddenGun}) Build(ctx, l, use);
+    if (game::Opt().pc_characters) {
+        Build(ctx, l, kPcBody);
+        Build(ctx, l, kPcXray);
+    } else {
+        Build(ctx, l, kXboxXray);
+    }
+}
+
+void FreeBodies(X86Context& ctx) {
+    for (const Loaded& l : g_meshes) {
+        for (const Built& b : l.built) {
+            if (b.vertex_buffer) kernel::CallGuest(ctx, kFreeVertexBuffer, {b.vertex_buffer});
+            if (b.index_buffer) {
+                uint32_t slot = kIndexBuffers + b.index_buffer * 0x1C;
+                if (R32(slot)) kernel::CallGuest(ctx, kRelease, {R32(slot)});
+                W32(kIndexBufferBytes, R32(kIndexBufferBytes) - R32(slot + 8));
+                W32(slot, 0);
+                W32(slot + 8, 0);
+            }
+            if (b.record) mem::FreeSystem(b.record);
+        }
+    }
+    g_meshes.clear();
+    for (const Picture& p : g_pictures) {
+        if (p.number) kernel::CallGuest(ctx, kFreeTexture, {p.number});
+        if (R32(kTextures + p.slot * 4) == p.record) W32(kTextures + p.slot * 4, 0);
+        mem::FreeSystem(p.record);
+        mem::FreeSystem(p.data);
+    }
+    g_pictures.clear();
+}
+
+// the loaded records named as a swap, found in contiguous memory where the loader puts them
+void Apply() {
+    if (!g_loaded) Load();
+    if (g_swaps.empty()) return;
+    for (uint32_t va = mem::kContiguousBase; va < mem::kContiguousBase + mem::kPhysicalSize; va += mem::kPage) {
+        if (!mem::IsCommitted(va)) continue;
+        const uint8_t* page = &G<uint8_t>(va);
+        for (uint32_t o = 0; o + 4 <= mem::kPage; o += 4) {
+            uint32_t magic;
+            std::memcpy(&magic, page + o, 4);
+            if (magic != kRecordMagic) continue;
+            uint32_t record = va + o;
+            if (record + kRecordTexture + 4 > mem::kContiguousBase + mem::kPhysicalSize) continue;
+            char name[kNameSize + 1] = {};
+            std::memcpy(name, &G<char>(record + kRecordName), kNameSize);
+            for (size_t i = 0; i < g_swaps.size(); i++) {
+                const Swap& s = g_swaps[i];
+                if (s.name != name) continue;
+                gpu::TextureDesc d;
+                uint32_t texture = D3DTexture(R32(record + kRecordTexture));
+                if (!gpu::Describe(texture, d) || d.format != kDxt1 || d.width != s.width || d.height != s.height) {
+                    LOGR("xray: %s is not a %ux%u DXT1 texture here", name, s.width, s.height);
+                    break;
+                }
+                size_t size = std::min<size_t>(gpu::TotalSize(d), s.dxt.size());
+                Applied a{record, d.data, i, std::vector<uint8_t>(size)};
+                std::memcpy(a.saved.data(), &G<uint8_t>(d.data), size);
+                std::memcpy(&G<uint8_t>(d.data), s.dxt.data(), size);
+                gpu::MarkDirty(texture);
+                g_applied.push_back(std::move(a));
+                break;
+            }
+        }
+    }
+    LOGR("xray: on, %u textures swapped", unsigned(g_applied.size()));
+}
+
+// only where the texture is still the one swapped: a level loaded since has put others there
+void Restore() {
+    for (const Applied& a : g_applied) {
+        const Swap& s = g_swaps[a.swap];
+        if (std::strncmp(&G<char>(a.record + kRecordName), s.name.c_str(), kNameSize) ||
+            std::memcmp(&G<uint8_t>(a.data), s.dxt.data(), a.saved.size()))
+            continue;
+        std::memcpy(&G<uint8_t>(a.data), a.saved.data(), a.saved.size());
+        gpu::MarkDirty(D3DTexture(R32(a.record + kRecordTexture)));
+    }
+    g_applied.clear();
+}
+
+uint32_t View(uint32_t player) { return R32(kViews + G<int8_t>(player + kPlayerView) * 4); }
+
+// the infrared panel (its tint and the charge meter) stands in for x-ray's own
+void ShowPanel(uint32_t player, bool shown) {
+    uint32_t hud = R32(player + kHud);
+    if (!hud || !G<uint8_t>(hud + kInfraredMade)) return;
+    G<uint8_t>(hud + kInfraredShown) = shown;
+    G<uint16_t>(hud + kInfraredTime) = 0;
+}
+
+bool VisionPressed(uint32_t player) {
+    int8_t index = G<int8_t>(player + kPlayerView);
+    return index >= 0 && (G<uint8_t>(kActionStates + index * kPlayerStates + kVisionAction) & kPressed);
+}
+
+}  // namespace
+
+// a player's glasses each frame, the player in eax: Back steps the vision mode on. The charge the game takes while one
+// is on is given back, so the battery never runs out
+X86_EXTERN_FUNC(__imp__sub_000B4EC0);
+X86_FUNC(sub_000B4EC0) {
+    uint32_t player = ctx.eax;
+    uint32_t view = player ? View(player) : 0;
+    uint16_t before = view ? G<uint16_t>(view + kVisionMode) : 0;
+    bool pressed = view && VisionPressed(player);
+    float charge = player ? G<float>(player + kBattery) : 0;
+    __imp__sub_000B4EC0(ctx, base);
+    if (!view) return;
+    G<float>(player + kBattery) = std::max(charge, G<float>(player + kBattery));
+    uint16_t& mode = G<uint16_t>(view + kVisionMode);
+    if (before == kInfrared && mode == 0 && pressed) {
+        mode = kXray;
+        ShowPanel(player, true);
+    } else if (before == kXray && (pressed || G<float>(player + kBattery) <= 0)) {
+        mode = 0;
+        ShowPanel(player, false);
+    }
+    static bool pc = game::Opt().pc_characters;
+    if (pc != game::Opt().pc_characters) {
+        pc = !pc;
+        for (Loaded& l : g_meshes) BuildWanted(ctx, l);
+    }
+    bool on = mode == kXray;
+    g_on = on;
+    if (on && g_applied.empty())
+        Apply();
+    else if (!on && !g_applied.empty())
+        Restore();
+}
+
+// A glasses panel's full-screen layers are toned down to this much of the game's. Its items are at +8, an item's
+// colour at +0x10 with the alpha in the low byte.
+constexpr float kFilter = 0.6f;
+
+void SetLayer(uint32_t panel, int i, float alpha) {
+    uint32_t items = R32(panel + 8), item = items ? R32(items + i * 4) : 0;
+    if (item) W32(item + 0x10, (R32(item + 0x10) & ~0xFFu) | uint32_t(alpha + 0.5f));
+}
+
+// the noise: its alpha is drawn anew each frame the game isn't paused
+void SoftenNoise(uint32_t panel) {
+    uint32_t items = R32(panel + 8), item = items ? R32(items) : 0;
+    if (item && !G<uint8_t>(R32(0x1F662C) + 0x29)) SetLayer(panel, 0, float(R32(item + 0x10) & 0xFF) * kFilter);
+}
+
+// the night vision panel each frame (player, panel), cdecl: noise, a white layer added, red and blue taken away
+X86_EXTERN_FUNC(__imp__sub_000B3DA0);
+X86_FUNC(sub_000B3DA0) {
+    uint32_t panel = R32(ctx.esp + 8);
+    __imp__sub_000B3DA0(ctx, base);
+    if (!G<uint8_t>(panel + kPanelShown)) return;
+    SoftenNoise(panel);
+    SetLayer(panel, 1, 0x7F * kFilter);
+    // this blend pays no heed to alpha, and 0x7F is already all of a colour
+    uint32_t taken = uint32_t(0x7F * kFilter), item = R32(R32(panel + 8) + 8);
+    W32(item + 0x10, taken << 24 | taken << 8 | 0xFF);
+}
+
+// the infrared panel each frame (player, panel), cdecl: noise and a blue layer added. X-ray borrows it for the charge
+// bar, with neither: its filter is the renderer's, over the scene alone (d3d::XrayApply)
+X86_EXTERN_FUNC(__imp__sub_000B3EE0);
+X86_FUNC(sub_000B3EE0) {
+    uint32_t player = R32(ctx.esp + 4);
+    uint32_t panel = R32(ctx.esp + 8);
+    uint32_t view = player ? View(player) : 0;
+    bool xray = view && G<uint16_t>(view + kVisionMode) == kXray;
+    if (xray) G<uint16_t>(view + kVisionMode) = kInfrared;
+    __imp__sub_000B3EE0(ctx, base);
+    if (xray) G<uint16_t>(view + kVisionMode) = kXray;
+    if (!G<uint8_t>(panel + kPanelShown)) return;
+    if (xray)
+        SetLayer(panel, 0, 0);
+    else
+        SoftenNoise(panel);
+    SetLayer(panel, 1, xray ? 0 : 0xFF * kFilter);
+}
+
+// a mesh record loaded (cdecl, a load item whose +4 holds the record, and on return the mesh's number)
+X86_EXTERN_FUNC(__imp__sub_000DE220);
+X86_FUNC(sub_000DE220) {
+    if (!g_loaded) Load();
+    uint32_t item = R32(ctx.esp + 4);
+    uint32_t record = item ? R32(item + 4) : 0;
+    const Model* m = g_models.empty() ? nullptr : MatchMesh(record);
+    __imp__sub_000DE220(ctx, base);
+    uint32_t mesh = item ? R32(item + 4) : 0;
+    if (!m || !mesh || R32(kMeshes + mesh * 4) != record) return;
+    g_meshes.push_back({mesh, record, m, {}});
+    BuildWanted(ctx, g_meshes.back());
+    std::wstring name = m->files[kPcBody].empty() ? m->files[kXboxXray] : m->files[kPcBody];
+    LOGR("xray: mesh %u is %ls, %u textures so far", mesh, name.substr(name.find_last_of(L'\\') + 1).c_str(),
+         unsigned(g_pictures.size()));
+}
+
+uint32_t game::AlphaReference(uint32_t asked) {
+    return g_see_through ? uint32_t(float(asked) * g_body_alpha) + kLowAlphaRef : asked;
+}
+
+bool game::XrayFiltered(uint32_t view) { return Opt().xray_filter && G<uint16_t>(view + kVisionMode) == kXray; }
+
+void game::SetDrawnCharacter(uint32_t object) { g_drawn = object; }
+
+X86_EXTERN_FUNC(__imp__sub_000DDE50);
+
+namespace {
+
+// the matrix with the scene shrunk about the eye, so the drawn thing keeps its place on screen but comes before its
+// wearer's clothes in depth
+uint32_t PulledMatrix(uint32_t matrix, uint32_t object, float pull) {
+    if (!g_gun_matrix) g_gun_matrix = mem::AllocSystem(64);
+    uint32_t view = R32(kViews);
+    float eye[3], away = 0;
+    for (uint32_t i = 0; i < 3; i++) {
+        eye[i] = G<float>(view + kViewPosition + i * 4);
+        float d = G<float>(object + kPosition + i * 4) - eye[i];
+        away += d * d;
+    }
+    float scale = 1 - pull / std::max(std::sqrt(away), 2 * pull);
+    for (uint32_t row = 0; row < 4; row++) {
+        for (uint32_t i = 0; i < 4; i++) {
+            float v = G<float>(matrix + row * 16 + i * 4);
+            if (i < 3) v = v * scale + (row == 3 ? eye[i] * (1 - scale) : 0);
+            G<float>(g_gun_matrix + row * 16 + i * 4) = v;
+        }
+    }
+    return g_gun_matrix;
+}
+
+const Loaded* Find(uint32_t mesh) {
+    for (const Loaded& l : g_meshes)
+        if (l.mesh == mesh && R32(kMeshes + mesh * 4) == l.original) return &l;
+    return nullptr;
+}
+
+bool g_as_loaded = false;  // the console's mesh draws whatever the settings
+
+}  // namespace
+
+void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint32_t matrix) {
+    constexpr float kStainPull = 0.05f;  // the two bodies' skins are about this far apart
+    if (const Loaded* l = Find(R32(mesh + 4))) {
+        bool pc = Opt().pc_characters;
+        if (g_on && l->built[pc ? kPcXray : kXboxXray].record) return;
+        if (pc && l->built[kPcBody].record) matrix = PulledMatrix(matrix, object, kStainPull);
+    }
+    g_as_loaded = true;
+    kernel::CallGuest(ctx, 0xDDE50, {mesh, matrix, 0});
+    g_as_loaded = false;
+}
+
+// a mesh drawn (cdecl: an item with the mesh's number at +4, its matrix): what the settings and x-ray make of it
+X86_FUNC(sub_000DDE50) {
+    uint32_t item = R32(ctx.esp + 4), mesh = item ? R32(item + 4) : 0;
+    const Loaded* l = g_as_loaded ? nullptr : Find(mesh);
+    if (!l) {
+        __imp__sub_000DDE50(ctx, base);
+        return;
+    }
+    const X86Context before = ctx;
+    uint32_t matrix = R32(before.esp + 8);
+    auto draw = [&](uint32_t record, uint32_t at) {
+        ctx = before;
+        W32(kMeshes + mesh * 4, record);
+        W32(before.esp + 4, item);
+        W32(before.esp + 8, at);
+        __imp__sub_000DDE50(ctx, base);
+        W32(kMeshes + mesh * 4, l->original);
+    };
+    bool pc = game::Opt().pc_characters;
+    uint32_t body = pc && l->built[kPcBody].record ? l->built[kPcBody].record : l->original;
+    if (!g_on) {
+        draw(body, matrix);
+        return;
+    }
+    if (uint32_t undressed = l->built[pc ? kPcXray : kXboxXray].record) {
+        draw(undressed, matrix);
+        return;
+    }
+    uint32_t character = g_drawn ? R32(g_drawn + kCharacter) : 0;
+    bool armed = !character || G<int8_t>(character + kWeaponInHand) > kUnarmed;
+    uint32_t gun = armed ? 0 : l->built[kHiddenGun].record;
+    uint32_t bones = l->built[kGuardBones].record ? l->built[kGuardBones].record : l->built[kBones].record;
+    if (!game::Opt().xray_skeletons || !bones) {
+        draw(body, matrix);
+        if (gun) draw(gun, PulledMatrix(matrix, g_drawn, kGunPull));
+        return;
+    }
+    uint32_t colour[4], blend = R32(kBlendSet), reference = R32(kAlphaRefSet);
+    for (uint32_t i = 0; i < 4; i++) colour[i] = G<uint8_t>(kColour + i);
+    bool film = game::Opt().xray_filter;
+    if (film) kernel::CallGuest(ctx, kSetColour, {colour[0], kBoneLight, kBoneLight, kBoneLight});
+    draw(bones, matrix);
+    if (film && gun) {
+        kernel::CallGuest(ctx, kSetColour, {colour[0], kGunLight, kGunLight, kGunLight});
+        draw(gun, matrix);
+    }
+    g_body_alpha = film ? kSeeThroughFilm : kSeeThrough;
+    kernel::CallGuest(ctx, kSetColour, {uint32_t(float(colour[0]) * g_body_alpha), colour[1], colour[2], colour[3]});
+    g_see_through = true;
+    draw(body, matrix);
+    g_see_through = false;
+    const X86Context after = ctx;
+    kernel::CallGuest(ctx, kSetColour, {colour[0], colour[1], colour[2], colour[3]});
+    kernel::CallGuest(ctx, kSetBlend, {blend});
+    kernel::CallGuest(ctx, kSetAlphaRef, {reference});
+    if (gun && !film) {  // too dark to show through the clothes
+        kernel::CallGuest(ctx, kSetColour, {colour[0], kGunLightPlain, kGunLightPlain, kGunLightPlain});
+        draw(gun, PulledMatrix(matrix, g_drawn, kGunPull));
+        kernel::CallGuest(ctx, kSetColour, {colour[0], colour[1], colour[2], colour[3]});
+    }
+    ctx = after;
+}
+
+// every texture, vertex and index buffer let go: the bodies' with them
+X86_EXTERN_FUNC(__imp__sub_000E7370);
+X86_FUNC(sub_000E7370) {
+    __imp__sub_000E7370(ctx, base);
+    for (Loaded& l : g_meshes)
+        for (Built& b : l.built) b.vertex_buffer = b.index_buffer = 0;
+    for (Picture& p : g_pictures) p.number = 0;
+}
+
+// the mesh and texture tables emptied for a level
+X86_EXTERN_FUNC(__imp__sub_000E02E0);
+X86_FUNC(sub_000E02E0) {
+    FreeBodies(ctx);
+    __imp__sub_000E02E0(ctx, base);
+}
