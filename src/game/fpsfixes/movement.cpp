@@ -2,6 +2,7 @@
 #include <cmath>
 #include <unordered_map>
 
+#include "common/save_keep.h"
 #include "game/fpsfixes/step.h"
 #include "xdk/hle.h"
 
@@ -56,6 +57,7 @@ constexpr uint32_t kBondPosition = 0x24;
 constexpr uint32_t kPullDirection = 0xC;  // the direction vector 0xAA4EB points eax at, from the stack pointer
 
 std::unordered_map<uint32_t, double> g_pull_frames;  // grapple -> 60 fps frames pulled
+save::Keep g_keep{g_pull_frames};
 
 float Distance(uint32_t a, uint32_t b) {
     float x = G<float>(a) - G<float>(b);

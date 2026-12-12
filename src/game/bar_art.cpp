@@ -1,5 +1,6 @@
 // The line's three textures are only in the multiplayer levels' files, so single player never has them: the one chunk of
 // such a file they are in is read and unpacked.
+#include "common/save_keep.h"
 #include "game/bar_art.h"
 
 #include <algorithm>
@@ -26,6 +27,7 @@ constexpr uint32_t kMipLevels = 4;
 constexpr uint32_t kTexelBytes = 2048 + 512 + 128 + 32;  // 4x4 blocks of 16 bytes
 
 uint32_t g_textures[std::size(kHashes)];
+save::Keep g_keep{g_textures};
 
 // the textures within a chunk unpacked, all of them or none
 bool Take(uint32_t data, uint32_t size) {

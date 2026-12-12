@@ -1,6 +1,7 @@
 #include <cmath>
 #include <unordered_map>
 
+#include "common/save_keep.h"
 #include "game/fpsfixes/step.h"
 #include "xdk/hle.h"
 
@@ -16,6 +17,7 @@ constexpr uint32_t kController = 0x40;   // from the stack pointer at 0xB231A; i
 constexpr uint8_t kNameTime = 60;        // a second of 60 fps frames
 
 std::unordered_map<uint32_t, double> g_due;  // controller -> 60 fps frames not counted yet
+save::Keep g_keep{g_due};
 
 }  // namespace
 

@@ -1,8 +1,12 @@
 #include <chrono>
 #include <cstdint>
 
+#include "common/save_keep.h"
+#include "common/save_state.h"
+#include "game/checkpoints.h"
 #include "game/fpsfixes/animated_textures.h"
 #include "game/fpsfixes/step.h"
+#include "game/photo_mode.h"
 #include "xdk/hle.h"
 
 // Animated textures (screens, water, fire) pick their picture from the game's frame count: the count over the frames
@@ -23,6 +27,7 @@ struct TextureTime {
     int depth = 0;
 };
 TextureTime g_time;
+save::Keep g_keep{g_time};
 
 // game thread, once a frame
 void UpdateTextureTime() {
@@ -67,6 +72,8 @@ X86_EXTERN_FUNC(__imp__sub_0006ACA0);
 X86_FUNC(sub_0006ACA0) {
     __imp__sub_0006ACA0(ctx, base);
     UpdateTextureTime();
+    bool photo = game::PhotoActive();
+    game::StateFrame(ctx, !photo && game::MissionToSave(), !photo);
 }
 
 // the draws that pick an animated texture's picture; 0xDE3D0 is in hud.cpp

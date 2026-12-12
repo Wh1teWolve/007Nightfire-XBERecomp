@@ -4,6 +4,7 @@
 // the keypad does, and leaves one whose unlocks are all there alone, as the game's answer would take them away. The
 // driving cheats are switched on and off here and applied by src/driving/cheats.cpp. Made as achievements_screen.cpp
 // makes its page. The keypad stays what a controller opens; Y goes from one to the other.
+#include "common/save_keep.h"
 #include "game/cheats_screen.h"
 
 #include <algorithm>
@@ -248,6 +249,7 @@ struct Keypad {
 Keypad g_keypad;
 bool g_to_keypad = false;  // Y asked for it
 int g_warned_for = -1;     // the cheat to use once the warning is answered
+save::Keep g_keep{g_screen, g_keypad};
 
 uint32_t PutText(int slot, const std::string& text) {
     static const uint32_t base = mem::AllocSystem(kMaxText * kSlots);

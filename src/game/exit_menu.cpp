@@ -20,6 +20,7 @@
 
 #include "app/app.h"
 #include "common/menu.h"
+#include "common/save_keep.h"
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/achievements_screen.h"
@@ -118,6 +119,7 @@ struct Codenames {
     std::vector<Message> sent;
 };
 Codenames g_codenames;
+save::Keep g_keep{g_codenames};
 bool g_asking = false;
 bool g_quitting = false;
 

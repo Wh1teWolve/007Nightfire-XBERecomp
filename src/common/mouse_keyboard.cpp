@@ -131,6 +131,8 @@ constexpr Target kActions[] = {
     {{"toggle_hud", "TOGGLE HUD", "F11"}, kHostKey, 0},
     {{"screenshot", "SCREENSHOT", "F12"}, kHostKey, 0},
     {{"photo_mode", "PHOTO MODE", "F9"}, kHostKey, 0},
+    {{"quick_save", "QUICK SAVE", "F4"}, kHostKey, 0},
+    {{"quick_load", "QUICK LOAD", "F5"}, kHostKey, 0},
     {{"toggle_textures", "TOGGLE HD TEXTURES", ""}, kHostKey, 0},
     {{"noclip", "NOCLIP KEY", "F1"}, kHostKey, 0},  // on the debug page
     {{"look_up", "LOOK UP", "Up"}, kPitch, 1},
@@ -163,6 +165,8 @@ constexpr size_t kPanelAction = HostAction("settings_panel");
 constexpr size_t kHudAction = HostAction("toggle_hud");
 constexpr size_t kScreenshotAction = HostAction("screenshot");
 constexpr size_t kPhotoAction = HostAction("photo_mode");
+constexpr size_t kQuickSaveAction = HostAction("quick_save");
+constexpr size_t kQuickLoadAction = HostAction("quick_load");
 constexpr size_t kTexturesAction = HostAction("toggle_textures");
 constexpr size_t kWalkAction = HostAction("walk");
 // in the game's menus the move keys are the directions too, in kMenuUp's order
@@ -707,6 +711,10 @@ bool HudKey(int vk) { return HostKeyBound(kHudAction, vk); }
 bool ScreenshotKey(int vk) { return HostKeyBound(kScreenshotAction, vk); }
 
 bool PhotoKey(int vk) { return HostKeyBound(kPhotoAction, vk); }
+
+bool QuickSaveKey(int vk) { return HostKeyBound(kQuickSaveAction, vk); }
+
+bool QuickLoadKey(int vk) { return HostKeyBound(kQuickLoadAction, vk); }
 
 bool TexturesKey(int vk) { return HostKeyBound(kTexturesAction, vk); }
 

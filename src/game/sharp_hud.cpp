@@ -20,6 +20,7 @@
 #include "common/aspect.h"
 #include "common/guest_call.h"
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "game/bar_art.h"
 #include "game/blood_texture.h"
 #include "game/name_colours.h"
@@ -446,6 +447,7 @@ struct ScopeToCome {
     std::shared_future<uint32_t> texture;
 };
 std::vector<ScopeToCome> g_scopes;  // by size: two players' are half as high
+save::Keep g_keep{g_items, g_crosshairs, g_made, g_uses, g_scopes};
 
 const std::shared_future<uint32_t>& ScopeTexture(uint32_t side) {
     for (const ScopeToCome& s : g_scopes) {

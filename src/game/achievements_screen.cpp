@@ -1,6 +1,7 @@
 // The achievements' page is made as the menu loader (0x93960) makes the pages in the menus' file. Its look is that of the
 // file's pages, the title, the logo and the swept corner where they have them, or the pause menu's in a mission. It is made again whenever the player's menus were, as they free all
 // their pages when they close. The images are the menus' own (menu_images.h).
+#include "common/save_keep.h"
 #include "game/achievements_screen.h"
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include "game/menu_scrollbar.h"
 #include "game/menu_widgets.h"
 #include "game/panel_art.h"
+#include "game/paris_drive.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -132,6 +134,7 @@ struct Screen {
     int top = -1;
 };
 Screen g_screen;
+save::Keep g_keep{g_screen};
 
 uint32_t Slot(int slot) {
     static const uint32_t base = mem::AllocSystem(kMaxText * kSlots);
@@ -364,12 +367,13 @@ bool game::PointAtAchievementsBar(X86Context& ctx, uint32_t page, int x, int y, 
 
 bool game::HasAchievementsScreen() { return true; }
 
-// a widget's box in its style, cdecl (widget, picture, x, y, width, height): a light one behind a list, which this
-// page and the cheats' do without
+// a widget's box in its style, cdecl (widget, pictures, x, y, width, height): a light one behind a list, which this
+// page and the cheats' do without, and the choice of Paris Prelude's version too, with the scrollbar's; no pictures hides them
 X86_EXTERN_FUNC(__imp__sub_00071E00);
 X86_FUNC(sub_00071E00) {
     uint32_t widget = R32(ctx.esp + 4);
     bool ours = widget && widget == g_screen.list && R32(widget + kId) == kListId;
     if (ours || game::CheatsList(widget)) return kernel::Return(ctx, 0, 0);
+    if (game::ParisDriveBox(widget)) kernel::W32(ctx.esp + 8, 0);
     __imp__sub_00071E00(ctx, base);
 }

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <condition_variable>
 #include <deque>
@@ -51,7 +52,9 @@ struct Job {
     std::vector<uint32_t> palette;  // 256 colours, or none
     bool enlarge;
     bool buttons;
+    bool menus;
 };
+std::atomic<bool> g_menus;
 
 struct Work {
     std::once_flag started;
@@ -597,6 +600,17 @@ bool Font(const TextureDesc& d) {
     return d.format == kLinA8 || (d.format == kA8R8G8B8 && d.width == kFontWidth && d.height == kFontHeight);
 }
 
+// a sheet of letters, of both fonts of default.xbe
+bool Letters(const TextureDesc& d) {
+    return Font(d) || (d.format == kA8R8G8B8 && d.width == kFontWidth && d.height == 2 * kFontHeight);
+}
+
+// what the main menu, the pause menu and the loading screens are drawn with besides letters and buttons
+bool MenuPicture(const TextureDesc& d, bool menus) {
+    constexpr uint32_t kLeast = 256;  // nothing of the HUD is this high and 512 wide
+    return !Letters(d) && (menus || (d.width >= 2 * kLeast && d.height >= kLeast));
+}
+
 uint32_t Scale(const TextureDesc& d) {
     if (Font(d)) return kFontScale;
     uint32_t side = std::max(d.width, d.height);
@@ -606,6 +620,7 @@ uint32_t Scale(const TextureDesc& d) {
 Image Make(const Job& job) {
     Image out;
     Picture texels;
+    if (MenuPicture(job.d, job.menus) && !ButtonAtlas(job.d, job.bytes)) return out;
     if (AmmoSheet(job) || !Decode(job, texels)) return out;
     uint32_t scale = Scale(job.d);
     Picture p;
@@ -656,6 +671,8 @@ void Worker() {
 
 }  // namespace
 
+void InMenus(bool menus) { g_menus = menus; }
+
 uint32_t Generation() {
     static uint32_t generation = 1;
     static uint32_t last = 0;
@@ -668,6 +685,7 @@ uint32_t Generation() {
 bool Wanted(const State& s, const TextureDesc& d, const FormatInfo& fi, const Copy& copy, uint64_t frame) {
     if (copy.settled || frame < copy.changed + kStillFrames) return false;
     if (!game::Opt().sharp_art && !(game::Opt().xbox_buttons && ButtonAtlasSize(d))) return false;
+    if (MenuPicture(d, g_menus) && !ButtonAtlasSize(d)) return false;
     if (d.cube || d.depth > 1 || fi.depth || (d.linear && d.format != kLinA8)) return false;
     if (std::min(d.width, d.height) < kSmallest || std::max(d.width, d.height) > kLargest) return false;
     if (fi.host != Host::BGRA8 && fi.host != Host::BC1 && fi.host != Host::BC2 && fi.host != Host::BC3) return false;
@@ -677,7 +695,7 @@ bool Wanted(const State& s, const TextureDesc& d, const FormatInfo& fi, const Co
 }
 
 uint64_t Key(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette) {
-    uint32_t shape[] = {d.format, d.width, d.height, d.pitch, game::Opt().sharp_art, game::Opt().xbox_buttons};
+    uint32_t shape[] = {d.format, d.width, d.height, d.pitch, game::Opt().sharp_art, game::Opt().xbox_buttons, g_menus};
     uint64_t key = Hash(shape, sizeof(shape), kSalt);
     if (palette) key = Hash(palette, 256 * sizeof(uint32_t), key);
     return Hash(guest, LevelSize(d, 0), key);
@@ -690,7 +708,7 @@ Lookup Take(uint64_t key, const TextureDesc& d, const uint8_t* guest, const uint
     if (it == g.made.end()) {
         if (g.used > kBudget) return Lookup::None;
         g.made.emplace(key, std::nullopt);
-        Job job{key, d, {guest, guest + LevelSize(d, 0)}, {}, game::Opt().sharp_art, game::Opt().xbox_buttons};
+        Job job{key, d, {guest, guest + LevelSize(d, 0)}, {}, game::Opt().sharp_art, game::Opt().xbox_buttons, g_menus};
         job.d.levels = 1;
         if (palette) job.palette.assign(palette, palette + 256);
         g.jobs.push_back(std::move(job));

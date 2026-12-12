@@ -4,6 +4,7 @@
 // and traits up, and a match makes each from a console character whose skeleton their body was fitted to: the number is
 // the host's while the game picks what to load and makes the character, and ours again after. Who wears the PC's body
 // is told by the number in the character's record.
+#include "common/save_keep.h"
 #include "game/pc_fighters.h"
 
 #include <cstring>
@@ -147,6 +148,7 @@ private:
 
 bool g_listing = false;  // the players' list is being filled
 std::unordered_map<uint32_t, bool> g_wears;  // objects seen in a record, by whether the number was ours
+save::Keep g_keep{g_wears};
 
 }  // namespace
 

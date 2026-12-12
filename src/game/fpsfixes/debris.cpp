@@ -2,6 +2,7 @@
 #include <cmath>
 #include <unordered_map>
 
+#include "common/save_keep.h"
 #include "game/fpsfixes/step.h"
 #include "xdk/hle.h"
 
@@ -21,6 +22,7 @@ constexpr uint32_t kFade = 0x1E;  // alpha lost a frame
 constexpr uint32_t kAxes = 3;
 
 std::unordered_map<uint32_t, double> g_due;  // object -> 60 fps frames not counted yet
+save::Keep g_keep{g_due};
 
 int TakeFrames(uint32_t debris) {
     double& due = g_due[debris];

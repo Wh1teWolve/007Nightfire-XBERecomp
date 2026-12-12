@@ -20,6 +20,7 @@
 #include "common/options.h"
 #include "common/pad_binds.h"
 #include "common/photo_mode.h"
+#include "common/save_state.h"
 #include "common/screenshot.h"
 #include "core/input.h"
 
@@ -28,6 +29,7 @@ namespace game {
 namespace {
 
 constexpr intptr_t kKeyWasDown = 1 << 30;  // bit 30 of a key message's lparam: a repeat
+constexpr intptr_t kAltHeld = 1 << 29;
 constexpr uintptr_t kSysCommandMask = 0xFFF0;  // the low bits of a WM_SYSCOMMAND code are the system's
 constexpr uint32_t kHostApplyDisplay = WM_APP + 1;  // main.cpp's kApplyDisplay
 
@@ -53,6 +55,15 @@ bool PanelKeyDown(uint32_t msg, uintptr_t key, intptr_t lp, intptr_t* result) {
     }
     if (first_press && !app::MenuOpen() && HasPhotoMode() && input::PhotoKey(int(key))) {
         RequestPhotoMode();
+        return Take(result);
+    }
+    bool alt = lp & kAltHeld;  // Alt+F4 closes the game
+    if (first_press && !alt && !app::MenuOpen() && input::QuickSaveKey(int(key))) {
+        RequestSave();
+        return Take(result);
+    }
+    if (first_press && !alt && !app::MenuOpen() && input::QuickLoadKey(int(key))) {
+        RequestLoad();
         return Take(result);
     }
     if (first_press && !app::MenuOpen() && input::TexturesKey(int(key))) {

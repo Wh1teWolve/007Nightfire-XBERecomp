@@ -2,6 +2,7 @@
 #include <cmath>
 #include <unordered_map>
 
+#include "common/save_keep.h"
 #include "game/fpsfixes/step.h"
 #include "xdk/hle.h"
 
@@ -43,6 +44,7 @@ struct Emitter {
     double frames = 0.0;  // 60 fps frames since it was made
 };
 std::unordered_map<uint32_t, Emitter> g_emitters;  // object -> its clock
+save::Keep g_keep{g_emitters};
 
 // the 60 fps frames this frame runs, first up to last
 struct Frames {

@@ -12,6 +12,7 @@
 
 #include "common/guest_call.h"
 #include "core/log.h"
+#include "game/bones.h"
 #include "game/checkpoints.h"
 #include "kernel/memory.h"
 
@@ -32,7 +33,7 @@ constexpr uint32_t kLevel = 0x1F658C;       // the level being played
 constexpr uint32_t kMultiplayer = 0x260018;  // nonzero in a multiplayer game
 constexpr uint32_t kGameState = 0x6AA70;
 constexpr uint32_t kPlayer1 = 0x1F6654;  // player 1's character, null outside a level
-constexpr uint32_t kCharacterInventory = 0xBC;
+constexpr uint32_t kCharacterData = 0xBC;
 
 // what the pause menu's RESTART and the death menu's choices set and call
 constexpr uint32_t kRetrying = 0x1F65D1;  // byte, a level's start sets it, both menus clear it
@@ -77,7 +78,7 @@ std::vector<Part> MissionParts(uint32_t level) {
 }
 
 // single player in a mission's level; the pause has its own game state, so player 1's character says a level is up
-bool InMission(X86Context&) {
+bool InMission() {
     if (R32(kMultiplayer)) return false;
     return R32(kPlayer1) && !MissionParts(R32(kLevel)).empty();
 }
@@ -93,9 +94,15 @@ void LeaveThePause(X86Context& ctx, uint32_t player) {
 
 }  // namespace
 
+bool game::MissionToSave() {
+    if (!InMission()) return false;
+    uint32_t bond = R32(R32(kPlayer1) + kCharacterData);
+    return bond && G<float>(bond + bones::kPlayerHealth) > 0.0f;
+}
+
 std::vector<app::RecompPages::Line> game::CheckpointLines(X86Context& ctx) {
     std::vector<app::RecompPages::Line> lines;
-    if (!InMission(ctx)) {
+    if (!InMission()) {
         static int logged = 0;
         if (logged++ < 8) {
             LOGR("checkpoints: none, multiplayer %u, player %08X, level %08X, state %u", R32(kMultiplayer),
@@ -114,14 +121,14 @@ std::vector<app::RecompPages::Line> game::CheckpointLines(X86Context& ctx) {
 }
 
 void game::LoadCheckpoint(X86Context& ctx, uint32_t player, int line) {
-    if (line < 0 || !InMission(ctx)) return;
+    if (line < 0 || !InMission()) return;
     uint32_t level = R32(kLevel);
     G<uint8_t>(kRetrying) = 0;
     if (line == 0) {
         LOGR("checkpoints: last checkpoint, level %08X", level);
         kernel::CallGuest(ctx, kChangeLevel, {level, 1, 1});
         uint32_t character = R32(kPlayer1);
-        if (character) kernel::CallGuest(ctx, kRestoreInventory, {R32(character + kCharacterInventory), 1});
+        if (character) kernel::CallGuest(ctx, kRestoreInventory, {R32(character + kCharacterData), 1});
     } else {
         std::vector<Part> parts = MissionParts(level);
         if (size_t(line) > parts.size()) return;

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "core/log.h"
 #include "game/bones.h"
 #include "game/fpsfixes/step.h"
@@ -286,6 +287,7 @@ struct Stood {
 };
 std::vector<Stood> g_stood;
 std::vector<Walker> g_walkers;
+save::Keep g_keep{g_bodies, g_alive, g_dying, g_stood, g_walkers};
 
 // a push where it went in, and some of it on the whole body; way in units a second
 void Push(Body& b, V at, V way) {

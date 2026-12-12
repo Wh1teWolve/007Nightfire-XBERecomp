@@ -15,6 +15,7 @@
 #include "common/menu.h"
 #include "common/photo_mode.h"
 #include "common/recomp_pages.h"
+#include "common/save_keep.h"
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/achievements_screen.h"
@@ -212,6 +213,7 @@ struct Choices {
     uint32_t stock_row = kNoRow;  // what the handlers are told is selected, while one takes a press
 };
 Choices g_choices;
+save::Keep g_keep{g_score, g_tab, g_choices};
 
 uint32_t Scratch() {
     static const uint32_t base = [] {

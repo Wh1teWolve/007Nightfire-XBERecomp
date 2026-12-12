@@ -23,15 +23,22 @@ include(${SDK}/cmake/XbeRecomp.cmake)
 
 include(cmake/image_module.cmake)
 
+# what the hooks allocate in guest memory stays allocated when a saved state is put back (common/save_keep.h)
+file(GLOB HOOK_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/game/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/game/fpsfixes/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/common/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/driving/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/driving/fpsfixes/*.cpp)
+set_property(SOURCE ${HOOK_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS AllocSystem=AllocHost)
+
 file(GLOB XBE_HOST_SOURCES CONFIGURE_DEPENDS src/*/*.cpp)
 list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/(game|driving|launcher)/")
 # SDL's headers go to the gyro code and the compiler window too (SDL is linked LINK_ONLY)
 set_source_files_properties(src/common/gyro.cpp src/app/game_code.cpp
                             PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
 # src/d3d, src/dsound and src/audio replace the SDK's Direct3D, renderers, render thread, DirectSound and audio
-# output; src/app and src/kernel its code builder, game check and relaunch, which go through nightfire.exe; src/gpu
+# output; src/app and src/kernel its code builder, game check and relaunch, which go through nightfire.exe, and its
+# memory and kernel objects, for save states; src/gpu
 # its Vulkan loader, with what FSR calls, and its texture packs, with a folder for HD Textures
-list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/dsound|xdk/d3d8|gpu/d3d12|gpu/d3d11|gpu/vulkan|gpu/vulkan_api|gpu/backend_common|gpu/render_thread|gpu/texturedumper|audio/xaudio2|app/game_code|app/game_files|kernel/boot)\\.cpp$")
+list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/dsound|xdk/d3d8|gpu/d3d12|gpu/d3d11|gpu/vulkan|gpu/vulkan_api|gpu/backend_common|gpu/render_thread|gpu/texturedumper|audio/xaudio2|app/game_code|app/game_files|kernel/boot|kernel/memory|kernel/objects)\\.cpp$")
 
 # AMD FSR 3, built from the open source AMD FSR SDK in third_party/fidelityfx with the glue in src/gpu/fsr; its
 # shaders go to the FSR folder beside the exe, compiled when first used
