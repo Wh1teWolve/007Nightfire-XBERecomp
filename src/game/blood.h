@@ -1,6 +1,9 @@
 #pragma once
 #include <cstdint>
+#include <functional>
+#include <vector>
 
+#include "game/blood_pictures.h"
 #include "xdk/hle.h"
 
 namespace game {
@@ -23,5 +26,11 @@ void UpdateBlood(X86Context& ctx);
 
 // draws the object if it is blood; from the draw of every object (0xDA750, fov.cpp)
 bool DrawBloodParticle(X86Context& ctx, uint32_t object, uint32_t view);
+
+// a dried splat, one of kSplats
+const Picture& SplatPicture(int which);
+
+// draw draws a mesh (0xDD4C0) once more: here as its stains alone, a texture for each of its groups or 0
+void DrawStains(X86Context& ctx, const std::vector<uint32_t>& groups, const std::function<void()>& draw);
 
 }  // namespace game

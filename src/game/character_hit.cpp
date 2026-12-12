@@ -23,7 +23,6 @@ using kernel::R32;
 
 constexpr uint32_t kObjects = 0x1DF34C;
 constexpr uint32_t kNext = 0x14;
-constexpr uint32_t kRoom = 0x20;
 constexpr uint32_t kPosition = 0x24;  // the character's middle
 constexpr uint32_t kInstanceHolder = 0xB8;
 constexpr uint32_t kInstance = 0x58;  // in the holder
@@ -105,15 +104,21 @@ void TryTriangle(const Path& p, V a, V b, V c, Crossing& out) {
     out.normal = Dot(n, p.way) > 0.0f ? n * -1.0f : n;
 }
 
-// false if the mesh isn't laid out as characters' are
-bool TryMesh(const Path& path, uint32_t record, uint32_t world, uint32_t rest, uint32_t bones, Crossing& out) {
+struct Posed {
+    V at;
+    float u, v;
+};
+
+// each(group, a, b, c) for a mesh's triangles as posed; false if the mesh isn't laid out as characters' are
+template <typename Each>
+bool MeshTriangles(uint32_t record, uint32_t world, uint32_t rest, uint32_t bones, const Each& each) {
     uint32_t count = R32(record + 8), indices = R32(record + 0xC), groups = R32(record + 0x10);
     uint32_t group_table = R32(record + 0x54), palettes = R32(record + 0x58);
     uint32_t index_at = record + kVertices + count * kVertexSize;
     if (!count || count > 0x10000 || !groups || groups > 256 || !palettes) return false;
     if (group_table - (index_at + indices * 2) > 64) return false;
     const uint8_t* place = PlaceOfConstant();
-    static std::vector<V> posed;
+    static std::vector<Posed> posed;
     uint32_t palette = 0, at = 0;
     for (uint32_t g = 0; g < groups; g++) {
         uint32_t group = group_table + g * 12;
@@ -137,9 +142,9 @@ bool TryMesh(const Path& path, uint32_t record, uint32_t world, uint32_t rest, u
                 V q = local + G<V>(rest + bone * kMatrixSize + 0x30);
                 sum = sum + (G<V>(m) * q.x + G<V>(m + 0x10) * q.y + G<V>(m + 0x20) * q.z + G<V>(m + 0x30)) * weight;
             }
-            posed.push_back(sum);
+            posed.push_back({sum, G<float>(vertex + 20), G<float>(vertex + 24)});
         }
-        for (uint32_t i = 0; i + 2 < strip; i++) TryTriangle(path, posed[i], posed[i + 1], posed[i + 2], out);
+        for (uint32_t i = 0; i + 2 < strip; i++) each(g, posed[i], posed[i + 1], posed[i + 2]);
         at += strip;
     }
     return true;
@@ -168,7 +173,11 @@ void TryBones(const Path& p, uint32_t world, uint32_t parents, uint32_t bones, C
     }
 }
 
-bool TryCharacter(X86Context& ctx, uint32_t object, const Path& path, Crossing& out) {
+struct Pose {
+    uint32_t instance, model, world, bones;
+};
+
+bool PoseOf(X86Context& ctx, uint32_t object, Pose& out) {
     uint32_t holder = R32(object + kInstanceHolder);
     if (!holder) return false;
     uint32_t instance = holder + kInstance;
@@ -178,17 +187,35 @@ bool TryCharacter(X86Context& ctx, uint32_t object, const Path& path, Crossing& 
     uint32_t bones = skeleton ? G<uint8_t>(skeleton + 2) : 0;
     if (!world || !bones || bones > kMostBones) return false;
     kernel::CallGuest(ctx, kPose, {object, instance, 0});
-    bool meshes = false;
-    for (uint32_t i = 0; i < G<uint8_t>(model + 0x28); i++) {
-        uint32_t mesh = R32(R32(model + 4) + i * 4);
-        if (i == 0 && R32(instance + 0x30)) mesh = R32(instance + 0x30);
+    out = {instance, model, world, bones};
+    return true;
+}
+
+// each(mesh, group, a, b, c) for all of a character's triangles; false if none could be had
+template <typename Each>
+bool Triangles(const Pose& p, const Each& each) {
+    bool any = false;
+    for (uint32_t i = 0; i < G<uint8_t>(p.model + 0x28); i++) {
+        uint32_t mesh = R32(R32(p.model + 4) + i * 4);
+        if (i == 0 && R32(p.instance + 0x30)) mesh = R32(p.instance + 0x30);
         uint32_t record = mesh ? R32(kMeshRecords + R32(mesh + 4) * 4) : 0;
-        if (record && TryMesh(path, record, world, R32(model + 0x24), bones, out)) meshes = true;
+        if (!record) continue;
+        auto with_mesh = [&](uint32_t g, const Posed& a, const Posed& b, const Posed& c) { each(mesh, g, a, b, c); };
+        if (MeshTriangles(record, p.world, R32(p.model + 0x24), p.bones, with_mesh)) any = true;
     }
+    return any;
+}
+
+bool TryCharacter(X86Context& ctx, uint32_t object, const Path& path, Crossing& out) {
+    Pose pose;
+    if (!PoseOf(ctx, object, pose)) return false;
+    bool meshes = Triangles(pose, [&](uint32_t, uint32_t, const Posed& a, const Posed& b, const Posed& c) {
+        TryTriangle(path, a.at, b.at, c.at, out);
+    });
     if (!meshes) {
         static int logged = 0;
-        if (logged++ < 4) LOGR("character hit: model %08X has no triangles to try, its bones are used", model);
-        TryBones(path, world, R32(model + 0x20), bones, out);
+        if (logged++ < 4) LOGR("character hit: model %08X has no triangles to try, its bones are used", pose.model);
+        TryBones(path, pose.world, R32(pose.model + 0x20), pose.bones, out);
     }
     return out.last >= 0.0f;
 }
@@ -239,7 +266,7 @@ game::Wound game::WoundOf(X86Context& ctx, uint32_t shot, uint32_t contact, uint
     return wound;
 }
 
-bool game::ShotThroughBody(X86Context& ctx, uint32_t shot, uint32_t contact, Wound& wound, uint32_t& room) {
+bool game::ShotThroughBody(X86Context& ctx, uint32_t shot, uint32_t contact, Wound& wound, uint32_t& struck) {
     constexpr float kReach = 1.5f;   // a body's furthest from its middle
     constexpr float kSunk = 0.04f;   // a body lies a little into the floor
     Path path;
@@ -262,6 +289,29 @@ bool game::ShotThroughBody(X86Context& ctx, uint32_t shot, uint32_t contact, Wou
     wound = {};
     Fill(wound, path, best);
     wound.body = true;
-    room = R32(body + kRoom);
+    struck = body;
     return true;
+}
+
+void game::TrianglesNear(X86Context& ctx, uint32_t character, const float at[3], float reach,
+                         const std::function<void(const SkinTriangle&)>& each) {
+    Pose pose;
+    if (!PoseOf(ctx, character, pose)) return;
+    V middle{at[0], at[1], at[2]};
+    Triangles(pose, [&](uint32_t mesh, uint32_t group, const Posed& a, const Posed& b, const Posed& c) {
+        auto outside = [&](float m, float x, float y, float z) {
+            return std::max({x, y, z}) < m - reach || std::min({x, y, z}) > m + reach;
+        };
+        if (outside(middle.x, a.at.x, b.at.x, c.at.x) || outside(middle.y, a.at.y, b.at.y, c.at.y) ||
+            outside(middle.z, a.at.z, b.at.z, c.at.z)) {
+            return;
+        }
+        SkinTriangle t{.mesh = mesh, .group = group};
+        const Posed* corners[] = {&a, &b, &c};
+        for (int i = 0; i < 3; i++) {
+            Put(t.at[i], corners[i]->at);
+            t.uv[i][0] = corners[i]->u, t.uv[i][1] = corners[i]->v;
+        }
+        each(t);
+    });
 }

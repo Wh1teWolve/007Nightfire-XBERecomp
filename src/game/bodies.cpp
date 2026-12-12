@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "game/blood.h"
+#include "game/stains.h"
 #include "core/log.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -126,7 +127,10 @@ X86_FUNC(sub_0002D080) {
         kernel::Return(ctx, 0, 0);
         return;
     }
-    if (object) Forget(object);
+    if (object) {
+        Forget(object);
+        game::ForgetStains(object);
+    }
     __imp__sub_0002D080(ctx, base);
 }
 

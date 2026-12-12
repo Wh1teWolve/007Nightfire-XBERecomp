@@ -5,7 +5,7 @@
 // on walls only), the smoke that hangs (kind 10) and the flash (kind 5). Most materials have only the flash, and a
 // character is hit as NONE, which has nothing.
 //
-// IMPACT EFFECTS gives every solid material dust and smoke in its colour and sizes the dust and smoke by IMPACT SIZE.
+// IMPACT EFFECTS gives every solid material dust and smoke in its colour and sizes them, and the flash less, by IMPACT SIZE.
 // BLOOD makes a bullet's contact with a character (object type 2) as the unused LAST entry (22), which has nothing,
 // for the call, and sprays blood (blood.cpp) in its place. HIT SOUND plays a short tick on the host when player 1's
 // shot hits a character, hitmarker.wav beside the exe in place of the built in one.
@@ -34,6 +34,7 @@
 #include "common/guest_call.h"
 #include "game/blood.h"
 #include "game/character_hit.h"
+#include "game/stains.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "kernel/memory.h"
@@ -63,6 +64,8 @@ constexpr uint32_t kAlongNormal = 0x1A;  // byte: made along the normal, on wall
 constexpr uint32_t kAtPoint = 0x1B;      // byte: at the contact itself, not off the surface
 constexpr uint32_t kDust = 0;
 constexpr uint32_t kSmoke = 1;
+constexpr uint32_t kFlash = 2;
+constexpr float kBigger = 1.75f;  // IMPACT SIZE's 100% over the stock size
 
 constexpr uint32_t kSmokeSprite = 0x2000039;
 constexpr uint32_t kDustKind = 9;
@@ -129,7 +132,6 @@ constexpr Dust kAddedDust[] = {
 
 constexpr uint32_t kContactNormal = 0x10;  // towards the shooter
 constexpr uint32_t kContactPosition = 0x38;
-constexpr uint32_t kContactRoom = 0x48;  // null for a hit on an object, which has its own
 constexpr uint32_t kObjectRoom = 0x20;
 
 uint32_t Darker(uint32_t rgba) {
@@ -193,12 +195,15 @@ void ApplyTable() {
                   {kSmokeSprite, kSmokeKind, Darker(d.colour), 0, kSmokeStart, kSmokeEnd, kSmokeLife, 0, 0});
         }
     }
-    float scale = float(size) / 100.0f;
+    constexpr float kFlashGrowth = 0.6f;  // the flash grows with the rest, less
+    float scale = float(size) / 100.0f * kBigger;
     for (uint32_t m = 0; m < kMaterialCount; m++) {
         for (uint32_t slot : {kDust, kSmoke}) {
             uint32_t at = ParticleAt(m, slot);
             if (R32(at + kSprite)) Scale(at, scale);
         }
+        uint32_t flash = ParticleAt(m, kFlash);
+        if (R32(flash + kSprite)) Scale(flash, 1.0f + (scale - 1.0f) * kFlashGrowth);
     }
 }
 
@@ -342,12 +347,6 @@ struct Vec {
     float x, y, z;
 };
 
-uint32_t RoomOf(uint32_t contact) {
-    uint32_t room = R32(contact + kContactRoom);
-    uint32_t object = R32(contact + kContactObject);
-    return room || !object ? room : R32(object + kObjectRoom);
-}
-
 bool HitsCharacter(uint32_t contact) {
     uint32_t object = R32(contact + kContactObject);
     return object && G<uint8_t>(object + kObjectType) == kCharacter;
@@ -396,9 +395,9 @@ X86_FUNC(sub_00070430) {
     // a body the shot passed through on its way to what it hit: the game gives bodies no contacts, so the hit is
     // moved onto the body, where it enters, and bleeds there instead of marking what was behind
     game::Wound wound{};
-    uint32_t room = contact ? RoomOf(contact) : 0;
+    uint32_t struck = character ? R32(contact + kContactObject) : 0;
     bool through = !character && contact && o.blood && (flags & kBullet) &&
-                   game::ShotThroughBody(ctx, shot, contact, wound, room);
+                   game::ShotThroughBody(ctx, shot, contact, wound, struck);
     Vec position{}, normal{};
     if (through) {
         position = G<Vec>(contact + kContactPosition);
@@ -420,8 +419,9 @@ X86_FUNC(sub_00070430) {
     __imp__sub_00070430(ctx, base);
     if (bleeds || through) {
         uint32_t eax = ctx.eax;
-        if (bleeds) wound = game::WoundOf(ctx, shot, contact, R32(contact + kContactObject));
-        game::SprayBlood(ctx, room, wound);
+        if (bleeds) wound = game::WoundOf(ctx, shot, contact, struck);
+        game::SprayBlood(ctx, R32(struck + kObjectRoom), wound);
+        game::StainCharacter(ctx, struck, wound);
         ctx.eax = eax;
         G<uint8_t>(contact + kContactMaterial) = material;
         kernel::W32(ctx.esp + 12, flags);

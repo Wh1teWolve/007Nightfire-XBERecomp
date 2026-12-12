@@ -22,6 +22,7 @@
 
 #include "common/guest_call.h"
 #include "game/blood_pictures.h"
+#include "game/blood_texture.h"
 #include "game/fpsfixes/step.h"
 #include "kernel/memory.h"
 
@@ -52,6 +53,7 @@ constexpr uint32_t kLight = 0xDC;  // three bytes
 constexpr uint32_t kViewAxes = 0x180;       // in the view: its right, up and forward, 0x10 apart
 constexpr uint32_t kDrawMesh = 0xDDE50;     // cdecl (mesh, matrix, 0xC8's)
 constexpr uint32_t kSetColour = 0xDDF00;    // cdecl (alpha, red, green, blue)
+constexpr uint32_t kSetSecondTexture = 0xE3C10;  // cdecl (texture or 0, how)
 constexpr uint32_t kSetTexture = 0xE4950;   // cdecl (texture)
 constexpr uint32_t kSetBlend = 0xE5060;     // cdecl (blend)
 constexpr uint32_t kSetAlphaRef = 0xE5650;  // cdecl (reference)
@@ -139,78 +141,10 @@ float Smooth(float a, float b, float x) {
     return t * t * (3.0f - 2.0f * t);
 }
 
-// half the size, the grey weighed by alpha
-game::Picture Halve(const game::Picture& in) {
-    uint32_t w = std::max(in.width / 2, 1u), h = std::max(in.height / 2, 1u);
-    game::Picture out{w, h, std::vector<uint8_t>(w * h), std::vector<uint8_t>(w * h)};
-    for (uint32_t y = 0; y < h; y++) {
-        for (uint32_t x = 0; x < w; x++) {
-            uint32_t alpha = 0, grey = 0, plain = 0;
-            for (uint32_t i = 0; i < 4; i++) {
-                uint32_t t = std::min(y * 2 + i / 2, in.height - 1) * in.width + std::min(x * 2 + i % 2, in.width - 1);
-                alpha += in.alpha[t];
-                grey += in.alpha[t] * in.grey[t];
-                plain += in.grey[t];
-            }
-            out.alpha[y * w + x] = uint8_t(alpha / 4);
-            out.grey[y * w + x] = uint8_t(alpha ? grey / alpha : plain / 4);
-        }
-    }
-    return out;
-}
-
-// where the console keeps a texel: the bits of x and y interleaved, x first, the longer side's last bits on top
-uint32_t Swizzled(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
-    uint32_t out = 0;
-    int bit = 0;
-    for (uint32_t b = 1; b < w || b < h; b <<= 1) {
-        if (b < w) out |= (x & b ? 1u : 0u) << bit++;
-        if (b < h) out |= (y & b ? 1u : 0u) << bit++;
-    }
-    return out;
-}
-
-uint32_t Log2(uint32_t v) {
-    uint32_t n = 0;
-    while (v >>= 1) n++;
-    return n;
-}
-
-// a D3DTexture of the console's: Common, Data, Lock, Format, Size
-uint32_t MakeTexture(game::Picture picture) {
-    constexpr uint32_t kOwnedTexture = 0x00040001;  // a texture, one reference
-    constexpr uint32_t kA8L8 = 0x00001A29;          // and two dimensions
-    constexpr uint32_t kPageSize = 0x1000;
-    uint32_t w = picture.width, h = picture.height;
-    uint32_t levels = Log2(std::max(w, h)) + 1;
-    uint32_t bytes = 0;
-    for (uint32_t l = 0; l < levels; l++) bytes += std::max(w >> l, 1u) * std::max(h >> l, 1u) * 2;
-    uint32_t data = mem::AllocContiguous(bytes, 0, 0xFFFFFFFF, kPageSize);
-    if (!data) return 0;
-    uint32_t header = mem::AllocSystem(20);
-    kernel::W32(header, kOwnedTexture);
-    kernel::W32(header + 4, mem::PhysicalFromVirtual(data));
-    kernel::W32(header + 8, 0);
-    kernel::W32(header + 12, kA8L8 | levels << 16 | Log2(w) << 20 | Log2(h) << 24);
-    kernel::W32(header + 16, 0);
-    uint32_t at = data;
-    for (uint32_t l = 0; l < levels; l++) {
-        for (uint32_t y = 0; y < picture.height; y++) {
-            for (uint32_t x = 0; x < picture.width; x++) {
-                uint32_t i = y * picture.width + x;
-                G<uint16_t>(at + Swizzled(x, y, picture.width, picture.height) * 2) =
-                    uint16_t(picture.alpha[i] << 8 | picture.grey[i]);
-            }
-        }
-        at += picture.width * picture.height * 2;
-        picture = Halve(picture);
-    }
-    return header;
-}
-
 struct Textures {
     std::vector<uint32_t> burst, jet, splat;
     uint32_t drop = 0;
+    std::vector<game::Picture> splat_pictures;
 };
 
 // begun at the level's first particle, so they are there before the first shot
@@ -223,10 +157,11 @@ const Textures& TheTextures() {
     static const Textures textures = [] {
         game::BloodPictures pictures = Pictures().get();
         Textures out;
-        for (game::Picture& p : pictures.burst) out.burst.push_back(MakeTexture(std::move(p)));
-        for (game::Picture& p : pictures.jet) out.jet.push_back(MakeTexture(std::move(p)));
-        for (game::Picture& p : pictures.splat) out.splat.push_back(MakeTexture(std::move(p)));
-        out.drop = MakeTexture(std::move(pictures.drop));
+        for (game::Picture& p : pictures.burst) out.burst.push_back(game::MakeGreyTexture(std::move(p)));
+        for (game::Picture& p : pictures.jet) out.jet.push_back(game::MakeGreyTexture(std::move(p)));
+        for (game::Picture& p : pictures.splat) out.splat.push_back(game::MakeGreyTexture(p));
+        out.splat_pictures = std::move(pictures.splat);
+        out.drop = game::MakeGreyTexture(std::move(pictures.drop));
         return out;
     }();
     return textures;
@@ -237,6 +172,9 @@ struct Drawing {
     uint32_t texture = 0;  // the blood's, 0 when none is drawn
     uint32_t blend = kNone;
     uint32_t alpha_ref = kNone;
+    const std::vector<uint32_t>* groups = nullptr;  // a mesh's stains: a texture for each of its groups or 0
+    uint32_t group = 0;                             // the next
+    bool On() const { return texture || groups; }
 };
 Drawing g_drawing;
 
@@ -476,6 +414,20 @@ void game::SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound) {
     if (Unit() < 0.5f) ThrowDown(room, at + out * Between(0.1f, 0.35f), Between(0.07f, 0.14f));
 }
 
+const game::Picture& game::SplatPicture(int which) { return TheTextures().splat_pictures[size_t(which)]; }
+
+void game::DrawStains(X86Context& ctx, const std::vector<uint32_t>& groups, const std::function<void()>& draw) {
+    uint32_t blend = R32(kBlendSet), alpha_ref = R32(kAlphaRefSet);
+    kernel::CallGuest(ctx, kSetBlend, {kBlendOver});
+    kernel::CallGuest(ctx, kSetAlphaRef, {kLowAlphaRef});
+    g_drawing = {.groups = &groups};
+    draw();
+    g_drawing = {};
+    kernel::CallGuest(ctx, kSetBlend, {blend});
+    kernel::CallGuest(ctx, kSetAlphaRef, {alpha_ref});
+    kernel::W32(kTextureSet, kNone);
+}
+
 void game::UpdateBlood(X86Context& ctx) {
     ForgetLastLevel();
     if (g_throws.empty()) return;
@@ -530,7 +482,7 @@ X86_FUNC(sub_000E4950) {
 
 X86_EXTERN_FUNC(__imp__sub_000E5060);
 X86_FUNC(sub_000E5060) {
-    if (g_drawing.texture) {
+    if (g_drawing.On()) {
         g_drawing.blend = R32(ctx.esp + 4);
         kernel::Return(ctx, ctx.eax, 0);
         return;
@@ -540,10 +492,26 @@ X86_FUNC(sub_000E5060) {
 
 X86_EXTERN_FUNC(__imp__sub_000E5650);
 X86_FUNC(sub_000E5650) {
-    if (g_drawing.texture) {
+    if (g_drawing.On()) {
         g_drawing.alpha_ref = R32(ctx.esp + 4);
         kernel::Return(ctx, ctx.eax, 0);
         return;
     }
     __imp__sub_000E5650(ctx, base);
+}
+
+// draws a group's triangles, cdecl (first index, count)
+X86_EXTERN_FUNC(__imp__sub_000E4B80);
+X86_FUNC(sub_000E4B80) {
+    if (g_drawing.groups) {
+        uint32_t group = g_drawing.group++;
+        uint32_t texture = group < g_drawing.groups->size() ? (*g_drawing.groups)[group] : 0;
+        if (!texture) {
+            kernel::Return(ctx, ctx.eax, 0);
+            return;
+        }
+        kernel::CallGuest(ctx, kSetSecondTexture, {0, 0});  // a shine would go over the stain twice
+        kernel::CallGuest(ctx, kDeviceSetTexture, {0, texture});
+    }
+    __imp__sub_000E4B80(ctx, base);
 }
