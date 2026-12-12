@@ -276,6 +276,7 @@ void Load(const void* table) {
     o.vibration_strength = std::clamp(o.vibration_strength, kMinVibration, kMaxVibration);
     o.monitor = t["monitor"].value_or(o.monitor);
     o.lan_address = t["lan_address"].value_or(o.lan_address);
+    o.online_server = t["online_server"].value_or(o.online_server);
     if (const toml::table* keys = t["keys"].as_table())
         for (auto&& [id, value] : *keys)
             if (auto v = value.value<std::string>()) o.keys[std::string(id.str())] = *v;
@@ -305,6 +306,7 @@ void Save(void* table) {
     t.insert("pad_dead_zone", double(Opt().pad_dead_zone));
     t.insert("monitor", Opt().monitor);
     t.insert("lan_address", Opt().lan_address);
+    t.insert("online_server", Opt().online_server);
     toml::table keys;
     for (const auto& [id, value] : Opt().keys) keys.insert(id, value);
     t.insert("keys", keys);

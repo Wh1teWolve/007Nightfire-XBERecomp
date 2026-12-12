@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "common/lan.h"
+#include "common/online.h"
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/lan_match.h"
@@ -182,20 +183,13 @@ bool StartAsGuest() {
     return true;
 }
 
-// a guest's A starts nothing, as the page says it does
-void PutNote(X86Context& ctx) {
-    using namespace game::widgets;
-    constexpr uint32_t kNoteId = 0x10000A50, kPageWidgets = 0x94, kPageLink = 0xA0;
-    constexpr Place kNoteAt = {50, 419, 185, 21, 26};  // left of the buttons
-    uint32_t widget = R32(g_page + kPageWidgets);
-    if (widget) widget -= R32(g_page + kPageLink) * 4;
-    while (widget && R32(widget + kId) != kNoteId) widget = R32(widget);
-    const char* note = lan::Hosting() ? " " : "Waiting for the host...";
-    if (widget) {
-        Post(ctx, widget, kSetLabel, Text(note));
-    } else {
-        MakeText(ctx, kRecords + g_player * kRecordSize, kNoteId, kNoteAt, Text(note), false);
-    }
+// the host's, for the others to join by
+uint32_t CodeNote() {
+    constexpr uint32_t kSize = 64;
+    static const uint32_t at = mem::AllocSystem(kSize);
+    std::string note = lan::Hosting() && lan::Online() ? game::GameText("Code:") + " " + online::Code() : " ";
+    std::snprintf(&G<char>(at), kSize, "%s", note.c_str());
+    return at;
 }
 
 void ToMainMenu(X86Context& ctx) {
@@ -216,6 +210,22 @@ bool Away() {
 }
 
 }  // namespace
+
+// a guest's A starts nothing, as the lobby says it does
+void game::PutLanNote(X86Context& ctx, uint32_t record, uint32_t page) {
+    using namespace game::widgets;
+    constexpr uint32_t kNoteId = 0x10000A50, kPageWidgets = 0x94, kPageLink = 0xA0;
+    constexpr Place kNoteAt = {50, 419, 185, 21, 26};  // left of the buttons
+    uint32_t widget = R32(page + kPageWidgets);
+    if (widget) widget -= R32(page + kPageLink) * 4;
+    while (widget && R32(widget + kId) != kNoteId) widget = R32(widget);
+    uint32_t note = lan::Guest() && R32(page + kId) == kLobbyPage ? Text("Waiting for the host...") : CodeNote();
+    if (widget) {
+        Post(ctx, widget, kSetLabel, note);
+    } else {
+        MakeText(ctx, record, kNoteId, kNoteAt, note, false);
+    }
+}
 
 void game::LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, uint8_t*)) {
     if (!lan::On()) return page(ctx, base);
@@ -251,6 +261,10 @@ void game::LanLobbyFrame(X86Context& ctx) {
         return;
     }
     if (LanMatchOn()) return;
+    if (LanJoining()) {
+        g_there = GetTickCount();
+        return;
+    }
     if (Away()) return lan::Leave();
     DWORD now = GetTickCount();
     if (lan::Connected() || !g_connected) g_connected = now;
@@ -262,7 +276,7 @@ void game::LanLobbyFrame(X86Context& ctx) {
     if (!g_refill || !InLobby()) return;
     g_refill = false;
     const X86Context before = ctx;
-    PutNote(ctx);
+    PutLanNote(ctx, kRecords + g_player * kRecordSize, g_page);
     kernel::CallGuest(ctx, 0x891E0, {g_player, g_page, kLobbyPage, kOpened, 0, 0});
     ctx = before;
 }

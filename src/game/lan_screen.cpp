@@ -1,6 +1,9 @@
-// Made as cheats_screen.cpp makes its page: a list whose first row hosts and whose others are the games found, looked
-// for while the page is up. A row starts the session and goes on to the game's own page for joining.
+// Made as cheats_screen.cpp makes its page: a list whose first rows host a match and join one by its code, and whose
+// others are the games found on the network, looked for while the page is up. A row starts the session and goes on to the
+// game's own page for joining. A code is typed on the game's codename keyboard.
 #include "game/lan_screen.h"
+
+#include <windows.h>
 
 #include <algorithm>
 #include <cstring>
@@ -9,8 +12,10 @@
 
 #include "common/lan.h"
 #include "common/menu.h"
+#include "common/online.h"
 #include "common/translations.h"
 #include "core/log.h"
+#include "game/lan_lobby.h"
 #include "game/menu_images.h"
 #include "game/menu_widgets.h"
 #include "kernel/memory.h"
@@ -35,6 +40,7 @@ constexpr uint32_t kSubPageMovie = 0x07350048;
 constexpr uint32_t kRecordMessage = 0x92C40;  // (record, message, a, b)
 constexpr uint32_t kMakePage = 0x43;
 constexpr uint32_t kShowPage = 0x44;
+constexpr uint32_t kGoBack = 0x5F;
 constexpr uint32_t kQuietly = 0x19;  // not to go back from, and no page told
 // the list's, as options_menu.cpp has them
 constexpr uint32_t kAddRow = 0x10;
@@ -54,7 +60,8 @@ constexpr uint32_t kCorner = 0x0300014C;
 
 // layout, 640x480
 constexpr int kRowTall = 24;
-constexpr size_t kMostGames = 8;
+enum Action : uint32_t { kHostHere, kHostOnline, kJoinByCode, kActions };  // the first rows
+constexpr size_t kMostGames = 6;
 constexpr Place kListAt = {50, 84, 540, 232, 25};
 
 // on the multiplayer screen, under the four places
@@ -62,16 +69,27 @@ constexpr uint32_t kOptionId = 0x10000A41;
 constexpr Place kOptionAt = {220, 388, 200, 21, 26};
 constexpr uint32_t kPointedAt = 0x7F7F7FFF;
 
+// the codename keyboard (name_entry.cpp): its page, its title and what is typed there
+constexpr uint32_t kKeyboardPage = 0x40000020;
+constexpr uint32_t kKeyboardTitle = 0x10000242;
+constexpr uint32_t kTyped = 0x245200, kTypedSize = 9;
+
 constexpr uint32_t kTextSize = 160;
-enum Slot { kOption, kTitle, kSubtitle, kLegend, kStatus, kHow, kCell, kSlots };
+enum Slot { kKeyboard, kOption, kTitle, kSubtitle, kLegend, kStatus, kHow, kCell, kSlots };
 
 struct Screen {
     uint32_t page = 0;
     uint32_t list = 0;
     uint32_t status = 0;
-    std::vector<lan::Game> games;  // by row, from the second
+    std::vector<lan::Game> games;  // by row, after the actions
 };
 Screen g_screen;
+bool g_joining = false;     // an online match is being opened or joined, the page waits for it
+DWORD g_joining_since = 0;  // ms
+bool g_failed = false;      // the page says why it did not work, until something else is picked
+bool g_code_shown = false;  // on the page where players join
+enum class Typing { No, Opening, Yes };
+Typing g_typing = Typing::No;  // a code, on the codename keyboard
 bool g_option_gone = false, g_option_pointed = false;
 
 uint32_t Put(int slot, const std::string& text) {
@@ -115,8 +133,8 @@ bool Build(X86Context& ctx, uint32_t record) {
     auto text = [&](Slot slot, Place at, const std::string& what, bool centered) {
         return MakeText(ctx, record, kPlainId, at, Put(slot, what), centered);
     };
-    text(kTitle, {50, 34, 376, 17, 26}, game::GameText("LAN Game"), false);
-    text(kSubtitle, {50, 51, 376, 17, 26}, game::GameText("Play with others on your local network."), false);
+    text(kTitle, {50, 34, 376, 17, 26}, game::GameText("LAN and online"), false);
+    text(kSubtitle, {50, 51, 376, 17, 26}, game::GameText("Play with other PCs."), false);
     text(kLegend, {50, 419, 540, 21, 26},
          "~V " + game::GameText("Scroll") + "  ~A " + game::GameText("Select") + "  ~B " + game::GameText("Back"), true);
     MakeImage(ctx, record, kPlainId, {434, 34, 156, 43, 26}, game::MenuImage(kLogo));
@@ -156,15 +174,21 @@ void MakeRows(X86Context& ctx) {
     Post(ctx, s.list, kColumnWidth, 0, 45);
     Post(ctx, s.list, kAddColumn, 37, 0);
     Post(ctx, s.list, kAddColumn, 16, 2);
-    for (size_t row = 0; row <= kMostGames; row++) Post(ctx, s.list, kAddRow);
-    Row(ctx, 0, game::GameText("Host a game"), " ", " ");
+    for (size_t row = 0; row < kActions + kMostGames; row++) Post(ctx, s.list, kAddRow);
+    Row(ctx, kHostHere, game::GameText("Host on this network"), " ", " ");
+    Row(ctx, kHostOnline, game::GameText("Host online"), " ", " ");
+    Row(ctx, kJoinByCode, game::GameText("Join with a code"), " ", " ");
+}
+
+void Say(X86Context& ctx, const char* english) {
+    Post(ctx, g_screen.status, kSetLabel, Put(kStatus, game::GameText(english)));
 }
 
 // the rows stay as they are made: a list on screen that is cleared leaves its selected row behind
 void Fill(X86Context& ctx) {
     Screen& s = g_screen;
     for (size_t i = 0; i < kMostGames; i++) {
-        uint32_t row = uint32_t(i + 1);
+        uint32_t row = kActions + uint32_t(i);
         if (i >= s.games.size()) {
             Row(ctx, row, " ", " ", " ");
             continue;
@@ -173,8 +197,7 @@ void Fill(X86Context& ctx) {
         Row(ctx, row, game::GameText("Join") + " " + game.host, game.map,
             std::to_string(game.players) + " " + game::GameText(game.players == 1 ? "player" : "players"));
     }
-    Post(ctx, s.status, kSetLabel,
-         Put(kStatus, game::GameText(s.games.empty() ? "Looking for games..." : "Choose a game to join it.")));
+    if (!g_failed) Say(ctx, s.games.empty() ? "Looking for games on this network..." : "Choose a game to join it.");
 }
 
 void Open(X86Context& ctx, uint32_t record) {
@@ -185,6 +208,7 @@ void Open(X86Context& ctx, uint32_t record) {
         MakeRows(ctx);
     }
     g_screen.games.clear();
+    g_failed = false;
     Fill(ctx);
     Post(ctx, g_screen.list, kSelectRow, 0);
     kernel::CallGuest(ctx, kRecordMessage, {record, kShowPage, game::kLanPage, 0});
@@ -208,7 +232,7 @@ void UpdateOption(X86Context& ctx, uint32_t record, uint32_t page) {
     uint32_t option = FindOption(page);
     bool on = lan::On();
     if (!option || on != g_option_gone) {
-        uint32_t text = Put(kOption, on ? " " : "~Y " + game::GameText("LAN Game"));
+        uint32_t text = Put(kOption, on ? " " : "~Y " + game::GameText("LAN and online"));
         if (option) Post(ctx, option, kSetLabel, text);
         if (!option) MakeText(ctx, record, kOptionId, kOptionAt, text, true);
         g_option_gone = on;
@@ -220,7 +244,120 @@ void UpdateOption(X86Context& ctx, uint32_t record, uint32_t page) {
     }
 }
 
+// ---- online ----
+
+// what the clipboard holds if it is a code, for the one to join by is mostly sent in a chat
+std::string CopiedCode() {
+    std::string text;
+    if (!OpenClipboard(nullptr)) return text;
+    if (HANDLE held = GetClipboardData(CF_TEXT)) {
+        if (const char* at = static_cast<const char*>(GlobalLock(held))) {
+            text.assign(at, strnlen(at, 32));
+            GlobalUnlock(held);
+        }
+    }
+    CloseClipboard();
+    return online::CleanCode(text).value_or("");
+}
+
+void CopyCode(const std::string& code) {
+    if (!OpenClipboard(nullptr)) return;
+    EmptyClipboard();
+    if (HGLOBAL copy = GlobalAlloc(GMEM_MOVEABLE, code.size() + 1)) {
+        std::memcpy(GlobalLock(copy), code.c_str(), code.size() + 1);
+        GlobalUnlock(copy);
+        if (!SetClipboardData(CF_TEXT, copy)) GlobalFree(copy);
+    }
+    CloseClipboard();
+}
+
+void WaitFor(X86Context& ctx, const char* english) {
+    if (!lan::On()) return Say(ctx, "The network could not be opened.");
+    g_joining = true;
+    g_joining_since = GetTickCount();
+    Say(ctx, english);
+}
+
+void GoOn(X86Context& ctx, uint32_t record) {
+    g_joining = false;
+    kernel::CallGuest(ctx, kRecordMessage, {record, kShowPage, kJoinPage, 0});
+}
+
+const char* WhyNot() {
+    switch (online::Why()) {
+        case online::Problem::NoGame: return "There is no game with that code.";
+        case online::Problem::Full: return "That game is full.";
+        case online::Problem::OtherVersion: return "The host has another version of the game.";
+        default: return "The online server could not be reached.";
+    }
+}
+
+void UpdateJoining(X86Context& ctx, uint32_t record) {
+    constexpr DWORD kAnswersWithin = 20000;  // ms
+    if (online::Now() == online::State::Ready && lan::Connected()) {
+        if (lan::Hosting()) CopyCode(online::Code());
+        return GoOn(ctx, record);
+    }
+    bool failed = online::Now() == online::State::Failed;
+    if (!failed && GetTickCount() - g_joining_since < kAnswersWithin) return;
+    const char* why = failed ? WhyNot() : "The host did not answer.";
+    g_joining = false;
+    g_failed = true;
+    lan::Leave();
+    Say(ctx, why);
+}
+
+void TypeCode(X86Context& ctx, uint32_t record) {
+    g_typing = Typing::Opening;
+    kernel::CallGuest(ctx, kRecordMessage, {record, kShowPage, kKeyboardPage, 0});
+}
+
+void TitleKeyboard(X86Context& ctx, uint32_t record, const char* english) {
+    constexpr uint32_t kTellWidget = 0x72820;  // (player, id, message, a, b)
+    constexpr uint32_t kRecords = 0x25F1D0, kRecordSize = 0x1D8;
+    uint32_t player = (record - kRecords) / kRecordSize;
+    kernel::CallGuest(ctx, kTellWidget, {player, kKeyboardTitle, kSetLabel, Put(kKeyboard, game::GameText(english)), 0});
+}
+
+// the keyboard has just come up for a code, or gone
+void UpdateTyping(X86Context& ctx, uint32_t record, uint32_t page_id) {
+    if (page_id != kKeyboardPage) {
+        if (g_typing == Typing::Yes || page_id != game::kLanPage) g_typing = Typing::No;
+        return;
+    }
+    if (g_typing != Typing::Opening) return;
+    g_typing = Typing::Yes;
+    std::string code = CopiedCode();
+    std::memcpy(&G<char>(kTyped), code.c_str(), code.size() + 1);
+    TitleKeyboard(ctx, record, "Type the host's code");
+}
+
 }  // namespace
+
+// a key of the codename keyboard, cdecl (player, key, id, message, ...): done with a code joins its game
+X86_EXTERN_FUNC(__imp__sub_0008CC50);
+X86_FUNC(sub_0008CC50) {
+    constexpr uint32_t kSub = 0x20, kDoneKey = 0x3EA, kPressed = 0x4B, kAccepted = 0x61, kParent = 0x0C;
+    uint32_t key = R32(ctx.esp + 8), message = R32(ctx.esp + 0x10);
+    bool done = g_typing == Typing::Yes && (message == kPressed || message == kAccepted) && R32(key + kSub) == kDoneKey;
+    if (!done) return __imp__sub_0008CC50(ctx, base);
+    const X86Context before = ctx;
+    uint32_t record = R32(R32(key + kParent) + kParent);
+    const char* typed = &G<char>(kTyped);
+    if (auto code = online::CleanCode({typed, strnlen(typed, kTypedSize)})) {
+        g_typing = Typing::No;
+        kernel::CallGuest(ctx, kRecordMessage, {record, kGoBack, 0, 0});
+        lan::Search(false);
+        lan::JoinOnline(*code);
+        WaitFor(ctx, "Joining...");
+    } else {
+        TitleKeyboard(ctx, record, "That is not a code");
+    }
+    ctx = before;
+    kernel::Return(ctx, 1, 0);
+}
+
+bool game::LanJoining() { return g_joining; }
 
 bool game::PointAtLanOption(X86Context& ctx, uint32_t page, int x, int y, bool click) {
     if (!page || !Offered(page)) return false;
@@ -236,10 +373,19 @@ bool game::PointAtLanOption(X86Context& ctx, uint32_t page, int x, int y, bool c
 
 void game::UpdateLanScreen(X86Context& ctx, uint32_t record) {
     uint32_t page = R32(record + kRecordPage);
-    bool up = page && page == g_screen.page && R32(page + kId) == kLanPage;
-    if (up && lan::On()) lan::Leave();  // back from its match's pages, to begin another or none
+    uint32_t id = page ? R32(page + kId) : 0;
+    bool up = page && page == g_screen.page && id == kLanPage;
+    bool coded = lan::Hosting() && lan::Online();
+    if (id == kJoinPage && (coded || g_code_shown)) {
+        PutLanNote(ctx, record, page);
+        g_code_shown = coded;
+    }
+    UpdateTyping(ctx, record, id);
+    if (g_joining && up) return UpdateJoining(ctx, record);
+    if (lan::On() && (up || g_joining)) lan::Leave();  // back from its match's pages or from waiting for one
+    g_joining = false;
     lan::Search(up);
-    if (page && R32(page + kId) == kJoinPage) UpdateOption(ctx, record, page);
+    if (id == kJoinPage) UpdateOption(ctx, record, page);
     if (!up) return;
     std::vector<lan::Game> games = lan::Games();
     if (games.size() > kMostGames) games.resize(kMostGames);
@@ -250,19 +396,20 @@ void game::UpdateLanScreen(X86Context& ctx, uint32_t record) {
 
 void game::PickLanGame(X86Context& ctx, uint32_t page, uint32_t widget) {
     Screen& s = g_screen;
-    if (page != s.page || widget != s.list || R32(page + kId) != kLanPage) return;
+    if (page != s.page || widget != s.list || R32(page + kId) != kLanPage || g_joining) return;
     uint32_t row = Post(ctx, s.list, kSelectedRow);
-    if (row > s.games.size()) return;
-    lan::Search(false);
-    if (row) {
-        lan::Join(s.games[row - 1].ip, s.games[row - 1].port);
-    } else {
-        lan::Host();
-    }
-    if (!lan::On()) {
-        Post(ctx, s.status, kSetLabel, Put(kStatus, GameText("The network could not be opened.")));
-        return;
-    }
+    if (row >= kActions + s.games.size()) return;
     constexpr uint32_t kParent = 0x0C;
-    kernel::CallGuest(ctx, kRecordMessage, {R32(page + kParent), kShowPage, kJoinPage, 0});
+    uint32_t record = R32(page + kParent);
+    g_failed = false;
+    lan::Search(false);
+    if (row == kJoinByCode) return TypeCode(ctx, record);
+    if (row == kHostOnline) {
+        lan::HostOnline();
+        return WaitFor(ctx, "Opening an online game...");
+    }
+    if (row == kHostHere) lan::Host();
+    else lan::Join(s.games[row - kActions].ip, s.games[row - kActions].port);
+    if (!lan::On()) return Say(ctx, "The network could not be opened.");
+    GoOn(ctx, record);
 }
