@@ -126,6 +126,18 @@ void game::FillGreyTexture(uint32_t texture, Picture picture) {
     gpu::MarkDirty(texture);
 }
 
+uint32_t game::CopyTexture(uint32_t texture, const std::function<uint32_t(uint32_t)>& change) {
+    constexpr uint32_t kA8R8G8B8 = 0x06;
+    uint32_t format = R32(texture + 12);
+    if ((format >> 8 & 0xFF) != kA8R8G8B8) return 0;
+    uint32_t w = 1u << (format >> 20 & 0xF), h = 1u << (format >> 24 & 0xF);
+    uint32_t copy = Make(kA8R8G8B8, w, h, 1, w * h * 4);
+    if (!copy) return 0;
+    uint32_t from = mem::VirtualFromPhysical(R32(texture + 4)), to = mem::VirtualFromPhysical(R32(copy + 4));
+    for (uint32_t i = 0; i < w * h * 4; i += 4) kernel::W32(to + i, change(R32(from + i)));
+    return copy;
+}
+
 uint32_t game::MakeDxt5Texture(uint32_t width, uint32_t height, uint32_t levels, const void* blocks, uint32_t bytes) {
     uint32_t texture = Make(kDxt5, width, height, levels, bytes);
     if (texture) std::memcpy(&G<uint8_t>(mem::VirtualFromPhysical(R32(texture + 4))), blocks, bytes);

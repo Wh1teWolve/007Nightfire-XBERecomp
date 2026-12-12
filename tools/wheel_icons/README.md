@@ -26,5 +26,8 @@ Both are the game's art, so git ignores them; delete the header to go back to th
 
     python tools/wheel_icons/game/game_icons.py
 
+The PC version's P90, silenced MP9 and minigun are drawn the same way where `out/build/release/xray` (or `--pc-guns`)
+has their files.
+
 The first run unpacks the archives (a few minutes) and keeps the files it needs in `.local/game_icons/`. Its list of
 models is `MODELS` in the script. The melee, camera, watch, grapple, key, pen and gear icons keep their drawings.

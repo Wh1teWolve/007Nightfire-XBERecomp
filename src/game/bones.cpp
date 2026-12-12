@@ -130,7 +130,7 @@ X86_FUNC(sub_000DD290) {
     uint32_t instance = R32(ctx.esp + 8);
     const game::Options& o = game::Opt();
     uint32_t parents = 0;
-    bool changes = !inner && (o.feet_on_ground || o.ragdolls) && object && instance &&
+    bool changes = !inner && (o.feet_on_ground || o.ragdolls != game::kRagdollsOff) && object && instance &&
                    !(G<uint32_t>(instance + bones::kMade) & bones::kWorldMade) && bones::Human(instance, parents);
     if (changes) {
         X86Context saved = ctx;

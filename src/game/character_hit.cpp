@@ -14,6 +14,7 @@
 
 #include "common/guest_call.h"
 #include "core/log.h"
+#include "game/bones.h"
 #include "game/mp_bodies.h"
 #include "kernel/memory.h"
 
@@ -294,7 +295,9 @@ bool game::ShotThroughBody(X86Context& ctx, uint32_t shot, uint32_t contact, Wou
     Crossing best;
     uint32_t body = 0;
     auto look = [&](uint32_t object) {
-        V middle = G<V>(object + kPosition) - path.from;
+        V place = G<V>(object + kPosition);
+        BodyPlace(object, &place.x);
+        V middle = place - path.from;
         V off = middle - path.way * std::clamp(Dot(middle, path.way), 0.0f, path.length);
         if (Dot(off, off) > kReach * kReach) return;
         Crossing c;

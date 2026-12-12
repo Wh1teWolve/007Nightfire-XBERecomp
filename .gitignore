@@ -35,3 +35,5 @@ settings.toml
 /tools/wheel_icons/png_game/
 /src/common/wheel_icons_game.h
 tools/pc_maps/__pycache__/
+tools/hd_textures/__pycache__/
+tools/wheel_icons/game/__pycache__/

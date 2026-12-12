@@ -1,6 +1,7 @@
 // The names panel (0xB54D0) gives each name its team's colour, the same for every player who sees it: red for team 0,
 // blue for team 1, and teal for all without teams. Here a name is blue for the players on its team and red for the
-// rest, so without teams all are red. A name's item points at the text in its player's record, which says whose it is.
+// rest, so without teams all are red, and in team play the others on the radar are too. The two colours are those the
+// radar has for the teams, lighter than the names' own. A name's item points at the text in its player's record, which says whose it is.
 #include "game/name_colours.h"
 
 #include "common/options.h"
@@ -25,9 +26,9 @@ constexpr uint32_t kAssassination = 0x400;  // has sides without team play
 // 2D item
 constexpr uint32_t kItemColour = 0x10;  // red, green, blue, alpha from the top
 constexpr uint32_t kItemText = 0x18;
-// the game's own for its two teams
-constexpr uint32_t kRed = 0x5A1414FF;
-constexpr uint32_t kBlue = 0x14145AFF;
+// the game's own for Phoenix, team 0, and MI6, team 1, on the radar and by the score
+constexpr uint32_t kRed = 0xD22D35FF;
+constexpr uint32_t kBlue = 0x2D61D2FF;
 
 uint32_t TeamOf(uint32_t player) { return R32(kRecords + player * kRecordSize + kRecordTeam); }
 
@@ -45,5 +46,16 @@ void game::ColourNames(uint32_t player, uint32_t items, uint32_t count) {
         uint32_t record = item ? R32(item + kItemText) - kRecords : UINT32_MAX;
         if (record >= kRecordCount * kRecordSize || record % kRecordSize) continue;
         G<uint32_t>(item + kItemColour) = Friends(player, record / kRecordSize) ? kBlue : kRed;
+    }
+}
+
+// the game has just given it its team's colour, or white without teams
+void game::ColourBlip(uint32_t player, uint32_t item) {
+    if (!Opt().name_colours || player >= kRecordCount || TeamOf(player) != 0) return;
+    uint32_t& colour = G<uint32_t>(item + kItemColour);
+    if (colour == kRed) {
+        colour = kBlue;
+    } else if (colour == kBlue) {
+        colour = kRed;
     }
 }
