@@ -17,7 +17,9 @@ import pcmdl
 import xboxmap as xb
 
 ROOM, STILL, START, PICKUP, ITEM, HILL, HOOK = 0xc047, 0x8019, 0x25, 0xf0, 0x26, 0xda, 0x3a
-GLASS, LADDER, DEATH, SKY = 0x20, 0x22, 0xe4, 0x2a
+GLASS, LADDER, DEATH, SKY, DOOR = 0x20, 0x22, 0xe4, 0x2a, 0xdb
+# a door's properties: turns or slides, then as the game's own have them; 5 and 6 are the sounds it opens and shuts with
+TURNS, SLIDES = (0, 0, 0, 0, 1, 285, 284, 65535, 1, 2, 0, 0), (2, 0, 0, 0, 1, 23, 24, 65535, 1, 2, 0, 0)
 STEP_OFF = 0.45  # a ladder goes on this far above its own top: the game lets go of it below the floor there
 PLAIN, CUT = 0x1e0, 0x1e8
 EDGE = 96.0  # the longest wall edge, in PC units: the light is kept per corner
@@ -97,6 +99,30 @@ def box(half):
             t += [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]
             n += [c, c]
     return np.array(t), np.array(n)
+STAYS, OPEN = 0x20, 4  # in a door's tenth: it does not shut by itself, it starts open
+NEAR, NEAR_BOT = 0x40, 0x80  # and ours: it opens for whoever comes near, only for the computer's players
+
+
+def door_flags(e):
+    """A PC door's: 1 starts open, 256 opens by hand."""
+    return int(e.get("spawnflags", e.get("Spawnflags", 0)))
+
+
+def never_opens(e, everything):
+    """Whether a door waits for a signal that nothing in the level gives."""
+    name = e.get("targetname")
+    return name is not None and not door_flags(e) & 256 and not any(k == name or (v == name and k != "targetname") for other in everything for k, v in other.items())
+
+
+def door_way(e, size):
+    """What a door does, the way it slides, and how far it turns or slides, None for what is not a door to walk through or opens only by a button."""
+    if not e["classname"].startswith("func_door") or size[2] <= 24 or max(size[:2]) > 80:
+        return None
+    a = np.radians(float(e.get("angles", "0 0 0").split()[1]))
+    if e["classname"] == "func_door_rotating":
+        return TURNS, None, np.radians(float(e.get("distance", 90)))
+    way = np.array([np.cos(a), np.sin(a), 0])
+    return SLIDES, turn(way), (abs(way) @ size - float(e.get("lip", 8))) * pcbsp.UNIT
 
 
 def room_to(p, way, solid):
@@ -155,7 +181,7 @@ def convert(bsp, routes, textures, donor, out):
     glassy = lambda f: lv.materials[f[7]] in ("wld_glass", "wld_multiglass")
     jobs = [("room", ROOM, np.zeros(3), [i for i in lv.model_faces(0) if not glassy(lv.faces[i])], 255, True),
             ("glass", STILL, np.zeros(3), [i for i in lv.model_faces(0) if glassy(lv.faces[i])], PANE, True)]
-    ladders, deaths, waters = [], [], []
+    ladders, deaths, waters, doors, tracks, together = [], [], [], {}, [], {}
     for e in lv.entities:
         if not e.get("model", "").startswith("*"):
             continue
@@ -168,6 +194,20 @@ def convert(bsp, routes, textures, donor, out):
             deaths.append(to_xbox(np.array([lv.models[m][:3], lv.models[m][3:6]]) + origin(e)))
         elif what == "func_water":
             waters.append((e, m))
+        elif door_way(e, size_of) is not None and never_opens(e, lv.entities):
+            jobs.append(("room", ROOM, origin(e), ids, 255, True))
+        elif door_way(e, size_of) is not None:
+            props, slides, wide = door_way(e, size_of)
+            props = list(props)
+            if "targetname" in e:  # those of one name open together
+                props[1] = together.setdefault(e["targetname"], len(together) + 1)
+            if e.get("wait") == "-1":
+                props[9] |= STAYS
+            props[9] |= NEAR_BOT if door_flags(e) & 256 else NEAR
+            if door_flags(e) & 1:
+                props[9] |= OPEN
+            doors[f"door{m}"] = (props, slides, wide, to_xbox(np.array([lv.models[m][:3], lv.models[m][3:6]]) + origin(e)), to_xbox(origin(e)))
+            jobs.append((f"door{m}", DOOR, origin(e), ids, 255, True))
         elif any(glassy(lv.faces[i]) for i in ids):
             breaks = what == "func_breakable"
             jobs.append((f"glass{m}", GLASS if breaks else STILL, origin(e), ids, PANE, True))
@@ -339,10 +379,12 @@ def convert(bsp, routes, textures, donor, out):
     first = xb.collision(solid[halves[0]], solid_n[halves[0]], walls_of[halves[0]]) + piece("room", ROOM, pieces[0]) + xb.bounds("room", 0, [solid.min((0, 1)) - 8, solid.max((0, 1)) + 8])  # all in it has to be in a room
     more, placed_things = b"", []  # models after the donor's, and (kind, place, turn, properties) of each
 
-    def add(chunks, kind=STILL, place=(0, 0, 0), yaw=0.0, props=()):
+    def add(chunks, kind=STILL, place=(0, 0, 0), yaw=0.0, props=(), keys=None):
         nonlocal more
         more += chunks
-        placed_things.append((kind, place, yaw, list(enumerate(props))))
+        placed_things.append((kind, place, yaw, list(enumerate(props)), None if keys is None else (len(keys), len(tracks))))
+        if keys is not None:
+            tracks.append(xb.track(keys))
     hollow = lambda name, kind: xb.mesh(name, kind, np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 4)), np.zeros((0, 2)), [])
     for i, t in enumerate(pieces[1:], 1):
         add(piece(f"room{i}", STILL, t) + xb.bounds(f"room{i}", 0, pos[np.unique(t[:, 1:])]))
@@ -351,13 +393,29 @@ def convert(bsp, routes, textures, donor, out):
     if len(clip):
         add(xb.collision(clip, clip_n, np.full(len(clip), SEE_THROUGH)) + hollow("clip", STILL) + xb.bounds("clip", 0x10, clip.reshape(-1, 3)))
     for name, kind in sorted(parts_made.items(), key=lambda x: SKY_ORDER.index(x[0]) if x[0] in SKY_ORDER else 9):
-        if name == "room":
+        if name == "room" or kind == DOOR:
             continue
         for i, t in enumerate(cut(tris[part_of == name])):
             hard = xb.collision(*wound(*solids[name][:2]), solids[name][2]) if i == 0 and len(solids.get(name, ([],))[0]) else b""
             flag = 0 if kind == SKY else 0x201 if name != "water" else 0x41  # 1: drawn after what is solid
             add(hard + piece(name, kind, t) + xb.bounds(name, flag, pos[np.unique(t[:, 1:])]), kind,
                 props=(2, 0, 0) if kind == GLASS else (2 * SKY_ORDER.index(name), 0, 0, 0, int(name != "skydome")) if kind == SKY else ())
+    for name, (props, slides, wide, lo_hi, hinge) in doors.items():
+        # its own axes: x from the hinge along it, or the way it slides, y up
+        lo, hi = lo_hi.min(0), lo_hi.max(0)
+        along = (lo + hi) / 2 - hinge if slides is None else slides
+        a = 0 if abs(along[0]) > abs(along[2]) else 2
+        x = np.eye(3)[a] * np.sign(along[a])
+        base = np.array([hinge[0], lo[1], hinge[2]]) if slides is None else np.where(x < 0, hi, lo) * np.abs(x) + (lo + hi) / 2 * (1 - np.abs(x)) * [1, 0, 1] + [0, lo[1], 0]
+        to_own = np.array([x, [0, 1, 0], np.cross(x, [0, 1, 0])])
+        t, (walls, walls_n, walls_of_door) = tris[part_of == name], solids[name]
+        used, at = np.unique(t[:, 1:], return_inverse=True)
+        at, own = at.reshape(-1, 3), (pos[used] - base) @ to_own.T
+        yaw = float(np.arctan2(-x[2], x[0]))
+        groups = [(donor_tex + k, flags[k], at[t[:, 0] == k].tolist()) for k in sorted(np.unique(t[:, 0]), key=lambda k: flags[k])]
+        walls, walls_n = wound((np.array(walls) - base) @ to_own.T, np.array(walls_n) @ to_own.T)
+        add(xb.collision(walls, walls_n, walls_of_door) + xb.mesh(name, DOOR, own, nrm[used] @ to_own.T, col[used], uvs[used], groups) + xb.bounds(name, 0, own),
+            DOOR, base, yaw, props, [(base, yaw + way * wide) for way in (-1, 0, 1)] if slides is None else [(base, yaw), (base + slides * wide, yaw)])
     for lo_hi in ladders:
         lo, hi = lo_hi.min(0), lo_hi.max(0)
         thin = 0 if hi[0] - lo[0] < hi[2] - lo[2] else 2
@@ -462,8 +520,8 @@ def convert(bsp, routes, textures, donor, out):
             print("light", np.rint(lit))
             props = [(k, int(np.clip(lit[k], 30, 160)) if k < 3 else 0 if k == 3 else v) for k, v in props]  # 3: no sky is seen from the room
             inst += xb.instance(model, ident, kind, p, r, props, rest)
-            for i, (k, at_, yaw, values) in enumerate(placed_things):
-                inst += xb.instance(models + i, -1, k, at_, (0, yaw, 0), values)
+            for i, (k, at_, yaw, values, way) in enumerate(placed_things):
+                inst += xb.instance(models + i, -1, k, at_, (0, yaw, 0), values, track=way)
         elif low == START:
             for i, (s, yaw) in enumerate(starts):
                 yaw = (yaw + np.pi) % (2 * np.pi) - np.pi
@@ -488,7 +546,7 @@ def convert(bsp, routes, textures, donor, out):
         raw = old[o:o + z]
         body = raw[4:]
         if t == 0x0e:
-            raw = xb.chunk(t, struct.pack("<4I", map_id, models + extra, 0, donor_tex + len(names)))
+            raw = xb.chunk(t, struct.pack("<4I", map_id, models + extra, len(tracks), donor_tex + len(names)))
         elif t == 0x10:
             raw = xb.chunk(t, body[:12 * donor_tex] + b"".join(rows))
         elif t == 0x0f:
@@ -504,7 +562,7 @@ def convert(bsp, routes, textures, donor, out):
             print(f"{len(where.reached) * ground.CELL ** 2:.0f} square metres to walk on, {len(walls)} lines round them")
             raw = xb.paths(points, links, corners, walls)
         elif t == 0x1c:
-            new += more  # after the donor's models
+            new += b"".join(tracks) + more  # after the donor's models
         elif t == 0x27:
             raw = xb.chunk(t, body[:8 * models] + body[8:16] * extra)
         elif t == 0x1a:

@@ -72,6 +72,24 @@ constexpr uint32_t kSetRange = 0x27;
 constexpr uint32_t kListMade = 0x51;  // the map page's
 constexpr uint32_t kRowPicked = 0x4B;
 
+// a thing in the level
+constexpr uint32_t kFirstThing = 0x1DF34C;
+constexpr uint32_t kNextThing = 0x14;
+constexpr uint32_t kMiddle = 0x60;
+constexpr uint32_t kOwn = 0xBC;     // what its kind keeps
+constexpr uint32_t kRemoved = 0xCC;  // a bit, 0x10
+constexpr uint32_t kDoorState = 0xD0;
+constexpr uint32_t kThingKind = 0xDB;
+constexpr uint16_t kShut = 2, kOpen = 4;
+// a door's own
+constexpr uint32_t kDoorFlags = 0x6C;
+constexpr uint32_t kOpenFor = 0x6E;  // frames
+// The converted maps' doors have one of these, the game's own have neither
+constexpr uint16_t kOpensNear = 0x40;  // for whoever comes near
+constexpr uint16_t kOpensNearBot = 0x80;  // for the computer's players, who never use a door; others open it by hand
+constexpr float kNear = 1.5f, kNearHeight = 1.4f;  // metres
+constexpr uint32_t kBots = 0x262814, kBotSize = 48, kBotCount = 0x260048;
+
 std::string g_name;
 std::vector<uint8_t> g_file;
 uint32_t g_extra = 0;  // bytes the package being read is to grow by
@@ -146,6 +164,25 @@ uint32_t Rows() {
         strcpy_s(&G<char>(texts + (i * 2 + 1) * kTextSize), kTextSize, kMaps[i].about);
     }
     return at;
+}
+
+bool IsBot(uint32_t thing) {
+    for (uint32_t i = 0; i < R32(kBotCount) && i < 8; i++)
+        if (R32(kBots + i * kBotSize) == thing) return true;
+    return false;
+}
+
+// who stands at a door that opens for them, 0 for nobody
+uint32_t AtDoor(uint32_t door, uint16_t flags) {
+    for (uint32_t t = R32(kFirstThing); t; t = R32(t + kNextThing)) {
+        uint8_t kind = G<uint8_t>(t + kThingKind);
+        if ((kind != 2 && kind != 3) || (R32(t + kRemoved) & 0x10)) continue;
+        float x = G<float>(t + kMiddle) - G<float>(door + kMiddle), y = G<float>(t + kMiddle + 4) - G<float>(door + kMiddle + 4),
+              z = G<float>(t + kMiddle + 8) - G<float>(door + kMiddle + 8);
+        if (x * x + z * z > kNear * kNear || y > kNearHeight || y < -kNearHeight) continue;
+        if ((flags & kOpensNear) || IsBot(t)) return t;
+    }
+    return 0;
 }
 
 // the picked one's row number, 0 for none of ours
@@ -247,4 +284,21 @@ X86_FUNC(sub_000E04A0) {
     g_extra = 0;
     if (replace) Replace();
     g_file = {};
+}
+
+// a door's frame, cdecl (door)
+X86_EXTERN_FUNC(__imp__sub_0002F930);
+X86_FUNC(sub_0002F930) {
+    uint32_t door = R32(ctx.esp + 4), own = R32(door + kOwn);
+    uint16_t flags = G<uint16_t>(own + kDoorFlags), state = G<uint16_t>(door + kDoorState);
+    if ((flags & (kOpensNear | kOpensNearBot)) && (state & (kShut | kOpen))) {
+        uint32_t who = AtDoor(door, flags);
+        if (who && (state & kOpen)) G<uint16_t>(own + kOpenFor) = 0;
+        if (who && (state & kShut)) {
+            const X86Context before = ctx;
+            kernel::CallGuest(ctx, 0x2F1F0, {door, who, 0});
+            ctx = before;
+        }
+    }
+    __imp__sub_0002F930(ctx, base);
 }
