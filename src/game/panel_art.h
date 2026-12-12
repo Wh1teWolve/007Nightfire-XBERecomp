@@ -14,6 +14,7 @@ const KeyPicture* PauseFrame();
 const KeyPicture* SelectedCard(int wide, int tall);  // goes behind a list's row
 const KeyPicture* RowCard(int wide, int tall, bool lit);  // under a row: dark, or golden for what is there or on
 const KeyPicture* SelectedOutline(int wide, int tall);    // over a RowCard
+const KeyPicture* BoxPanel(int wide, int tall);          // a menu's box, behind a question or a list
 const KeyPicture* HeadingLine(int wide, int tall);       // under a heading among the rows
 const KeyPicture* BarTrack(int wide, int tall);
 const KeyPicture* BarThumb(int wide, int tall);

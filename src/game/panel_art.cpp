@@ -34,6 +34,9 @@ constexpr Colour kLitLeft{0.80f, 0.55f, 0.16f, 0.92f};
 constexpr Colour kLitRight{0.50f, 0.31f, 0.08f, 0.92f};
 constexpr Colour kOutline{1.0f, 0.93f, 0.74f, 1.0f};
 constexpr Colour kOutlined{1.0f, 0.86f, 0.60f, 0.14f};
+constexpr Colour kBoxTop{0.29f, 0.165f, 0.075f, 0.95f};
+constexpr Colour kBoxFoot{0.17f, 0.09f, 0.04f, 0.95f};
+constexpr Colour kBoxRim{0.66f, 0.40f, 0.17f, 1.0f};
 constexpr Colour kOrange{0.94f, 0.56f, 0.12f, 1.0f};
 constexpr Colour kOrangeDark{0.74f, 0.36f, 0.07f, 1.0f};
 
@@ -129,6 +132,14 @@ const game::KeyPicture* game::SelectedOutline(int wide, int tall) {
     static std::map<std::pair<int, int>, KeyPicture> made;
     return Kept(made, wide, tall, CardRound(tall),
                 [](float, float, float inside) { return inside < kEdge ? kOutline : kOutlined; });
+}
+
+const game::KeyPicture* game::BoxPanel(int wide, int tall) {
+    constexpr float kEdge = 1.4f;
+    static std::map<std::pair<int, int>, KeyPicture> made;
+    float h = float(tall);
+    return Kept(made, wide, tall, CardRound(tall),
+                [h](float, float y, float inside) { return inside < kEdge ? kBoxRim : Mix(kBoxTop, kBoxFoot, y / h); });
 }
 
 const game::KeyPicture* game::HeadingLine(int wide, int tall) {
