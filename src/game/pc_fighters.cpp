@@ -1,0 +1,314 @@
+// Q and Zoe in multiplayer, from the PC version. The game has 29 characters (0 to 0x1C), in tables its code walks with
+// fixed ends: the menus' rows (0x17C8E0 for players, 0x17CB98 for bots), their traits (0x163628) and the templates they
+// are made from (0x1637C0). Two more numbers follow them here. The menus meet them through the functions that look rows
+// and traits up, and a match makes each from a console character whose skeleton their body was fitted to: the number is
+// the host's while the game picks what to load and makes the character, and ours again after. Who wears the PC's body
+// is told by the number in the character's record.
+#include "game/pc_fighters.h"
+
+#include <cstring>
+#include <iterator>
+#include <string>
+#include <unordered_map>
+
+#include "game/pc_maps.h"
+#include "game/prompts.h"
+#include "game/xray.h"
+#include "kernel/memory.h"
+
+namespace {
+
+using kernel::G;
+using kernel::R32;
+using kernel::W32;
+
+constexpr uint32_t kFirst = 0x1D;
+
+struct Fighter {
+    const char* name;
+    const char* about;
+    const char* body;     // in xray\, made from the player's own PC disc
+    const char* picture;  // in xray\, the host's without it
+    const char* round;    // and for the bot page's dial
+    uint32_t host;
+};
+constexpr Fighter kFighters[] = {
+    {"Q", "Head of MI6's Q Branch.", "mp_q.fighter.xrm", "mp_q", "mp_q_round", 0x0D},           // Drake Suit's skeleton
+    {"Zoe", "Zoe Nightshade, CIA agent.", "mp_zoe.fighter.xrm", "mp_zoe", "mp_zoe_round", 0x04},  // Alura's
+};
+constexpr uint32_t kCount = uint32_t(std::size(kFighters));
+constexpr uint32_t kLast = kFirst + kCount - 1;
+constexpr uint32_t kTraitsOf = 0x04;  // whose traits they have, Alura's: an MI6 agent's
+
+constexpr uint32_t kPlayerRows = 0x17C8E0;  // these have the round pictures of the bot page
+constexpr uint32_t kBotRows = 0x17CB98;     // and these the others' square ones
+constexpr uint32_t kRowSize = 0x18;  // picture, name, description, number, unlocked, text while locked
+constexpr uint32_t kRowUnlocked = 0x10;
+constexpr uint32_t kPastBotRows = kBotRows + kFirst * kRowSize;
+constexpr uint32_t kShownRows = 0x245338;  // the bot page's own copy of the players' rows; nothing uses what follows it
+constexpr uint32_t kTraits = 0x163628;
+constexpr uint32_t kTraitsSize = 0x0E;
+constexpr uint32_t kFirstText = 0x10007F0;  // past the game's texts: a name and a description each
+
+constexpr uint32_t kFirstPicture = 0x3000FF0;  // past the game's pictures too; the round ones after the others
+constexpr uint32_t kPictures = kCount * 2;
+
+constexpr uint32_t kRecords = 0x25FE5C;  // everyone's number, players 0 to 3 and bots from 4
+constexpr uint32_t kObjects = 0x262754;  // and their object
+constexpr uint32_t kRecordSize = 0x30;
+constexpr uint32_t kEveryone = 10;
+constexpr uint32_t kBots = 0x245292;  // the bots' numbers as chosen, a byte each
+constexpr uint32_t kBotSize = 0x12;
+constexpr uint32_t kMostBots = 6;
+constexpr uint32_t kMultiplayer = 0x260018;
+
+constexpr uint32_t kAddRow = 0x10;  // a list's messages: (text, value), then the last
+constexpr uint32_t kRowsDone = 0x1D;
+constexpr uint32_t kSetRange = 0x27;
+constexpr uint32_t kBotChoice = 0x10000193;
+
+bool Ours(uint32_t number) { return number >= kFirst && number <= kLast; }
+uint32_t Host(uint32_t number) { return kFighters[number - kFirst].host; }
+
+// the host's picture in place of one of ours
+uint32_t HostPicture(uint32_t i) {
+    return R32((i < kCount ? kBotRows : kPlayerRows) + kFighters[i % kCount].host * kRowSize);
+}
+
+struct Tables {
+    uint32_t rows = 0, traits = 0, texts = 0, slots = 0;
+};
+
+const Tables& Ready() {
+    static Tables t;
+    if (t.rows) return t;
+    constexpr uint32_t kTextSize = 0x40;
+    uint32_t at = mem::AllocSystem(kCount * (2 * kRowSize + 16 + kTraitsSize + 2 * kTextSize) + 8);
+    if (!at) return t;
+    t.rows = at;
+    t.slots = t.rows + 2 * kCount * kRowSize;
+    t.traits = t.slots + (kPictures + 1) * 8;  // the last for the maps'
+    t.texts = t.traits + kCount * kTraitsSize;
+    for (uint32_t i = 0; i < kCount; i++) {
+        uint32_t row = t.rows + i * kRowSize, host = kBotRows + kFighters[i].host * kRowSize;
+        W32(row, kFirstPicture + i);
+        W32(row + 4, kFirstText + i * 2);
+        W32(row + 8, kFirstText + i * 2 + 1);
+        W32(row + 12, kFirst + i);
+        W32(row + kRowUnlocked, 1);
+        W32(row + 20, R32(host + 20));
+        std::memcpy(&G<uint8_t>(t.traits + i * kTraitsSize), &G<uint8_t>(kTraits + kTraitsOf * kTraitsSize), kTraitsSize);
+        // the bot page's, the same with the round picture
+        std::memcpy(&G<uint8_t>(row + kCount * kRowSize), &G<uint8_t>(row), kRowSize);
+        W32(row + kCount * kRowSize, kFirstPicture + kCount + i);
+        strcpy_s(&G<char>(t.texts + i * 2 * kTextSize), kTextSize, kFighters[i].name);
+        strcpy_s(&G<char>(t.texts + (i * 2 + 1) * kTextSize), kTextSize, kFighters[i].about);
+    }
+    return t;
+}
+
+// the menus offer them only with their bodies there: without, they would be their hosts
+bool Offered() {
+    static const bool bodies = [] {
+        for (const Fighter& f : kFighters)
+            if (!game::HasXrayFile(f.body)) return false;
+        return true;
+    }();
+    return bodies && Ready().rows;
+}
+
+// the hosts' numbers in place of ours while it lives
+class AsHosts {
+public:
+    AsHosts() {
+        for (uint32_t i = 0; i < kEveryone; i++) {
+            everyone_[i] = R32(kRecords + i * kRecordSize);
+            if (Ours(everyone_[i])) W32(kRecords + i * kRecordSize, Host(everyone_[i]));
+        }
+        for (uint32_t i = 0; i < kMostBots; i++) {
+            bots_[i] = G<uint8_t>(kBots + i * kBotSize);
+            if (Ours(bots_[i])) G<uint8_t>(kBots + i * kBotSize) = uint8_t(Host(bots_[i]));
+        }
+    }
+    ~AsHosts() {
+        for (uint32_t i = 0; i < kEveryone; i++)
+            if (Ours(everyone_[i])) W32(kRecords + i * kRecordSize, everyone_[i]);
+        for (uint32_t i = 0; i < kMostBots; i++)
+            if (Ours(bots_[i])) G<uint8_t>(kBots + i * kBotSize) = bots_[i];
+    }
+    AsHosts(const AsHosts&) = delete;
+    AsHosts& operator=(const AsHosts&) = delete;
+
+private:
+    uint32_t everyone_[kEveryone];
+    uint8_t bots_[kMostBots];
+};
+
+bool g_listing = false;  // the players' list is being filled
+std::unordered_map<uint32_t, bool> g_wears;  // objects seen in a record, by whether the number was ours
+
+}  // namespace
+
+bool game::IsPcFighter(uint32_t object) {
+    if (!R32(kMultiplayer)) g_wears.clear();
+    if (!object || !R32(kMultiplayer)) return false;
+    for (uint32_t i = 0; i < kEveryone; i++) {
+        if (R32(kObjects + i * kRecordSize) == object)
+            return g_wears[object] = Ours(R32(kRecords + i * kRecordSize));
+    }
+    // one left behind by a bot who came back, or a copy
+    auto it = g_wears.find(object);
+    return it != g_wears.end() && it->second;
+}
+
+void game::CopyPcFighter(uint32_t from, uint32_t to) { g_wears[to] = IsPcFighter(from); }
+
+uint32_t game::PcFighterText(uint32_t id) {
+    if (id < kFirstText || id >= kFirstText + kCount * 2) return 0;
+    const Tables& t = Ready();
+    return t.texts ? t.texts + (id - kFirstText) * 0x40 : 0;
+}
+
+void game::ListPcFighters(X86Context& ctx, uint32_t widget, uint32_t message) {
+    if (!g_listing || message != kRowsDone || !Offered()) return;
+    g_listing = false;
+    const X86Context before = ctx;
+    for (uint32_t i = 0; i < kCount; i++)
+        kernel::CallGuest(ctx, 0x72630, {widget, kAddRow, PcFighterText(kFirstText + i * 2), kFirst + i});
+    ctx = before;
+}
+
+// a player's list of characters filled, cdecl (page, player)
+X86_EXTERN_FUNC(__imp__sub_0007F3D0);
+X86_FUNC(sub_0007F3D0) {
+    g_listing = true;
+    __imp__sub_0007F3D0(ctx, base);
+    g_listing = false;
+}
+
+// a row by its number, cdecl (rows, number, count)
+X86_EXTERN_FUNC(__imp__sub_0007CF70);
+X86_FUNC(sub_0007CF70) {
+    uint32_t rows = R32(ctx.esp + 4), number = R32(ctx.esp + 8);
+    if ((rows == kPlayerRows || rows == kBotRows) && Ours(number) && Ready().rows) {
+        uint32_t i = number - kFirst + (rows == kPlayerRows ? kCount : 0);
+        kernel::Return(ctx, Ready().rows + i * kRowSize, 0);
+        return;
+    }
+    if (uint32_t map = game::PcMapRow(rows, number)) {
+        kernel::Return(ctx, map, 0);
+        return;
+    }
+    __imp__sub_0007CF70(ctx, base);
+}
+
+// a character's traits, cdecl (number)
+X86_EXTERN_FUNC(__imp__sub_0001A250);
+X86_FUNC(sub_0001A250) {
+    uint32_t number = R32(ctx.esp + 4);
+    if (Ours(number) && Ready().traits) {
+        kernel::Return(ctx, Ready().traits + (number - kFirst) * kTraitsSize, 0);
+        return;
+    }
+    __imp__sub_0001A250(ctx, base);
+}
+
+// a message to a widget of a page, cdecl (page, id, message, a, b): the range of a bot's choice, set once the page has
+// its copy of the rows
+X86_EXTERN_FUNC(__imp__sub_00072820);
+X86_FUNC(sub_00072820) {
+    if (R32(ctx.esp + 8) == kBotChoice && R32(ctx.esp + 12) == kSetRange && R32(ctx.esp + 20) == kFirst - 1 &&
+        Offered()) {
+        uint32_t ours = kShownRows + kFirst * kRowSize;
+        std::memcpy(&G<uint8_t>(ours), &G<uint8_t>(Ready().rows + kCount * kRowSize), kCount * kRowSize);
+        // barred when the side's others are
+        for (uint32_t i = 0; i < kCount; i++)
+            W32(ours + i * kRowSize + kRowUnlocked, R32(kShownRows + kTraitsOf * kRowSize + kRowUnlocked));
+        W32(ctx.esp + 20, kLast);
+    }
+    __imp__sub_00072820(ctx, base);
+}
+
+// the page of everyone in the match to come, which reads the bots' rows by number: ours where the next table starts
+X86_EXTERN_FUNC(__imp__sub_000891E0);
+X86_FUNC(sub_000891E0) {
+    uint8_t saved[kCount * kRowSize];
+    bool ready = Ready().rows != 0;
+    if (ready) {
+        std::memcpy(saved, &G<uint8_t>(kPastBotRows), sizeof saved);
+        std::memcpy(&G<uint8_t>(kPastBotRows), &G<uint8_t>(Ready().rows), sizeof saved);
+    }
+    __imp__sub_000891E0(ctx, base);
+    if (ready) std::memcpy(&G<uint8_t>(kPastBotRows), saved, sizeof saved);
+}
+
+// marks whose characters the level loads
+X86_EXTERN_FUNC(__imp__sub_0001A1E0);
+X86_FUNC(sub_0001A1E0) {
+    AsHosts hosts;
+    __imp__sub_0001A1E0(ctx, base);
+}
+
+// makes a player
+X86_EXTERN_FUNC(__imp__sub_000ACAB0);
+X86_FUNC(sub_000ACAB0) {
+    AsHosts hosts;
+    __imp__sub_000ACAB0(ctx, base);
+}
+
+// makes a bot, cdecl (number in the match, ..., its settings the fifth): its record's character is set from them
+X86_EXTERN_FUNC(__imp__sub_0001B170);
+X86_FUNC(sub_0001B170) {
+    uint32_t who = G<uint16_t>(ctx.esp + 4), settings = R32(ctx.esp + 20);
+    uint32_t number = settings ? G<uint8_t>(settings + 0x10) : 0;
+    if (!Ours(number) || who >= kEveryone) {
+        __imp__sub_0001B170(ctx, base);
+        return;
+    }
+    G<uint8_t>(settings + 0x10) = uint8_t(Host(number));
+    __imp__sub_0001B170(ctx, base);
+    G<uint8_t>(settings + 0x10) = uint8_t(number);
+    W32(kRecords + who * kRecordSize, number);
+}
+
+// a loaded picture by its id, cdecl (id): its slot, width and height, 0 for one not loaded
+X86_EXTERN_FUNC(__imp__sub_0006B500);
+X86_FUNC(sub_0006B500) {
+    if (uint32_t key = game::KeyTexture(R32(ctx.esp + 4))) return kernel::Return(ctx, key, 0);
+    uint32_t i = R32(ctx.esp + 4) - kFirstPicture;
+    std::string map = game::PcMapPicture(R32(ctx.esp + 4));
+    if (i >= kPictures && map.empty()) {
+        __imp__sub_0006B500(ctx, base);
+        return;
+    }
+    const X86Context before = ctx;
+    uint32_t host = kernel::CallGuest(ctx, 0x6B500, {map.empty() ? HostPicture(i) : game::PcMapHostPicture()});
+    const Fighter& fighter = kFighters[i % kCount];
+    const char* file = !map.empty() ? map.c_str() : i < kCount ? fighter.picture : fighter.round;
+    uint32_t slot = host ? game::PictureFromFile(ctx, file, R32(host)) : 0;
+    ctx = before;
+    uint32_t ours = Ready().slots + (map.empty() ? i : kPictures) * 8;
+    if (slot) {
+        W32(ours, slot);
+        W32(ours + 4, R32(host + 4));  // made in the host's size
+    }
+    kernel::Return(ctx, slot ? ours : host, 0);
+}
+
+// a menu's sprite given a picture, cdecl (sprite, id): the host's, then ours in its slot
+X86_EXTERN_FUNC(__imp__sub_0006B670);
+X86_FUNC(sub_0006B670) {
+    uint32_t sprite = R32(ctx.esp + 4), id = R32(ctx.esp + 8), i = id - kFirstPicture;
+    bool map = !game::PcMapPicture(id).empty();
+    if (i >= kPictures && !map) {
+        __imp__sub_0006B670(ctx, base);
+        return;
+    }
+    const X86Context before = ctx;
+    uint32_t picture = kernel::CallGuest(ctx, 0x6B500, {id});
+    uint32_t slot = picture ? R32(picture) : 0;
+    ctx = before;
+    W32(ctx.esp + 8, map ? game::PcMapHostPicture() : HostPicture(i));
+    __imp__sub_0006B670(ctx, base);
+    if (slot) W32(sprite + 0x0C, slot);
+}
