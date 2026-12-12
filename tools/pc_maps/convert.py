@@ -12,6 +12,7 @@ import sys
 import numpy as np
 from PIL import Image
 import ground
+import movers
 import pcbsp
 import pcmdl
 import xboxmap as xb
@@ -26,6 +27,7 @@ EDGE = 96.0  # the longest wall edge, in PC units: the light is kept per corner
 PIECE = 8000  # triangles in one mesh
 STARTS = 32  # the most the game's own levels have
 STEP = 4.0  # metres between route points
+TOUCH = 1.3  # metres from a player's middle to what they can still pick up
 GLOW = 1.5  # the light on players over the floors'
 LIGHT = 1.0  # the PC version's light as corner colour
 
@@ -56,7 +58,7 @@ MATERIALS = [(number, re.compile(words)) for number, words in (
     (10, "conc|stone|cliff|brick|cinder|rock|shale|cave|road|path|cobble|tarmac|plaster|roof|building|isl|column|pillar"))]
 
 PANE = 110  # how solid glass looks, of 255
-SKY_FAR, SKY_LIGHT = 600.0, 230.0  # metres; the PC version draws it without light
+SKY_FAR, SKY_LIGHT = 600.0, 230.0  # metres; the PC version draws it without light, which is 128, and that looks dull
 SKY_ORDER = ["skydome", "skyterrain"]  # its clouds are left out: they drift, and some are flashes of lightning
 
 turn = lambda v: np.asarray(v, float)[..., [0, 2, 1]] * [1, 1, -1]  # up is y in the Xbox version
@@ -99,6 +101,7 @@ def box(half):
             t += [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]
             n += [c, c]
     return np.array(t), np.array(n)
+MOVER = (2, 0, 0, 0, 0, 23, 24, 65535, 1, 0x22, 0, 0)
 STAYS, OPEN = 0x20, 4  # in a door's tenth: it does not shut by itself, it starts open
 NEAR, NEAR_BOT = 0x40, 0x80  # and ours: it opens for whoever comes near, only for the computer's players
 
@@ -181,14 +184,20 @@ def convert(bsp, routes, textures, donor, out):
     glassy = lambda f: lv.materials[f[7]] in ("wld_glass", "wld_multiglass")
     jobs = [("room", ROOM, np.zeros(3), [i for i in lv.model_faces(0) if not glassy(lv.faces[i])], 255, True),
             ("glass", STILL, np.zeros(3), [i for i in lv.model_faces(0) if glassy(lv.faces[i])], PANE, True)]
-    ladders, deaths, waters, doors, tracks, together = [], [], [], {}, [], {}
+    ladders, deaths, waters, doors, tracks, together, moved = [], [], [], {}, [], {}, {}
+    moving = movers.find(lv, origin, lambda e, size: door_way(e, size) is not None)
     for e in lv.entities:
         if not e.get("model", "").startswith("*"):
             continue
         what, m = e["classname"], int(e["model"][1:])
         ids = list(lv.model_faces(m))
         size_of = np.subtract(lv.models[m][3:6], lv.models[m][:3])
-        if what == "func_ladder":
+        if m in moving:
+            x = moving[m]
+            moved[f"mover{m}"] = (x, to_xbox(origin(e)), to_xbox(np.array([lv.models[m][:3], lv.models[m][3:6]]) + origin(e)))
+            if not x.bits & movers.TRIGGER:
+                jobs.append((f"mover{m}", DOOR, origin(e), ids, 255, True))
+        elif what == "func_ladder":
             ladders.append(to_xbox(np.array([lv.models[m][:3], lv.models[m][3:6]]) + origin(e)))
         elif what == "trigger_hurt":
             deaths.append(to_xbox(np.array([lv.models[m][:3], lv.models[m][3:6]]) + origin(e)))
@@ -222,7 +231,7 @@ def convert(bsp, routes, textures, donor, out):
     solids = {}  # by model: triangles, normals, what they are made of
     size = {}
     # the pictures with holes; others keep something else in their alpha
-    masked = {lv.textures[f[6]] for f in lv.faces if "{" in lv.textures[f[6]] or lv.materials[f[7]] == "wld_masked"} | {k for k in pics if k.startswith("models/")}
+    masked = {lv.textures[f[6]] for f in lv.faces if "{" in lv.textures[f[6]] or lv.materials[f[7]] == "wld_masked"} | {k for k in pics if k.startswith("models/") and not k.startswith("models/sky_dome")}
 
     def surface_of(name):
         if name not in size:
@@ -312,18 +321,22 @@ def convert(bsp, routes, textures, donor, out):
         sky = pcmdl.load(path)
         around = turn(upright(sky["P"]))
         around = around * ((SKY_FAR if kind == "skydome" else SKY_FAR * 0.9) / np.linalg.norm(around[:, [0, 2]], axis=1).max())
+        if kind == "skydome" and around[:, 1].min() > -0.1 * SKY_FAR:
+            around[around[:, 1] < around[:, 1].min() + 1, 1] = -0.5 * SKY_FAR  # or nothing is drawn where the land beyond has a gap
         parts_made[kind] = SKY
         for models_of in sky["parts"].values():
             for tex, some in models_of[0][1]:
                 name = "models/" + sky["tex"][tex].lower().rsplit(".", 1)[0]
                 surface = surface_of(name)
+                bright = np.percentile(np.asarray(Image.open(pics[name]).convert("RGB")).max(2), 98) if name in pics else 255
+                glow = np.clip(128 * 255 / max(bright, 1), 128, SKY_LIGHT)  # a day's sky would turn white
                 for t in some:
                     q = around[t]
                     n = np.cross(q[1] - q[0], q[2] - q[0])
                     if np.linalg.norm(n) < 1e-6:
                         continue
                     n = n / np.linalg.norm(n) * (-1 if n @ q.mean(0) > 0 else 1)  # towards the middle
-                    tris.append((surface, *[corner(q[k], n, sky["U"][t[k]], np.full(3, SKY_LIGHT)) for k in range(3)]))
+                    tris.append((surface, *[corner(q[k], n, sky["U"][t[k]], np.full(3, glow)) for k in range(3)]))
                     part_of.append(kind)
     pos, nrm = np.array(pos), -np.array(nrm)  # a mesh's normals and the order of its corners point into the wall
     col, uvs, tris = np.clip(col, 0, 255), np.array(uvs), np.array(tris)
@@ -379,10 +392,10 @@ def convert(bsp, routes, textures, donor, out):
     first = xb.collision(solid[halves[0]], solid_n[halves[0]], walls_of[halves[0]]) + piece("room", ROOM, pieces[0]) + xb.bounds("room", 0, [solid.min((0, 1)) - 8, solid.max((0, 1)) + 8])  # all in it has to be in a room
     more, placed_things = b"", []  # models after the donor's, and (kind, place, turn, properties) of each
 
-    def add(chunks, kind=STILL, place=(0, 0, 0), yaw=0.0, props=(), keys=None):
+    def add(chunks, kind=STILL, place=(0, 0, 0), yaw=0.0, props=(), keys=None, seconds=0):
         nonlocal more
         more += chunks
-        placed_things.append((kind, place, yaw, list(enumerate(props)), None if keys is None else (len(keys), len(tracks))))
+        placed_things.append((kind, place, yaw, list(enumerate(props)), None if keys is None else (len(keys), round(seconds * 60), len(tracks))))
         if keys is not None:
             tracks.append(xb.track(keys))
     hollow = lambda name, kind: xb.mesh(name, kind, np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 4)), np.zeros((0, 2)), [])
@@ -416,6 +429,25 @@ def convert(bsp, routes, textures, donor, out):
         walls, walls_n = wound((np.array(walls) - base) @ to_own.T, np.array(walls_n) @ to_own.T)
         add(xb.collision(walls, walls_n, walls_of_door) + xb.mesh(name, DOOR, own, nrm[used] @ to_own.T, col[used], uvs[used], groups) + xb.bounds(name, 0, own),
             DOOR, base, yaw, props, [(base, yaw + way * wide) for way in (-1, 0, 1)] if slides is None else [(base, yaw), (base + slides * wide, yaw)])
+    for name, (x, hinge, lo_hi) in moved.items():
+        props = list(MOVER)
+        props[7], props[9] = x.code, props[9] | x.bits
+        if not x.bits & (movers.BUTTON | movers.SPINS | movers.CRUSHES) and lo_hi.max(0)[1] - lo_hi.min(0)[1] > 60 * pcbsp.UNIT:
+            props[9] |= NEAR_BOT
+        if x.bits & (movers.BUTTON | movers.TRIGGER | movers.SPINS):
+            props[5] = props[6] = 65535
+        base = hinge if "rotating" in x.e["classname"] or "rot_" in x.e["classname"] else (lo_hi[0] + lo_hi[1]) / 2
+        keys = [(base + to_xbox(x.start + by), np.radians(turned), turn(x.axis)) for by, turned in x.keys()]
+        if x.bits & movers.TRIGGER:
+            own = lo_hi - base
+            chunks = hollow(name, DOOR) + xb.bounds(name, 0x10, own)
+        else:
+            t, (walls, walls_n, made) = tris[part_of == name], solids[name]
+            used, at = np.unique(t[:, 1:], return_inverse=True)
+            at, own = at.reshape(-1, 3), pos[used] - base
+            groups = [(donor_tex + k, flags[k], at[t[:, 0] == k].tolist()) for k in sorted(np.unique(t[:, 0]), key=lambda k: flags[k])]
+            chunks = xb.collision(*wound(np.array(walls) - base, np.array(walls_n)), made) + xb.mesh(name, DOOR, own, nrm[used], col[used], uvs[used], groups) + xb.bounds(name, 0, own)
+        add(chunks, DOOR, base, 0.0, props, keys, x.seconds)
     for lo_hi in ladders:
         lo, hi = lo_hi.min(0), lo_hi.max(0)
         thin = 0 if hi[0] - lo[0] < hi[2] - lo[2] else 2
@@ -484,6 +516,24 @@ def convert(bsp, routes, textures, donor, out):
             alone += not near
             points.append(s)
             out += [(len(points) - 1, int(i)) for i in near]
+        # what lies on a crate or a table is inside the lines round it, which no way crosses, and nobody would go for it:
+        # a point right there, as long as one standing beside it can touch it
+        raised, far = 0, 0
+        for p, _ in pickups:
+            p = p + [0, 0.1, 0]
+            d = np.array(points[:known]) - p
+            flat, up = np.hypot(d[:, 0], d[:, 2]), d[:, 1]
+            near = [i for i in np.argsort(flat)[:40] if flat[i] < 12]
+            if any(where.clear(p, points[i]) for i in near):
+                continue
+            near = [i for i in near if flat[i] < TOUCH and -1.5 < up[i] < 0.5]
+            if not near:
+                far += 1
+                continue
+            raised += 1
+            points.append(p)
+            out.append((len(points) - 1, int(near[0])))
+        print(f"{raised} pickups got a point of their own, {far} are out of the computer players' reach")
         print(f"{len(points)} route points, {len(out)} links, {alone} starts without one")
         return points, out
 

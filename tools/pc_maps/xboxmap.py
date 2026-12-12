@@ -144,14 +144,14 @@ def collision(tris, normals, material, leaf=80, span=24.0):
 
 
 def track(keys):
-    """What a thing moves along: places and turns about the up axis."""
-    return chunk(0x19, b"".join(struct.pack("<7f", *p, 0, -np.sin(a / 2), 0, -np.cos(a / 2)) for p, a in keys))
+    """What a thing moves along: places and turns, about the up axis if no other is given."""
+    return chunk(0x19, b"".join(struct.pack("<7f", *p, *(-np.sin(a / 2) * np.asarray(axis[0] if axis else (0, 1, 0), float)), -np.cos(a / 2)) for p, a, *axis in keys))
 
 
 def instance(model, ident, kind, pos, rot, props, rest=None, track=None):
     if rest is None:
         half = rot[1] / 2
-        rest = struct.pack("<7f", 0, -np.sin(half), 0, np.cos(half), 1, 1, 1) + (bytes(8) if track is None else struct.pack("<II", *track))
+        rest = struct.pack("<7f", 0, -np.sin(half), 0, np.cos(half), 1, 1, 1) + (bytes(8) if track is None else struct.pack("<HHI", *track))
     return struct.pack("<HHiI6f", model & 0xffff, 0, ident, kind, *pos, *rot) + rest + struct.pack("<I", len(props)) + b"".join(struct.pack("<2I", *p) for p in props)
 
 

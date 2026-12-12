@@ -9,6 +9,8 @@
 //
 // maps\<name>.bin: "NFPM", version, the replaced map's id and size, then the map.
 
+#include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -55,6 +57,8 @@ constexpr Map kMaps[] = {
     {"office", "Offices", "Turn the offices of Phoenix International into a battlefield."},
     {"island", "Island Base", "Storm the concrete base on Drake's island."},
     {"maint", "Maintenance", "Tight corridors and deep shafts below the tower."},
+    {"austria", "Austria", "Storm the towers and courtyards of a castle in the snow."},
+    {"knox", "Fort Knox Grounds", "Take the whole fort, from the guard posts outside to the vault below."},
 };
 constexpr uint32_t kMapCount = uint32_t(std::size(kMaps));
 constexpr uint32_t kBorrowed = 0x07000026;  // Phoenix Base: one room, so it asks for no portals
@@ -75,6 +79,7 @@ constexpr uint32_t kRowPicked = 0x4B;
 // a thing in the level
 constexpr uint32_t kFirstThing = 0x1DF34C;
 constexpr uint32_t kNextThing = 0x14;
+constexpr uint32_t kPlace = 0x24, kPlaceNow = 0xA0;  // the second in its matrix
 constexpr uint32_t kMiddle = 0x60;
 constexpr uint32_t kOwn = 0xBC;     // what its kind keeps
 constexpr uint32_t kRemoved = 0xCC;  // a bit, 0x10
@@ -88,6 +93,22 @@ constexpr uint32_t kOpenFor = 0x6E;  // frames
 constexpr uint16_t kOpensNear = 0x40;  // for whoever comes near
 constexpr uint16_t kOpensNearBot = 0x80;  // for the computer's players, who never use a door; others open it by hand
 constexpr float kNear = 1.5f, kNearHeight = 1.4f;  // metres
+// What a button moves, and the button: doors too, moved from here. Each has the number of its group and how long it stays
+// where the game's doors keep the sound of a locked one (tools/pc_maps/movers.py).
+constexpr uint16_t kMoves = 0x100, kButton = 0x200, kTrigger = 0x400, kCrushes = 0x800, kLift = 0x1000, kSpins = 0x2000, kDrops = 0x4000;
+constexpr uint16_t kOpening = 8, kShutting = 0x10;
+constexpr uint32_t kDoorPhase = 0x4C;  // float, how far along its track
+constexpr uint32_t kDoorWay = 0x54;    // float, 1 to the track's end, -1 back
+constexpr uint32_t kDoorGroup = 0x60;
+constexpr uint32_t kDoorLast = 0x6A;  // the last key's number
+constexpr uint32_t kUntilPressed = 0xFF;
+constexpr uint32_t kRadius = 0x6C;
+constexpr uint32_t kRate = 0x17C0F4;  // frames a second
+constexpr float kCrushed = 0.8f;  // of its way: from here it leaves no room
+constexpr float kCrushReach = 0.45f;
+constexpr uint32_t kModel = 0xB4, kModelLow = 0x1C, kModelHigh = 0x28;
+constexpr uint8_t kDoorKind = 0x1C;
+constexpr uint32_t kPlayer = 0x1F6654;
 constexpr uint32_t kBots = 0x262814, kBotSize = 48, kBotCount = 0x260048;
 
 std::string g_name;
@@ -173,16 +194,118 @@ bool IsBot(uint32_t thing) {
 }
 
 // who stands at a door that opens for them, 0 for nobody
-uint32_t AtDoor(uint32_t door, uint16_t flags) {
+uint32_t AtDoor(uint32_t door, uint16_t flags, float near_by = kNear) {
     for (uint32_t t = R32(kFirstThing); t; t = R32(t + kNextThing)) {
         uint8_t kind = G<uint8_t>(t + kThingKind);
         if ((kind != 2 && kind != 3) || (R32(t + kRemoved) & 0x10)) continue;
         float x = G<float>(t + kMiddle) - G<float>(door + kMiddle), y = G<float>(t + kMiddle + 4) - G<float>(door + kMiddle + 4),
               z = G<float>(t + kMiddle + 8) - G<float>(door + kMiddle + 8);
-        if (x * x + z * z > kNear * kNear || y > kNearHeight || y < -kNearHeight) continue;
+        if (x * x + z * z > near_by * near_by || y > kNearHeight || y < -kNearHeight) continue;
         if ((flags & kOpensNear) || IsBot(t)) return t;
     }
     return 0;
+}
+
+void UseDoor(X86Context& ctx, uint32_t door, uint32_t who) {
+    const X86Context before = ctx;
+    kernel::CallGuest(ctx, 0x2F1F0, {door, who, 0});
+    ctx = before;
+}
+
+// the bits from 0x40 up are ours, and mean nothing in the game's own levels
+uint16_t DoorFlags(uint32_t door) { return G<uint16_t>(R32(door + kOwn) + kDoorFlags) & (g_name.empty() ? 0x3F : 0xFFFF); }
+
+template <class F>
+void EachMover(uint32_t group, F&& f) {
+    for (uint32_t t = R32(kFirstThing); t; t = R32(t + kNextThing))
+        if (G<uint8_t>(t + kThingKind) == kDoorKind && (DoorFlags(t) & kMoves) && G<uint8_t>(R32(t + kOwn) + kDoorGroup) == group) f(t);
+}
+
+// Starts all of a group: from rest, or back if they stay until pressed again. A lift goes on to its next stop.
+bool Press(X86Context& ctx, uint32_t group, uint32_t who) {
+    bool busy = false;
+    EachMover(group, [&](uint32_t t) {
+        uint16_t state = G<uint16_t>(t + kDoorState);
+        bool stays = G<uint8_t>(R32(t + kOwn) + kDoorGroup + 1) == kUntilPressed || (DoorFlags(t) & kLift);
+        busy |= (state & (kOpening | kShutting)) || ((state & kOpen) && !stays);
+    });
+    if (busy) return false;
+    std::vector<uint32_t> movers;
+    EachMover(group, [&](uint32_t t) { movers.push_back(t); });
+    for (uint32_t t : movers) {
+        uint32_t own = R32(t + kOwn);
+        bool on = (DoorFlags(t) & kLift) && G<uint16_t>(t + kDoorState) == kOpen && G<float>(own + kDoorPhase) < 1 && G<float>(own + kDoorWay) > 0;
+        UseDoor(ctx, t, who);
+        if (on) {  // the game would send it back
+            G<float>(own + kDoorWay) = 1;
+            G<uint16_t>(t + kDoorState) = kOpening;
+        }
+    }
+    return true;
+}
+
+// the players no further from its box than that, sideways and upwards: it is not turned
+std::vector<uint32_t> AtBox(uint32_t mover, float beside, float above) {
+    std::vector<uint32_t> out;
+    uint32_t model = R32(mover + kModel);
+    for (uint32_t t = R32(kFirstThing); t; t = R32(t + kNextThing)) {
+        uint8_t kind = G<uint8_t>(t + kThingKind);
+        if ((kind != 2 && kind != 3) || (R32(t + kRemoved) & 0x10)) continue;
+        bool at = true;
+        for (uint32_t a = 0; a < 12; a += 4) {
+            float p = G<float>(t + kMiddle + a) - G<float>(mover + kPlaceNow + a);
+            at &= p > G<float>(model + kModelLow + a) - beside && p < G<float>(model + kModelHigh + a) + (a == 4 ? above : beside);
+        }
+        if (at) out.push_back(t);
+    }
+    return out;
+}
+
+// The game carries whoever stands on a thing along with it: not on a trapdoor. (where it was: x, z)
+void StayBehind(uint32_t door, const float* was) {
+    for (uint32_t t : AtBox(door, 0.2f, 1.0f))
+        for (uint32_t a = 0; a < 2; a++) G<float>(t + kPlace + a * 8) -= G<float>(door + kPlaceNow + a * 8) - was[a];
+}
+
+void Crush(X86Context& ctx, uint32_t door) {
+    for (uint32_t t : AtBox(door, kCrushReach, 0)) {
+        const X86Context before = ctx;
+        kernel::CallGuest(ctx, 0xAE690, {t, std::bit_cast<uint32_t>(1000.0f), t + kMiddle});
+        ctx = before;
+    }
+}
+
+// before the game's own frame of it
+void Move(X86Context& ctx, uint32_t door) {
+    uint32_t own = R32(door + kOwn), group = G<uint8_t>(own + kDoorGroup), stay = G<uint8_t>(own + kDoorGroup + 1);
+    uint16_t flags = G<uint16_t>(own + kDoorFlags), state = G<uint16_t>(door + kDoorState);
+    if (flags & kSpins) {
+        G<uint16_t>(door + kDoorState) = kOpening;
+        G<float>(own + kDoorWay) = 1;
+        if (state == kOpen) G<float>(own + kDoorPhase) = 0;
+        return;
+    }
+    if (state == kShut && (flags & (kTrigger | kOpensNearBot))) {
+        uint32_t who = AtDoor(door, flags & kTrigger ? kOpensNear : kOpensNearBot, G<float>(door + kRadius) * 0.7f);
+        if (who) Press(ctx, group, who);
+    }
+    if (state == kOpen && stay != kUntilPressed && !(flags & kLift)) {
+        uint32_t frames = ++G<uint16_t>(own + kOpenFor);
+        if (frames * 2 >= stay * R32(kRate)) UseDoor(ctx, door, R32(kPlayer));
+    }
+    if ((flags & kCrushes) && state == kOpening && G<float>(own + kDoorPhase) > kCrushed) Crush(ctx, door);
+}
+
+// a lift stops at each place of its track
+void StopLift(uint32_t door, float before) {
+    uint32_t own = R32(door + kOwn);
+    if (!(G<uint16_t>(door + kDoorState) & (kOpening | kShutting))) return;
+    float last = G<uint16_t>(own + kDoorLast), phase = G<float>(own + kDoorPhase);
+    bool up = G<float>(own + kDoorWay) > 0;
+    float stop = up ? std::floor(before * last + 1e-5f) + 1 : std::ceil(before * last - 1e-5f) - 1;
+    if (stop <= 0 || stop >= last || (up ? phase * last < stop : phase * last > stop)) return;
+    G<float>(own + kDoorPhase) = stop / last;
+    G<uint16_t>(door + kDoorState) = kOpen;
 }
 
 // the picked one's row number, 0 for none of ours
@@ -290,15 +413,41 @@ X86_FUNC(sub_000E04A0) {
 X86_EXTERN_FUNC(__imp__sub_0002F930);
 X86_FUNC(sub_0002F930) {
     uint32_t door = R32(ctx.esp + 4), own = R32(door + kOwn);
-    uint16_t flags = G<uint16_t>(own + kDoorFlags), state = G<uint16_t>(door + kDoorState);
+    uint16_t flags = DoorFlags(door), state = G<uint16_t>(door + kDoorState);
+    if (flags & kMoves) {
+        Move(ctx, door);
+        float before = G<float>(own + kDoorPhase), place[] = {G<float>(door + kPlaceNow), G<float>(door + kPlaceNow + 8)};
+        __imp__sub_0002F930(ctx, base);
+        if (flags & kLift) StopLift(door, before);
+        if (flags & kDrops) StayBehind(door, place);
+        return;
+    }
     if ((flags & (kOpensNear | kOpensNearBot)) && (state & (kShut | kOpen))) {
         uint32_t who = AtDoor(door, flags);
         if (who && (state & kOpen)) G<uint16_t>(own + kOpenFor) = 0;
-        if (who && (state & kShut)) {
-            const X86Context before = ctx;
-            kernel::CallGuest(ctx, 0x2F1F0, {door, who, 0});
-            ctx = before;
-        }
+        if (who && (state & kShut)) UseDoor(ctx, door, who);
     }
     __imp__sub_0002F930(ctx, base);
+}
+
+// uses a door, cdecl (door, who, by hand), and whether it went
+X86_EXTERN_FUNC(__imp__sub_0002F1F0);
+X86_FUNC(sub_0002F1F0) {
+    uint32_t door = R32(ctx.esp + 4), who = R32(ctx.esp + 8), own = R32(door + kOwn);
+    if (R32(ctx.esp + 12) && (DoorFlags(door) & kMoves)) {
+        bool went = (DoorFlags(door) & kButton) && Press(ctx, G<uint8_t>(own + kDoorGroup), who);
+        kernel::Return(ctx, went, 0);
+        return;
+    }
+    __imp__sub_0002F1F0(ctx, base);
+}
+
+// something is in a moving door's way, cdecl (door): the game turns a shutting one back
+X86_EXTERN_FUNC(__imp__sub_0002F070);
+X86_FUNC(sub_0002F070) {
+    if (DoorFlags(R32(ctx.esp + 4)) & kMoves) {
+        kernel::Return(ctx, 0, 0);
+        return;
+    }
+    __imp__sub_0002F070(ctx, base);
 }
