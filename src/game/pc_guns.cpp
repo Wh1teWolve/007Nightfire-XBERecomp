@@ -584,6 +584,12 @@ void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
 
 bool game::PcGunsInPlay() { return g_active; }
 
+int game::PcGunAt(uint32_t record) {
+    for (size_t g = 0; record && g < kGuns; g++)
+        if (g_guns[g].record == record) return int(g);
+    return -1;
+}
+
 int game::PcGunChanging(bool up) {
     constexpr uint32_t kChange = 0xD0;  // word, in the first-person figure
     constexpr int kGoingDown = 2, kComingUp = 4;

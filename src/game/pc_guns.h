@@ -43,6 +43,7 @@ void StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound kind,
 void MoveGunSound(uint32_t player, uint32_t place);
 void StopGunSound(uint32_t player);
 bool PcGunsInPlay();
+int PcGunAt(uint32_t record);  // the PC gun a weapon record is now, in a match or a mission; -1 if none
 int PcGunChanging(bool up);  // the PC gun a player is raising, or putting away; -1 if none
 
 // the P90 in a mission, beside the console's weapons (pc_gun_places.cpp puts it there)
