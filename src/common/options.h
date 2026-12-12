@@ -25,7 +25,7 @@ inline constexpr uint32_t kMaxImpactSize = 400;
 inline constexpr uint32_t kMinCrosshair = 50;  // percent of the game's size
 inline constexpr uint32_t kMaxCrosshair = 300;
 inline constexpr uint32_t kMinRadar = 100;  // percent of the game's size
-inline constexpr uint32_t kMaxRadar = 200;
+inline constexpr uint32_t kMaxRadar = 150;
 // crosshair_type
 inline constexpr uint32_t kCrosshairCross = 0, kCrosshairDot = 1, kCrosshairRing = 2, kCrosshairCrossDot = 3;
 inline constexpr uint32_t kCrosshairTypes = 4;
@@ -120,7 +120,8 @@ struct Options {
     uint32_t name_colours = 0;  // over players in multiplayer: 0 the team's, 1 enemies Phoenix's red and friends MI6's blue
     uint32_t radar = 0;  // in multiplayer: 0 the game's, 1 modern, as the weapon wheel
     uint32_t radar_colour = 0;  // of either: red, green, blue, black, gold
-    uint32_t radar_size = 100;  // percent of the game's, 100 to 200, either look
+    uint32_t radar_size = 100;  // percent of the game's, 100 to 150, either look
+    uint32_t score_edge = 0;  // round the multiplayer score: 0 an outline in the team's colour, 1 a dark shadow
 };
 Options& Opt();
 bool ControllerPlugged(int slot);  // game_info.cpp

@@ -366,6 +366,24 @@ X86_FUNC(sub_000B2750) {
     for (int i = 0; i < 4; i++) kernel::G<float>(view + kSides[i].at) = was[i];
 }
 
+// The multiplayer score, cdecl (controller, slot, from). Its text is the first item, which the game outlines in its
+// team's colour, or black without teams; the ammo's has a shadow in place of that.
+X86_EXTERN_FUNC(__imp__sub_000B5190);
+X86_FUNC(sub_000B5190) {
+    constexpr uint32_t kItemEdge = 0x14;  // the outline's or the shadow's colour
+    constexpr uint32_t kItemFlags = 0x22;
+    constexpr uint16_t kOutlined = 0x2000, kShadowed = 0x0020;
+    uint32_t slot = kernel::R32(ctx.esp + 8);
+    __imp__sub_000B5190(ctx, base);
+    uint32_t items = slot ? kernel::R32(slot + kSlotItems) : 0;
+    uint32_t text = items ? kernel::R32(items) : 0;
+    if (!text) return;
+    bool shadow = game::Opt().score_edge != 0;
+    uint16_t& flags = kernel::G<uint16_t>(text + kItemFlags);
+    flags = uint16_t((flags & ~(kOutlined | kShadowed)) | (shadow ? kShadowed : kOutlined));
+    if (shadow) kernel::W32(text + kItemEdge, 0x000000FF);
+}
+
 // the multiplayer ammo, cdecl (player, slot, descriptor): the one panel there that does not go through 0xB2750
 X86_EXTERN_FUNC(__imp__sub_000B6270);
 X86_FUNC(sub_000B6270) {

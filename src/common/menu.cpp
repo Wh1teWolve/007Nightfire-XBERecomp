@@ -665,6 +665,12 @@ std::string StepRadarSize(Settings&, int step) {
     return std::to_string(size) + "%";
 }
 
+std::string StepScoreEdge(Settings&, int step) {
+    uint32_t& edge = game::Opt().score_edge;
+    if (step) edge = edge ? 0 : 1;
+    return edge ? "SHADOW" : "TEAM OUTLINE (DEFAULT)";
+}
+
 constexpr int kImpactSizeStep = 25;
 
 // the dust and smoke at a shot's hit, in percent; it stops at either end
@@ -791,6 +797,7 @@ enum RowId {
     kRadarRow,
     kRadarColourRow,
     kRadarSizeRow,
+    kScoreEdgeRow,
     kFmvScaleRow,
     kAntiAliasingRow,
     kSmaaRow,
@@ -872,6 +879,7 @@ constexpr StepFn kSteps[] = {
     StepRadar,
     StepRadarColour,
     StepRadarSize,
+    StepScoreEdge,
     StepFmvScale,
     StepAntiAliasing,
     StepToggle<&game::Options::smaa>,
@@ -973,6 +981,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kRadarRow, "MULTIPLAYER RADAR STYLE"},
     {Kind::Value, kRadarColourRow, "MULTIPLAYER RADAR COLOUR"},
     {Kind::Value, kRadarSizeRow, "MULTIPLAYER RADAR SIZE"},
+    {Kind::Value, kScoreEdgeRow, "MULTIPLAYER SCORE STYLE"},
     {Kind::Heading, -1, "EFFECTS"},
     {Kind::Value, kImpactEffectsRow, "IMPACT EFFECTS"},
     {Kind::Value, kImpactSizeRow, "IMPACT SIZE"},
@@ -1266,6 +1275,7 @@ void RestoreDefaults(int page) {
     game::Opt().radar = game::Options{}.radar;
     game::Opt().radar_colour = game::Options{}.radar_colour;
     game::Opt().radar_size = game::Options{}.radar_size;
+    game::Opt().score_edge = game::Options{}.score_edge;
     game::Opt().fps_counter = game::Options{}.fps_counter;
     game::Opt().fmv_scale = game::Options{}.fmv_scale;
     game::Opt().sharp_movies = game::Options{}.sharp_movies;

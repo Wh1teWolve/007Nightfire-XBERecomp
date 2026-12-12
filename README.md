@@ -50,7 +50,8 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Multiplayer Name Colours** - Team (the original) gives the names over players their team's colour. Friend or Enemy makes enemies Phoenix red and the players on your side MI6 blue, on the radar too; without teams everyone else is an enemy.
 - **Multiplayer Radar Style** - Original or Modern, a see-through disc with sections in the style of the weapon wheel and round dots for the players.
 - **Multiplayer Radar Colour** - Red (the original), green, blue, black or gold, for either style.
-- **Multiplayer Radar Size** - From 100% (the original) to 200%, for either radar.
+- **Multiplayer Radar Size** - From 100% (the original) to 150%, for either radar.
+- **Multiplayer Score Style** - Team Outline (the original) draws your score with an outline in your team's colour. Shadow gives it the dark shadow the ammo has.
 - The crosshair, the mark on grapple points and the sniper scopes, the opening mission's among them, are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
 
 ### Effects
