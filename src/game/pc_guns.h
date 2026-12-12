@@ -36,6 +36,15 @@ bool ExplainWeaponSet(X86Context& ctx, uint32_t page);
 // a player's action was read (0x6C9A0, keyboard.cpp): the minigun fires once its barrels are up to speed
 void HoldFire(X86Context& ctx, uint16_t player, uint32_t action, uint32_t which);
 
+// their sounds (pc_gun_sounds.cpp), from xray\pc_guns.snd
+enum class GunSound { kShot, kReload, kReloadEmpty, kDraw, kHolster, kSpinUp, kSpinDown, kCount };
+void StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound kind,
+                   uint32_t place);  // in place of that player's last
+void MoveGunSound(uint32_t player, uint32_t place);
+void StopGunSound(uint32_t player);
+bool PcGunsInPlay();
+int PcGunChanging(bool up);  // the PC gun a player is raising, or putting away; -1 if none
+
 void FreePcGuns(X86Context& ctx);  // the level's tables are about to empty
 void ForgetPcGunBuffers();         // the engine let every buffer go
 

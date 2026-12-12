@@ -496,6 +496,20 @@ uint32_t EyeMatrix(const Gun& gun, uint32_t figure) {
     return matrix;
 }
 
+// the sounds that go with an animation's start, and stop with it
+void Sound(X86Context& ctx, uint32_t player, size_t gun, Role before, Role now, uint32_t place) {
+    if (before == now) return game::MoveGunSound(player, place);
+    switch (now) {
+        case kReload: return game::StartGunSound(ctx, player, gun, game::GunSound::kReload, place);
+        case kReloadEmpty: return game::StartGunSound(ctx, player, gun, game::GunSound::kReloadEmpty, place);
+        case kSpinUp: return game::StartGunSound(ctx, player, gun, game::GunSound::kSpinUp, place);
+        case kSpinDown: return game::StartGunSound(ctx, player, gun, game::GunSound::kSpinDown, place);
+        case kDraw:
+        case kHolster: return game::StopGunSound(player);
+        default: return;  // a reload's last click may outlast its animation
+    }
+}
+
 }  // namespace
 
 bool game::HidesPart(uint32_t object) {
@@ -522,12 +536,32 @@ void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
     for (Gun& gun : g_guns) {
         if (!g_active || weapon < 0 || uint32_t(weapon) != gun.record) continue;
         if (!Build(ctx, gun.held, kCopies)) return;
+        Role before = g_hands[i].gun == &gun ? g_hands[i].role : kIdle;
         Follow(g_hands[i], gun, Record(gun.record), object,
                G<int16_t>(controller + kRounds + gun.record * kRoundsSize));
+        Sound(ctx, i, size_t(&gun - g_guns), before, g_hands[i].role, object + kObjectMatrix + 48);
         g_drawing = {&gun, object, i, false, false};
         return;
     }
+    if (g_hands[i].gun) StopGunSound(i);
     g_hands[i].gun = nullptr;
+}
+
+bool game::PcGunsInPlay() { return g_active; }
+
+int game::PcGunChanging(bool up) {
+    constexpr uint32_t kChange = 0xD0;  // word, in the first-person figure
+    constexpr int kGoingDown = 2, kComingUp = 4;
+    for (uint32_t i = 0; i < 4; i++) {
+        uint32_t player = R32(kPlayers + i * 4);
+        uint32_t controller = player ? R32(player + kPlayerController) : 0;
+        uint32_t figure = controller ? R32(controller + kControllerHand) : 0;
+        if (!figure || G<int16_t>(figure + kChange) != (up ? kComingUp : kGoingDown)) continue;
+        int weapon = G<int8_t>(R32(player + kPlayerCharacter) + kWeaponInHand);
+        for (size_t g = 0; g < kGuns; g++)
+            if (weapon >= 0 && uint32_t(weapon) == g_guns[g].record) return int(g);
+    }
+    return -1;
 }
 
 void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uint32_t matrix) {
