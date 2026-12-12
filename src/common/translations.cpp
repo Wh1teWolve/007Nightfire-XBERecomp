@@ -289,6 +289,11 @@ constexpr Entry kEntries[] = {
     {"Change button", {u"Changer le bouton", u"Taste ändern", u"Cambia pulsante", u"Cambiar botón", u"Knop wijzigen", u"Byt knapp"}},
     {"Change", {u"Modifier", u"Ändern", u"Cambia", u"Cambiar", u"Wijzigen", u"Ändra"}},
     {"Scroll", {u"Défiler", u"Blättern", u"Scorri", u"Desplazar", u"Scrollen", u"Bläddra"}},
+    {"MISSION PISTOL", {u"Pistolet en mission", u"Pistole in Missionen", u"Pistola in missione", u"Pistola en las misiones", u"Pistool in missies", u"Pistol i uppdrag"}},
+    {"GOLD PISTOLS IN MULTIPLAYER", {u"Pistolets en or en multijoueur", u"Goldene Pistolen im Mehrspieler", u"Pistole d'oro in multigiocatore", u"Pistolas de oro en multijugador", u"Gouden pistolen in multiplayer", u"Guldpistoler i flerspelarläge"}},
+    {"LAST UPGRADE (DEFAULT)", {u"Dernière amélioration (par défaut)", u"Letztes Upgrade (Standard)", u"Ultimo potenziamento (predefinito)", u"Última mejora (por defecto)", u"Laatste upgrade (standaard)", u"Senaste uppgraderingen (standard)"}},
+    {"GOLD PPK", {u"PPK en or", u"Goldene PPK", u"PPK d'oro", u"PPK de oro", u"Gouden PPK", u"Guld-PPK"}},
+    {"GOLD P99", {u"P99 en or", u"Goldene P99", u"P99 d'oro", u"P99 de oro", u"Gouden P99", u"Guld-P99"}},
     // the cheat list
     {"Use cheat", {u"Utiliser le code", u"Cheat benutzen", u"Usa trucco", u"Usar truco", u"Cheat gebruiken", u"Använd fusk"}},
     {"Keypad", {u"Clavier du jeu", u"Tastenfeld", u"Tastierino", u"Teclado del juego", u"Toetsenblok", u"Knappsats"}},

@@ -93,6 +93,10 @@ bool AllBondMoves(int mission) {
     return kMissions[size_t(mission)].bond_moves && R32(stats) && R32(stats + kFound) >= R32(stats);
 }
 
+consteval uint32_t MissionsWithBondMoves() {
+    return uint32_t(std::ranges::count_if(kMissions, [](const Mission& m) { return m.bond_moves; }));
+}
+
 struct Feat {
     const char* id;
     const char* title;
@@ -112,6 +116,16 @@ constexpr Feat kFeats[] = {
     {"double_o", "Double-O Status", "Complete any mission on 00 Agent.", 10, As00Agent, 0x030000A7},
     {"licensed_to_thrill", "Licensed to Thrill", "Complete Equinox on 00 Agent.", 50, LastAs00Agent, 0x03000194},
     {"bond_moves", "Shaken, Not Stirred", "Find every Bond Move in a mission.", 10, AllBondMoves, 0x03000147},
+    {"every_bond_move", "Nobody Does It Better", "Find every Bond Move in every mission.", 100, nullptr, 0x03000135, 0,
+     MissionsWithBondMoves()},
+    {"trojan_horse", "Special Delivery", "Ride through the castle gate in the back of the truck in The Exchange.", 10,
+     nullptr, 0x03000193},
+    {"lights_out", "Lights Out", "Cut the castle's searchlights at their circuit breakers in The Exchange.", 10, nullptr,
+     0x030000C4},
+    {"high_wire", "High Wire Act", "Cross the wire along the castle wall, hand over hand, in The Exchange.", 10, nullptr,
+     0x030000E2},
+    {"ducts", "The Quiet Way In", "Reach the security office through the air ducts in Night Shift.", 10, nullptr,
+     0x0300008F},
     {"golden_gun", "The Man with the Golden Gun", "Take down an enemy with the Golden Gun.", 15, nullptr, 0x0300011A},
     {"view_to_a_kill", "A View to a Kill", "Take down an enemy more than 60 meters away.", 15, nullptr, 0x030000FE},
     {"live_and_let_die", "Live and Let Die", "Take down three enemies with one explosion.", 25, nullptr, 0x03000108},
@@ -123,9 +137,6 @@ constexpr Feat kFeats[] = {
     {"for_your_eyes_only", "For Your Eyes Only", "Take down an enemy while looking through the x-ray glasses.", 15,
      nullptr, 0x030000E3},
     {"hats_off", "Hats Off", "Take down an opponent with Oddjob's hat.", 15, nullptr, 0x03000116},
-    {"only_live_twice", "You Only Live Twice", "Complete a mission after dying in it.", 10, nullptr, 0x0300011E},
-    {"die_another_day", "Die Another Day", "Complete a mission with 10% health or less.", 25, nullptr, 0x030000C4},
-    {"no_time_to_die", "No Time to Die", "Complete a mission without taking any damage.", 50, nullptr, 0x0300010A},
     {"say_cheese", "Say Cheese", "Take a picture in photo mode.", 10, nullptr, 0x030000DF},
     {"world_is_not_enough", "The World Is Not Enough", "Play on 10 different multiplayer maps.", 25, nullptr,
      0x03000137, 0, 10},
@@ -133,20 +144,15 @@ constexpr Feat kFeats[] = {
 };
 constexpr size_t kCount = kMissionCount + std::size(kFeats);
 
-struct Unlock {
-    std::string title;
-    uint32_t points;
-};
-
 using Clock = std::chrono::steady_clock;
-constexpr auto kShownFor = std::chrono::seconds(5);
+constexpr float kShownFor = 6;  // seconds
 
 std::mutex g_lock;
 bool g_loaded = false;
 std::array<std::string, kCount> g_when;  // empty while locked
 std::array<uint32_t, kCount> g_progress{};  // towards a feat's goal
 std::array<std::vector<uint32_t>, kCount> g_things;  // what counted, where each counts once
-std::deque<Unlock> g_shown;  // the pop-up's, the first on screen
+std::deque<Unlock> g_shown;  // the notice's, the first on screen
 Clock::time_point g_shown_since;
 
 const char* IdOf(size_t i) { return i < kMissionCount ? kMissions[i].id : kFeats[i - kMissionCount].id; }
@@ -155,6 +161,8 @@ uint32_t PointsOf(size_t i) {
     if (i == kLastMission) return kLastMissionPoints;
     return i < kMissionCount ? kMissionPoints : kFeats[i - kMissionCount].points;
 }
+
+uint32_t ImageOf(size_t i) { return i < kMissionCount ? kMissions[i].image : kFeats[i - kMissionCount].image; }
 
 std::filesystem::path File() { return app::ExeDir() / "achievements.toml"; }
 
@@ -206,8 +214,7 @@ int MissionDone() {
 
 void Award(size_t i) {
     g_when[i] = Today();
-    if (g_shown.empty()) g_shown_since = Clock::now();
-    g_shown.push_back({TitleOf(i), PointsOf(i)});
+    g_shown.push_back({.title = TitleOf(i), .points = PointsOf(i), .image = ImageOf(i), .lasts = kShownFor, .fresh = true});
     LOGR("achievements: %s unlocked", IdOf(i));
 }
 
@@ -264,6 +271,7 @@ void AchievementsFrame() {
     int mission = MissionDone();
     if (mission < 0) return;
     // each frame the page is up, as the scores may be written after it opens
+    if (AllBondMoves(mission)) CountOnce("every_bond_move", kMissions[size_t(mission)].level);
     std::lock_guard<std::mutex> lock(g_lock);
     Load();
     bool awarded = false;
@@ -287,7 +295,8 @@ std::vector<Achievement> Achievements() {
         a.title = TitleOf(i);
         a.description = mission ? "Complete " + a.title + "." : kFeats[i - kMissionCount].description;
         a.points = PointsOf(i);
-        a.image = mission ? kMissions[i].image : kFeats[i - kMissionCount].image;
+        a.image = ImageOf(i);
+        a.mission = mission ? kMissions[i].level : 0;
         a.when = g_when[i];
         a.unlocked = !a.when.empty();
         uint32_t medal = mission ? 0 : kFeats[i - kMissionCount].medal;
@@ -319,15 +328,16 @@ std::string AchievementsSummary(const std::vector<Achievement>& list) {
            " of " + std::to_string(t.all_points) + " points";
 }
 
-bool UnlockToShow(std::string& title, uint32_t& points) {
+bool UnlockToShow(Unlock& unlock) {
     std::lock_guard<std::mutex> lock(g_lock);
-    if (!g_shown.empty() && Clock::now() - g_shown_since > kShownFor) {
-        g_shown.pop_front();
-        g_shown_since = Clock::now();
-    }
+    auto shown_for = [] { return std::chrono::duration<float>(Clock::now() - g_shown_since).count(); };
+    if (!g_shown.empty() && !g_shown.front().fresh && shown_for() > kShownFor) g_shown.pop_front();
     if (g_shown.empty()) return false;
-    title = g_shown.front().title;
-    points = g_shown.front().points;
+    Unlock& first = g_shown.front();
+    if (first.fresh) g_shown_since = Clock::now();
+    first.age = shown_for();
+    unlock = first;
+    first.fresh = false;
     return true;
 }
 
