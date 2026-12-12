@@ -666,7 +666,7 @@ bool DrawRadarTinted(X86Context& ctx, const game::SharpSprite& s) {
 
 // the game puts the corner of its square where the other player is; the dot has its middle there
 bool DrawRadarDotSprite(X86Context& ctx, const game::SharpSprite& s) {
-    constexpr float kSize = 1.5f;  // of the square, its edge included
+    constexpr float kSize = 1.25f;  // of the square, its edge included
     constexpr uint32_t kEdge = 0xFF080706;
     Screen screen = TheScreen();
     float down = screen.h / kFrameHeight;
