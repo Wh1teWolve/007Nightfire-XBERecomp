@@ -12,6 +12,8 @@ struct Item {
     std::string ammo;  // empty for none
     int record = 0;    // the weapon record to switch to
     bool gadget = false;
+    bool silenced = false;  // its silencer is on
+    bool scoped = false;    // the SG5 with the sight, which shares its name with the one without
     bool usable = false;   // has the ammo to be taken out
     bool current = false;  // in hand
 };

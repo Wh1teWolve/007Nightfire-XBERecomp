@@ -23,7 +23,9 @@ SIZE = 64  # a mask's height; it is twice as wide, so that a long gun need not b
 WIDE = SIZE * 2
 DRAWN = 256  # the guns' size before they are fitted
 # fitted by area, so a rifle looks as big as a pistol; the rest keep to the square in the middle
-GUNS = {"Pistol", "Glock", "Magnum", "Smg", "Uzi", "Rifle", "Bullpup", "Sniper", "Shotgun", "Launcher"}
+GUNS = {"Pistol", "PistolSilenced", "P99", "P99Silenced", "Glock", "Magnum", "GoldenGun", "Dart", "Smg", "SmgSilenced",
+        "Uzi", "Rifle", "Bullpup", "Aims", "Samurai", "Crossbow", "Sniper", "CovertSniper", "Shotgun", "Mgl", "Launcher",
+        "Torpedo", "Tripbomb", "Hat"}
 SS = 4  # samples a pixel, each way
 CURVE_STEPS = 12
 
@@ -52,6 +54,23 @@ ICONS = [
     ("Lighter", "delapouite/lighter"),
     ("Phone", "skoll/smartphone"),
     ("Pen", "lorc/fountain-pen"),
+    # these look their best from the game's models; without them they borrow the nearest drawing
+    ("PistolSilenced", "skoll/walther-ppk"),
+    ("P99", "skoll/glock"),
+    ("P99Silenced", "skoll/glock"),
+    ("GoldenGun", "skoll/walther-ppk"),
+    ("Dart", "skoll/glock"),
+    ("SmgSilenced", "skoll/mp5", 45),
+    ("Aims", "skoll/steyr-aug", 45),
+    ("Samurai", "skoll/steyr-aug", 45),
+    ("Crossbow", "skoll/lee-enfield", 45),
+    ("CovertSniper", "skoll/lee-enfield", 45),
+    ("Mgl", "delapouite/missile-launcher", 40),
+    ("Torpedo", "delapouite/missile-launcher", 40),
+    ("Tripbomb", "delapouite/time-dynamite"),
+    ("Hat", "lorc/cog"),
+    ("Mine", "lorc/cog"),  # drawn: png/Mine.png
+    ("Suitcase", "lorc/cog"),  # drawn: png/Suitcase.png
     ("Shaver", "lorc/cog"),  # drawn: png/Shaver.png
     ("Worm", "lorc/cog"),  # drawn: png/Worm.png
     ("Specs", "lorc/cog"),  # drawn: png/Specs.png
@@ -362,7 +381,7 @@ def main():
     print("wrote", os.path.normpath(out), len(masks), "icons")
     if len(sys.argv) > 1:
         from PIL import Image
-        cols = 4
+        cols = 6
         rows = (len(masks) + cols - 1) // cols
         sheet = Image.new("L", (cols * (WIDE + 8), rows * (SIZE + 8)), 40)
         for k, (_, _, img) in enumerate(masks):

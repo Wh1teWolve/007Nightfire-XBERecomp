@@ -263,20 +263,37 @@ int IconFor(const Item& item) {
         if (Has(n, {"key"})) return kKey;
         return kGear;
     }
+    // a weapon's firing modes are records of their own: the pistols' second has the silencer on, the M9K's first
+    // does. The SG5 is two weapons of one name, the second with a sight.
+    const bool silenced = item.silenced;
+    if (item.scoped) return kRifle;
     if (Has(n, {"melee", "unarmed", "fist"})) return kMelee;
-    if (Has(n, {"flash"})) return kFlash;
+    if (Has(n, {"golden gun"})) return kGoldenGun;
+    if (Has(n, {"hat"})) return kHat;
+    if (Has(n, {"ronin"})) return kSuitcase;
+    if (Has(n, {"samurai"})) return kSamurai;
+    if (Has(n, {"repeater", "crossbow"})) return kCrossbow;
+    if (Has(n, {"aims"})) return kAims;
+    if (Has(n, {"korsakov", "k5", "flare"})) return kDart;
+    if (Has(n, {"mgl", "grenade launcher"})) return kMgl;
+    if (Has(n, {"torpedo"})) return kTorpedo;
+    if (Has(n, {"tripbomb"})) return kTripbomb;
+    if (Has(n, {"mine"})) return kMine;
+    if (Has(n, {"flash", "stun", "smoke"})) return kFlash;
     if (Has(n, {"grenade"})) return kGrenade;
-    if (Has(n, {"satchel", "charge", "mine", "bomb", "c4"})) return kExplosive;
-    if (Has(n, {"sniper", "covert", "scope"})) return kSniper;
-    if (Has(n, {"launcher", "rocket", "at-420", "sentinel", "missile"})) return kLauncher;
-    if (Has(n, {"shotgun", "frinesi", "special 12", "spas"})) return kShotgun;
+    if (Has(n, {"satchel", "charge", "bomb", "c4"})) return kExplosive;
+    if (Has(n, {"covert"})) return kCovertSniper;
+    if (Has(n, {"sniper", "scope"})) return kSniper;
+    if (Has(n, {"launcher", "rocket", "at-420", "sentinel", "at-600", "scorpion", "missile"})) return kLauncher;
+    if (Has(n, {"shotgun", "frinesi", "auto 12", "spas"})) return kShotgun;
     if (Has(n, {"commando", "sg5", "sg 552", "bullpup"})) return kBullpup;
     if (Has(n, {"storm", "m32", "uzi", "mac"})) return kUzi;
-    if (Has(n, {"m9k", "smg", "mp5", "mp9"})) return kSmg;
+    if (Has(n, {"m9k", "smg", "mp5", "mp9"})) return silenced ? kSmgSilenced : kSmg;
     if (Has(n, {"rifle", "assault", "carbine", "famas"})) return kRifle;
-    if (Has(n, {"p2k", "p99", "kowloon", "type 40", "glock"})) return kGlock;
-    if (Has(n, {"raptor", "magnum", "eagle", "golden", "mustang"})) return kMagnum;
-    return kPistol;
+    if (Has(n, {"p2k", "p99"})) return silenced ? kP99Silenced : kP99;
+    if (Has(n, {"kowloon", "type 40", "k-40", "k-80", "glock"})) return kGlock;
+    if (Has(n, {"raptor", "magnum", "eagle", "mustang"})) return kMagnum;
+    return silenced ? kPistolSilenced : kPistol;
 }
 
 // size is its height: a mask is wider than high, for the long guns

@@ -35,10 +35,12 @@ constexpr Swap kGunNames[] = {
     {"Wolfram P2K", "Walther P99"},            {"Gold PP7", "Gold PPK"},          {"Gold P2K", "Gold P99"},
     {"Kowloon Type 40", "Glock 17"},           {"Deutsche M9K", "MP5K"},          {"Storm M32", "MAC-11"},
     {"SG5 Commando", "SG 552"},                {"FA1 Clarion", "FAMAS"},          {"Frinesi Special A3", "SPAS-12"},
+    {"Frinesi Auto 12", "SPAS-12"},
 };
 constexpr Swap kShortGunNames[] = {
     {"Raptor", "Desert Eagle"}, {"Raptor .50", "Desert Eagle .50"}, {"K-40", "Glock 17"}, {"M9K", "MP5K"},
     {"P2K", "P99"},             {"PP7", "PPK"},                     {"Storm", "MAC-11"},  {"SG5", "SG 552"},
+    {"Auto 12", "SPAS-12"},
 };
 constexpr size_t kMaxText = 1024;
 

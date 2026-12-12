@@ -28,6 +28,7 @@ constexpr uint32_t kRecords = 0x18CFA0;
 constexpr uint32_t kRecordSize = 0x10C;
 constexpr uint32_t kRecordBase = 0x02;   // byte: the record it is a mode of
 constexpr uint32_t kRecordSteps = 0x04;  // byte: 1 when switching steps to it
+constexpr uint32_t kRecordMode = 0x30;   // text id: "Semi", "Silenced"
 constexpr uint32_t kRecordName = 0x38;   // text id, single player's
 constexpr uint32_t kRecordAmmoKind = 0x90;
 constexpr uint32_t kRecordAmmoMost = 0x92;  // u16
@@ -36,6 +37,8 @@ constexpr int kLastWeapon = 0x47;
 constexpr int kFirstGadget = 0x4A;
 constexpr int kLastGadget = 0x5E;
 constexpr int kNoModes = 0x54;  // its mode byte is not added
+constexpr int kScopedSg5 = 0x19;  // the SG5 with a sight, named as the one without
+constexpr uint32_t kSilenced = 0x500000F;  // text id, the mode with the silencer on
 // the ammo kinds the ammo panel shows as a percentage (0xB2203)
 constexpr uint8_t kPercentKinds[] = {0x14, 0x1A, 0x1F};
 
@@ -137,6 +140,10 @@ void Add(X86Context& ctx, uint32_t controller, int in_hand, int first, int last,
         item.current = in_hand == r || (in_hand > 0 && G<uint8_t>(Record(in_hand) + kRecordBase) == base);
         item.name = Text(ctx, R32(Record(r) + kRecordName));
         if (item.name.empty()) item.name = Text(ctx, R32(Record(base) + kRecordName));
+        item.silenced = R32(Record(r) + kRecordMode) == kSilenced;
+        item.scoped = base == kScopedSg5;
+        if (item.silenced) item.name += " Silenced";
+        if (item.scoped) item.name += " Scoped";
         item.ammo = Ammo(controller, base, r);
         if (base == kUnarmed) {
             item.name = "Melee";  // the first record, which has no name
