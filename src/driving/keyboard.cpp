@@ -122,7 +122,11 @@ bool Foreground() {
     return pid == GetCurrentProcessId();
 }
 
-bool Down(int vk) { return GetAsyncKeyState(vk) < 0; }
+bool Down(int vk) {
+    bool down = GetAsyncKeyState(vk) < 0;
+    if (down) input::SeenKeyboard();
+    return down;
+}
 
 // the pause shows the menu cursor; its buttons as the pad's
 void PauseMouse(input::Pad& pad) {

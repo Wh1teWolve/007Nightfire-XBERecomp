@@ -11,6 +11,7 @@
 
 #include "app/app.h"
 #include "common/options.h"
+#include "driving/prompts.h"
 #include "gpu/fsr.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -163,6 +164,7 @@ float ScreenScale() {
 // mirrored.
 X86_EXTERN_FUNC(__imp__sub_000D69A0);
 X86_FUNC(sub_000D69A0) {
+    if (driving::DrawKeyPicture(ctx, base)) return;
     uint32_t renderer = ctx.ecx, hud = R32(kHud), image = R32(ctx.esp + 12);
     uint32_t kind = 0;
     for (uint32_t k : {kDialMark, kRingQuarter, kMiddleRing}) {

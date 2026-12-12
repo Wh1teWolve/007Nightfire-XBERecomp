@@ -565,6 +565,8 @@ void SeenPad(const Pad& p) {
 }
 
 // with no port holding the keyboard every player is on a controller
+void SeenKeyboard() { SetKeyboard(true); }
+
 bool KeyboardActive() { return g_keyboard && game::KeyboardPort() >= 0; }
 
 void SetMenu(bool menu) {

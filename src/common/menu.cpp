@@ -793,6 +793,8 @@ enum RowId {
     kImpactSizeRow,
     kBloodRow,
     kHitSoundRow,
+    kRagdollsRow,
+    kFeetRow,
     kSharpMoviesRow,
     kTightMovementRow,
     kSharpArtRow,
@@ -869,6 +871,8 @@ constexpr StepFn kSteps[] = {
     StepImpactSize,
     StepToggle<&game::Options::blood>,
     StepToggle<&game::Options::hit_sound>,
+    StepToggle<&game::Options::ragdolls>,
+    StepToggle<&game::Options::feet_on_ground>,
     StepToggle<&game::Options::sharp_movies>,
     StepToggle<&game::Options::tight_movement>,
     StepToggle<&game::Options::sharp_art>,
@@ -938,6 +942,8 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kImpactEffectsRow, "IMPACT EFFECTS"},
     {Kind::Value, kImpactSizeRow, "IMPACT SIZE"},
     {Kind::Value, kBloodRow, "BLOOD"},
+    {Kind::Value, kRagdollsRow, "RAGDOLLS"},
+    {Kind::Value, kFeetRow, "FEET ON SLOPES AND STEPS"},
     {Kind::Value, kHitSoundRow, "HIT SOUND"},
     {Kind::Heading, -1, "CHARACTERS"},
     {Kind::Value, kCharacterModelsRow, "CHARACTER MODELS"},
@@ -1240,6 +1246,8 @@ void RestoreDefaults(int page) {
     game::Opt().impact_size = game::Options{}.impact_size;
     game::Opt().blood = game::Options{}.blood;
     game::Opt().hit_sound = game::Options{}.hit_sound;
+    game::Opt().ragdolls = game::Options{}.ragdolls;
+    game::Opt().feet_on_ground = game::Options{}.feet_on_ground;
     game::Opt().pc_characters = game::Options{}.pc_characters;
     game::Opt().xray_skeletons = game::Options{}.xray_skeletons;
     game::Opt().xray_filter = game::Options{}.xray_filter;

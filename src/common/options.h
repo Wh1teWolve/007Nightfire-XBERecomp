@@ -73,6 +73,8 @@ struct Options {
     bool impact_effects = true;
     uint32_t impact_size = 200;
     bool blood = true;  // a bullet's hit on a character sprays blood (src/game/blood.cpp)
+    bool ragdolls = true;        // the dead go limp and fall, in place of the death animations (src/game/ragdoll.cpp)
+    bool feet_on_ground = true;  // characters' feet follow slopes and steps (src/game/feet.cpp)
     bool hit_sound = true;  // a tick when player 1's shot hits a character, hitmarker.wav beside the exe if there
     bool pc_characters = false;  // the PC version's characters in place of the Xbox's, where xray\ has them (src/game/xray.cpp)
     bool xray_skeletons = true;  // x-ray shows skeletons inside see-through bodies; off, only the hidden guns
