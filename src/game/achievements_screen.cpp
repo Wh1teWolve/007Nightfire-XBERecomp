@@ -11,7 +11,9 @@
 #include "common/achievements.h"
 #include "common/translations.h"
 #include "core/log.h"
+#include "game/cheats_screen.h"
 #include "game/menu_images.h"
+#include "game/menu_scrollbar.h"
 #include "game/menu_widgets.h"
 #include "game/panel_art.h"
 #include "kernel/memory.h"
@@ -80,7 +82,6 @@ constexpr int kSideX = 450, kSideY = 100, kSideW = 136;
 constexpr int kBig = 128;
 // the scrollbar, between the list's arrows
 constexpr int kBarX = kListX + kListW - 13, kBarY = kListY + 18, kBarW = 10, kBarH = kListH - 36;
-constexpr int kBarReach = 3;  // the mouse takes hold of it this far off
 // what a mission's medals give: two lines of two, each a medal and the reward's name
 constexpr int kDescriptionY = 349;
 constexpr int kRewardsY = 369, kRewardTall = 17, kMedal = 24;
@@ -119,7 +120,7 @@ struct Screen {
     uint32_t big = 0;
     uint32_t thumbs[kRows] = {};
     uint32_t card = 0;
-    uint32_t bar = 0;  // the part of the scrollbar that moves
+    game::ScrollBar bar;
     uint32_t medals[kMedals] = {};
     uint32_t rewards[kMedals] = {};
     uint32_t reward_colours[kMedals] = {kSand, kSand, kSand, kSand};
@@ -129,8 +130,6 @@ struct Screen {
     std::vector<game::Achievement> achievements;
     int selected = -1;
     int top = -1;
-    bool dragged = false;  // the scrollbar, by the mouse, which holds it this far down it
-    int held_at = 0;
 };
 Screen g_screen;
 
@@ -168,8 +167,6 @@ void MakeFrame(X86Context& ctx, uint32_t record) {
     MakeImage(ctx, record, kPlainId, {kX, kY, game::kPauseFrameWide, game::kPauseFrameTall, 55}, game::PauseFrame());
 }
 
-int BarLength(int count) { return std::clamp(kBarH * kRows / std::max(count, 1), 16, kBarH); }
-
 // the page of ours in the player's menus, 0 when they have none
 uint32_t Find(uint32_t record) {
     uint32_t link = R32(record + kRecordPages);
@@ -205,9 +202,7 @@ bool Build(X86Context& ctx, uint32_t record) {
     }
     s.card = MakeImage(ctx, record, kPlainId, {kCardX, kListY + kRowsAt + 1, kCardW, kCardH, 40},
                        game::SelectedCard(kCardW, kCardH));
-    MakeImage(ctx, record, kPlainId, {kBarX, kBarY, kBarW, kBarH, 24}, game::BarTrack(kBarW, kBarH));
-    int length = BarLength(int(game::Achievements().size()));
-    s.bar = MakeImage(ctx, record, kPlainId, {kBarX, kBarY, kBarW, length, 23}, game::BarThumb(kBarW, length));
+    s.bar.Make(ctx, record, kBarX, kBarY, kBarW, kBarH, kRows, int(game::Achievements().size()));
     s.list = Make(ctx, record, kListId, kList, {kListX, kListY, kListW, kListH, 25}, 3, 1);
     Post(ctx, s.list, kColumnWidth, 0, 100);
     Post(ctx, s.list, kTextColour, kSand);
@@ -305,22 +300,6 @@ void KeepColours(X86Context& ctx) {
     for (int i = 0; i < kMedals; i++) Colour(ctx, s.rewards[i], s.reward_colours[i]);
 }
 
-// the scrollbar shows the list's place and moves it when the mouse takes hold of it
-void PlaceBar(int top, int count) {
-    int length = BarLength(count), last = std::max(count - kRows, 1);
-    G<int16_t>(g_screen.bar + kRect + 2) = int16_t(kBarY + (kBarH - length) * std::clamp(top, 0, last) / last);
-}
-
-// the list follows its selection, which goes to the row that brings the top there
-void ScrollTo(X86Context& ctx, int top) {
-    constexpr uint32_t kPlaySound = 0x730F0;
-    constexpr uint32_t kSoundLower = 3, kSoundHigher = 4;
-    int now = int(R32(g_screen.list + kListTop));
-    if (top == now) return;
-    Post(ctx, g_screen.list, kSelectRow, uint32_t(top > now ? top + kRows - 1 : top));
-    kernel::CallGuest(ctx, kPlaySound, {top < now ? kSoundLower : kSoundHigher});
-}
-
 void Describe(X86Context& ctx, const game::Achievement& a) {
     Screen& s = g_screen;
     ShowImage(ctx, s.big, a.image, a.unlocked);
@@ -365,7 +344,7 @@ void game::UpdateAchievementsScreen(X86Context& ctx, uint32_t page) {
     G<int16_t>(s.card + kRect + 2) = int16_t(kListY + kRowsAt + row * kRowTall + 1);
     if (top == s.top) return;
     s.top = top;
-    PlaceBar(top, count);
+    s.bar.Show(top);
     for (int i = 0; i < kRows; i++) {
         bool shown = top >= 0 && top + i < count;
         if (!shown) {
@@ -380,28 +359,17 @@ void game::UpdateAchievementsScreen(X86Context& ctx, uint32_t page) {
 bool game::PointAtAchievementsBar(X86Context& ctx, uint32_t page, int x, int y, bool down, bool click) {
     Screen& s = g_screen;
     if (!page || page != s.page || R32(page + kId) != kPageId) return false;
-    int count = int(s.achievements.size()), length = BarLength(count), last = std::max(count - kRows, 1);
-    bool over = x >= kBarX - kBarReach && x < kBarX + kBarW + kBarReach && y >= kBarY && y < kBarY + kBarH;
-    if (!down) s.dragged = false;
-    if (click && over) {
-        int at = G<int16_t>(s.bar + kRect + 2);
-        s.dragged = true;
-        s.held_at = y >= at && y < at + length ? y - at : length / 2;
-    }
-    if (!s.dragged) return over;
-    int room = std::max(kBarH - length, 1);
-    int top = (std::clamp(y - s.held_at - kBarY, 0, room) * last + room / 2) / room;
-    ScrollTo(ctx, top);
-    return true;
+    return s.bar.Point(ctx, s.list, x, y, down, click);
 }
 
 bool game::HasAchievementsScreen() { return true; }
 
 // a widget's box in its style, cdecl (widget, picture, x, y, width, height): a light one behind a list, which this
-// page does without
+// page and the cheats' do without
 X86_EXTERN_FUNC(__imp__sub_00071E00);
 X86_FUNC(sub_00071E00) {
     uint32_t widget = R32(ctx.esp + 4);
-    if (widget && widget == g_screen.list && R32(widget + kId) == kListId) return kernel::Return(ctx, 0, 0);
+    bool ours = widget && widget == g_screen.list && R32(widget + kId) == kListId;
+    if (ours || game::CheatsList(widget)) return kernel::Return(ctx, 0, 0);
     __imp__sub_00071E00(ctx, base);
 }

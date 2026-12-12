@@ -205,7 +205,7 @@ bool Legend(std::string_view text) {
     size_t buttons = size_t(std::count(text.begin(), text.end(), kGlyph));
     bool button_first = text.size() > 3 && text[0] == kGlyph && text[2] == ' ';
     if (button_first && buttons > 1) return true;  // the other languages space their legends once
-    if (game::QuitAsked() && buttons > 0) return true;  // its "Press ~A" in any language
+    if (game::QuestionAsked() && buttons > 0) return true;  // its "Press ~A" in any language
     return button_first && !game::PauseMenuUp();
 }
 
@@ -236,10 +236,10 @@ bool TitleLine(X86Context& ctx, std::string_view text, std::string& line, int& c
     return true;
 }
 
-// QUIT's legend with B to cancel, or empty; the other languages get B and the word
+// QUIT's and the cheats' warning's legend with B to cancel, or empty; the other languages get B and the word
 std::string QuitLegend(std::string_view text, int& count) {
     bool legend = text.find("~A") != text.npos && text.find("~B") == text.npos;
-    if (!game::QuitAsked() || !legend) return {};
+    if (!game::QuestionAsked() || !legend) return {};
     std::string cancel = text.starts_with(kQuitLegend) ? kQuitCancel : "  ~B " + game::GameText("Cancel");
     if (count >= int(text.size())) count = int(text.size() + cancel.size());
     return std::string(text) + cancel;

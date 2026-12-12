@@ -236,6 +236,7 @@ void SelectRow(X86Context& ctx, uint32_t list, int py, bool click) {
     last_row = row;
     // a pick past the counted rows selects none, and 0x34 then walks off the end of the rows
     int pick = CountedRow(list, row);
+    if (game::CheatHeading(list, pick)) return;
     int was = int(kernel::CallGuest(ctx, kPostMessage, {list, kSelectedRow, 0, 0}));
     kernel::CallGuest(ctx, kPostMessage, {list, kSelectRow, uint32_t(pick), 0});
     // the sound the scrollbar plays for a dpad step up or down (0x97BE0)
@@ -303,6 +304,7 @@ void Point(X86Context& ctx, uint32_t record, uint32_t page) {
     int px = x - p.x;
     int py = y - p.y;
     if (game::PointAtAchievementsBar(ctx, page, px, py, down, click)) return;
+    if (game::PointAtCheatsBar(ctx, page, px, py, down, click)) return;
     if (!moved && !click) return;
     // Coming onto a carousel row brings the item it shows then into the band; the pointer stays. A click accepts the
     // band's.
@@ -353,10 +355,8 @@ X86_FUNC(sub_00095A80) {
         game::UpdateAchievementsScreen(ctx, page);
     }
     __imp__sub_00095A80(ctx, base);
-    if (input && current) {
-        game::UpdateCheatsScreen(ctx, record);
-        game::UpdateParisDrive(ctx, record);
-    }
+    if (current) game::UpdateCheatsScreen(ctx, record, input);
+    if (input && current) game::UpdateParisDrive(ctx, record);
 }
 
 // as the records hold it: a menu run on the right button's back missed the pause page for a frame

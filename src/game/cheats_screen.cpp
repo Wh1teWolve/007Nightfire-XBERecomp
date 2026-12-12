@@ -10,6 +10,7 @@
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/app.h"
@@ -19,7 +20,9 @@
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/menu_images.h"
+#include "game/menu_scrollbar.h"
 #include "game/menu_widgets.h"
+#include "game/panel_art.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -43,6 +46,7 @@ constexpr uint32_t kPageNav = 0xC0;  // 2 up and down
 constexpr uint32_t kPageMovie = 0xC4;
 constexpr uint32_t kSubPageMovie = 0x07350048;
 constexpr uint32_t kId = 0x18;
+constexpr uint32_t kParent = 0x0C;
 // guest functions and messages
 constexpr uint32_t kRecordMessage = 0x92C40;  // (record, message, a, b)
 constexpr uint32_t kMakePage = 0x43;
@@ -51,8 +55,16 @@ constexpr uint32_t kQuietly = 0x19;  // not to go back from, and no page told
 constexpr uint32_t kGoBack = 0x5F;
 constexpr uint32_t kStringText = 0x6D460;  // (string id, 0, 0): its text
 constexpr uint32_t kReadAction = 0x72E20;  // (port, action, state bits)
+constexpr uint32_t kMenuLeft = 28, kMenuRight = 29;
 constexpr uint32_t kMenuY = 32;
 constexpr uint32_t kPressedNow = 4;
+constexpr uint32_t kRect = 0x70;  // a widget's, s16: x, y, width, height
+constexpr uint32_t kRecords = 0x25F1D0;
+constexpr uint32_t kRecordSize = 0x1D8;
+// the game's popup (player, text, value, with a choice, alternate choice), and its answer once, 0 while none
+constexpr uint32_t kAsk = 0x75FB0;
+constexpr uint32_t kTakeAnswer = 0x761A0;
+constexpr uint32_t kAnswerYes = 3;
 constexpr uint32_t kEnterCode = 0x7D110;  // (code)
 constexpr uint32_t kProfileChanged = 0x25D7DD;  // byte: leaving the Codename page asks to save
 // the list's, as options_menu.cpp has them
@@ -93,9 +105,7 @@ constexpr uint32_t kListId = 0x10000A10;  // ours, as the rest of the page's tha
 constexpr uint32_t kImageId = 0x10000A12;
 constexpr uint32_t kHintId = 0x10000A30;  // on the keypad's page
 
-constexpr uint32_t kShade = 0xB0000000;  // ARGB, behind the list
 constexpr uint32_t kLogo = 0x0300016D;
-constexpr uint32_t kCorner = 0x0300014C;
 constexpr uint32_t kEarnedIcon = 0x0300019C;  // the trophy
 constexpr uint32_t kCheatIcon = 0x0300013A;   // the gold 007
 
@@ -104,15 +114,18 @@ constexpr int kRows = 12;
 constexpr int kRowTall = 22;
 constexpr int kRowsAt = 4;
 constexpr int kListX = 50, kListY = 76, kListW = 412, kListH = kRowsAt + kRows * kRowTall + 4;
-constexpr int kIcon = 20;
-constexpr int kIconX = kListX + 5;
+constexpr int kIcon = 18;
+constexpr int kIconX = kListX + 6;
+// the card under each row, clear of the scrollbar, which is between the list's arrows
+constexpr int kCardX = kListX, kCardW = kListW - 20, kCardH = kRowTall - 2;
+constexpr int kBarW = 10, kBarX = kListX + kListW - 13, kBarY = kListY + 18, kBarH = kListH - 36;
 constexpr int kSideX = 468, kSideY = 92, kSideW = 124;
 constexpr int kBig = 124;
 
-enum class Gives { Driving, Mission, Reward, Upgrades, Group };
+enum class Gives { Nothing, Driving, Mission, Reward, Upgrades, Group };
 struct Cheat {
     Gives gives;
-    const char* code;
+    const char* code;  // a heading's text
     uint32_t which = 0;  // a DrivingCheat, a mission's number, or a reward's bit, the first for Upgrades
     uint32_t level = 0;  // how many of the upgrades from that bit on
     uint64_t group = 0;  // the rewards' bits; none for all the missions
@@ -122,6 +135,7 @@ struct Cheat {
 };
 constexpr uint32_t kAllMissions = ~0u;
 
+constexpr Cheat Heading(const char* label) { return {Gives::Nothing, label}; }
 constexpr Cheat Driving(const char* code, uint32_t which, const char* label, const char* how, uint32_t image) {
     return {Gives::Driving, code, which, 0, 0, label, how, image};
 }
@@ -133,6 +147,7 @@ constexpr Cheat Group(const char* code, uint64_t bits, const char* label, const 
 }
 
 constexpr Cheat kCheats[] = {
+    Heading("DRIVING"),
     // the driving missions', their sequences at 0x1CA418 of Driving.xbe
     Driving("~B~B~B~B", game::kSuperBullets, "Super bullets", "Your shots explode and do double damage.", 0x03000102),
     Driving("~X~Y~Y~X~Y~B", game::kBerserk, "Berserk",
@@ -146,7 +161,8 @@ constexpr Cheat kCheats[] = {
     Driving("~X~B~Y~X~Y", game::kDriveSuv, "Drive an SUV", "Enemies Vanquished in an SUV. It does not score.", 0x03000193),
     Driving("~B~B~X~X~Y", game::kBonusRace, "Bonus race", "A race in place of Enemies Vanquished. It does not score.",
             0x030000B2),
-    // the keypad's, in the order of 0x7D110's own table
+    // the keypad's, as 0x7D110's own table has them
+    Heading("MISSIONS"),
     Group("PASSPORT", 0, "All missions", "Play on to open each mission.", 0x0300013B),
     Mission("POWDER", 2),
     Mission("TRACTION", 3),
@@ -158,6 +174,21 @@ constexpr Cheat kCheats[] = {
     Mission("PARADISE", 9),
     Mission("BLASTOFF", 10),
     Mission("VACUUM", 11),
+    Heading("UPGRADES"),
+    Group("Q LAB", 0x000000000124964F, "All upgrades", "Earn gold medals.", 0x03000137),
+    Upgrades("AU PP7", 0, 1),
+    Upgrades("P2000", 0, 2),
+    Upgrades("AU P2K", 0, 3),
+    Upgrades("SCOPE", 9, 1),
+    Upgrades("MAGAZINE", 9, 2),
+    Reward("LIFTOFF", 3),
+    Reward("SHUTTER", 6),
+    Reward("SLEEPY", 12),
+    Reward("SESAME", 15),
+    Reward("ZAP", 18),
+    Reward("PHOTON", 21),
+    Reward("LAUNCH", 24),
+    Heading("MP SKINS"),
     Group("PARTY", 0x00FFEFC000000000, "All MP skins", "Earn silver and platinum medals.", 0x03000136),
     Reward("BOWLER", 38),
     Reward("BLACKTIE", 39),
@@ -178,6 +209,7 @@ constexpr Cheat kCheats[] = {
     Reward("BLIMP", 53),
     Reward("HUGE EGO", 53),
     Reward("ZERO G", 55),
+    Heading("MP SCENARIOS"),
     Group("GAMEROOM", 0x3F00000000000000, "All MP scenarios", "Earn silver medals.", 0x0300009A),
     Reward("TARGET", 56),
     Reward("TRANSMIT", 57),
@@ -186,24 +218,11 @@ constexpr Cheat kCheats[] = {
     Reward("GUARDIAN", 60),
     Reward("ORBIT", 61),
     Reward("BOOM", 62),
-    Group("Q LAB", 0x000000000124964F, "All upgrades", "Earn gold medals.", 0x03000137),
-    Upgrades("AU PP7", 0, 1),
-    Upgrades("P2000", 0, 2),
-    Upgrades("AU P2K", 0, 3),
-    Upgrades("SCOPE", 9, 1),
-    Upgrades("MAGAZINE", 9, 2),
-    Reward("LIFTOFF", 3),
-    Reward("SHUTTER", 6),
-    Reward("SLEEPY", 12),
-    Reward("SESAME", 15),
-    Reward("ZAP", 18),
-    Reward("PHOTON", 21),
-    Reward("LAUNCH", 24),
 };
 constexpr int kCount = int(std::size(kCheats));
 
 constexpr uint32_t kMaxText = 200;
-enum Slot { kTitleText, kSubtitleText, kLegendText, kNameText, kHowText, kStateText, kEarnedText, kCheatText, kCellText, kHintText, kSlots };
+enum Slot { kTitleText, kSubtitleText, kLegendText, kNameText, kHowText, kStateText, kEarnedText, kCheatText, kCellText, kHintText, kWarningText, kSlots };
 enum Column { kIconColumn, kCodeColumn, kLabelColumn, kStateColumn };
 struct Screen {
     uint32_t page = 0;
@@ -214,10 +233,12 @@ struct Screen {
     uint32_t legend = 0;
     uint32_t big = 0;
     uint32_t icons[kRows] = {};
+    uint32_t cards[kRows] = {};
+    uint32_t selected_card = 0;
+    game::ScrollBar bar;
     std::string states[kCount];
     int selected = -1;
     int top = -1;
-    bool keyboard = false;
 };
 Screen g_screen;
 struct Keypad {
@@ -226,6 +247,7 @@ struct Keypad {
 };
 Keypad g_keypad;
 bool g_to_keypad = false;  // Y asked for it
+int g_warned_for = -1;     // the cheat to use once the warning is answered
 
 uint32_t PutText(int slot, const std::string& text) {
     static const uint32_t base = mem::AllocSystem(kMaxText * kSlots);
@@ -305,6 +327,8 @@ std::vector<uint32_t> UpgradeBits(const Cheat& c) {
 bool IsOn(const Cheat& c) {
     uint64_t won = RewardsWon();
     switch (c.gives) {
+        case Gives::Nothing:
+            return false;
         case Gives::Driving:
             return game::Opt().driving_cheats & c.which;
         case Gives::Mission:
@@ -324,7 +348,21 @@ bool IsOn(const Cheat& c) {
     return false;
 }
 
+bool IsHeading(int row) { return row >= 0 && row < kCount && kCheats[row].gives == Gives::Nothing; }
+
+// how many of a heading's rows are there or on, those that give all of them aside
+std::string CountUnder(int heading) {
+    int on = 0, count = 0;
+    for (int i = heading + 1; i < kCount && !IsHeading(i); i++) {
+        if (kCheats[i].gives == Gives::Group) continue;
+        on += IsOn(kCheats[i]);
+        count++;
+    }
+    return std::to_string(on) + " / " + std::to_string(count);
+}
+
 std::string StateOf(const Cheat& c) {
+    if (c.gives == Gives::Nothing) return CountUnder(int(&c - kCheats));
     bool on = IsOn(c);
     if (c.gives == Gives::Driving) return game::GameText(on ? "ON" : "OFF");
     return game::GameText(on ? "UNLOCKED" : "LOCKED");
@@ -400,16 +438,11 @@ uint32_t Find(uint32_t record) {
 }
 
 std::string Legend() {
-    return "~V " + game::GameText("Scroll") + "  ~A " + game::GameText("Use cheat") + "  ~Y " +
+    return "~V " + game::GameText("Scroll") + "  ~H " + game::GameText("Category") + "  ~A " + game::GameText("Use cheat") + "  ~Y " +
            game::GameText("Keypad") + "  ~B " + game::GameText("Back");
 }
 
-// the list's own panel is light, which its text is hard to read on
-void MakeShade(X86Context& ctx, uint32_t record) {
-    constexpr int kSide = 8;
-    static const game::KeyPicture shade = game::MakePicture(kSide, kSide, std::vector<uint32_t>(kSide * kSide, kShade));
-    MakeImage(ctx, record, kPlainId, {kListX, kListY, kListW, kListH, 40}, &shade);
-}
+int CardY(int row) { return kListY + kRowsAt + row * kRowTall + (kRowTall - kCardH) / 2; }
 
 bool Build(X86Context& ctx, uint32_t record) {
     uint32_t from_id = R32(R32(record + kRecordPage) + kId);
@@ -424,8 +457,10 @@ bool Build(X86Context& ctx, uint32_t record) {
              PutText(kSubtitleText, game::GameText("Every code in the game, and what it does")), false);
     s.legend = MakeText(ctx, record, kPlainId, {50, 419, 540, 21, 26}, PutText(kLegendText, Legend()), true);
     MakeMenuImage(ctx, record, kPlainId, {434, 34, 156, 43, 26}, kLogo);
-    MakeMenuImage(ctx, record, kPlainId, {0x181, 0xE2, 255, 255, 45}, kCorner);
-    MakeShade(ctx, record);
+    for (int i = 0; i < kRows; i++)
+        s.cards[i] = MakeImage(ctx, record, kPlainId, {kCardX, CardY(i), kCardW, kCardH, 41}, game::RowCard(kCardW, kCardH, false));
+    s.selected_card = MakeImage(ctx, record, kPlainId, {kCardX, CardY(1), kCardW, kCardH, 40}, game::SelectedCard(kCardW, kCardH));
+    s.bar.Make(ctx, record, kBarX, kBarY, kBarW, kBarH, kRows, kCount);
     s.list = Make(ctx, record, kListId, kList, {kListX, kListY, kListW, kListH, 25}, 3, 1);
     Post(ctx, s.list, kColumnWidth, 0, 100);
     Colour(ctx, s.list, kSand);
@@ -478,11 +513,11 @@ void Fill(X86Context& ctx) {
     for (int i = 0; i < kCount; i++) {
         uint32_t row = Post(ctx, s.list, kAddRow);
         s.states[i] = StateOf(kCheats[i]);
-        SetCell(ctx, row, kCodeColumn, kCheats[i].code);
-        SetCell(ctx, row, kLabelColumn, LabelOf(ctx, kCheats[i]));
+        SetCell(ctx, row, kCodeColumn, IsHeading(i) ? game::GameText(kCheats[i].code) : kCheats[i].code);
+        if (!IsHeading(i)) SetCell(ctx, row, kLabelColumn, LabelOf(ctx, kCheats[i]));
         SetCell(ctx, row, kStateColumn, s.states[i]);
     }
-    Post(ctx, s.list, kSelectRow, 0);
+    Post(ctx, s.list, kSelectRow, 1);  // under the first heading
     G<uint8_t>(s.list + kListLoops) = 1;
 }
 
@@ -508,19 +543,58 @@ void UpdateStates(X86Context& ctx) {
         if (state == s.states[i]) continue;
         s.states[i] = state;
         SetCell(ctx, uint32_t(i), kStateColumn, state);
-        if (i == s.selected) s.selected = -1;
+        if (i == s.selected) Describe(ctx, kCheats[i]);
+        s.top = -1;
     }
 }
 
+void ShowRows(X86Context& ctx, int top) {
+    Screen& s = g_screen;
+    s.top = top;
+    s.bar.Show(top);
+    for (int i = 0; i < kRows; i++) {
+        int row = top + i;
+        bool shown = row >= 0 && row < kCount, heading = IsHeading(row);
+        const game::KeyPicture* card = heading ? game::HeadingLine(kCardW, kCardH) : nullptr;
+        if (shown && !heading) card = game::RowCard(kCardW, kCardH, IsOn(kCheats[row]));
+        ShowPicture(ctx, s.cards[i], card);
+        ShowPicture(ctx, s.icons[i], shown && !heading ? game::MenuImage(KindIcon(kCheats[row])) : nullptr);
+    }
+}
+
+// the selection passes over the headings, the way it was going; the scrollbar's stays among the rows it shows
+int PassHeading(X86Context& ctx, int selected) {
+    Screen& s = g_screen;
+    if (!IsHeading(selected)) return selected;
+    bool up = selected == s.selected - 1;
+    if (s.bar.Dragged()) up = selected > int(R32(s.list + kListTop));
+    selected = (selected + (up ? kCount - 1 : 1)) % kCount;
+    Post(ctx, s.list, kSelectRow, uint32_t(selected));
+    return selected;
+}
+
+// the first row of the category before or after the selected one's
+void ChangeCategory(X86Context& ctx, bool next) {
+    constexpr uint32_t kPlaySound = 0x730F0;
+    constexpr uint32_t kSoundLower = 3, kSoundHigher = 4;
+    int heading = g_screen.selected;
+    while (heading > 0 && !IsHeading(heading)) heading--;
+    do heading = (heading + (next ? 1 : kCount - 1)) % kCount;
+    while (!IsHeading(heading));
+    kernel::W32(g_screen.list + kListTop, uint32_t(std::clamp(heading, 0, kCount - kRows)));  // with its heading on top
+    Post(ctx, g_screen.list, kSelectRow, uint32_t(heading + 1));
+    kernel::CallGuest(ctx, kPlaySound, {next ? kSoundHigher : kSoundLower});
+}
+
 void Open(X86Context& ctx, uint32_t record) {
-    std::vector<uint32_t> images = {kLogo, kCorner, kEarnedIcon, kCheatIcon};
+    std::vector<uint32_t> images = {kLogo, kEarnedIcon, kCheatIcon};
     for (const Cheat& c : kCheats) images.push_back(ImageOf(c));
     game::LoadMenuImages(ctx, images);
     uint32_t page = Find(record);
     if ((!page || page != g_screen.page) && !Build(ctx, record)) return;
     Fill(ctx);
     kernel::CallGuest(ctx, kRecordMessage, {record, kShowPage, kPageId, 0});
-    game::UpdateCheatsScreen(ctx, record);
+    game::UpdateCheatsScreen(ctx, record, false);
 }
 
 void Use(X86Context& ctx, const Cheat& c) {
@@ -540,9 +614,31 @@ void Use(X86Context& ctx, const Cheat& c) {
     LOGR("cheats: %s %s", c.code, IsOn(c) ? "unlocked" : "was not taken");
 }
 
-bool PressedY(X86Context& ctx, uint32_t record) {
+// asks before the first one unlocked, and once answered does it or not
+void Pick(X86Context& ctx, int row) {
+    const Cheat& c = kCheats[row];
+    if (c.gives == Gives::Driving || game::Opt().secrets_warned || IsOn(c)) return Use(ctx, c);
+    g_warned_for = row;
+    uint32_t player = (R32(g_screen.page + kParent) - kRecords) / kRecordSize;
+    uint32_t text = PutText(kWarningText, game::GameText("Unlocking secrets here breaks the game's progression: you no "
+                                                         "longer earn them by playing. Unlock anyway?"));
+    kernel::CallGuest(ctx, kAsk, {player, text, 0, 1, 0});
+}
+
+void TakeAnswer(X86Context& ctx) {
+    uint32_t answer = kernel::CallGuest(ctx, kTakeAnswer, {0});
+    if (!answer) return;
+    int row = std::exchange(g_warned_for, -1);
+    LOGR("cheats: the warning was answered %u", answer);
+    if (answer != kAnswerYes) return;
+    game::Opt().secrets_warned = true;
+    app::Save();
+    Use(ctx, kCheats[row]);
+}
+
+bool Pressed(X86Context& ctx, uint32_t record, uint32_t action) {
     uint32_t port = G<uint16_t>(record + kRecordPort);
-    return kernel::CallGuest(ctx, kReadAction, {port, kMenuY, kPressedNow}) & 0xFFFF;
+    return kernel::CallGuest(ctx, kReadAction, {port, action, kPressedNow}) & 0xFFFF;
 }
 
 // the list to the keypad or back, over the Codename page both open from
@@ -566,7 +662,7 @@ void UpdateKeypad(X86Context& ctx, uint32_t record, uint32_t page) {
     }
     constexpr uint32_t kStill = 6, kAway = 7;
     Post(ctx, g_keypad.hint, kSetFlags, shown ? kStill : kAway);
-    if (shown && PressedY(ctx, record)) Switch(ctx, record, false);
+    if (shown && Pressed(ctx, record, kMenuY)) Switch(ctx, record, false);
 }
 
 }  // namespace
@@ -579,32 +675,46 @@ bool game::ShowCheatsInstead(X86Context& ctx, uint32_t record, uint32_t page_id)
     return true;
 }
 
-void game::UpdateCheatsScreen(X86Context& ctx, uint32_t record) {
+void game::UpdateCheatsScreen(X86Context& ctx, uint32_t record, bool input) {
     uint32_t page = R32(record + kRecordPage);
     uint32_t id = page ? R32(page + kId) : 0;
-    if (id == kKeypadPage) return UpdateKeypad(ctx, record, page);
+    if (id == kKeypadPage && input) return UpdateKeypad(ctx, record, page);
     Screen& s = g_screen;
     if (id != kPageId || page != s.page) return;
+    bool answering = g_warned_for >= 0;
+    if (answering) TakeAnswer(ctx);
     UpdateStates(ctx);
-    int selected = int(Post(ctx, s.list, kSelectedRow));
+    int selected = PassHeading(ctx, int(Post(ctx, s.list, kSelectedRow)));
     if (selected != s.selected && selected >= 0 && selected < kCount) {
         s.selected = selected;
         Describe(ctx, kCheats[selected]);
     }
     int top = int(R32(s.list + kListTop));
-    if (top != s.top) {
-        s.top = top;
-        for (int i = 0; i < kRows; i++) {
-            bool row = top >= 0 && top + i < kCount;
-            ShowPicture(ctx, s.icons[i], row ? MenuImage(KindIcon(kCheats[top + i])) : nullptr);
-        }
-    }
-    if (PressedY(ctx, record)) Switch(ctx, record, true);
+    if (top != s.top) ShowRows(ctx, top);
+    G<int16_t>(s.selected_card + kRect + 2) = int16_t(CardY(std::clamp(selected - top, 0, kRows - 1)));
+    if (!input || answering) return;
+    if (Pressed(ctx, record, kMenuLeft)) ChangeCategory(ctx, false);
+    if (Pressed(ctx, record, kMenuRight)) ChangeCategory(ctx, true);
+    if (Pressed(ctx, record, kMenuY)) Switch(ctx, record, true);
 }
 
 void game::PickCheat(X86Context& ctx, uint32_t page, uint32_t widget) {
     const Screen& s = g_screen;
-    if (page != s.page || widget != s.list || R32(page + kId) != kPageId) return;
+    if (page != s.page || widget != s.list || R32(page + kId) != kPageId || g_warned_for >= 0) return;
     int selected = int(Post(ctx, s.list, kSelectedRow));
-    if (selected >= 0 && selected < kCount) Use(ctx, kCheats[selected]);
+    if (selected >= 0 && selected < kCount && !IsHeading(selected)) Pick(ctx, selected);
 }
+
+bool game::PointAtCheatsBar(X86Context& ctx, uint32_t page, int x, int y, bool down, bool click) {
+    Screen& s = g_screen;
+    if (!page || page != s.page || R32(page + kId) != kPageId) return false;
+    return s.bar.Point(ctx, s.list, x, y, down, click);
+}
+
+bool game::CheatHeading(uint32_t list, int row) { return CheatsList(list) && IsHeading(row); }
+
+bool game::CheatsList(uint32_t widget) {
+    return widget && widget == g_screen.list && R32(widget + kId) == kListId;
+}
+
+bool game::CheatWarningUp() { return g_warned_for >= 0; }
