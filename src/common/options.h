@@ -24,6 +24,8 @@ inline constexpr uint32_t kMinImpactSize = 100;  // percent, of dust and smoke a
 inline constexpr uint32_t kMaxImpactSize = 400;
 inline constexpr uint32_t kMinCrosshair = 50;  // percent of the game's size
 inline constexpr uint32_t kMaxCrosshair = 300;
+inline constexpr uint32_t kMinRadar = 100;  // percent of the game's size
+inline constexpr uint32_t kMaxRadar = 200;
 // crosshair_type
 inline constexpr uint32_t kCrosshairCross = 0, kCrosshairDot = 1, kCrosshairRing = 2, kCrosshairCrossDot = 3;
 inline constexpr uint32_t kCrosshairTypes = 4;
@@ -117,6 +119,7 @@ struct Options {
     uint32_t crosshair_stroke_colour = 0;  // black, white, red, green, cyan, blue, yellow, orange, pink
     uint32_t name_colours = 0;  // over players in multiplayer: 0 the team's, 1 enemies red and friends blue
     uint32_t radar = 0;  // in multiplayer: 0 the game's red one, 1 minimal and see-through
+    uint32_t radar_size = 100;  // percent of the game's, 100 to 200, either look
 };
 Options& Opt();
 bool ControllerPlugged(int slot);  // game_info.cpp
