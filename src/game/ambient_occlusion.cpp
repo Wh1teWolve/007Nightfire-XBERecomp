@@ -1,5 +1,6 @@
 // Ambient occlusion, contact shadows and the passing lights go in once a view's opaque list is drawn: the world and its models are lit and in the depth
 // buffer, and the sky's front layer, the additive and last lists, the effects and the HUD land on top.
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -48,7 +49,7 @@ constexpr uint32_t kLightKind = 0x3B;
 constexpr uint32_t kOwnerOnly = 2;  // lights its owner's model alone
 constexpr uint32_t kLightOn = 0x3C;
 constexpr int kMostListed = 256;
-constexpr uint64_t kFadeMs = 100;
+constexpr uint64_t kShotFadeMs = 100;
 constexpr float kLightShare = 0.5f;  // of the power the game lights its characters with
 
 using Params = std::array<float, gpu::kOcclusionMostParams>;
@@ -74,9 +75,20 @@ bool Passing(uint32_t light) {
     return lit && R16(light + kLightFrames) && G<uint8_t>(light + kLightKind) != kOwnerOnly;
 }
 
+// an explosion (0x690A0) makes no light of its own in the game: its arguments off esp, the place an address
+constexpr uint32_t kExplosionAt = 8;
+constexpr uint32_t kExplosionRadius = 0x14;
+constexpr uint64_t kExplosionFadeMs = 600;
+constexpr float kExplosionReach = 2.5f;  // times its radius, within these
+constexpr float kLeastReach = 6;
+constexpr float kMostReach = 25;
+constexpr float kExplosionColour[3] = {3.0f, 1.7f, 0.7f};
+constexpr float kExplosionRise = 0.5f;  // off the floor it lies on
+
 // a gunshot's light lives one frame: it is kept here and faded out over a few more
 struct Flash {
-    uint32_t light = 0;  // the game's, 0 for none
+    uint32_t light = 0;  // the game's, or an explosion's place's address; 0 for none
+    uint64_t fade = kShotFadeMs;
     uint64_t seen = 0;   // ms
     float at[3] = {};
     float reach = 0;
@@ -94,6 +106,25 @@ Flash& FlashOf(uint32_t light) {
     return *oldest;
 }
 
+uint64_t NowMs() {
+    using std::chrono::milliseconds;
+    auto since_boot = std::chrono::steady_clock::now().time_since_epoch();
+    return uint64_t(std::chrono::duration_cast<milliseconds>(since_boot).count());
+}
+
+void AddExplosion(uint32_t at, float radius) {
+    Flash& f = FlashOf(at);
+    f.light = at;
+    f.seen = NowMs();
+    f.fade = kExplosionFadeMs;
+    f.reach = std::clamp(radius * kExplosionReach, kLeastReach, kMostReach);
+    for (uint32_t i = 0; i < 3; i++) {
+        f.at[i] = G<float>(at + i * 4);
+        f.colour[i] = kExplosionColour[i];
+    }
+    f.at[1] += kExplosionRise;
+}
+
 void FindFlashes(uint64_t now) {
     uint32_t light = R32(kLights);
     for (int i = 0; light && i < kMostListed; i++, light = R32(light + kNextLight)) {
@@ -101,6 +132,7 @@ void FindFlashes(uint64_t now) {
         Flash& f = FlashOf(light);
         f.light = light;
         f.seen = now;
+        f.fade = kShotFadeMs;
         f.reach = G<float>(light + kLightReach);
         for (uint32_t c = 0; c < 3; c++) {
             f.at[c] = G<float>(light + kLightAt + c * 4);
@@ -111,15 +143,13 @@ void FindFlashes(uint64_t now) {
 
 // the passing lights after the base parameters; how many
 uint32_t AddLights(Params& p) {
-    using std::chrono::milliseconds;
-    auto since_boot = std::chrono::steady_clock::now().time_since_epoch();
-    uint64_t now = uint64_t(std::chrono::duration_cast<milliseconds>(since_boot).count());
+    uint64_t now = NowMs();
     FindFlashes(now);
     uint32_t count = 0;
     for (const Flash& f : g_flashes) {
         uint64_t age = now - f.seen;
-        if (!f.light || age >= kFadeMs) continue;
-        float left = 1 - float(age) / kFadeMs;
+        if (!f.light || age >= f.fade) continue;
+        float left = 1 - float(age) / float(f.fade);
         float* out = &p[gpu::kOcclusionParams + count * 8];
         ToView(f.at, 1, out);
         out[3] = f.reach;
@@ -161,6 +191,15 @@ void ApplyLights() {
 }
 
 }  // namespace
+
+// an explosion, cdecl
+X86_EXTERN_FUNC(__imp__sub_000690A0);
+X86_FUNC(sub_000690A0) {
+    uint32_t at = R32(ctx.esp + kExplosionAt);
+    float radius = G<float>(ctx.esp + kExplosionRadius);
+    if (at && radius > 0) AddExplosion(at, radius);
+    __imp__sub_000690A0(ctx, base);
+}
 
 // one of a view's sorted lists (view, list), cdecl
 X86_EXTERN_FUNC(__imp__sub_000DA890);
