@@ -303,9 +303,12 @@ X86_EXTERN_FUNC(__imp__sub_000B1F90);
 X86_FUNC(sub_000B1F90) {
     uint32_t slot = kernel::R32(ctx.esp + 8);
     PlaceMarkers(ctx, base, __imp__sub_000B1F90, kRight);
-    uint32_t items = slot ? kernel::R32(slot + kSlotItems) : 0;
+    // two players' panels end before it
+    bool has = slot && kernel::R16(slot + kSlotItemCount) > kGrappleMarker;
+    uint32_t items = has ? kernel::R32(slot + kSlotItems) : 0;
     uint32_t marker = items ? kernel::R32(items + kGrappleMarker * 4) : 0;
     if (!marker) return;
+    game::MarkSharp(marker, game::Sharp::GrapplePoint);
     std::lock_guard<std::mutex> lock(g_lock);
     g_markers[marker] = kRight;
 }
@@ -480,6 +483,26 @@ X86_FUNC(sub_000DE3D0) {
     __imp__sub_000DE3D0(ctx, base);
 }
 
+// the placed sprite, when it is of a sharp item: true once that is drawn in its place, with the return done
+static bool DrawnSharp(X86Context& ctx) {
+    if (g_sharp == game::Sharp::No) return false;
+    float& x = kernel::G<float>(ctx.esp + kSpriteX);
+    float& y = kernel::G<float>(ctx.esp + kSpriteY);
+    float& w = kernel::G<float>(ctx.esp + kSpriteW);
+    float& h = kernel::G<float>(ctx.esp + kSpriteH);
+    uint32_t& colour = kernel::G<uint32_t>(ctx.esp + kSpriteColour);
+    game::SharpSprite sprite{g_sharp_item, x, y, w, h, colour};
+    g_placed = true;
+    if (!g_sharp_drawn) g_sharp_drawn = game::DrawSharp(ctx, g_sharp, sprite);
+    g_placed = false;
+    if (g_sharp_drawn) {
+        kernel::Return(ctx, ctx.eax, 0);
+        return true;
+    }
+    x = sprite.x, y = sprite.y, w = sprite.w, h = sprite.h, colour = sprite.colour;
+    return false;
+}
+
 X86_EXTERN_FUNC(__imp__sub_000E6790);
 X86_FUNC(sub_000E6790) {
     if (g_placed) return __imp__sub_000E6790(ctx, base);
@@ -503,6 +526,7 @@ X86_FUNC(sub_000E6790) {
     float& uw = kernel::G<float>(ctx.esp + kSpriteUw);
     if (g_marker) {
         PlaceBoth(x, w, g_anchor, left, right);
+        if (DrawnSharp(ctx)) return;
         return __imp__sub_000E6790(ctx, base);
     }
     bool at_left = x <= left + kSlack;
@@ -533,19 +557,6 @@ X86_FUNC(sub_000E6790) {
         return __imp__sub_000E6790(ctx, base);
     }
     Place(x, w, g_anchor == kAuto ? kCenter : g_anchor, left, right);
-    if (g_sharp != game::Sharp::No) {
-        float& y = kernel::G<float>(ctx.esp + kSpriteY);
-        float& h = kernel::G<float>(ctx.esp + kSpriteH);
-        uint32_t& colour = kernel::G<uint32_t>(ctx.esp + kSpriteColour);
-        game::SharpSprite sprite{g_sharp_item, x, y, w, h, colour};
-        g_placed = true;
-        if (!g_sharp_drawn) g_sharp_drawn = game::DrawSharp(ctx, g_sharp, sprite);
-        g_placed = false;
-        if (g_sharp_drawn) {
-            kernel::Return(ctx, ctx.eax, 0);
-            return;
-        }
-        x = sprite.x, y = sprite.y, w = sprite.w, h = sprite.h, colour = sprite.colour;
-    }
+    if (DrawnSharp(ctx)) return;
     __imp__sub_000E6790(ctx, base);
 }

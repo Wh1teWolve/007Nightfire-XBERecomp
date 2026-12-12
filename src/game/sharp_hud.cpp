@@ -170,6 +170,44 @@ Picture DrawScope(uint32_t side) {
     return p;
 }
 
+// The mark on a grapple point: a ring open at its top, bottom and sides, a bracket at each corner and a tick at either
+// side. It is added to the scene: black is clear. Lengths are in texels of the game's 64x64 picture, from its middle.
+constexpr float kGrappleReach = 29;
+
+uint32_t GrappleTick(float k) { return uint32_t(std::max(1L, std::lround(2 * k))); }  // a tick's height
+// as even or odd as the ticks so that they lie on whole pixels
+uint32_t GrappleSide(float k) { return 2 * uint32_t(std::ceil(kGrappleReach * k)) + (GrappleTick(k) & 1); }
+
+Picture DrawGrapplePoint(float k) {
+    constexpr float kRing = 89.0f / 255, kTick = 84.0f / 255, kBracket = 34.0f / 255;
+    constexpr float kRadius = 14, kRingHalf = 1.35f, kGapX = 5, kGapY = 5.5f;
+    constexpr float kTickStart = 21.2f, kTickEnd = 26.4f;
+    // a bracket's long side runs at a slope between two corners, and a short one goes inwards from each
+    constexpr float kLineAt = 39.15f * 0.7071f;        // from the middle to the long side
+    constexpr float kCorner = 14.7f * 0.7071f;         // along it, from its middle to a corner
+    constexpr float kShort = 5.1f, kLineHalf = 1.38f;
+    uint32_t side = GrappleSide(k);
+    Picture p = Blank(side);
+    std::fill(p.grey.begin(), p.grey.end(), uint8_t(0));
+    std::fill(p.alpha.begin(), p.alpha.end(), uint8_t(255));
+    float middle = float(side) / 2, tick = float(GrappleTick(k)) / 2;
+    for (uint32_t y = 0; y < side; y++) {
+        for (uint32_t x = 0; x < side; x++) {
+            float dx = std::fabs(float(x) + 0.5f - middle), dy = std::fabs(float(y) + 0.5f - middle);
+            float ring = In(kRingHalf * k - std::fabs(std::hypot(dx, dy) - kRadius * k));
+            ring *= In(dx - kGapX * k) * In(dy - kGapY * k);
+            float out = (dx + dy) * 0.7071f - kLineAt * k, along = std::fabs(dx - dy) * 0.7071f;
+            float half = kLineHalf * k;
+            float line = std::min(In(half - std::fabs(out)), In(kCorner * k + half - along));
+            float end = std::min(In(half - std::fabs(along - kCorner * k)), std::min(In(half - out), In(out + kShort * k)));
+            float mark = dy < tick ? In(dx - kTickStart * k) * In(kTickEnd * k - dx) : 0;
+            float v = std::max({ring * kRing, mark * kTick, std::max(line, end) * kBracket});
+            p.grey[size_t(y) * p.width + x] = Byte(v);
+        }
+    }
+    return p;
+}
+
 // the game's picture of the texture set, as alpha; empty when it is in another form
 Picture GamePicture() {
     constexpr uint32_t kA8R8G8B8 = 0x06;  // swizzled
@@ -441,6 +479,21 @@ bool DrawCrosshairSprite(X86Context& ctx, game::SharpSprite& s) {
     return true;
 }
 
+bool DrawGrappleSprite(X86Context& ctx, const game::SharpSprite& s) {
+    float texels = G<int16_t>(s.item + kItemVh) + 1;
+    if (texels < 2) return false;
+    Screen screen = TheScreen();
+    float scale = s.h / texels * screen.h / kFrameHeight;
+    Made* made = Find({4, int(std::lround(scale * 100)), 0, 0, false}, [&] { return DrawGrapplePoint(scale); });
+    if (!made) return false;
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    float side = float(GrappleSide(scale));
+    float middle_x = (s.x + s.w / 2) * screen.w / kFrameWidth, middle_y = (s.y + s.h / 2) * screen.h / kFrameHeight;
+    Pixels p{std::round(middle_x - side / 2), std::round(middle_y - side / 2), side, side};
+    Queue(ctx, p, screen, float(made->side), s.item, s.colour);
+    return true;
+}
+
 }  // namespace
 
 void game::MarkSharp(uint32_t item, Sharp what) {
@@ -463,6 +516,7 @@ bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
     switch (what) {
         case Sharp::Crosshair: return DrawCrosshairSprite(ctx, sprite);
         case Sharp::Scope: return DrawScopeSprite(ctx, sprite);
+        case Sharp::GrapplePoint: return DrawGrappleSprite(ctx, sprite);
         default: return DrawBarSprite(ctx, what, sprite);
     }
 }
