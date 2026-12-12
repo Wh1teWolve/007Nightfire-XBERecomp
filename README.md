@@ -42,7 +42,7 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 - **Sharp text, HUD, crosshair and scopes** at your screen's resolution, with crosshair type, colour, size and width to choose.
 - **X-ray glasses** that show guards as skeletons, and an optional [HD texture pack](#hd-textures-optional) you make from your own game files.
 
-| Snow and footprints | X-ray glasses |
+| Snow | X-ray glasses |
 |---|---|
 | ![Guards outside the castle in the snow](docs/screenshots/snow.jpg) | ![Guards seen through the x-ray glasses](docs/screenshots/x-ray.jpg) |
 
