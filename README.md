@@ -11,7 +11,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 
 - Place your game files in the `assets` folder. This can be an ISO, or the extracted data files. The USA and Europe releases are supported.
 - Run `nightfire.exe`. The first start compiles the game's code for your PC, this only happens once.
-- Recomp Settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with <kbd>F10</kbd> by default.
+- Game Settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with <kbd>F10</kbd> by default.
 <img width="1920" height="1080" alt="{2E9B3714-033E-4572-A951-EBC7EEA5EE87}" src="https://github.com/user-attachments/assets/820f864a-ac8d-4ab6-a5d6-f497eeb799a5" />
 
 ## Features
@@ -38,6 +38,12 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Multisample Antialiasing (MSAA)** - Enables 2x, 4x or 8x MSAA to smooth jagged edges while preserving a sharp image, or Temporal Antialiasing (TAA).
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
+
+### HUD
+- **Crosshair Colour** - Red (the original), green, cyan, blue, yellow, orange, pink, white or black.
+- **Crosshair Size** - From 50% to 300% of the original.
+- **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses. These three are for the missions on foot; the driving ones keep their own.
+- The crosshair and the sniper scope are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
 
 ### Effects
 - **Impact Effects** - Bullets kick up dust and smoke in the surface's colour on every solid material, where most of them only flashed.

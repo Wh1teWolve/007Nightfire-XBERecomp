@@ -7,14 +7,7 @@
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
-namespace {
-
-using game::Picture;
-using kernel::G;
-using kernel::R32;
-
-// where the console keeps a texel: the bits of x and y interleaved, x first, the longer side's last bits on top
-uint32_t Swizzled(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+uint32_t game::Swizzled(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     uint32_t out = 0;
     int bit = 0;
     for (uint32_t b = 1; b < w || b < h; b <<= 1) {
@@ -23,6 +16,12 @@ uint32_t Swizzled(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     }
     return out;
 }
+
+namespace {
+
+using game::Picture;
+using kernel::G;
+using kernel::R32;
 
 uint32_t Log2(uint32_t v) {
     uint32_t n = 0;
@@ -57,10 +56,10 @@ void Fill(uint32_t texture, uint32_t format, std::vector<Picture>& levels, game:
         if (l) Halve(levels[l - 1], levels[l], rect);
         const Picture& p = levels[l];
         across.resize(p.width);
-        for (uint32_t x = rect.x0; x <= rect.x1; x++) across[x] = Swizzled(x, 0, p.width, p.height);
+        for (uint32_t x = rect.x0; x <= rect.x1; x++) across[x] = game::Swizzled(x, 0, p.width, p.height);
         uint16_t* texels = &G<uint16_t>(at);
         for (uint32_t y = rect.y0; y <= rect.y1; y++) {
-            uint32_t down = Swizzled(0, y, p.width, p.height);
+            uint32_t down = game::Swizzled(0, y, p.width, p.height);
             for (uint32_t x = rect.x0; x <= rect.x1; x++) {
                 uint32_t i = y * p.width + x;
                 uint32_t alpha = p.alpha[i], grey = p.grey[i], texel = alpha << 8 | grey;
@@ -112,6 +111,13 @@ uint32_t game::MakeGreyTexture(Picture picture) {
     std::vector<Picture> levels = Levels(std::move(picture));
     if (texture) Fill(texture, kA8L8, levels, {0, 0, w - 1, h - 1});
     return texture;
+}
+
+void game::FillGreyTexture(uint32_t texture, Picture picture) {
+    Rect all{0, 0, picture.width - 1, picture.height - 1};
+    std::vector<Picture> levels = Levels(std::move(picture));
+    Fill(texture, kA8L8, levels, all);
+    gpu::MarkDirty(texture);
 }
 
 uint32_t game::MakeBloodTexture(uint32_t width, uint32_t height) { return Make(kA4R4G4B4, width, height); }

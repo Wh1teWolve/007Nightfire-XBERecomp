@@ -83,7 +83,7 @@ bool OffsetsPolygons(const State& s, Topology topology) {
 
 // polygon offset slopes are per console pixel, an upscaled target's pixels are smaller
 float HostSlopeScale(const State& s, const TargetBase* ds) {
-    return Bits(SimpleState(s, kMSlopeScale)) * (ds ? float(ds->w) / ds->gw : 1.0f);
+    return Bits(SimpleState(s, kMSlopeScale)) * (ds ? float(ds->h) / ds->gh : 1.0f);
 }
 
 constexpr uint32_t kStencilAlways = 0x207;    // D3DCMP_ALWAYS
@@ -424,20 +424,22 @@ uint64_t TargetMapKey(uint32_t data, bool depth) { return uint64_t(data) << 1 | 
 
 // a guest rect scaled to the target and clamped to it
 RECT ScaledRect(const TargetBase& t, int x0, int y0, int x1, int y1) {
-    float sc = float(t.w) / t.gw;
-    return {std::clamp<LONG>(LONG(x0 * sc), 0, t.w), std::clamp<LONG>(LONG(y0 * sc), 0, t.h),
-            std::clamp<LONG>(LONG(x1 * sc), 0, t.w), std::clamp<LONG>(LONG(y1 * sc), 0, t.h)};
+    float sx = float(t.w) / t.gw;
+    float sy = float(t.h) / t.gh;
+    return {std::clamp<LONG>(LONG(x0 * sx), 0, t.w), std::clamp<LONG>(LONG(y0 * sy), 0, t.h),
+            std::clamp<LONG>(LONG(x1 * sx), 0, t.w), std::clamp<LONG>(LONG(y1 * sy), 0, t.h)};
 }
 
 // the viewport in the target's pixels, clamped to it
 RECT ScaledViewportRect(const Viewport& v, const TargetBase& rt) {
-    float sc = float(rt.w) / float(rt.gw);
+    float sx = float(rt.w) / float(rt.gw);
+    float sy = float(rt.h) / float(rt.gh);
     LONG w = LONG(rt.w);
     LONG h = LONG(rt.h);
-    LONG x0 = std::clamp<LONG>(LONG(v.x * sc), 0, w);
-    LONG y0 = std::clamp<LONG>(LONG(v.y * sc), 0, h);
-    LONG x1 = std::clamp<LONG>(LONG((v.x + v.w) * sc), 0, w);
-    LONG y1 = std::clamp<LONG>(LONG((v.y + v.h) * sc), 0, h);
+    LONG x0 = std::clamp<LONG>(LONG(v.x * sx), 0, w);
+    LONG y0 = std::clamp<LONG>(LONG(v.y * sy), 0, h);
+    LONG x1 = std::clamp<LONG>(LONG((v.x + v.w) * sx), 0, w);
+    LONG y1 = std::clamp<LONG>(LONG((v.y + v.h) * sy), 0, h);
     return {x0, y0, x1, y1};
 }
 
@@ -452,18 +454,19 @@ RECT XrayRect(const uint8_t* rect, const TargetBase& rt) {
     return ScaledViewportRect(v, rt);
 }
 
-ViewRect ViewportScissorRect(const State& s, uint32_t gw, float w, float h, bool wide, float side) {
+ViewRect ViewportScissorRect(const State& s, uint32_t gw, uint32_t gh, float w, float h, bool wide, float side) {
     ViewRect vp{0, 0, w, h, {}};
-    float sc = w / gw;
-    LONG x0 = LONG(s.viewport.x * sc);
-    LONG y0 = LONG(s.viewport.y * sc);
-    LONG x1 = LONG((s.viewport.x + s.viewport.w) * sc);
-    LONG y1 = LONG((s.viewport.y + s.viewport.h) * sc);
+    float sx = w / gw;
+    float sy = h / gh;
+    LONG x0 = LONG(s.viewport.x * sx);
+    LONG y0 = LONG(s.viewport.y * sy);
+    LONG x1 = LONG((s.viewport.x + s.viewport.w) * sx);
+    LONG y1 = LONG((s.viewport.y + s.viewport.h) * sy);
     if (s.scissor_count) {
-        x0 = std::max(x0, LONG(s.scissors[0] * sc));
-        y0 = std::max(y0, LONG(s.scissors[1] * sc));
-        x1 = std::min(x1, LONG(s.scissors[2] * sc));
-        y1 = std::min(y1, LONG(s.scissors[3] * sc));
+        x0 = std::max(x0, LONG(s.scissors[0] * sx));
+        y0 = std::max(y0, LONG(s.scissors[1] * sy));
+        x1 = std::min(x1, LONG(s.scissors[2] * sx));
+        y1 = std::min(y1, LONG(s.scissors[3] * sy));
     }
     if (wide) FitWideBox(vp, x0, y0, x1, y1, side);
     vp.scissor = {std::clamp<LONG>(x0, 0, LONG(w)), std::clamp<LONG>(y0, 0, LONG(h)), std::clamp<LONG>(x1, 0, LONG(w)),
@@ -587,8 +590,21 @@ std::string FilmHlsl(std::string s) {
     return s;
 }
 
+// a render target's reads move as many console pixels across as down, which on a widened target is more host pixels
+static std::string WideTargetShift(std::string s) {
+    for (int i = 0; i < 4; i++) {
+        std::string stage = std::to_string(i);
+        std::string shift = " + rtshift[" + stage + "] * (";
+        std::string across = "spread[" + stage + "].w * ";
+        for (size_t at = s.find(shift + "ddx("); at != std::string::npos; at = s.find(shift + "ddx(", at)) {
+            s.insert(at + shift.size(), across);
+        }
+    }
+    return s;
+}
+
 std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
-    std::string src = PixelHlsl(pk);
+    std::string src = WideTargetShift(PixelHlsl(pk));
     if (sh.film) src = FilmHlsl(std::move(src));
     return ScenePixelHlsl(std::move(src), sh.output);
 }
@@ -809,11 +825,14 @@ float RenderTargetShift(const State& s, const DrawShaders& sh, float target_scal
     return offset ? -0.5f * target_scale : 0.0f;
 }
 
-void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, DrawConstants& c) {
+void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, float stretch, DrawConstants& c) {
     for (int i = 0; i < 4; i++) {
         TextureDesc d;
         if (s.textures[size_t(i)] && Describe(s.textures[size_t(i)], d)) FillTexelConstants(i, d, stages, c);
-        if (stages.rt[i]) c.rtshift[i] = rt_shift;
+        if (stages.rt[i]) {
+            c.rtshift[i] = rt_shift;
+            c.spread[i][3] = stretch;  // for WideTargetShift
+        }
         const auto& t = s.tss[size_t(i)];
         c.bump[i][0] = Bits(t[kTssBumpEnvMat00]);
         c.bump[i][1] = Bits(t[kTssBumpEnvMat01]);

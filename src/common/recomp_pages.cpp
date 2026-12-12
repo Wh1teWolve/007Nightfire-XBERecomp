@@ -20,7 +20,7 @@ constexpr char kRestoreDefaults[] = "RESTORE DEFAULTS";
 const char* const kConfirmLines[] = {"RESTORE ALL DEFAULTS?", "NO", "YES"};
 constexpr int kNoLine = 1;
 constexpr int kYesLine = 2;
-const char* const kCategories[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER"};  // rows::Page order
+const char* const kCategories[] = {"GAME SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER"};  // rows::Page order
 constexpr int kCategoryCount = int(std::size(kCategories));
 
 struct PageRows {

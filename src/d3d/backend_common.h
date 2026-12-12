@@ -310,7 +310,7 @@ RECT ScaledViewportRect(const Viewport& v, const TargetBase& rt);
 RECT XrayRect(const uint8_t* rect, const TargetBase& rt);
 // a w x h target's viewport over it all, the guest viewport being in the shader, and the scissor clipping to it;
 // wide: the draw sits in the largest 16:9 box of the target, at side of its spare width
-ViewRect ViewportScissorRect(const State& s, uint32_t gw, float w, float h, bool wide, float side);
+ViewRect ViewportScissorRect(const State& s, uint32_t gw, uint32_t gh, float w, float h, bool wide, float side);
 
 // shaders and pipeline keys
 // the part of a w x h window the frame fills, as BlitFrame places it
@@ -346,8 +346,8 @@ void FillCombinerConstants(const State& s, DrawConstants& c);
 void FillDepthConstants(const State& s, const DrawShaders& sh, const PsoKey& k, DrawConstants& c);
 // target_scale: host pixels per console pixel of the bound target
 float RenderTargetShift(const State& s, const DrawShaders& sh, float target_scale);
-// rt_shift: RenderTargetShift, for the stages that read a target
-void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, DrawConstants& c);
+// rt_shift: RenderTargetShift, for the stages that read a target; stretch: how many times that the shift is across
+void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, float stretch, DrawConstants& c);
 void FillTransformConstants(const State& s, GuestExtent size, DrawConstants& c);
 void FillLightConstants(const State& s, const FixedKey& fk, DrawConstants& c);
 WRange DrawWRange(const State& s, bool program);

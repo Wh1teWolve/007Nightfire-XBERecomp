@@ -20,7 +20,7 @@ struct Entry {
 };
 constexpr Entry kEntries[] = {
     // pages, sections and the panel's own
-    {"RECOMP SETTINGS", {u"Paramètres Recomp", u"Recomp-Einstellungen", u"Impostazioni Recomp", u"Configuración de Recomp", u"Recomp-instellingen", u"Recomp-inställningar"}},
+    {"GAME SETTINGS", {u"Paramètres du jeu", u"Spieleinstellungen", u"Impostazioni di gioco", u"Configuración del juego", u"Spelinstellingen", u"Spelinställningar"}},
     {"MOUSE AND KEYBOARD", {u"Souris et clavier", u"Maus und Tastatur", u"Mouse e tastiera", u"Ratón y teclado", u"Muis en toetsenbord", u"Mus och tangentbord"}},
     {"CONTROLLER", {u"Manette", u"Controller", u"Controller", u"Controlador", u"Controller", u"Handkontroll"}},
     {"ACHIEVEMENTS", {u"Succès", u"Erfolge", u"Obiettivi sbloccabili", u"Logros", u"Prestaties", u"Prestationer"}},
@@ -72,13 +72,28 @@ constexpr Entry kEntries[] = {
     {"Press a controller button to bind, Escape cancels", {u"Appuyez sur un bouton de la manette, Échap pour annuler", u"Controller-Taste drücken, Escape bricht ab", u"Premi un pulsante del controller, Esc per annullare", u"Pulsa un botón del controlador, Escape cancela", u"Druk op een controllerknop, Escape annuleert", u"Tryck på en knapp på handkontrollen, Escape avbryter"}},
     {"Right click or Delete clears the key", {u"Clic droit ou Suppr pour effacer la touche", u"Rechtsklick oder Entf löscht die Taste", u"Clic destro o Canc per cancellare il tasto", u"Clic derecho o Supr borra la tecla", u"Rechtsklik of Delete wist de toets", u"Högerklicka eller Delete rensar tangenten"}},
 
-    // RECOMP SETTINGS rows
+    // GAME SETTINGS rows
     {"MONITOR", {u"Écran", u"Monitor", u"Monitor", u"Monitor", u"Monitor", u"Bildskärm"}},
     {"DISPLAY MODE", {u"Mode d'affichage", u"Anzeigemodus", u"Modalità schermo", u"Modo de pantalla", u"Weergavemodus", u"Visningsläge"}},
     {"RESOLUTION", {u"Résolution", u"Auflösung", u"Risoluzione", u"Resolución", u"Resolutie", u"Upplösning"}},
     {"RENDER RESOLUTION", {u"Résolution de rendu", u"Render-Auflösung", u"Risoluzione di rendering", u"Resolución de renderizado", u"Renderresolutie", u"Renderingsupplösning"}},
     {"FIELD OF VIEW", {u"Champ de vision", u"Sichtfeld", u"Campo visivo", u"Campo de visión", u"Gezichtsveld", u"Synfält"}},
     {"VIEWMODEL FIELD OF VIEW", {u"Champ de vision de l'arme", u"Waffen-Sichtfeld", u"Campo visivo dell'arma", u"Campo de visión del arma", u"Gezichtsveld van wapen", u"Vapnets synfält"}},
+    {"HUD", {u"Interface", u"HUD", u"HUD", u"HUD", u"HUD", u"HUD"}},
+    {"CROSSHAIR COLOUR", {u"Couleur du viseur", u"Fadenkreuzfarbe", u"Colore del mirino", u"Color de la mira", u"Kleur van richtkruis", u"Siktets färg"}},
+    {"CROSSHAIR SIZE", {u"Taille du viseur", u"Fadenkreuzgröße", u"Dimensione del mirino", u"Tamaño de la mira", u"Grootte van richtkruis", u"Siktets storlek"}},
+    {"SINGLE PLAYER HEALTH BAR", {u"Barre de santé en solo", u"Einzelspieler-Lebensanzeige", u"Barra salute giocatore singolo", u"Barra de salud en un jugador", u"Gezondheidsbalk voor één speler", u"Hälsomätare för en spelare"}},
+    {"RED (DEFAULT)", {u"Rouge (par défaut)", u"Rot (Standard)", u"Rosso (predefinito)", u"Rojo (por defecto)", u"Rood (standaard)", u"Röd (standard)"}},
+    {"GREEN", {u"Vert", u"Grün", u"Verde", u"Verde", u"Groen", u"Grön"}},
+    {"CYAN", {u"Cyan", u"Cyan", u"Ciano", u"Cian", u"Cyaan", u"Cyan"}},
+    {"BLUE", {u"Bleu", u"Blau", u"Blu", u"Azul", u"Blauw", u"Blå"}},
+    {"YELLOW", {u"Jaune", u"Gelb", u"Giallo", u"Amarillo", u"Geel", u"Gul"}},
+    {"ORANGE", {u"Orange", u"Orange", u"Arancione", u"Naranja", u"Oranje", u"Orange"}},
+    {"PINK", {u"Rose", u"Rosa", u"Rosa", u"Rosa", u"Roze", u"Rosa"}},
+    {"WHITE", {u"Blanc", u"Weiß", u"Bianco", u"Blanco", u"Wit", u"Vit"}},
+    {"BLACK", {u"Noir", u"Schwarz", u"Nero", u"Negro", u"Zwart", u"Svart"}},
+    {"WHEEL", {u"Cercle", u"Rad", u"Cerchio", u"Círculo", u"Wiel", u"Hjul"}},
+    {"LINE", {u"Ligne", u"Linie", u"Linea", u"Línea", u"Lijn", u"Linje"}},
     {"VERTICAL SYNC", {u"Synchro verticale", u"V-Sync", u"Sincronia verticale", u"Sincronismo vertical", u"Verticale synchronisatie", u"Vertikal synk"}},
     {"HDR OUTPUT", {u"Sortie HDR", u"HDR-Ausgabe", u"Uscita HDR", u"Salida HDR", u"HDR-uitvoer", u"HDR-utgång"}},
     {"MAX FRAME RATE", {u"Images par seconde max.", u"Max. Bildrate", u"Frame rate massimo", u"Fotogramas por segundo máx.", u"Max. framerate", u"Max bildfrekvens"}},

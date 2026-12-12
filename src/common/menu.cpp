@@ -50,7 +50,7 @@ bool g_display_held = false;
 Settings g_display;
 std::string g_display_monitor;  // the held monitor, beside g_display
 
-const char* const kPages[] = {"RECOMP SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "ACHIEVEMENTS", "DEBUG"};
+const char* const kPages[] = {"GAME SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "ACHIEVEMENTS", "DEBUG"};
 constexpr int kInputPage = 1;
 constexpr int kPadPage = 2;
 constexpr int kAchievementsPage = 3;
@@ -578,6 +578,34 @@ std::string StepFov(Settings&, int step) {
     return fov == game::kGameFov ? text + " (DEFAULT)" : text;
 }
 
+// in game::Options::crosshair_colour's order
+constexpr const char* kCrosshairColours[] = {"RED (DEFAULT)", "GREEN", "CYAN",  "BLUE", "YELLOW",
+                                             "ORANGE",        "PINK",  "WHITE", "BLACK"};
+
+std::string StepCrosshairColour(Settings&, int step) {
+    uint32_t& colour = game::Opt().crosshair_colour;
+    constexpr int count = int(std::size(kCrosshairColours));
+    if (colour >= uint32_t(count)) colour = 0;
+    if (step) colour = uint32_t(StepIndex(int(colour), step, count));
+    return kCrosshairColours[colour];
+}
+
+constexpr int kCrosshairSizeStep = 10;
+
+std::string StepCrosshairSize(Settings&, int step) {
+    uint32_t& size = game::Opt().crosshair_size;
+    int value = std::clamp(int(size), int(game::kMinCrosshair), int(game::kMaxCrosshair));
+    if (step) value = std::clamp(value + step * kCrosshairSizeStep, int(game::kMinCrosshair), int(game::kMaxCrosshair));
+    size = uint32_t(value);
+    return std::to_string(size) + "%";
+}
+
+std::string StepHealthBar(Settings&, int step) {
+    uint32_t& bar = game::Opt().health_bar;
+    if (step) bar = bar ? 0 : 1;
+    return bar ? "LINE" : "WHEEL";
+}
+
 constexpr int kImpactSizeStep = 25;
 
 // the dust and smoke at a shot's hit, in percent; it stops at either end
@@ -694,6 +722,9 @@ enum RowId {
     kPadInvertXRow,
     kFovRow,
     kViewmodelFovRow,
+    kCrosshairColourRow,
+    kCrosshairSizeRow,
+    kHealthBarRow,
     kFmvScaleRow,
     kAntiAliasingRow,
     kSmaaRow,
@@ -763,6 +794,9 @@ constexpr StepFn kSteps[] = {
     StepToggle<&game::Options::invert_pad_x>,
     StepFov<&game::Options::fov>,
     StepFov<&game::Options::viewmodel_fov>,
+    StepCrosshairColour,
+    StepCrosshairSize,
+    StepHealthBar,
     StepFmvScale,
     StepAntiAliasing,
     StepToggle<&game::Options::smaa>,
@@ -851,6 +885,10 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kAntiAliasingRow, "ANTI ALIASING"},
     {Kind::Value, kSmaaRow, "SMAA"},
     {Kind::Value, kAnisoRow, "ANISOTROPIC FILTERING"},
+    {Kind::Heading, -1, "HUD"},
+    {Kind::Value, kCrosshairColourRow, "CROSSHAIR COLOUR"},
+    {Kind::Value, kCrosshairSizeRow, "CROSSHAIR SIZE"},
+    {Kind::Value, kHealthBarRow, "SINGLE PLAYER HEALTH BAR"},
     {Kind::Heading, -1, "EFFECTS"},
     {Kind::Value, kImpactEffectsRow, "IMPACT EFFECTS"},
     {Kind::Value, kImpactSizeRow, "IMPACT SIZE"},
@@ -1132,6 +1170,9 @@ void RestoreDefaults(int page) {
     game::Opt().skip_intros = game::Options{}.skip_intros;
     game::Opt().fov = game::Options{}.fov;
     game::Opt().viewmodel_fov = game::Options{}.viewmodel_fov;
+    game::Opt().crosshair_colour = game::Options{}.crosshair_colour;
+    game::Opt().crosshair_size = game::Options{}.crosshair_size;
+    game::Opt().health_bar = game::Options{}.health_bar;
     game::Opt().fps_counter = game::Options{}.fps_counter;
     game::Opt().fmv_scale = game::Options{}.fmv_scale;
     game::Opt().sharp_movies = game::Options{}.sharp_movies;

@@ -22,6 +22,8 @@ inline constexpr uint32_t kMinVibration = 10;
 inline constexpr uint32_t kMaxVibration = 200;
 inline constexpr uint32_t kMinImpactSize = 100;  // percent, of dust and smoke already over the stock size
 inline constexpr uint32_t kMaxImpactSize = 400;
+inline constexpr uint32_t kMinCrosshair = 50;  // percent of the game's size
+inline constexpr uint32_t kMaxCrosshair = 300;
 inline constexpr uint32_t kDefaultAniso = 16;  // anisotropic filtering with none saved
 inline constexpr uint32_t kGameFov = 75;  // the game's 60 degrees vertical as horizontal degrees on a 4:3 frame
 // the F10 DEBUG page and its cheats, debug builds only
@@ -101,6 +103,10 @@ struct Options {
     bool infinite_ammo = false;
     bool noclip = false;
     uint32_t debug_level = 0;  // the level the debug page asked for, default.xbe's id, until default.xbe starts it
+    // the HUD (src/game/sharp_hud.cpp, src/game/health_bar.cpp)
+    uint32_t crosshair_colour = 0;  // 0 the game's red, then green, cyan, blue, yellow, orange, pink, white, black
+    uint32_t crosshair_size = 100;  // percent of the game's, 50 to 300
+    uint32_t health_bar = 0;  // in single player: 0 the game's wheel, 1 the multiplayer's line
 };
 Options& Opt();
 bool ControllerPlugged(int slot);  // game_info.cpp
