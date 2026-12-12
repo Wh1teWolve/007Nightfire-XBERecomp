@@ -51,6 +51,7 @@
 #include "d3d/pack_budget.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
+#include "d3d/gold.h"
 #include "d3d/surfaces.h"
 #include "d3d/wide_box.h"
 #include "kernel/kernel.h"
@@ -444,6 +445,7 @@ private:
     bool BindTargets(const State& s);
     void EnsureVertexShader(const State& s, const Assembled& a, DrawShaders& sh);
     bool BindStageTexturesAndTargets(const State& s, DrawTextures& stages);
+    bool BindGoldRoom(const State& s, DrawTextures& stages);
     ID3D12Resource* BindTexture(const State& s, int stage, DrawTextures& stages);
     ID3D12Resource* BindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, bool box,
                                       DrawTextures& stages);
@@ -680,6 +682,7 @@ private:
     bool beneath_view_ = false;
     bool beneath_kept_ = false;
     surfaces::Seen seen_surfaces_;
+    gold::Guns gold_;
     uint32_t beneath_w_ = 0;
     uint32_t beneath_h_ = 0;
     ComPtr<ID3D12Resource> ao_[2];
@@ -1884,7 +1887,7 @@ ID3D12Resource* D3D12Backend::BindGuestTexture(const State& s, int stage, const 
     }
     if (tx.pack_key) LatchPackImage(tx);
     if (!tx.swap && !tx.pack_key && sharp::Wanted(s, d, fi, tx.sharp, presents_)) LatchSharpCopy(tx, d, colours);
-    if (stage == 0 && game::MarksSurfaces()) {
+    if (stage == 0 && game::KnowsSurfaces()) {
         surfaces::Kind kind = surfaces::Of(tx.surface, d, colours);
         seen_surfaces_.Saw(kind, presents_);
         stages.surface = uint32_t(kind);
@@ -2083,6 +2086,22 @@ bool D3D12Backend::BindStageTexturesAndTargets(const State& s, DrawTextures& sta
     if (bound_rt_ != draw_rt_ || bound_ds_ != draw_ds_) return BindTargets(s);
     if (bound_rt_) Transition(bound_rt_->res.Get(), bound_rt_->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
     if (bound_ds_) Transition(bound_ds_->res.Get(), bound_ds_->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    return true;
+}
+
+// the scene so far, which a gold gun mirrors, beside its own texture
+bool D3D12Backend::BindGoldRoom(const State& s, DrawTextures& stages) {
+    Target& t = *bound_rt_;
+    if (gold_.NeedsRoom(s, presents_) || !t.fb) {
+        if (!Feedback(t)) return true;
+    }
+    Transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    stages.res[gold::kRoomStage] = t.fb.Get();
+    D3D12_SHADER_RESOURCE_VIEW_DESC& sv = stages.sv[gold::kRoomStage];
+    sv.Format = t.fmt;
+    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sv.Texture2D.MipLevels = 1;
+    Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
     return true;
 }
 
@@ -2385,6 +2404,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     if (!AssembleDraw(s, prim, start, count, indices, a)) return;
     // past the ring every upload is a buffer of its own: seconds lost on a frame that draws a whole level once
     if (CurrentFrame().used > kUploadSize - kUploadReserve) Submit(true);
+    if (gold_.OwnShine(s, count, presents_)) return;
     DrawShaders sh = ClassifyShaders(s, a, count);
     DrawRange range{prim, start, count, indices};
     draw_output_ = SceneDrawOutput(s, sh, a, range);
@@ -2401,6 +2421,12 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     // stage textures, then the pixel shader made for them
     DrawTextures stages;
     if (!BindStageTexturesAndTargets(s, stages)) return;
+    sh.gold = bound_rt_ && gold_.Metal(s, a, stages.surface, count, presents_);
+    if (sh.gold) {
+        if (!BindGoldRoom(s, stages)) return;
+        sh.vkey = VertexKey(s, a, sh);
+        EnsureVertexShader(s, a, sh);
+    }
     PixelKey pk = MakePixelKey(s, stages.info);
     pk.quad = sh.quad;
     sh.pkey = PixelShaderKey(pk, sh);

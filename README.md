@@ -45,6 +45,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Floor Reflections** - Marble, polished floors and metal mirror the room, and so does wet ground in the rain, on foot.
 - **Snow Effects** - More flakes where it snows, footprints, and snow that sparkles, on foot.
 - **Bumpy Surfaces** - Stone, metal, ground and snow are lit as if their textures were raised, on foot.
+- **Reflective Gold Guns** - The gold PPK, the gold P99 and the Golden Gun are polished metal that mirrors the scene, in your hand and on others. On by default.
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 

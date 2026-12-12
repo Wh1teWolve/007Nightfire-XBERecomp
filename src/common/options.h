@@ -147,12 +147,15 @@ struct Options {
     // the Custom weapon set (src/game/weapon_sets.cpp): the starting weapon, then five to find; its numbers
     std::array<uint32_t, 6> custom_weapons = {0x06, 0x14, 0x1A, 0x1C, 0x1E, 0x34};
     uint32_t score_edge = 0;  // round the multiplayer score: 0 an outline in the team's colour, 1 a dark shadow
+    bool gold_shine = true;  // gold guns are metal that mirrors the scene (src/d3d/gold_hlsl.h)
 };
 Options& Opt();
 // the passes over the scene's depth leave characters out, or shade them less (src/game/fov.cpp marks them)
 inline bool MarksCharacters() { return Opt().ambient_occlusion || Opt().contact_shadows || Opt().shot_lights; }
 // the draws are marked with what their textures are pictures of (src/d3d/surfaces.h), for the pass over them
 inline bool MarksSurfaces() { return Opt().water || Opt().reflections || Opt().snow || Opt().bumps; }
+// what each texture is a picture of is looked up
+inline bool KnowsSurfaces() { return MarksSurfaces() || Opt().gold_shine; }
 // the renderer is told where the scene starts and ends
 inline bool SendsScene() { return Opt().taa || Opt().fsr || Opt().smaa || Opt().bloom; }
 bool ControllerPlugged(int slot);  // game_info.cpp

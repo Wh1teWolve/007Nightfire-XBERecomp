@@ -891,6 +891,7 @@ enum RowId {
     kXrayFilterRow,
     kMissionPistolRow,
     kGoldGunsRow,
+    kGoldShineRow,
 };
 
 // in RowId order
@@ -985,6 +986,7 @@ constexpr StepFn kSteps[] = {
     StepToggle<&game::Options::xray_filter>,
     StepMissionPistol,
     StepToggle<&game::Options::gold_guns>,
+    StepToggle<&game::Options::gold_shine>,
 };
 
 bool Held(int id) { return id == kMonitorRow || id == kDisplayModeRow || id == kResolutionRow; }
@@ -1040,6 +1042,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kReflectionsRow, "FLOOR REFLECTIONS"},
     {Kind::Value, kSnowRow, "SNOW EFFECTS"},
     {Kind::Value, kBumpsRow, "BUMPY SURFACES"},
+    {Kind::Value, kGoldShineRow, "REFLECTIVE GOLD GUNS"},
     {Kind::Value, kAntiAliasingRow, "ANTI ALIASING"},
     {Kind::Value, kSmaaRow, "SMAA"},
     {Kind::Value, kAnisoRow, "ANISOTROPIC FILTERING"},
@@ -1375,6 +1378,7 @@ void RestoreDefaults(int page) {
     game::Opt().reflections = game::Options{}.reflections;
     game::Opt().snow = game::Options{}.snow;
     game::Opt().bumps = game::Options{}.bumps;
+    game::Opt().gold_shine = game::Options{}.gold_shine;
     game::Opt().pause_on_focus_loss = game::Options{}.pause_on_focus_loss;
     game::Opt().impact_effects = game::Options{}.impact_effects;
     game::Opt().impact_size = game::Options{}.impact_size;

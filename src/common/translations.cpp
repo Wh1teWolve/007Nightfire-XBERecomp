@@ -141,6 +141,7 @@ constexpr Entry kEntries[] = {
     {"FLOOR REFLECTIONS", {u"Reflets au sol", u"Bodenspiegelungen", u"Riflessi sul pavimento", u"Reflejos en el suelo", u"Vloerreflecties", u"Golvreflektioner"}},
     {"SNOW EFFECTS", {u"Effets de neige", u"Schneeeffekte", u"Effetti neve", u"Efectos de nieve", u"Sneeuweffecten", u"Snöeffekter"}},
     {"BUMPY SURFACES", {u"Surfaces en relief", u"Unebene Oberflächen", u"Superfici in rilievo", u"Superficies con relieve", u"Oppervlakken met reliëf", u"Ytor med relief"}},
+    {"REFLECTIVE GOLD GUNS", {u"Armes en or réfléchissantes", u"Spiegelnde goldene Waffen", u"Armi d'oro riflettenti", u"Armas de oro reflectantes", u"Spiegelende gouden wapens", u"Speglande guldvapen"}},
     {"BLOOM", {u"Bloom", u"Bloom", u"Bloom", u"Bloom", u"Bloom", u"Bloom"}},
     {"ANTI ALIASING", {u"Anticrénelage", u"Kantenglättung", u"Antialiasing", u"Antialiasing", u"Anti-aliasing", u"Kantutjämning"}},
     {"ANISOTROPIC FILTERING", {u"Filtrage anisotropique", u"Anisotropische Filterung", u"Filtro anisotropico", u"Filtro anisotrópico", u"Anisotrope filtering", u"Anisotropisk filtrering"}},

@@ -18,6 +18,7 @@ enum class Kind : uint8_t {
     Metal,  // the last three bits of stencil hold
     Flake,  // the game draws one of these two while it snows or rains
     Ripple,
+    Gold,  // of a gun: its shader mirrors the scene (gold_hlsl.h)
 };
 
 // a texture's, kept beside it and emptied with its new bytes

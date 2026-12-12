@@ -19,6 +19,7 @@
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/cas_shader.h"
+#include "d3d/gold.h"
 #include "d3d/surface_hlsl.h"
 #include "d3d/surfaces.h"
 #include "kernel/kernel.h"
@@ -49,6 +50,7 @@ constexpr uint64_t kQuadSalt = 0xC3C30000;        // the QuadHlsl variant, apart
 constexpr uint64_t kSpriteSalt = 0x3C3C0000;      // the SpriteSizeHlsl variant
 constexpr uint64_t kMotionSalt = 0x3C3C00000000;  // the MotionVertexHlsl variant
 constexpr uint64_t kFilmSalt = 0xF11A0000F11Aull;
+constexpr uint64_t kGoldSalt = 0x601D0000601Dull;
 constexpr uint32_t kFormatYuy2 = 0x24;
 constexpr uint64_t kSceneOutputSalt = 0xA5A50000;  // pixel shaders by SceneOutput
 
@@ -514,6 +516,7 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
     if (sh.quad) vkey ^= kQuadSalt;
     if (sh.sprite) vkey ^= kSpriteSalt;
     if (sh.output == SceneOutput::Motion) vkey ^= kMotionSalt;
+    if (sh.gold) vkey ^= kGoldSalt;
     if (!sh.prog) vkey = Hash(&sh.fk, sizeof(sh.fk), vkey);
     return vkey;
 }
@@ -521,6 +524,7 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
 std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh) {
     if (sh.prog) {
         std::string src = VertexProgramHlsl(s.vs->program, a.regs, a.decode);
+        if (sh.gold) src = gold::VertexHlsl(std::move(src));
         if (sh.output == SceneOutput::Motion) return MotionVertexHlsl(std::move(src));
         return sh.sprite ? SpriteSizeHlsl(std::move(src)) : src;
     }
@@ -608,11 +612,13 @@ static std::string WideTargetShift(std::string s) {
 std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
     std::string src = WideTargetShift(PixelHlsl(pk));
     if (sh.film) src = FilmHlsl(std::move(src));
+    if (sh.gold) src = gold::PixelHlsl(std::move(src));
     return ScenePixelHlsl(std::move(src), sh.output);
 }
 
 uint64_t PixelShaderKey(const PixelKey& pk, const DrawShaders& sh) {
-    return Hash(&pk, sizeof(pk)) ^ kSceneOutputSalt * uint64_t(sh.output) ^ (sh.film ? kFilmSalt : 0);
+    return Hash(&pk, sizeof(pk)) ^ kSceneOutputSalt * uint64_t(sh.output) ^ (sh.film ? kFilmSalt : 0) ^
+           (sh.gold ? kGoldSalt : 0);
 }
 
 std::string InsertReversedClip(std::string s) {
@@ -698,6 +704,7 @@ void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_
 }
 
 uint32_t MarkRef(bool character, uint32_t surface) {
+    if (surface > uint32_t(surfaces::Kind::Metal)) surface = 0;  // no bits for these
     return character ? kAoCharacterBit : (surface << kSurfaceShift) & kSurfaceBits;
 }
 
