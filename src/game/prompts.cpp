@@ -12,6 +12,7 @@
 #include "common/mouse_keyboard.h"
 #include "common/translations.h"
 #include "game/main_menu.h"
+#include "game/match_end.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -268,7 +269,8 @@ X86_FUNC(sub_00069C50) {
     if (!quit.empty()) text = changed = quit;
     if (!changed.empty()) SetText(ctx, changed, count);
     std::vector<Key> keys;
-    if (title || (input::CursorShown() && Legend(text))) keys = MenuKeys(text);
+    bool match_end = game::MatchEndWaits() && input::KeyboardActive();
+    if (title || match_end || (input::CursorShown() && Legend(text))) keys = MenuKeys(text);
     ShownKeys shown(keys);
     __imp__sub_00069C50(ctx, base);
 }

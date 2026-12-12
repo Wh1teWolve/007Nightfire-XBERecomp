@@ -346,6 +346,69 @@ Picture Enlarge(const Picture& p, uint32_t scale) {
     return out;
 }
 
+// The sheet with the health wheel, whose blades are shaded pictures cut out along smooth curves: their shading next to
+// the cut would pull the edges Enlarge finds about, so the outline and the colours are enlarged apart.
+bool WheelSheet(const Job& job) {
+    constexpr uint32_t kSide = 256;
+    constexpr uint64_t kBytes = 0x9E757989A817FDEEull;  // FNV-1a of them
+    if (job.d.format != kA8R8G8B8 || job.d.width != kSide || job.d.height != kSide) return false;
+    uint64_t bytes = 0xCBF29CE484222325ull;
+    for (uint8_t b : job.bytes) bytes = (bytes ^ b) * 0x100000001B3ull;
+    return bytes == kBytes;
+}
+
+// draws the wheel's parts over out, the sheet enlarged as any picture
+void EnlargeWheel(const Picture& p, uint32_t scale, Picture& out) {
+    // the parts are left of the bullets and the bar; the golden disc's lie apart from the others
+    auto wheel = [](uint32_t x, uint32_t y) { return x < 188 && (x < 184 || y >= 112); };
+    auto golden = [](uint32_t x, uint32_t y) { return x < 46 || (x < 90 && y < 46); };
+    // how covered a pixel is at the outline; the disc's parts reach a little further, so that no gap shows between them
+    constexpr float kCut = 0.5f, kGoldenCut = 0.35f;
+    constexpr float kSolid = 0.95f, kOutlineBlur = 0.45f, kColourBlur = 0.3f, kSlope = 0.9f;
+
+    // the colours of solid texels alone, spread out past the outline: those on it are mixed with the sheet's ground
+    size_t count = p.px.size();
+    int w = int(p.w), h = int(p.h);
+    std::vector<float> colour[3], there(count);
+    for (std::vector<float>& c : colour) c.assign(count, 0);
+    for (size_t i = 0; i < count; i++) {
+        if (float(p.px[i] >> 24) / 255 <= kSolid) continue;
+        there[i] = 1;
+        for (int c = 0; c < 3; c++) colour[c][i] = float(p.px[i] >> (8 * c) & 0xFF);
+    }
+    for (float sigma : {0.6f, 1.2f, 2.5f}) {
+        constexpr float kAny = 1e-3f;
+        std::vector<float> around = there, from[3] = {colour[0], colour[1], colour[2]};
+        Smooth(around, w, h, sigma);
+        for (std::vector<float>& f : from) Smooth(f, w, h, sigma);
+        for (size_t i = 0; i < count; i++) {
+            if (there[i] > 0 || around[i] < kAny) continue;
+            there[i] = 1;
+            for (int c = 0; c < 3; c++) colour[c][i] = from[c][i] / around[i];
+        }
+    }
+
+    std::vector<Texel> in(count);
+    for (size_t i = 0; i < count; i++) in[i] = {colour[0][i], colour[1][i], colour[2][i], float(p.px[i] >> 24) / 255};
+    std::vector<Texel> large = Resample(in, p.w, p.h, scale, Curve::CatmullRom);
+    std::vector<float> channel[4];
+    for (size_t c = 0; c < 4; c++) {
+        channel[c].resize(large.size());
+        for (size_t i = 0; i < large.size(); i++) channel[c][i] = large[i][c];
+        Smooth(channel[c], int(out.w), int(out.h), (c == 3 ? kOutlineBlur : kColourBlur) * float(scale));
+    }
+    for (uint32_t y = 0; y < out.h; y++) {
+        for (uint32_t x = 0; x < out.w; x++) {
+            if (!wheel(x / scale, y / scale)) continue;
+            size_t i = size_t(y) * out.w + x;
+            float cut = golden(x / scale, y / scale) ? kGoldenCut : kCut;
+            float a = std::clamp((channel[3][i] - cut) * float(scale) * kSlope + 0.5f, 0.0f, 1.0f);
+            out.px[i] = Pack({channel[0][i] * a, channel[1][i] * a, channel[2][i] * a, a, channel[0][i], channel[1][i],
+                              channel[2][i]}, 1.0f);
+        }
+    }
+}
+
 // the texels as they are, for an atlas whose buttons alone are drawn anew
 Picture Repeat(const Picture& p, uint32_t scale) {
     Picture out{p.w * scale, p.h * scale, {}};
@@ -401,6 +464,7 @@ Image Make(const Job& job) {
     if (job.enlarge) {
         p = Font(job.d) ? EnlargeFont(texels, scale) : Enlarge(texels, scale);
         DrawIcon(job.d, job.bytes, texels.px, scale, p.px);
+        if (WheelSheet(job)) EnlargeWheel(texels, scale, p);
     } else {
         p = Repeat(texels, scale);
     }

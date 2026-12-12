@@ -21,6 +21,7 @@ struct SharpSprite {
 };
 // false when the game's own picture is to be drawn, with the colour and the place as they are then in sprite
 bool DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite);
+void OwnCrosshair(uint32_t item, uint32_t player);  // whose crosshair it is, for a team's colour
 void EndSharp();  // its sprites are drawn: the next sprite sets its texture again
 
 void PrepareScope();  // begins the scope's picture on a thread, so that raising it does not wait

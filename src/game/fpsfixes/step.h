@@ -10,6 +10,6 @@ inline constexpr uint32_t kRate = 0x17C0F8;         // float
 inline constexpr uint32_t kRateOver60 = 0x17C0FC;
 inline constexpr uint32_t kStepScale = 0x17C100;   // 60 over the rate
 inline constexpr uint32_t kFrameTime = 0x17C104;   // one over the rate
-inline constexpr uint32_t kFrameCount = 0x1F65B4;  // 0x6ACA0 adds one a frame unless paused; a level start sets 1
+inline constexpr uint32_t kFrameCount = 0x1F65B4;  // 0x6ACA0 adds one a frame unless paused; only the game's start sets 1
 
 }  // namespace game
