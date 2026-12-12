@@ -361,6 +361,13 @@ uint32_t game::PcMapWallRoom(uint32_t contact) {
 
 void game::SetPcMap(const std::string& name) { g_name = name; }
 
+uint32_t game::PcMapNumber() {
+    for (uint32_t i = 0; i < kMapCount; i++) {
+        if (g_name == kMaps[i].file) return i + 1;
+    }
+    return 0;
+}
+
 uint32_t game::PcMapText(uint32_t id) {
     if (id < kFirstText || id >= kFirstText + kMapCount * 2 || !Rows()) return 0;
     return Rows() + (kOwnRows + kMapCount) * kRowSize + (id - kFirstText) * kTextSize;

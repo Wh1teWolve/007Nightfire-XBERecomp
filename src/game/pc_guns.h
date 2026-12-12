@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "xdk/hle.h"
@@ -23,15 +24,16 @@ bool DrawHeldGun(X86Context& ctx, uint32_t item);  // a mesh about to draw (0xDD
 // the mesh to draw for a console gun's in others' hands or on the ground while a PC gun stands in for it, else 0
 uint32_t WorldGun(X86Context& ctx, uint32_t mesh);
 
-// the text by one of our ids, or asked for at an address where ours belongs, 0 for the game's own
-uint32_t PcGunTextAt(uint32_t id, uint32_t from);
+uint32_t PcGunText(uint32_t id);  // the text by one of our ids, 0 for the game's own
 
-// a menu's widget takes a message (0x72820 as tell: page, widget, message, value, value; pc_fighters.cpp): the weapon
-// sets have one more row, which the game keeps as Random
-void TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, uint8_t*));
-
-// the line that explains a menu's chosen value (0x959E0, exit_menu.cpp), from a table that knows the console's sets only
-bool ExplainWeaponSet(X86Context& ctx, uint32_t page);
+// in a match's weapon set (weapon_sets.cpp) a gun is kPcGun and its number, until a console weapon's record is lent to it
+constexpr size_t kPcGuns = 3;  // the P90, the silenced MP9, the minigun
+constexpr uint32_t kPcGun = 0x100;
+bool PcGunsOffered();  // their files are there
+uint32_t PcGunName(size_t gun);
+void LendPcGuns(std::span<uint32_t> weapons);  // theirs become the records lent, none a weapon among the rest
+void TakeBackPcGuns();
+uint32_t OwnWeaponWord(uint32_t weapon, uint32_t offset);  // of a record, as it is while not lent
 
 // a player's action was read (0x6C9A0, keyboard.cpp): the minigun fires once its barrels are up to speed
 void HoldFire(X86Context& ctx, uint16_t player, uint32_t action, uint32_t which);

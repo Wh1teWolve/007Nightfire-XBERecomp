@@ -270,6 +270,9 @@ void Load(const void* table) {
     if (const toml::table* pads = t["pad_buttons"].as_table())
         for (auto&& [id, value] : *pads)
             if (auto v = value.value<std::string>()) o.pad_buttons[std::string(id.str())] = *v;
+    if (const toml::array* weapons = t["custom_weapons"].as_array())
+        for (size_t i = 0; i < o.custom_weapons.size() && i < weapons->size(); i++)
+            o.custom_weapons[i] = (*weapons)[i].value_or(o.custom_weapons[i]);
     LoadPlayers(t, o.players);
     g_fps_cap_saved = t.contains("fps_cap");
     g_aniso_saved = t.contains("anisotropic_filtering");
@@ -295,6 +298,9 @@ void Save(void* table) {
     toml::table pads;
     for (const auto& [id, value] : Opt().pad_buttons) pads.insert(id, value);
     t.insert("pad_buttons", pads);
+    toml::array weapons;
+    for (uint32_t weapon : Opt().custom_weapons) weapons.push_back(int64_t(weapon));
+    t.insert("custom_weapons", weapons);
     for (int i = 0; i < kPlayers; i++) t.insert(PlayerKey(i), PortName(Opt().players[size_t(i)]));
 }
 

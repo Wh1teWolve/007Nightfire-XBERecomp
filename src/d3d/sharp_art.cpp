@@ -1,11 +1,13 @@
 #include "d3d/sharp_art.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -346,23 +348,77 @@ Picture Enlarge(const Picture& p, uint32_t scale) {
     return out;
 }
 
+uint64_t Fnv1a(const std::vector<uint8_t>& bytes) {
+    uint64_t hash = 0xCBF29CE484222325ull;
+    for (uint8_t b : bytes) hash = (hash ^ b) * 0x100000001B3ull;
+    return hash;
+}
+
 // The sheet with the health wheel, whose blades are shaded pictures cut out along smooth curves: their shading next to
 // the cut would pull the edges Enlarge finds about, so the outline and the colours are enlarged apart.
 bool WheelSheet(const Job& job) {
     constexpr uint32_t kSide = 256;
-    constexpr uint64_t kBytes = 0x9E757989A817FDEEull;  // FNV-1a of them
-    if (job.d.format != kA8R8G8B8 || job.d.width != kSide || job.d.height != kSide) return false;
-    uint64_t bytes = 0xCBF29CE484222325ull;
-    for (uint8_t b : job.bytes) bytes = (bytes ^ b) * 0x100000001B3ull;
-    return bytes == kBytes;
+    constexpr uint64_t kBytes = 0x9E757989A817FDEEull;
+    return job.d.format == kA8R8G8B8 && job.d.width == kSide && job.d.height == kSide && Fnv1a(job.bytes) == kBytes;
 }
+
+// The sheet of the magazines' rounds, rows of them a few texels high: cut firm they turn into odd shapes, so they stay
+// the game's own.
+bool AmmoSheet(const Job& job) {
+    constexpr uint32_t kDxt1 = 0x0C, kWidth = 64, kHeight = 256;
+    constexpr uint64_t kBytes = 0xC088029F86A868EFull;
+    return job.d.format == kDxt1 && job.d.width == kWidth && job.d.height == kHeight && Fnv1a(job.bytes) == kBytes;
+}
+
+// the wheel's sheet has one more row of rounds, at its right side: drawn over out as the game shows its own texels,
+// each channel straight from one to the next
+void KeepRounds(const Picture& p, uint32_t scale, Picture& out) {
+    constexpr uint32_t kFrom = 215;  // the sheet is empty there
+    auto place = [&](uint32_t at, uint32_t size) {
+        return std::clamp((float(at) + 0.5f) / float(scale) - 0.5f, 0.0f, float(size - 1));
+    };
+    for (uint32_t y = 0; y < out.h; y++) {
+        float v = place(y, p.h);
+        uint32_t y0 = uint32_t(v), y1 = std::min(y0 + 1, p.h - 1);
+        for (uint32_t x = kFrom * scale; x < out.w; x++) {
+            float u = place(x, p.w);
+            uint32_t x0 = uint32_t(u), x1 = std::min(x0 + 1, p.w - 1);
+            uint32_t mixed = 0;
+            for (uint32_t shift = 0; shift < 32; shift += 8) {
+                auto texel = [&](uint32_t tx, uint32_t ty) { return float(p.px[size_t(ty) * p.w + tx] >> shift & 0xFF); };
+                float top = std::lerp(texel(x0, y0), texel(x1, y0), u - float(x0));
+                float bottom = std::lerp(texel(x0, y1), texel(x1, y1), u - float(x0));
+                mixed |= uint32_t(std::lround(std::lerp(top, bottom, v - float(y0)))) << shift;
+            }
+            out.px[size_t(y) * out.w + x] = mixed;
+        }
+    }
+}
+
+// The wheel's parts, where the HUD puts them (its slot 1) and where they lie on the sheet, in pixels of 640x480.
+struct WheelPart {
+    float x, y;      // on the screen
+    uint32_t u, v;   // on the sheet
+    uint32_t w, h;
+};
+constexpr WheelPart kBlades[] = {{76, 350, 101, 59, 35, 49}, {54, 356, 96, 3, 37, 51},  {55, 383, 47, 218, 51, 38},
+                                 {67, 394, 49, 176, 47, 42}, {101, 384, 48, 125, 33, 51}, {98, 375, 47, 84, 42, 39},
+                                 {86, 353, 46, 49, 50, 30}};
+// two of them share the row at 105, where the end of one would show beside the other: it stays empty
+constexpr WheelPart kGoldBlades[] = {{76, 357, 47, 2, 29, 43},  {61, 363, 2, 173, 30, 44}, {62, 391, 1, 142, 45, 29},
+                                     {76, 395, 1, 106, 38, 33}, {107, 384, 0, 63, 23, 42}, {97, 375, 1, 30, 36, 32},
+                                     {85, 357, 1, 1, 43, 27}};
+constexpr WheelPart kGoldDisc = {82, 375, 5, 219, 32, 32};
+constexpr WheelPart kRing = {54, 349, 102, 113, 85, 86};
+constexpr float kRingShownWide = 87;  // the HUD draws it wider than it is
+// all its circles have one middle, the ring's
+constexpr float kWheelX = 97.37f, kWheelY = 392.0f;
 
 // draws the wheel's parts over out, the sheet enlarged as any picture
 void EnlargeWheel(const Picture& p, uint32_t scale, Picture& out) {
-    // the parts are left of the bullets and the bar; the golden disc's lie apart from the others
+    // the parts are left of the bullets and the bar
     auto wheel = [](uint32_t x, uint32_t y) { return x < 188 && (x < 184 || y >= 112); };
-    auto golden = [](uint32_t x, uint32_t y) { return x < 46 || (x < 90 && y < 46); };
-    // how covered a pixel is at the outline; the disc's parts reach a little further, so that no gap shows between them
+    // how covered a pixel is at the outline; the golden parts reach a little further, so that no gap shows between them
     constexpr float kCut = 0.5f, kGoldenCut = 0.35f;
     constexpr float kSolid = 0.95f, kOutlineBlur = 0.45f, kColourBlur = 0.3f, kSlope = 0.9f;
 
@@ -397,16 +453,106 @@ void EnlargeWheel(const Picture& p, uint32_t scale, Picture& out) {
         for (size_t i = 0; i < large.size(); i++) channel[c][i] = large[i][c];
         Smooth(channel[c], int(out.w), int(out.h), (c == 3 ? kOutlineBlur : kColourBlur) * float(scale));
     }
+    // at a place on the sheet, between the pixels
+    auto at = [&](size_t c, float u, float v) {
+        float x = std::clamp(u * float(scale) - 0.5f, 0.0f, float(out.w) - 1.001f);
+        float y = std::clamp(v * float(scale) - 0.5f, 0.0f, float(out.h) - 1.001f);
+        size_t i = size_t(y) * out.w + size_t(x);
+        float fx = x - std::floor(x), fy = y - std::floor(y);
+        const std::vector<float>& f = channel[c];
+        return std::lerp(std::lerp(f[i], f[i + 1], fx), std::lerp(f[i + out.w], f[i + out.w + 1], fx), fy);
+    };
+    auto covered = [&](const WheelPart& part, float x, float y) {
+        float u = x - part.x, v = y - part.y;
+        bool inside = u >= 0 && v >= 0 && u < float(part.w) && v < float(part.h);
+        return inside ? at(3, float(part.u) + u, float(part.v) + v) : 0.0f;
+    };
+    auto put = [&](uint32_t x, uint32_t y, float u, float v, float a) {
+        float c[] = {at(0, u, v), at(1, u, v), at(2, u, v)};
+        out.px[size_t(y) * out.w + x] = Pack({c[0] * a, c[1] * a, c[2] * a, a, c[0], c[1], c[2]}, 1.0f);
+    };
+    // how much of a pixel is on the inner side of an edge, by its distance in texels
+    auto edge = [&](float inside) { return std::clamp(inside * float(scale) + 0.5f, 0.0f, 1.0f); };
+
     for (uint32_t y = 0; y < out.h; y++) {
         for (uint32_t x = 0; x < out.w; x++) {
-            if (!wheel(x / scale, y / scale)) continue;
-            size_t i = size_t(y) * out.w + x;
-            float cut = golden(x / scale, y / scale) ? kGoldenCut : kCut;
-            float a = std::clamp((channel[3][i] - cut) * float(scale) * kSlope + 0.5f, 0.0f, 1.0f);
-            out.px[i] = Pack({channel[0][i] * a, channel[1][i] * a, channel[2][i] * a, a, channel[0][i], channel[1][i],
-                              channel[2][i]}, 1.0f);
+            if (wheel(x / scale, y / scale)) put(x, y, (float(x) + 0.5f) / float(scale), (float(y) + 0.5f) / float(scale), 0);
         }
     }
+
+    // Seven blades lie round the hole. Their ends on the sheet are a texel or so off the circles they are meant for, so
+    // each direction is stretched to bring them a little past these, and the circles cut them.
+    auto blades = [&](std::span<const WheelPart> parts, float cut, float hole, float rim) {
+        constexpr size_t kDirections = 720;
+        constexpr float kPast = 0.3f, kReach = 6.0f;  // the stretch ends that far from the circles
+        constexpr float kStep = 0.05f, kFarthest = 46, kTau = 6.2831853f;
+        std::array<float, kDirections> first, last;
+        for (size_t d = 0; d < kDirections; d++) {
+            float angle = float(d) * kTau / float(kDirections), dx = std::cos(angle), dy = std::sin(angle);
+            auto drawn = [&](float r) {
+                return std::any_of(parts.begin(), parts.end(), [&](const WheelPart& part) {
+                    return covered(part, kWheelX + dx * r, kWheelY + dy * r) > cut;
+                });
+            };
+            first[d] = hole - 3;
+            while (first[d] < hole + 3 && !drawn(first[d])) first[d] += kStep;
+            last[d] = std::min(rim + 4, kFarthest);
+            while (last[d] > rim - 4 && !drawn(last[d])) last[d] -= kStep;
+        }
+        for (const WheelPart& part : parts) {
+            for (uint32_t y = part.v * scale; y < (part.v + part.h) * scale; y++) {
+                for (uint32_t x = part.u * scale; x < (part.u + part.w) * scale; x++) {
+                    float dx = (float(x) + 0.5f) / float(scale) - float(part.u) + part.x - kWheelX;
+                    float dy = (float(y) + 0.5f) / float(scale) - float(part.v) + part.y - kWheelY;
+                    float r = std::hypot(dx, dy);
+                    if (r < hole - 1 || r > rim + 1) continue;
+                    float turn = std::atan2(dy, dx) / kTau * float(kDirections) + float(kDirections);
+                    size_t d = size_t(turn);
+                    float between = turn - float(d);
+                    auto end = [&](const std::array<float, kDirections>& ends) {
+                        return std::lerp(ends[d % kDirections], ends[(d + 1) % kDirections], between);
+                    };
+                    float from = r;
+                    if (float start = hole - kPast; r < hole + kReach) {
+                        from = std::lerp(end(first), hole + kReach, (r - start) / (kReach + kPast));
+                    } else if (float stop = rim + kPast; r > rim - kReach) {
+                        from = std::lerp(end(last), rim - kReach, (stop - r) / (kReach + kPast));
+                    }
+                    float sx = kWheelX + dx * from / r, sy = kWheelY + dy * from / r;
+                    float a = std::clamp((covered(part, sx, sy) - cut) * float(scale) * kSlope + 0.5f, 0.0f, 1.0f);
+                    put(x, y, sx - part.x + float(part.u), sy - part.y + float(part.v),
+                        a * edge(r - hole) * edge(rim - r));
+                }
+            }
+        }
+    };
+    constexpr float kRingInner = 40.75f, kRingOuter = 42.9f;
+    constexpr float kHole = 15.4f, kGoldHole = 14.9f, kGoldRim = 34.7f, kDiscRim = 15.1f;
+    blades(kBlades, kCut, kHole, kRingInner + 0.1f);
+    blades(kGoldBlades, kGoldenCut, kGoldHole, kGoldRim);
+
+    // the disc in the middle, whose picture is a little off it
+    constexpr float kDiscX = 97.15f, kDiscY = 391.32f;
+    auto circle = [&](const WheelPart& part, float wide, auto&& draw) {
+        for (uint32_t y = part.v * scale; y < (part.v + part.h) * scale; y++) {
+            for (uint32_t x = part.u * scale; x < (part.u + part.w) * scale; x++) {
+                float dx = ((float(x) + 0.5f) / float(scale) - float(part.u)) * wide + part.x - kWheelX;
+                float dy = (float(y) + 0.5f) / float(scale) - float(part.v) + part.y - kWheelY;
+                draw(x, y, dx, dy, std::hypot(dx, dy));
+            }
+        }
+    };
+    circle(kGoldDisc, 1, [&](uint32_t x, uint32_t y, float dx, float dy, float r) {
+        put(x, y, kDiscX + dx - kGoldDisc.x + float(kGoldDisc.u), kDiscY + dy - kGoldDisc.y + float(kGoldDisc.v),
+            edge(kDiscRim - r));
+    });
+
+    constexpr float kRingWide = kRingShownWide / float(kRing.w), kRingMiddle = (kRingInner + kRingOuter) / 2;
+    circle(kRing, kRingWide, [&](uint32_t x, uint32_t y, float dx, float dy, float r) {
+        float to = kRingMiddle / std::max(r, 1.0f);
+        put(x, y, (kWheelX + dx * to - kRing.x) / kRingWide + float(kRing.u), kWheelY + dy * to - kRing.y + float(kRing.v),
+            edge(r - kRingInner) * edge(kRingOuter - r));
+    });
 }
 
 // the texels as they are, for an atlas whose buttons alone are drawn anew
@@ -458,13 +604,16 @@ uint32_t Scale(const TextureDesc& d) {
 Image Make(const Job& job) {
     Image out;
     Picture texels;
-    if (!Decode(job, texels)) return out;
+    if (AmmoSheet(job) || !Decode(job, texels)) return out;
     uint32_t scale = Scale(job.d);
     Picture p;
     if (job.enlarge) {
         p = Font(job.d) ? EnlargeFont(texels, scale) : Enlarge(texels, scale);
         DrawIcon(job.d, job.bytes, texels.px, scale, p.px);
-        if (WheelSheet(job)) EnlargeWheel(texels, scale, p);
+        if (WheelSheet(job)) {
+            EnlargeWheel(texels, scale, p);
+            KeepRounds(texels, scale, p);
+        }
     } else {
         p = Repeat(texels, scale);
     }
