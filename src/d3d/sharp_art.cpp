@@ -348,15 +348,51 @@ Picture Enlarge(const Picture& p, uint32_t scale) {
     return out;
 }
 
+uint64_t Fnv1a(const std::vector<uint8_t>& bytes) {
+    uint64_t hash = 0xCBF29CE484222325ull;
+    for (uint8_t b : bytes) hash = (hash ^ b) * 0x100000001B3ull;
+    return hash;
+}
+
 // The sheet with the health wheel, whose blades are shaded pictures cut out along smooth curves: their shading next to
 // the cut would pull the edges Enlarge finds about, so the outline and the colours are enlarged apart.
 bool WheelSheet(const Job& job) {
     constexpr uint32_t kSide = 256;
-    constexpr uint64_t kBytes = 0x9E757989A817FDEEull;  // FNV-1a of them
-    if (job.d.format != kA8R8G8B8 || job.d.width != kSide || job.d.height != kSide) return false;
-    uint64_t bytes = 0xCBF29CE484222325ull;
-    for (uint8_t b : job.bytes) bytes = (bytes ^ b) * 0x100000001B3ull;
-    return bytes == kBytes;
+    constexpr uint64_t kBytes = 0x9E757989A817FDEEull;
+    return job.d.format == kA8R8G8B8 && job.d.width == kSide && job.d.height == kSide && Fnv1a(job.bytes) == kBytes;
+}
+
+// The sheet of the magazines' rounds, rows of them a few texels high: cut firm they turn into odd shapes, so they stay
+// the game's own.
+bool AmmoSheet(const Job& job) {
+    constexpr uint32_t kDxt1 = 0x0C, kWidth = 64, kHeight = 256;
+    constexpr uint64_t kBytes = 0xC088029F86A868EFull;
+    return job.d.format == kDxt1 && job.d.width == kWidth && job.d.height == kHeight && Fnv1a(job.bytes) == kBytes;
+}
+
+// the wheel's sheet has one more row of rounds, at its right side: drawn over out as the game shows its own texels,
+// each channel straight from one to the next
+void KeepRounds(const Picture& p, uint32_t scale, Picture& out) {
+    constexpr uint32_t kFrom = 215;  // the sheet is empty there
+    auto place = [&](uint32_t at, uint32_t size) {
+        return std::clamp((float(at) + 0.5f) / float(scale) - 0.5f, 0.0f, float(size - 1));
+    };
+    for (uint32_t y = 0; y < out.h; y++) {
+        float v = place(y, p.h);
+        uint32_t y0 = uint32_t(v), y1 = std::min(y0 + 1, p.h - 1);
+        for (uint32_t x = kFrom * scale; x < out.w; x++) {
+            float u = place(x, p.w);
+            uint32_t x0 = uint32_t(u), x1 = std::min(x0 + 1, p.w - 1);
+            uint32_t mixed = 0;
+            for (uint32_t shift = 0; shift < 32; shift += 8) {
+                auto texel = [&](uint32_t tx, uint32_t ty) { return float(p.px[size_t(ty) * p.w + tx] >> shift & 0xFF); };
+                float top = std::lerp(texel(x0, y0), texel(x1, y0), u - float(x0));
+                float bottom = std::lerp(texel(x0, y1), texel(x1, y1), u - float(x0));
+                mixed |= uint32_t(std::lround(std::lerp(top, bottom, v - float(y0)))) << shift;
+            }
+            out.px[size_t(y) * out.w + x] = mixed;
+        }
+    }
 }
 
 // The wheel's parts, where the HUD puts them (its slot 1) and where they lie on the sheet, in pixels of 640x480.
@@ -568,13 +604,16 @@ uint32_t Scale(const TextureDesc& d) {
 Image Make(const Job& job) {
     Image out;
     Picture texels;
-    if (!Decode(job, texels)) return out;
+    if (AmmoSheet(job) || !Decode(job, texels)) return out;
     uint32_t scale = Scale(job.d);
     Picture p;
     if (job.enlarge) {
         p = Font(job.d) ? EnlargeFont(texels, scale) : Enlarge(texels, scale);
         DrawIcon(job.d, job.bytes, texels.px, scale, p.px);
-        if (WheelSheet(job)) EnlargeWheel(texels, scale, p);
+        if (WheelSheet(job)) {
+            EnlargeWheel(texels, scale, p);
+            KeepRounds(texels, scale, p);
+        }
     } else {
         p = Repeat(texels, scale);
     }
