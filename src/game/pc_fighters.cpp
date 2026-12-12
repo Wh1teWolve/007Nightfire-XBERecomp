@@ -296,10 +296,20 @@ X86_FUNC(sub_0006B500) {
     kernel::Return(ctx, slot ? ours : host, 0);
 }
 
+// the sprite's picture by what 0x6B500 found, all of it, as 0x6B670 sets it
+void ShowPicture(uint32_t sprite, uint32_t found) {
+    W32(sprite + 0x0C, R32(found));
+    for (uint32_t size : {0x28, 0x2C, 0x34}) W32(sprite + size, R32(found + 4));  // u16 width and height
+}
+
 // a menu's sprite given a picture, cdecl (sprite, id): the host's, then ours in its slot
 X86_EXTERN_FUNC(__imp__sub_0006B670);
 X86_FUNC(sub_0006B670) {
     uint32_t sprite = R32(ctx.esp + 4), id = R32(ctx.esp + 8), i = id - kFirstPicture;
+    if (uint32_t found = game::KeyTexture(id)) {
+        ShowPicture(sprite, found);
+        return kernel::Return(ctx, 1, 0);
+    }
     bool map = !game::PcMapPicture(id).empty();
     if (i >= kPictures && !map) {
         __imp__sub_0006B670(ctx, base);

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "common/menu.h"
@@ -16,6 +17,7 @@
 #include "common/recomp_pages.h"
 #include "common/translations.h"
 #include "core/log.h"
+#include "game/achievements_screen.h"
 #include "game/checkpoints.h"
 #include "game/custom_layout.h"
 #include "game/options_menu.h"
@@ -52,6 +54,8 @@ constexpr uint32_t kId = 0x18;
 constexpr uint32_t kRect = 0x70;  // s16 x, y, w, h from the page's origin
 constexpr uint32_t kEventSlots = 0x7C;  // animations played on focus, press and the like
 constexpr uint32_t kEventSlotCount = 6;
+constexpr uint32_t kPageWidgets = 0x94;
+constexpr uint32_t kPageLink = 0xA0;  // dwords from a widget's start to its link
 constexpr uint32_t kPageFocus = 0xAC;
 constexpr uint32_t kPageNav = 0xC0;  // the directions the dpad moves the menu's cursor in (0x94400)
 constexpr uint32_t kNoNav = 0;
@@ -191,6 +195,7 @@ struct Tab {
     float strip_left = 0.0f;
     float strip_right = 0.0f;
     bool shown = false;
+    bool away = false;  // on the achievements' page, to come back to the categories as they were
     app::RecompPages pages;
     uint32_t frame = 0;  // the page's updates
     uint32_t pressed_frame = UINT32_MAX;  // A comes from the tab and the list both: one press an update
@@ -462,13 +467,14 @@ void ShowTab(X86Context& ctx, uint32_t player, bool shown) {
 void OpenTab(X86Context& ctx, uint32_t player, uint32_t page) {
     bool fresh = page != g_tab.page;
     g_tab.page = page;
-    g_tab.pages.Open();
+    bool back = std::exchange(g_tab.away, false) && !fresh;  // from the achievements' page, the focus still the list's
+    if (!back) g_tab.pages.Open();
     SetCheckpoints(ctx);
     LatchStockParts(ctx);
     LayOutTabs(ctx, player, fresh);
     uint32_t focus = R32(page + kPageFocus);
     bool focused = focus && R32(focus + kId) == kPauseWidgets && R32(focus + kSub) == kRecompTab;
-    ShowTab(ctx, player, focused);
+    ShowTab(ctx, player, focused || back);
 }
 
 // Input.
@@ -483,6 +489,10 @@ void Press(X86Context& ctx, uint32_t player) {
     if (pressed == Pressed::Opened || pressed == Pressed::Restored) ApplyLevel(ctx, player);
     if (pressed == Pressed::Stepped) PlayStep(ctx, 1);
     if (pressed == Pressed::Photo) game::RequestPhotoMode();
+    if (pressed == Pressed::Achievements) {
+        g_tab.away = true;
+        game::OpenAchievementsScreen(ctx, player);
+    }
     if (pressed == Pressed::Picked) game::LoadCheckpoint(ctx, player, g_tab.pages.picked());
 }
 
@@ -605,7 +615,26 @@ bool CheckpointAnswered(X86Context& ctx, uint32_t player) {
     return true;
 }
 
+// a widget of the page by its id and sub, without the guest's code
+uint32_t FindPauseWidget(uint32_t page, uint32_t sub) {
+    uint32_t w = R32(page + kPageWidgets);
+    if (w) w -= R32(page + kPageLink) * 4;
+    for (; w; w = R32(w)) {
+        if (R32(w + kId) == kPauseWidgets && R32(w + kSub) == sub) return w;
+    }
+    return 0;
+}
+
 }  // namespace
+
+bool game::PauseGoesBack() {
+    uint32_t page = R32(kRecords + kRecordPage);
+    if (!page) return false;
+    if (R32(page + kId) != kPauseId) return true;
+    if (g_tab.shown) return g_tab.pages.level() != Level::Categories;
+    uint32_t answers = FindPauseWidget(page, kAnswers);  // a question is up
+    return answers && !(G<uint8_t>(answers + kFlags) & kHidden);
+}
 
 // a message to a widget of the page, cdecl (player, id, sub, message, a, b)
 X86_EXTERN_FUNC(__imp__sub_000728F0);

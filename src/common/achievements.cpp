@@ -46,21 +46,22 @@ struct Mission {
     const char* name;
     uint32_t level;
     bool bond_moves;  // it has some to find
+    uint32_t image;   // the mission menu's of it
 };
 constexpr int kMissionCount = 12;
 constexpr std::array<Mission, kMissionCount> kMissions = {{
-    {"paris_prelude", "Paris Prelude", 0x09000001, false},
-    {"the_exchange", "The Exchange", 0x07000005, true},
-    {"alpine_escape", "Alpine Escape", 0x09000005, true},
-    {"enemies_vanquished", "Enemies Vanquished", 0x09000006, true},
-    {"double_cross", "Double Cross", 0x07000001, true},
-    {"night_shift", "Night Shift", 0x07000009, true},
-    {"chain_reaction", "Chain Reaction", 0x0700000C, true},
-    {"phoenix_fire", "Phoenix Fire", 0x07000011, true},
-    {"deep_descent", "Deep Descent", 0x09000002, true},
-    {"island_infiltration", "Island Infiltration", 0x09000003, true},
-    {"countdown", "Countdown", 0x07000014, true},
-    {"equinox", "Equinox", 0x0700001B, false},
+    {"paris_prelude", "Paris Prelude", 0x09000001, false, 0x03000085},
+    {"the_exchange", "The Exchange", 0x07000005, true, 0x03000084},
+    {"alpine_escape", "Alpine Escape", 0x09000005, true, 0x030000B0},
+    {"enemies_vanquished", "Enemies Vanquished", 0x09000006, true, 0x030000B2},
+    {"double_cross", "Double Cross", 0x07000001, true, 0x0300008C},
+    {"night_shift", "Night Shift", 0x07000009, true, 0x0300008E},
+    {"chain_reaction", "Chain Reaction", 0x0700000C, true, 0x0300008D},
+    {"phoenix_fire", "Phoenix Fire", 0x07000011, true, 0x0300008F},
+    {"deep_descent", "Deep Descent", 0x09000002, true, 0x030000AE},
+    {"island_infiltration", "Island Infiltration", 0x09000003, true, 0x030000AF},
+    {"countdown", "Countdown", 0x07000014, true, 0x03000151},
+    {"equinox", "Equinox", 0x0700001B, false, 0x03000142},
 }};
 constexpr int kLastMission = kMissionCount - 1;
 constexpr uint32_t kMissionPoints = 10;
@@ -97,17 +98,18 @@ struct Feat {
     const char* description;
     uint32_t points;
     bool (*met)(int mission);
+    uint32_t image;
     uint32_t medal = 0;  // counted towards every mission's
 };
 constexpr Feat kFeats[] = {
-    {"gold_standard", "Gold Standard", "Earn a gold medal on any mission.", 10, Gold},
-    {"platinum_standard", "Platinum Standard", "Earn a platinum medal on any mission.", 25, Platinum},
-    {"golden_service", "Golden Service", "Hold a gold medal on every mission.", 50, AllGold, kGoldTarget},
-    {"platinum_service", "Platinum Service", "Hold a platinum medal on every mission.", 100, AllPlatinum,
+    {"gold_standard", "Gold Standard", "Earn a gold medal on any mission.", 10, Gold, 0x0300013E},
+    {"platinum_standard", "Platinum Standard", "Earn a platinum medal on any mission.", 25, Platinum, 0x0300013F},
+    {"golden_service", "Golden Service", "Hold a gold medal on every mission.", 50, AllGold, 0x030000ED, kGoldTarget},
+    {"platinum_service", "Platinum Service", "Hold a platinum medal on every mission.", 100, AllPlatinum, 0x0300019C,
      kPlatinumTarget},
-    {"double_o", "Double-O Status", "Complete any mission on 00 Agent.", 10, As00Agent},
-    {"licensed_to_thrill", "Licensed to Thrill", "Complete Equinox on 00 Agent.", 50, LastAs00Agent},
-    {"bond_moves", "Shaken, Not Stirred", "Find every Bond Move in a mission.", 10, AllBondMoves},
+    {"double_o", "Double-O Status", "Complete any mission on 00 Agent.", 10, As00Agent, 0x030000A7},
+    {"licensed_to_thrill", "Licensed to Thrill", "Complete Equinox on 00 Agent.", 50, LastAs00Agent, 0x03000194},
+    {"bond_moves", "Shaken, Not Stirred", "Find every Bond Move in a mission.", 10, AllBondMoves, 0x03000147},
 };
 constexpr size_t kCount = kMissionCount + std::size(kFeats);
 
@@ -213,6 +215,7 @@ std::vector<Achievement> Achievements() {
         a.title = TitleOf(i);
         a.description = mission ? "Complete " + a.title + "." : kFeats[i - kMissionCount].description;
         a.points = PointsOf(i);
+        a.image = mission ? kMissions[i].image : kFeats[i - kMissionCount].image;
         a.when = g_when[i];
         a.unlocked = !a.when.empty();
         uint32_t medal = mission ? 0 : kFeats[i - kMissionCount].medal;

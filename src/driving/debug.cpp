@@ -35,6 +35,7 @@ bool KeepsHealth(uint32_t car) {
 bool game::HasNoclip() { return false; }
 
 bool game::ScoresMissions() { return false; }
+bool game::HasAchievementsScreen() { return false; }
 
 bool game::HasPhotoMode() { return false; }
 void game::RequestPhotoMode() {}

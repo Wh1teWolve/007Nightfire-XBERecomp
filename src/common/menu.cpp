@@ -57,7 +57,6 @@ constexpr int kAchievementsPage = 3;
 constexpr int kDebugPage = 4;
 int PageCount() { return game::kDebug ? int(std::size(kPages)) : kDebugPage; }
 int g_page = 0;
-std::atomic<bool> g_select_page{false};  // g_page was set from outside the panel: its tab goes with it
 
 // the key binding in progress: its keys must be let go before the next press binds
 struct Capture {
@@ -1665,7 +1664,6 @@ void DrawTabs() {
     // a selection made here shows from the next frame, the tab drawn this one still reads as selected
     int step = TabStep();
     bool stepped = step != 0 && BindingSettled();
-    bool selected = g_select_page.exchange(false);
     if (stepped) g_page = StepIndex(g_page, step, PageCount());
     ImGui::PushStyleColor(ImGuiCol_Tab, kField);
     ImGui::PushStyleColor(ImGuiCol_TabHovered, kFieldHovered);
@@ -1676,7 +1674,7 @@ void DrawTabs() {
         int count = PageCount();
         float spacing = ImGui::GetStyle().ItemInnerSpacing.x * float(count - 1);
         float width = (ImGui::GetContentRegionAvail().x - spacing) / float(count);
-        for (int page = 0; page < count; page++) DrawTab(page, width, stepped || selected);
+        for (int page = 0; page < count; page++) DrawTab(page, width, stepped);
         ImGui::EndTabBar();
     }
     ImGui::PopStyleVar();
@@ -1886,12 +1884,6 @@ void ToggleMenu() {
     CancelCapture();
     input::Settle();
     RefreshCursor();
-}
-
-void OpenAchievements() {
-    g_page = kAchievementsPage;
-    g_select_page = true;
-    if (!MenuOpen()) ToggleMenu();
 }
 
 void ToggleTextureReplacement() {

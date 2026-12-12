@@ -1,4 +1,4 @@
-// Achievements and Quit on the main menu, under CODENAMES. ACHIEVEMENTS opens the settings panel on their list; QUIT
+// Achievements and Quit on the main menu, under CODENAMES. ACHIEVEMENTS opens their page; QUIT
 // asks with the game's own popup whether to exit, and closes the game on yes. The stock buttons move up and
 // closer together so the five stay clear of the description text below them.
 //
@@ -22,7 +22,9 @@
 #include "common/menu.h"
 #include "common/translations.h"
 #include "core/log.h"
+#include "game/achievements_screen.h"
 #include "game/main_menu.h"
+#include "game/options_label.h"
 #include "game/options_menu.h"
 #include "game/pc_fighters.h"
 #include "game/pc_guns.h"
@@ -72,7 +74,10 @@ constexpr uint32_t kAnswerYes = 3;
 constexpr uint32_t kDefSize = 0x24;
 constexpr uint32_t kDefId = 0x00;
 constexpr uint32_t kDefY = 0x1A;  // s16, from the page's top
+constexpr uint32_t kDefH = 0x1E;  // s16
 constexpr int16_t kRowPitch = 27;  // the game's is 32, too much for five
+// up and down only go to a button clear of the one they leave (0x734D0), so a row ends before the next
+constexpr int16_t kRowHeight = kRowPitch - 1;
 constexpr int16_t kRowCloser = 32 - kRowPitch;
 constexpr int16_t kLift = 32;  // the first button's, just under the logo
 
@@ -144,6 +149,7 @@ uint32_t Lifted(uint32_t def) {
     std::memcpy(kernel::HostPtr(copy), kernel::HostPtr(def), kDefSize);
     uint32_t row = R32(def + kDefId) - kFirstButtonId;
     G<int16_t>(copy + kDefY) = int16_t(G<int16_t>(copy + kDefY) - kLift - kRowCloser * int16_t(row));
+    G<int16_t>(copy + kDefH) = kRowHeight;
     return copy;
 }
 
@@ -206,6 +212,7 @@ X86_FUNC(sub_00092C40) {
         Codenames codenames = std::move(g_codenames);
         g_codenames = {};
         for (uint32_t i = 0; i < kAddedCount; i++) MakeButton(ctx, record, i, codenames.sent);
+        game::MakeOptionsLabel(ctx, record);
         return;
     }
     bool stock = message == kMakeWidget && a && StockButton(R32(a + kDefId)) && BuildingMainMenu(record);
@@ -241,7 +248,7 @@ X86_FUNC(sub_00072630) {
     uint32_t id = pressed ? R32(a + kId) : 0;
     __imp__sub_00072630(ctx, base);
     if (id == kQuitId && !g_asking) AskToQuit(ctx, widget);
-    if (id == kAchievementsId && !g_asking && !app::MenuOpen()) app::OpenAchievements();
+    if (id == kAchievementsId && !g_asking && !app::MenuOpen()) game::OpenAchievementsScreen(ctx, 0);
 }
 
 // the description box follows the focus; the game's table has no line for the added buttons
