@@ -642,7 +642,17 @@ std::string StepNameColours(Settings&, int step) {
 std::string StepRadar(Settings&, int step) {
     uint32_t& radar = game::Opt().radar;
     if (step) radar = radar ? 0 : 1;
-    return radar ? "MINIMAL" : "RED (DEFAULT)";
+    return radar ? "MODERN" : "ORIGINAL (DEFAULT)";
+}
+
+constexpr const char* kRadarColours[] = {"RED (DEFAULT)", "GREEN", "BLUE", "BLACK", "GOLD"};
+
+std::string StepRadarColour(Settings&, int step) {
+    constexpr int count = int(std::size(kRadarColours));
+    uint32_t& colour = game::Opt().radar_colour;
+    if (colour >= uint32_t(count)) colour = 0;
+    if (step) colour = uint32_t(StepIndex(int(colour), step, count));
+    return kRadarColours[colour];
 }
 
 constexpr int kRadarSizeStep = 10;
@@ -779,6 +789,7 @@ enum RowId {
     kHealthBarRow,
     kNameColoursRow,
     kRadarRow,
+    kRadarColourRow,
     kRadarSizeRow,
     kFmvScaleRow,
     kAntiAliasingRow,
@@ -859,6 +870,7 @@ constexpr StepFn kSteps[] = {
     StepHealthBar,
     StepNameColours,
     StepRadar,
+    StepRadarColour,
     StepRadarSize,
     StepFmvScale,
     StepAntiAliasing,
@@ -958,7 +970,8 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kStrokeColourRow, "CROSSHAIR STROKE COLOUR"},
     {Kind::Value, kHealthBarRow, "SINGLE PLAYER HEALTH BAR"},
     {Kind::Value, kNameColoursRow, "MULTIPLAYER NAME COLOURS"},
-    {Kind::Value, kRadarRow, "MULTIPLAYER RADAR"},
+    {Kind::Value, kRadarRow, "MULTIPLAYER RADAR STYLE"},
+    {Kind::Value, kRadarColourRow, "MULTIPLAYER RADAR COLOUR"},
     {Kind::Value, kRadarSizeRow, "MULTIPLAYER RADAR SIZE"},
     {Kind::Heading, -1, "EFFECTS"},
     {Kind::Value, kImpactEffectsRow, "IMPACT EFFECTS"},
@@ -1251,6 +1264,7 @@ void RestoreDefaults(int page) {
     game::Opt().health_bar = game::Options{}.health_bar;
     game::Opt().name_colours = game::Options{}.name_colours;
     game::Opt().radar = game::Options{}.radar;
+    game::Opt().radar_colour = game::Options{}.radar_colour;
     game::Opt().radar_size = game::Options{}.radar_size;
     game::Opt().fps_counter = game::Options{}.fps_counter;
     game::Opt().fmv_scale = game::Options{}.fmv_scale;

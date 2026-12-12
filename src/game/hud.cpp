@@ -278,6 +278,7 @@ X86_FUNC(sub_000DB230) {
 // where the shot goes, so it moves out as far as its centered placement brings it in
 constexpr uint32_t kControllerPlayer = 0x8DE;
 constexpr uint32_t kItemX = 0x24;  // short, view pixels
+constexpr uint32_t kItemY = 0x26;
 
 X86_EXTERN_FUNC(__imp__sub_000B4B60);
 X86_FUNC(sub_000B4B60) {
@@ -334,6 +335,58 @@ void CenterOnWorld(uint32_t item, float half) {
     g_markers[item] = kCenter;
 }
 
+// 0xB2750, cdecl (item, player), puts a panel's item within the player's view, off the sides of the screen but not off
+// the line between two views, where the panels of both met. The view it goes by is made smaller there.
+constexpr uint32_t kViewTop = 0xE4;
+constexpr uint32_t kViewBottom = 0xE8;
+constexpr float kOffLine = 10;
+
+}  // namespace
+
+X86_EXTERN_FUNC(__imp__sub_000B2750);
+X86_FUNC(sub_000B2750) {
+    uint32_t index = kernel::G<uint16_t>(ctx.esp + 8);
+    uint32_t view = index < kPlayerViews ? kernel::R32(kViews + index * 4) : 0;
+    if (!view) return __imp__sub_000B2750(ctx, base);
+    struct Side {
+        uint32_t at;
+        float screen, off;
+    };
+    constexpr Side kSides[] = {{kViewLeft, 0, kOffLine},
+                               {kViewRight, kFrameWidth, -kOffLine},
+                               {kViewTop, 0, kOffLine},
+                               {kViewBottom, kFrameHeight, -kOffLine}};
+    float was[4];
+    for (int i = 0; i < 4; i++) {
+        float& side = kernel::G<float>(view + kSides[i].at);
+        was[i] = side;
+        if (std::fabs(side - kSides[i].screen) > kSlack) side += kSides[i].off;
+    }
+    __imp__sub_000B2750(ctx, base);
+    for (int i = 0; i < 4; i++) kernel::G<float>(view + kSides[i].at) = was[i];
+}
+
+// the multiplayer ammo, cdecl (player, slot, descriptor): the one panel there that does not go through 0xB2750
+X86_EXTERN_FUNC(__imp__sub_000B6270);
+X86_FUNC(sub_000B6270) {
+    uint32_t controller = kernel::R32(ctx.esp + 4);
+    uint32_t slot = kernel::R32(ctx.esp + 8);
+    __imp__sub_000B6270(ctx, base);
+    uint32_t index = uint32_t(kernel::G<int8_t>(controller + kControllerPlayer));
+    uint32_t view = index < kPlayerViews ? kernel::R32(kViews + index * 4) : 0;
+    uint32_t items = kernel::R32(slot + kSlotItems);
+    if (!view || !items) return;
+    bool above = kernel::G<float>(view + kViewBottom) < kFrameHeight - kSlack;
+    bool beside = kernel::G<float>(view + kViewRight) < kFrameWidth - kSlack;
+    for (uint32_t i = 0; i < kernel::R16(slot + kSlotItemCount); i++) {
+        uint32_t item = kernel::R32(items + i * 4);
+        if (item && above) kernel::G<int16_t>(item + kItemY) -= int16_t(kOffLine);
+        if (item && beside) kernel::G<int16_t>(item + kItemX) -= int16_t(kOffLine);
+    }
+}
+
+namespace {
+
 // The radar's place, kept from when its item was made: its size setting leaves its right and top side there. The game
 // puts the others on it by the item's place and size, so this comes before its frame.
 struct RadarPlace {
@@ -368,13 +421,14 @@ void MarkRadar(uint32_t slot, uint32_t added, uint32_t count) {
     constexpr int16_t kPlayerSquare = 4;
     uint32_t items = slot ? kernel::R32(slot + kSlotItems) : 0;
     uint32_t radar = items ? kernel::R32(items) : 0;
-    auto mark = [](uint32_t item, bool minimal, game::Sharp what) {
+    auto mark = [](uint32_t item, bool on, game::Sharp what) {
         if (!item) return;
-        if (minimal) return game::MarkSharp(item, what);
+        if (on) return game::MarkSharp(item, what);
         if (game::SharpItem(item) == what) game::ForgetSharp(item);
     };
-    bool minimal = game::Opt().radar != 0;
-    mark(radar, minimal, game::Sharp::Radar);
+    bool modern = game::Opt().radar != 0;
+    mark(radar, !modern && game::Opt().radar_colour, game::Sharp::RadarTinted);
+    mark(radar, modern, game::Sharp::Radar);
     for (uint32_t i = 0; added && i < count / 2; i++) {
         uint32_t item = kernel::R32(added + i * 4);
         if (!item) continue;
@@ -382,7 +436,9 @@ void MarkRadar(uint32_t slot, uint32_t added, uint32_t count) {
             int texels = kernel::G<int16_t>(item + kItemUw + side);
             kernel::G<int16_t>(item + kItemW + side) = int16_t(texels * RadarPercent() / 100);
         }
-        mark(item, minimal && kernel::G<int16_t>(item + kItemUw) == kPlayerSquare, game::Sharp::RadarDot);
+        bool someone = kernel::G<int16_t>(item + kItemUw) == kPlayerSquare;
+        mark(item, modern && someone, game::Sharp::RadarDot);
+        if (someone) game::ColourBlip(uint32_t(g_names_view), item);
     }
 }
 

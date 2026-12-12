@@ -361,6 +361,7 @@ const app::GameInfo app::kGame = {
                 {"health_bar", nullptr, &game::Opt().health_bar},
                 {"name_colours", nullptr, &game::Opt().name_colours},
                 {"radar", nullptr, &game::Opt().radar},
+                {"radar_colour", nullptr, &game::Opt().radar_colour},
                 {"radar_size", nullptr, &game::Opt().radar_size},
                 {"fmv_scale", nullptr, &game::Opt().fmv_scale},
                 {"hdr_output", &game::Opt().hdr_output, nullptr},
