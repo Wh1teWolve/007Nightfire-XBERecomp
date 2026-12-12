@@ -5,6 +5,7 @@
 #include "common/options.h"
 #include "d3d/occlusion.h"
 #include "game/blood.h"
+#include "game/laser_sight.h"
 #include "game/pc_guns.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -324,4 +325,5 @@ X86_FUNC(sub_00013070) {
     game::PlaceGunPoint(object, bone, position, matrix);
     int index = g_drawing ? -1 : ModelView(object);
     if (index >= 0) SquashBone(MakeSquash(ctx, index), position, matrix);
+    game::AimLaserSight(matrix);
 }
