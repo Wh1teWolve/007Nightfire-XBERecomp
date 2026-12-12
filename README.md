@@ -37,9 +37,10 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 
 ### HUD
+- **Crosshair Type** - Cross (the original), dot, ring, or cross and dot.
 - **Crosshair Colour** - Red (the original), green, cyan, blue, yellow, orange, pink, white or black.
-- **Crosshair Size** - From 50% to 300% of the original.
-- **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses. These three are for the missions on foot; the driving ones keep their own.
+- **Crosshair Size** - From 50% to 300% of the original. The crosshair settings apply in single player on foot and in multiplayer; the driving missions keep their own.
+- **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses. It is for the missions on foot.
 - The crosshair and the sniper scope are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
 
 ### Effects

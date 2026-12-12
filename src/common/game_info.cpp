@@ -337,6 +337,7 @@ const app::GameInfo app::kGame = {
                 {"invert_pad_x", &game::Opt().invert_pad_x, nullptr},
                 {"fov", nullptr, &game::Opt().fov},
                 {"viewmodel_fov", nullptr, &game::Opt().viewmodel_fov},
+                {"crosshair_type", nullptr, &game::Opt().crosshair_type},
                 {"crosshair_colour", nullptr, &game::Opt().crosshair_colour},
                 {"crosshair_size", nullptr, &game::Opt().crosshair_size},
                 {"health_bar", nullptr, &game::Opt().health_bar},

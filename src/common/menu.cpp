@@ -573,6 +573,16 @@ std::string StepFov(Settings&, int step) {
     return fov == game::kGameFov ? text + " (DEFAULT)" : text;
 }
 
+// in game::Options::crosshair_type's order
+constexpr const char* kCrosshairTypeNames[game::kCrosshairTypes] = {"CROSS (DEFAULT)", "DOT", "RING", "CROSS AND DOT"};
+
+std::string StepCrosshairType(Settings&, int step) {
+    uint32_t& type = game::Opt().crosshair_type;
+    if (type >= game::kCrosshairTypes) type = game::kCrosshairCross;
+    if (step) type = uint32_t(StepIndex(int(type), step, int(game::kCrosshairTypes)));
+    return kCrosshairTypeNames[type];
+}
+
 // in game::Options::crosshair_colour's order
 constexpr const char* kCrosshairColours[] = {"RED (DEFAULT)", "GREEN", "CYAN",  "BLUE", "YELLOW",
                                              "ORANGE",        "PINK",  "WHITE", "BLACK"};
@@ -717,6 +727,7 @@ enum RowId {
     kPadInvertXRow,
     kFovRow,
     kViewmodelFovRow,
+    kCrosshairTypeRow,
     kCrosshairColourRow,
     kCrosshairSizeRow,
     kHealthBarRow,
@@ -785,6 +796,7 @@ constexpr StepFn kSteps[] = {
     StepToggle<&game::Options::invert_pad_x>,
     StepFov<&game::Options::fov>,
     StepFov<&game::Options::viewmodel_fov>,
+    StepCrosshairType,
     StepCrosshairColour,
     StepCrosshairSize,
     StepHealthBar,
@@ -870,6 +882,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kSmaaRow, "SMAA"},
     {Kind::Value, kAnisoRow, "ANISOTROPIC FILTERING"},
     {Kind::Heading, -1, "HUD"},
+    {Kind::Value, kCrosshairTypeRow, "CROSSHAIR TYPE"},
     {Kind::Value, kCrosshairColourRow, "CROSSHAIR COLOUR"},
     {Kind::Value, kCrosshairSizeRow, "CROSSHAIR SIZE"},
     {Kind::Value, kHealthBarRow, "SINGLE PLAYER HEALTH BAR"},
@@ -1149,6 +1162,7 @@ void RestoreDefaults(int page) {
     game::Opt().skip_intros = game::Options{}.skip_intros;
     game::Opt().fov = game::Options{}.fov;
     game::Opt().viewmodel_fov = game::Options{}.viewmodel_fov;
+    game::Opt().crosshair_type = game::Options{}.crosshair_type;
     game::Opt().crosshair_colour = game::Options{}.crosshair_colour;
     game::Opt().crosshair_size = game::Options{}.crosshair_size;
     game::Opt().health_bar = game::Options{}.health_bar;

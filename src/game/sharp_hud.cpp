@@ -77,19 +77,21 @@ Picture Blank(uint32_t side) {
     return p;
 }
 
-// crosshair: the middle cross alone, or with the outer arms and the ring
+// crosshair: the game's middle cross alone, or with the outer arms and the ring; or the player's dot or ring
 struct CrossShape {
     int line;   // the lines' width
     int side;   // of the whole, as even or odd as the lines so that it has one middle
     float scale;  // pixels per texel of the game's picture
     bool ring;
+    uint32_t type;
 };
 
-CrossShape ShapeCross(float scale, bool ring) {
+CrossShape ShapeCross(float scale, bool ring, uint32_t type) {
+    if (type == game::kCrosshairDot || type == game::kCrosshairRing) ring = false;
     int line = std::max(1, int(std::lround(scale)));
     float reach = (ring ? 14.5f : 5.5f) * scale;
     int side = 2 * int(std::ceil(reach)) + (line & 1);
-    return {line, side, scale, ring};
+    return {line, side, scale, ring, type};
 }
 
 Picture DrawCross(const CrossShape& s) {
@@ -105,9 +107,14 @@ Picture DrawCross(const CrossShape& s) {
             float dx = std::fabs(float(x) + 0.5f - middle), dy = std::fabs(float(y) + 0.5f - middle);
             float along = std::max(dx, dy), across = std::min(dx, dy);
             float a = 0;
-            if (across < float(s.line) / 2) {
+            if (s.type == game::kCrosshairDot) {
+                a = In(1.5f * s.scale - std::hypot(dx, dy));
+            } else if (s.type == game::kCrosshairRing) {
+                a = In(float(s.line) / 2 - std::fabs(std::hypot(dx, dy) - 4.5f * s.scale));
+            } else if (across < float(s.line) / 2) {
                 if (along > arm0 && along < arm1) a = 1;
                 if (s.ring && along > outer0 && along < outer1) a = 1;
+                if (s.type == game::kCrosshairCrossDot && along < float(s.line) / 2) a = 1;
             }
             if (s.ring) {
                 float off = std::fabs(std::hypot(dx, dy) - 13.0f * s.scale);
@@ -397,9 +404,9 @@ bool DrawCrosshairSprite(X86Context& ctx, game::SharpSprite& s) {
     Made* made;
     int steps = int(std::lround(scale * 100));
     if (part.x < 14 && part.y < 14) {
-        CrossShape shape = ShapeCross(scale, part.w > 11);
+        CrossShape shape = ShapeCross(scale, part.w > 11, options.crosshair_type);
         w = h = uint32_t(shape.side);
-        made = Find({shape.ring ? 1 : 2, steps, 0, 0}, [&] { return DrawCross(shape); });
+        made = Find({shape.ring ? 1 : 2, steps, int(shape.type), 0}, [&] { return DrawCross(shape); });
     } else {
         w = std::max(1u, uint32_t(std::lround(float(part.w) * scale)));
         h = std::max(1u, uint32_t(std::lround(float(part.h) * scale)));
