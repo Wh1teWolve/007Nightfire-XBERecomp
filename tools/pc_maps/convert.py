@@ -531,14 +531,19 @@ def convert(bsp, routes, textures, donor, out):
             props=(6, 1000, 0, 65535, 0, 0))
     print(f"{len(pos)} corners, {len(tris)} triangles in {len(pieces)} pieces, {len(solid)} solid, {len(clip)} of clip, {len(names)} textures")
 
+    # what one stands on and cannot walk through: the walls, and the glass that does not break
+    panes = [wound(*solids[k][:2]) for k, kind in parts_made.items() if kind == STILL and len(solids.get(k, ([],))[0])]
+    print(sum(len(t) for t, _ in panes), "triangles of glass that does not break")
+    firm, firm_n = (np.concatenate(x) for x in zip((solid, solid_n), *panes))
+
     def floor(p):
         """The floor below a PC point, in metres."""
-        a, b, c = solid[:, 0], solid[:, 1], solid[:, 2]
+        a, b, c = firm[:, 0], firm[:, 1], firm[:, 2]
         p = to_xbox(p) + [0, 0.3, 0]
         xz = lambda u, v: u[..., 0] * v[..., 2] - u[..., 2] * v[..., 0]
         d0, d1, d2 = xz(b - a, p - a), xz(c - b, p - b), xz(a - c, p - c)
-        hit = (solid_n[:, 1] > 0.3) & (((d0 >= 0) & (d1 >= 0) & (d2 >= 0)) | ((d0 <= 0) & (d1 <= 0) & (d2 <= 0)))
-        y = p[1] - (((p - a[hit]) * solid_n[hit]).sum(1) / solid_n[hit][:, 1])
+        hit = (firm_n[:, 1] > 0.3) & (((d0 >= 0) & (d1 >= 0) & (d2 >= 0)) | ((d0 <= 0) & (d1 <= 0) & (d2 <= 0)))
+        y = p[1] - (((p - a[hit]) * firm_n[hit]).sum(1) / firm_n[hit][:, 1])
         y = y[y <= p[1] + 0.05]
         return np.array([p[0], y.max() if len(y) else p[1] - 1.2, p[2]])
 
@@ -638,7 +643,7 @@ def convert(bsp, routes, textures, donor, out):
         print(f"{len(points)} route points, {len(out)} links")
         return points, out
 
-    where = ground.Ground(np.concatenate([solid, clip]), np.concatenate([solid_n, clip_n]),
+    where = ground.Ground(np.concatenate([firm, clip]), np.concatenate([firm_n, clip_n]),
                           [floor(p) for p in pcbsp.waypoints(routes)[0]] + [s - [0, 1.15, 0] for s, _ in starts])
     # a start on a roof or behind a ledge, where one only gets by a jump or the grapple, keeps the computer's players there
     # for good. Others take its place, between the routes' points far from the rest
