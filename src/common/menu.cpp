@@ -24,12 +24,15 @@
 
 #include "app/app.h"
 #include "audio/output.h"
+#include "common/achievements.h"
 #include "common/game_options.h"
 #include "common/menu.h"
 #include "common/monitor.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "common/pad_binds.h"
+#include "common/photo_mode.h"
+#include "common/screenshot.h"
 #include "common/translations.h"
 #include "common/weapon_wheel.h"
 #include "gpu/backend.h"
@@ -47,12 +50,14 @@ bool g_display_held = false;
 Settings g_display;
 std::string g_display_monitor;  // the held monitor, beside g_display
 
-const char* const kPages[] = {"GAME SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "DEBUG"};
+const char* const kPages[] = {"GAME SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "ACHIEVEMENTS", "DEBUG"};
 constexpr int kInputPage = 1;
 constexpr int kPadPage = 2;
-constexpr int kDebugPage = 3;
+constexpr int kAchievementsPage = 3;
+constexpr int kDebugPage = 4;
 int PageCount() { return game::kDebug ? int(std::size(kPages)) : kDebugPage; }
 int g_page = 0;
+std::atomic<bool> g_select_page{false};  // g_page was set from outside the panel: its tab goes with it
 
 // the key binding in progress: its keys must be let go before the next press binds
 struct Capture {
@@ -762,6 +767,10 @@ enum RowId {
     kImpactSizeRow,
     kBloodRow,
     kHitSoundRow,
+    kSharpMoviesRow,
+    kTightMovementRow,
+    kSharpArtRow,
+    kXboxButtonsRow,
     kCharacterModelsRow,
     kXraySkeletonsRow,
     kXrayFilterRow,
@@ -831,6 +840,10 @@ constexpr StepFn kSteps[] = {
     StepImpactSize,
     StepToggle<&game::Options::blood>,
     StepToggle<&game::Options::hit_sound>,
+    StepToggle<&game::Options::sharp_movies>,
+    StepToggle<&game::Options::tight_movement>,
+    StepToggle<&game::Options::sharp_art>,
+    StepToggle<&game::Options::xbox_buttons>,
     StepCharacterModels,
     StepToggle<&game::Options::xray_skeletons>,
     StepToggle<&game::Options::xray_filter>,
@@ -874,6 +887,9 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kMaxFpsRow, "MAX FRAME RATE"},
     {Kind::Value, kFpsCounterRow, "FPS COUNTER"},
     {Kind::Value, kFmvScaleRow, "FMV SCALE"},
+    {Kind::Value, kSharpMoviesRow, "SHARP MOVIES"},
+    {Kind::Value, kSharpArtRow, "SHARP TEXT AND HUD"},
+    {Kind::Value, kXboxButtonsRow, "MODERN BUTTON PICTURES"},
     {Kind::Value, kColourBlindRow, "COLOUR BLIND MODE"},
     {Kind::Heading, -1, "GRAPHICS"},
     {Kind::Value, kRendererRow, "RENDERER"},
@@ -1051,6 +1067,10 @@ const std::vector<Row>& SettingsRows() {
         auto voice = std::find_if(out.begin(), out.end(), [](const Row& r) { return r.id == kVoiceVolumeRow; });
         InsertGameOptions(out, size_t(voice - out.begin()), game::OptionPlace::General);
         size_t general = IndexOfHeading(out, "GENERAL");
+        // default.xbe's alone, as nobody walks in Driving.xbe
+        if (game::ScoresMissions()) {
+            out.insert(out.begin() + std::ptrdiff_t(general), {Kind::Value, kTightMovementRow, "TIGHTER MOVEMENT"});
+        }
         InsertGameOptions(out, general, game::OptionPlace::Gameplay);
         if (HasGameOption(game::OptionPlace::Gameplay)) {
             out.insert(out.begin() + std::ptrdiff_t(general), {Kind::Heading, -1, "GAMEPLAY"});
@@ -1138,6 +1158,7 @@ void RestorePadDefaults() {
 
 void RestoreDefaults(int page) {
     CancelCapture();
+    if (page == kAchievementsPage) return;
     if (page == kInputPage) {
         RestoreMouseDefaults();
         return;
@@ -1168,6 +1189,10 @@ void RestoreDefaults(int page) {
     game::Opt().health_bar = game::Options{}.health_bar;
     game::Opt().fps_counter = game::Options{}.fps_counter;
     game::Opt().fmv_scale = game::Options{}.fmv_scale;
+    game::Opt().sharp_movies = game::Options{}.sharp_movies;
+    game::Opt().sharp_art = game::Options{}.sharp_art;
+    game::Opt().xbox_buttons = game::Options{}.xbox_buttons;
+    game::Opt().tight_movement = game::Options{}.tight_movement;
     game::Opt().hdr_output = game::Options{}.hdr_output;
     game::Opt().colour_blind = game::Options{}.colour_blind;
     game::Opt().msaa = game::Options{}.msaa;
@@ -1479,6 +1504,29 @@ void DrawRow(const Row& row) {
     }
 }
 
+// The achievements, to read: title left, when it was unlocked or how far it is right, the description in the hint line.
+
+std::string g_achievement_hint;  // the focused one's
+
+void DrawAchievements() {
+    std::vector<game::Achievement> list = game::Achievements();
+    g_achievement_hint.clear();
+    DrawHeading(game::AchievementsSummary(list).c_str());
+    for (const game::Achievement& a : list) {
+        RowLayout row = MeasureRow();
+        ImGui::PushID(a.title.c_str());
+        DrawNavStop(row);
+        if (ImGui::IsItemFocused() || (g_achievement_hint.empty() && ImGui::IsItemHovered())) {
+            g_achievement_hint = a.description + " " + std::to_string(a.points) + " points";
+        }
+        if (!a.unlocked) ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+        DrawLabel(row, a.title.c_str());
+        DrawValueText(row, (a.unlocked ? a.when : a.state).c_str());
+        if (!a.unlocked) ImGui::PopStyleColor();
+        EndRow(row);
+    }
+}
+
 // Pages. LB and RB step the tabs, one tab a page as wide as they share the line.
 
 int TabStep() {
@@ -1503,6 +1551,7 @@ void DrawTabs() {
     // a selection made here shows from the next frame, the tab drawn this one still reads as selected
     int step = TabStep();
     bool stepped = step != 0 && BindingSettled();
+    bool selected = g_select_page.exchange(false);
     if (stepped) g_page = StepIndex(g_page, step, PageCount());
     ImGui::PushStyleColor(ImGuiCol_Tab, kField);
     ImGui::PushStyleColor(ImGuiCol_TabHovered, kFieldHovered);
@@ -1513,7 +1562,7 @@ void DrawTabs() {
         int count = PageCount();
         float spacing = ImGui::GetStyle().ItemInnerSpacing.x * float(count - 1);
         float width = (ImGui::GetContentRegionAvail().x - spacing) / float(count);
-        for (int page = 0; page < count; page++) DrawTab(page, width, stepped);
+        for (int page = 0; page < count; page++) DrawTab(page, width, stepped || selected);
         ImGui::EndTabBar();
     }
     ImGui::PopStyleVar();
@@ -1536,6 +1585,8 @@ void DrawHint() {
         hint = "Press a key or mouse button to bind, Escape cancels";
     } else if (g_page == kInputPage && g_hovered_box >= 0) {
         hint = "Right click or Delete clears the key";
+    } else if (g_page == kAchievementsPage) {
+        hint = g_achievement_hint.c_str();
     } else if (g_page == kDebugPage) {
         hint = "Enter or a click loads the level, from the main menu or in game";
     }
@@ -1575,6 +1626,66 @@ struct PanelStyle {
     }
 };
 
+constexpr float kPhotoScale = 1.2f;
+constexpr float kPhotoValueAt = 16.0f;  // ems across
+constexpr float kNoticeScale = 1.5f;  // the panel's text is small to glance at
+
+// a line of its own over the game, which takes no input: at is the part of the frame across and down it hangs from
+void DrawNotice(const char* id, ImVec2 at, const std::string& heading, const std::string& text) {
+    float em = ImGui::GetFontSize();
+    ImVec2 size = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(size.x * at.x + em * (0.5f - at.x) * 2, size.y * at.y + em), ImGuiCond_Always,
+                            ImVec2(at.x, 0));
+    PanelStyle style;
+    constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                        ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin(id, nullptr, kFlags)) {
+        ImGui::SetWindowFontScale(kNoticeScale);
+        if (!heading.empty()) ImGui::TextColored(kHeading, "%s", heading.c_str());
+        ImGui::TextUnformatted(text.c_str());
+    }
+    ImGui::End();
+}
+
+void DrawNotices() {
+    std::string title;
+    uint32_t points = 0;
+    if (game::UnlockToShow(title, points)) {
+        DrawNotice("##unlock", ImVec2(1, 0), game::PanelText("ACHIEVEMENT UNLOCKED"),
+                   title + " (" + std::to_string(points) + ")");
+    }
+    if (game::ScreenshotJustSaved()) DrawNotice("##screenshot", ImVec2(0.5f, 0), {}, game::PanelText("SCREENSHOT SAVED"));
+}
+
+// photo mode's, at the bottom left: no picture has it
+void DrawPhotoPanel() {
+    game::PhotoPanel panel;
+    if (!game::PhotoPanelToShow(panel) || panel.folded) return;
+    float em = ImGui::GetFontSize();
+    ImVec2 size = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(em, size.y - em), ImGuiCond_Always, ImVec2(0, 1));
+    PanelStyle style;
+    constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                        ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##photo", nullptr, kFlags)) {
+        ImGui::SetWindowFontScale(kPhotoScale);
+        ImGui::TextColored(kHeading, "%s", game::PanelText("PHOTO MODE").c_str());
+        for (size_t i = 0; i < panel.lines.size(); i++) {
+            bool selected = int(i) == panel.selected;
+            if (!selected) ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+            ImGui::TextUnformatted(panel.lines[i].label.c_str());
+            ImGui::SameLine(em * kPhotoValueAt);
+            ImGui::TextUnformatted(selected ? ("< " + panel.lines[i].value + " >").c_str() : panel.lines[i].value.c_str());
+            if (!selected) ImGui::PopStyleColor();
+        }
+        ImGui::Separator();
+        for (const std::string& line : panel.help) ImGui::TextUnformatted(line.c_str());
+    }
+    ImGui::End();
+}
+
 void DrawPanel() {
     float em = ImGui::GetFontSize();
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -1589,6 +1700,7 @@ void DrawPanel() {
         size_t count = 0;
         const Row* list = rows::Page(g_page, &count);
         for (size_t i = 0; i < count; i++) DrawRow(list[i]);
+        if (g_page == kAchievementsPage) DrawAchievements();
         ImGui::EndChild();
         ImGui::Separator();
         DrawHint();
@@ -1662,6 +1774,12 @@ void ToggleMenu() {
     RefreshCursor();
 }
 
+void OpenAchievements() {
+    g_page = kAchievementsPage;
+    g_select_page = true;
+    if (!MenuOpen()) ToggleMenu();
+}
+
 void ToggleTextureReplacement() {
     Get().custom_textures = !Get().custom_textures;
     Save();
@@ -1688,6 +1806,8 @@ void DrawUi(double fps) {
     } else {
         wheel::Draw(input::FirstKey("weapon_wheel"));
     }
+    DrawPhotoPanel();
+    DrawNotices();
 }
 
 }  // namespace app

@@ -35,11 +35,13 @@
 #include "common/weapon_wheel.h"
 #include "common/aspect.h"
 #include "common/options.h"
+#include "common/screenshot.h"
 #include "core/diag.h"
 #include "core/log.h"
 #include "gpu/fsr.h"
 #include "gpu/texturedumper.h"
 #include "d3d/backend_common.h"
+#include "d3d/sharp_art.h"
 #include "d3d/occlusion.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
@@ -214,6 +216,8 @@ struct Tex {
     const Tex* swap = nullptr;  // the texture pack's image drawn in its place
     uint64_t pack_key = 0;      // its pack image is still loading
     uint32_t pack_gen = 0;      // texturedumper::Generation the key was taken at, 0 after new bytes
+    uint32_t sharp_gen = 0;     // sharp::Generation, the same
+    sharp::Copy sharp;          // its sharpened copy, drawn when the pack has no image of it
 };
 
 // a draw's four texture stages: BindStageTexturesAndTargets fills them, the constants, views and samplers read them
@@ -224,6 +228,7 @@ struct DrawTextures : StageInfo {
 
 // Shrink's settings past the source and the size; into: a copy from an earlier call to draw over again
 struct ShrinkOptions {
+    bool gamma = false;  // through the gamma lookup
     uint32_t taps = 1;
     ID3D11Texture2D* into = nullptr;
     float mul = 1;
@@ -371,6 +376,7 @@ private:
     void UploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, const std::vector<uint8_t>& px, uint32_t pitch);
     void LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint32_t* colours);
     void LatchPackImage(Tex& tx);
+    void LatchSharpCopy(Tex& tx, const TextureDesc& d, const uint32_t* colours);
     void CreatePackTexture(Tex& r, const texturedumper::Image& img);
     void EnsurePixelShader(const PixelKey& pk, DrawShaders& sh);
     void CaptureTextures(const State& s, const DrawTextures& stages);
@@ -473,6 +479,7 @@ private:
     bool ResizeBackBuffers(uint32_t w, uint32_t h, DXGI_FORMAT fmt, DXGI_COLOR_SPACE_TYPE space);
     void UploadGammaRamp();
     ID3D11ShaderResourceView* ShownFrame(Target* t);
+    void Screenshot(ID3D11ShaderResourceView* shown);
     ID3D11ShaderResourceView* Smaa(ID3D11ShaderResourceView* src, DXGI_FORMAT fmt, uint32_t w, uint32_t h);
     bool EnsureSmaaLookups();
     ComPtr<ID3D11ShaderResourceView> CreateLookupTexture(const SmaaLookup& l);
@@ -1352,8 +1359,12 @@ ID3D11ShaderResourceView* D3D11Backend::BindGuestTexture(const State& s, int sta
             tx.pack_gen = 0;
         }
     }
-    if (tx.pack_gen != texturedumper::Generation()) LatchPackKey(tx, d, fi, colours);
+    if (tx.pack_gen != texturedumper::Generation() || tx.sharp_gen != sharp::Generation()) {
+        LatchPackKey(tx, d, fi, colours);
+    }
     if (tx.pack_key) LatchPackImage(tx);
+    if (!tx.swap && !tx.pack_key && sharp::Wanted(s, d, fi, tx.sharp, presents_)) LatchSharpCopy(tx, d, colours);
+    stages.sharp[stage] = tx.swap && tx.sharp.drawn;
     const Tex& drawn = tx.swap ? *tx.swap : tx;
     stages.levels[stage] = drawn.levels;
     if (fi.depth) info.shadow = ShadowDepthKind(d.format);
@@ -1454,6 +1465,8 @@ void D3D11Backend::UploadTexture(Tex& tx, const TextureDesc& d, const uint8_t* p
 void D3D11Backend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint32_t* colours) {
     const uint8_t* p = static_cast<const uint8_t*>(kernel::HostPtr(d.data));
     tx.pack_gen = texturedumper::Generation();
+    tx.sharp_gen = sharp::Generation();
+    tx.sharp = {.changed = presents_};
     tx.swap = nullptr;
     uint64_t key = texturedumper::Key(d, fi, p, colours);
     texturedumper::Dump(key, d, p, colours);
@@ -1477,6 +1490,26 @@ void D3D11Backend::LatchPackImage(Tex& tx) {
     }
     if (it->second.srv) tx.swap = &it->second;
     tx.pack_key = 0;
+}
+
+// tx's sharpened copy once it is made, kept beside the pack's images
+void D3D11Backend::LatchSharpCopy(Tex& tx, const TextureDesc& d, const uint32_t* colours) {
+    const uint8_t* p = static_cast<const uint8_t*>(kernel::HostPtr(d.data));
+    if (!tx.sharp.key) tx.sharp.key = sharp::Key(d, p, colours);
+    auto it = pack_textures_.find(tx.sharp.key);
+    if (it == pack_textures_.end()) {
+        texturedumper::Image img;
+        texturedumper::Lookup got = sharp::Take(tx.sharp.key, d, p, colours, img);
+        if (got == texturedumper::Lookup::Loading) return;
+        tx.sharp.settled = true;
+        if (got == texturedumper::Lookup::None) return;
+        it = pack_textures_.emplace(tx.sharp.key, Tex{}).first;
+        CreatePackTexture(it->second, img);
+    }
+    tx.sharp.settled = true;
+    if (!it->second.srv) return;
+    tx.swap = &it->second;
+    tx.sharp.drawn = true;
 }
 
 void D3D11Backend::CreatePackTexture(Tex& r, const texturedumper::Image& img) {
@@ -1718,6 +1751,7 @@ D3D11_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
     uint32_t min = t[kTssMinFilter];
     uint32_t mip = t[kTssMipFilter];
     auto lin = [](uint32_t f) { return f >= kTexfLinear; };
+    if (stages.sharp[i]) min = mag = mip = kTexfLinear;
     D3D11_FILTER_TYPE fmin = lin(min) ? D3D11_FILTER_TYPE_LINEAR : D3D11_FILTER_TYPE_POINT;
     D3D11_FILTER_TYPE fmag = lin(mag) ? D3D11_FILTER_TYPE_LINEAR : D3D11_FILTER_TYPE_POINT;
     D3D11_FILTER_TYPE fmip = mip == kTexfLinear ? D3D11_FILTER_TYPE_LINEAR : D3D11_FILTER_TYPE_POINT;
@@ -1735,7 +1769,8 @@ D3D11_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
     sd.AddressV = Address(clamp && t[kTssAddressV] == kTaddressWrap ? kTaddressClamp : t[kTssAddressV]);
     sd.AddressW = Address(t[kTssAddressW]);
     // past the range Direct3D 11 takes the sampler is refused; Direct3D 12's hardware clamps it the same
-    sd.MipLODBias = std::clamp(Bits(t[kTssMipLodBias]), kLodBiasMin, kLodBiasMax);
+    float bias = stages.sharp[i] ? kSharpLodBias : Bits(t[kTssMipLodBias]);
+    sd.MipLODBias = std::clamp(bias, kLodBiasMin, kLodBiasMax);
     sd.MinLOD = float(t[kTssMaxMipLevel]);
     sd.MaxLOD = mip ? D3D11_FLOAT32_MAX : sd.MinLOD;
     Color(t[kTssBorderColor], sd.BorderColor);
@@ -2470,9 +2505,8 @@ void D3D11Backend::BlitFrame(ID3D11ShaderResourceView* shown) {
     D3D11_RECT scissor{0, 0, LONG(bb_w_), LONG(bb_h_)};
     ctx_->RSSetViewports(1, &vp);
     ctx_->RSSetScissorRects(1, &scissor);
-    uint32_t mode = game::Opt().colour_blind;
-    std::array<float, 9> colour = mode ? ColourBlindMatrix(mode) : std::array<float, 9>{};
-    Blit(shown, uv, {.gamma = gamma_, .colour = mode ? colour.data() : nullptr});
+    std::optional<std::array<float, 9>> colour = FrameColour();
+    Blit(shown, uv, {.gamma = gamma_, .colour = colour ? colour->data() : nullptr});
 }
 
 void D3D11Backend::RenderUi() {
@@ -2745,6 +2779,14 @@ void D3D11Backend::Sharpen(Target& rt) {
     rt.resolved = false;
 }
 
+// the frame as the window shows it, without the panel, when the screenshot key asked for it
+void D3D11Backend::Screenshot(ID3D11ShaderResourceView* shown) {
+    GuestExtent size = ScreenshotSize(bb_w_, bb_h_);
+    ComPtr<ID3D11Texture2D> copy = Shrink(shown, size.w, size.h, {.gamma = gamma_});
+    std::vector<uint8_t> px;
+    if (copy && ReadBack(copy.Get(), size.w, size.h, px)) game::SaveScreenshot(std::move(px), size.w, size.h);
+}
+
 void D3D11Backend::Present(const Surface& front) {
     PerfScope perf_present{g_perf.present};
     if (cap_.file) {
@@ -2760,7 +2802,9 @@ void D3D11Backend::Present(const Surface& front) {
     Target* t = EnsureTarget(front, false);
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     if (ramp_dirty_) UploadGammaRamp();
-    DrawFrame(ShownFrame(t));
+    ID3D11ShaderResourceView* shown = ShownFrame(t);
+    if (shown && game::TakeScreenshotRequest()) Screenshot(shown);
+    DrawFrame(shown);
     bool vsync = app::Get().vsync;
     auto perf_swap = PerfClock::now();
     swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
@@ -2823,7 +2867,7 @@ ComPtr<ID3D11Texture2D> D3D11Backend::Shrink(ID3D11ShaderResourceView* src, uint
     if (FAILED(dev_->CreateRenderTargetView(down.Get(), nullptr, &rtv))) return nullptr;
     SetBlitTarget(rtv.Get(), w, h);
     float uv[4] = {0, 0, 1, 1};
-    Blit(src, uv, {.alpha = true, .taps = o.taps, .mul = o.mul});
+    Blit(src, uv, {.gamma = o.gamma, .alpha = true, .taps = o.taps, .mul = o.mul});
     // the next draw binds its own targets; down must not stay bound while it is copied from
     ctx_->OMSetRenderTargets(0, nullptr, nullptr);
     return down;

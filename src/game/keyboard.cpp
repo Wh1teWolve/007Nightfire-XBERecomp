@@ -4,6 +4,7 @@
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "game/custom_layout.h"
+#include "game/photo_mode.h"
 #include "game/weapon_wheel.h"
 #include "xdk/hle.h"
 
@@ -81,10 +82,11 @@ X86_FUNC(sub_000DE720) {
     __imp__sub_000DE720(ctx, base);
     game::ApplyCustomLayouts(players);
     g_press_taken = false;
-    input::SetMenu(MenuUp());
+    input::SetMenu(MenuUp() && !game::PhotoActive());
     float keys[input::kActionValues] = {};
     input::Keyboard(keys, NowMs() - g_menu_ms < kMenuMs && !StartCloses());
     int player = input::KeyboardPlayer();
+    if (player != 0) game::PhotoActions(&kernel::G<float>(kPlayer1Actions));
     if (player < 0) return;
     uint32_t actions = kPlayer1Actions + uint32_t(player) * kPlayerBlock;
     for (uint32_t i = 0; i < input::kActionValues; i++) kernel::G<float>(actions + i * 4) += keys[i];
@@ -92,6 +94,7 @@ X86_FUNC(sub_000DE720) {
     if (game::WeaponWheelOpen()) {
         for (uint32_t i : kWheelBlocks) kernel::G<float>(actions + i * 4) = 0.0f;
     }
+    if (player == 0) game::PhotoActions(&kernel::G<float>(kPlayer1Actions));
 }
 
 // (player, value, state bits): nonzero in ax when the value has any of the bits

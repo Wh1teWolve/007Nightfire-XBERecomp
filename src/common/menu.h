@@ -10,6 +10,7 @@ bool Capturing();  // a key binding waits for a key
 bool CapturingPad();  // the binding waits for a controller button
 bool BindingHeld();  // a binding waits, or the key or button that ended it is still down
 void ToggleMenu();
+void OpenAchievements();  // the panel on its achievements page
 void ToggleTextureReplacement();  // the bind's: flips and saves the setting
 void RefreshCursor();  // Windows asks for the cursor only when the mouse moves
 void DrawUi(double fps);  // fps: the host's presents a second, for the game's counter
@@ -25,7 +26,7 @@ struct Row {
     int id;  // a value row's setting, a bind row's input action, a pad bind row's controller action, a level's index
     const char* label;
 };
-const Row* Page(int page, size_t* count);         // 0 the settings, 1 mouse and keyboard, 2 controller, 3 debug
+const Row* Page(int page, size_t* count);         // 0 the settings, 1 mouse and keyboard, 2 controller, 4 debug
 std::string Value(const Row& row, int step = 0);  // what the row shows, stepped first when step is not zero
 void Defaults(int page);
 void Bind(const Row& row);  // a bind row waits for the next key or controller button, as the panel's does; Escape cancels

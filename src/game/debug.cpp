@@ -1,7 +1,9 @@
 #include "app/app.h"
+#include "common/achievements.h"
 #include "common/guest_call.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "game/photo_mode.h"
 #include "xdk/hle.h"
 
 // The debug page runs what the game's own debug menu (0x81B50 to 0x81C10) does, which the release never opens. Bond's
@@ -71,8 +73,12 @@ void LoadLevel(X86Context& ctx, uint32_t level) {
 
 bool game::HasNoclip() { return true; }
 
+bool game::ScoresMissions() { return true; }
+
 // at 0x6ACA0, the frame's start
 void DebugFrame(X86Context& ctx, uint8_t*) {
+    game::AchievementsFrame();
+    game::PhotoFrame(ctx);
     if (!game::kDebug) return;
     game::Options& o = game::Opt();
     kernel::W32(kInvincible, o.invincibility);

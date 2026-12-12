@@ -28,12 +28,14 @@
 #include "common/weapon_wheel.h"
 #include "common/aspect.h"
 #include "common/options.h"
+#include "common/screenshot.h"
 #include "core/diag.h"
 #include "core/log.h"
 #include "gpu/fsr.h"
 #include "gpu/spirv.h"
 #include "gpu/texturedumper.h"
 #include "d3d/backend_common.h"
+#include "d3d/sharp_art.h"
 #include "d3d/occlusion.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
@@ -429,6 +431,8 @@ struct Tex {
     Tex* swap = nullptr;        // the texture pack's image drawn in its place
     uint64_t pack_key = 0;      // its pack image is still loading
     uint32_t pack_gen = 0;      // texturedumper::Generation the key was taken at, 0 after new bytes
+    uint32_t sharp_gen = 0;     // sharp::Generation, the same
+    sharp::Copy sharp;          // its sharpened copy, drawn when the pack has no image of it
 };
 
 // a draw's four texture stages: BindStageTexturesAndTargets fills them, the constants, views and samplers read them
@@ -475,6 +479,7 @@ struct PassKey {
 
 // Shrink's settings past the source and the size
 struct ShrinkOptions {
+    bool gamma = false;  // through the gamma lookup
     uint32_t taps = 1;
     float mul = 1;
 };
@@ -692,6 +697,7 @@ private:
     void UploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, const std::vector<uint8_t>& px, uint32_t pitch);
     void LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint32_t* colours);
     void LatchPackImage(Tex& tx);
+    void LatchSharpCopy(Tex& tx, const TextureDesc& d, const uint32_t* colours);
     void CreatePackTexture(Tex& r, const texturedumper::Image& img);
     void ReleasePackTextures();
     void EnsurePixelShader(const PixelKey& pk, DrawShaders& sh);
@@ -805,6 +811,7 @@ private:
     void UploadGammaRamp();
     bool Acquire(VkSemaphore acquired, uint32_t& index);
     Image* ShownFrame(Target* t);
+    void Screenshot(Image& shown);
     Image* Smaa(Image& src, DXGI_FORMAT fmt);
     bool EnsureSmaaLookups();
     bool EnsureSmaaTargets(DXGI_FORMAT fmt, uint32_t w, uint32_t h);
@@ -2373,8 +2380,12 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
             tx.pack_gen = 0;
         }
     }
-    if (tx.pack_gen != texturedumper::Generation()) LatchPackKey(tx, d, fi, colours);
+    if (tx.pack_gen != texturedumper::Generation() || tx.sharp_gen != sharp::Generation()) {
+        LatchPackKey(tx, d, fi, colours);
+    }
     if (tx.pack_key) LatchPackImage(tx);
+    if (!tx.swap && !tx.pack_key && sharp::Wanted(s, d, fi, tx.sharp, presents_)) LatchSharpCopy(tx, d, colours);
+    stages.sharp[stage] = tx.swap && tx.sharp.drawn;
     const Tex& drawn = tx.swap ? *tx.swap : tx;
     stages.levels[stage] = drawn.levels;
     if (fi.depth) info.shadow = ShadowDepthKind(d.format);
@@ -2460,6 +2471,8 @@ void VulkanBackend::UploadTexture(Tex& tx, const TextureDesc& d, const uint8_t* 
 void VulkanBackend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint32_t* colours) {
     const uint8_t* p = static_cast<const uint8_t*>(kernel::HostPtr(d.data));
     tx.pack_gen = texturedumper::Generation();
+    tx.sharp_gen = sharp::Generation();
+    tx.sharp = {.changed = presents_};
     tx.swap = nullptr;
     uint64_t key = texturedumper::Key(d, fi, p, colours);
     texturedumper::Dump(key, d, p, colours);
@@ -2483,6 +2496,26 @@ void VulkanBackend::LatchPackImage(Tex& tx) {
     }
     if (it->second.img.view) tx.swap = &it->second;
     tx.pack_key = 0;
+}
+
+// tx's sharpened copy once it is made, kept beside the pack's images
+void VulkanBackend::LatchSharpCopy(Tex& tx, const TextureDesc& d, const uint32_t* colours) {
+    const uint8_t* p = static_cast<const uint8_t*>(kernel::HostPtr(d.data));
+    if (!tx.sharp.key) tx.sharp.key = sharp::Key(d, p, colours);
+    auto it = pack_textures_.find(tx.sharp.key);
+    if (it == pack_textures_.end()) {
+        texturedumper::Image img;
+        texturedumper::Lookup got = sharp::Take(tx.sharp.key, d, p, colours, img);
+        if (got == texturedumper::Lookup::Loading) return;
+        tx.sharp.settled = true;
+        if (got == texturedumper::Lookup::None) return;
+        it = pack_textures_.emplace(tx.sharp.key, Tex{}).first;
+        CreatePackTexture(it->second, img);
+    }
+    tx.sharp.settled = true;
+    if (!it->second.img.view) return;
+    tx.swap = &it->second;
+    tx.sharp.drawn = true;
 }
 
 void VulkanBackend::CreatePackTexture(Tex& r, const texturedumper::Image& img) {
@@ -2743,6 +2776,7 @@ SamplerDesc StageSampler(const State& s, int i, const DrawTextures& stages, bool
     uint32_t min = t[kTssMinFilter];
     uint32_t mip = t[kTssMipFilter];
     auto lin = [](uint32_t f) { return f >= kTexfLinear; };
+    if (stages.sharp[i]) min = mag = mip = kTexfLinear;
     sd.min = lin(min) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     sd.mag = lin(mag) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     sd.mip = mip == kTexfLinear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -2760,7 +2794,7 @@ SamplerDesc StageSampler(const State& s, int i, const DrawTextures& stages, bool
     sd.u = Address(clamp && t[kTssAddressU] == kTaddressWrap ? kTaddressClamp : t[kTssAddressU]);
     sd.v = Address(clamp && t[kTssAddressV] == kTaddressWrap ? kTaddressClamp : t[kTssAddressV]);
     sd.w = Address(t[kTssAddressW]);
-    sd.bias = Bits(t[kTssMipLodBias]);
+    sd.bias = stages.sharp[i] ? kSharpLodBias : Bits(t[kTssMipLodBias]);
     sd.min_lod = float(t[kTssMaxMipLevel]);
     sd.max_lod = mip ? VK_LOD_CLAMP_NONE : sd.min_lod;
     bool border = sd.u == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER || sd.v == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER ||
@@ -3636,9 +3670,8 @@ void VulkanBackend::BlitFrame(VkImageView shown, DXGI_FORMAT rtv) {
     float uv[4] = {0, 0, 1, 1};
     SetViewport((w - vw) / 2, (h - vh) / 2, vw, vh);
     SetScissor({0, 0, LONG(bb_w_), LONG(bb_h_)});
-    uint32_t mode = game::Opt().colour_blind;
-    std::array<float, 9> colour = mode ? ColourBlindMatrix(mode) : std::array<float, 9>{};
-    Blit(shown, uv, {.gamma = gamma_, .rtv = rtv, .colour = mode ? colour.data() : nullptr});
+    std::optional<std::array<float, 9>> colour = FrameColour();
+    Blit(shown, uv, {.gamma = gamma_, .rtv = rtv, .colour = colour ? colour->data() : nullptr});
 }
 
 void VulkanBackend::RenderUi() {
@@ -3974,6 +4007,17 @@ void VulkanBackend::UpscaleDepth(Target& ds, Target& out) {
     out.drawn = true;
 }
 
+// the frame as the window shows it, without the panel, when the screenshot key asked for it
+void VulkanBackend::Screenshot(Image& shown) {
+    GuestExtent size = ScreenshotSize(bb_w_, bb_h_);
+    Image copy;
+    std::vector<uint8_t> px;
+    if (Shrink(shown, copy, size.w, size.h, {.gamma = gamma_}) && ReadBack(copy, size.w, size.h, px)) {
+        game::SaveScreenshot(std::move(px), size.w, size.h);
+    }
+    Retire(copy);
+}
+
 void VulkanBackend::Present(const Surface& front) {
     PerfScope perf_present{g_perf.present};
     if (cap_.file) {
@@ -3990,6 +4034,9 @@ void VulkanBackend::Present(const Surface& front) {
     Target* t = EnsureTarget(front, false);
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     if (ramp_dirty_) UploadGammaRamp();
+    if (game::TakeScreenshotRequest()) {
+        if (Image* shown = ShownFrame(t)) Screenshot(*shown);
+    }
     Frame& f = CurrentFrame();
     uint32_t index = 0;
     auto perf_swap = PerfClock::now();
@@ -4045,7 +4092,7 @@ bool VulkanBackend::Shrink(Image& src, Image& down, uint32_t w, uint32_t h, cons
     Transition(src, kReadOnly);
     SetBlitTarget(down);
     float uv[4] = {0, 0, 1, 1};
-    Blit(src.view, uv, {.alpha = true, .taps = o.taps, .mul = o.mul});
+    Blit(src.view, uv, {.gamma = o.gamma, .alpha = true, .taps = o.taps, .mul = o.mul});
     Transition(down, kCopySource);
     return true;
 }
