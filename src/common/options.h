@@ -70,6 +70,10 @@ struct Options {
     bool contact_shadows = false;  // small shadows under things, from the scene's depth
     bool shot_lights = false;  // muzzle flashes and explosions light the level (src/game/ambient_occlusion.cpp)
     bool bloom = false;  // bright parts of the scene glow, before the HUD
+    bool water = false;  // waves, reflections and depth on the level's water (src/game/surfaces.cpp, as the next three)
+    bool reflections = false;  // ice, polished floors, and wet ground in the rain mirror the scene
+    bool snow = false;  // more flakes where it snows, footprints, and snow that sparkles
+    bool bumps = false;  // ground and walls lit as if their textures were raised
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     uint32_t fmv_scale = 0;  // the full screen films on a wider screen: 0 fill it, 1 in a 4:3 frame
@@ -145,6 +149,8 @@ struct Options {
 Options& Opt();
 // the passes over the scene's depth leave characters out, or shade them less (src/game/fov.cpp marks them)
 inline bool MarksCharacters() { return Opt().ambient_occlusion || Opt().contact_shadows || Opt().shot_lights; }
+// the draws are marked with what their textures are pictures of (src/d3d/surfaces.h), for the pass over them
+inline bool MarksSurfaces() { return Opt().water || Opt().reflections || Opt().snow || Opt().bumps; }
 // the renderer is told where the scene starts and ends
 inline bool SendsScene() { return Opt().taa || Opt().fsr || Opt().smaa || Opt().bloom; }
 bool ControllerPlugged(int slot);  // game_info.cpp

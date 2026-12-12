@@ -132,7 +132,7 @@ X86_FUNC(sub_000DD290) {
     uint32_t instance = R32(ctx.esp + 8);
     const game::Options& o = game::Opt();
     uint32_t parents = 0;
-    bool changes = !inner && (o.feet_on_ground || o.ragdolls != game::kRagdollsOff) && object && instance &&
+    bool changes = !inner && (o.feet_on_ground || o.snow || o.ragdolls != game::kRagdollsOff) && object && instance &&
                    !(G<uint32_t>(instance + bones::kMade) & bones::kWorldMade) && bones::Human(instance, parents);
     bool arms = !inner && instance && game::PosesHeldArms(object);
     if (arms) {
@@ -151,6 +151,7 @@ X86_FUNC(sub_000DD290) {
         bool made = G<uint32_t>(instance + bones::kMade) & bones::kWorldMade && R32(instance + bones::kWorld);
         if (made && !game::BodyFalls(ctx, object, instance, parents)) {
             game::FeetOnGround(ctx, object, instance, parents);
+            game::LeaveFootprints(ctx, object, instance);
         }
         ctx = saved;
     }

@@ -50,11 +50,10 @@ bool g_display_held = false;
 Settings g_display;
 std::string g_display_monitor;  // the held monitor, beside g_display
 
-const char* const kPages[] = {"GAME SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "ACHIEVEMENTS", "DEBUG"};
+const char* const kPages[] = {"GAME SETTINGS", "MOUSE AND KEYBOARD", "CONTROLLER", "DEBUG"};
 constexpr int kInputPage = 1;
 constexpr int kPadPage = 2;
-constexpr int kAchievementsPage = 3;
-constexpr int kDebugPage = 4;
+constexpr int kDebugPage = 3;
 int PageCount() { return game::kDebug ? int(std::size(kPages)) : kDebugPage; }
 int g_page = 0;
 
@@ -850,6 +849,10 @@ enum RowId {
     kContactShadowsRow,
     kShotLightsRow,
     kBloomRow,
+    kWaterRow,
+    kReflectionsRow,
+    kSnowRow,
+    kBumpsRow,
     kHdrOutputRow,
     kColourBlindRow,
     kAudioOutputRow,
@@ -940,6 +943,10 @@ constexpr StepFn kSteps[] = {
     StepToggle<&game::Options::contact_shadows>,
     StepToggle<&game::Options::shot_lights>,
     StepToggle<&game::Options::bloom>,
+    StepToggle<&game::Options::water>,
+    StepToggle<&game::Options::reflections>,
+    StepToggle<&game::Options::snow>,
+    StepToggle<&game::Options::bumps>,
     StepHdrOutput,
     StepColourBlind,
     StepAudioOutput,
@@ -1030,6 +1037,10 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kContactShadowsRow, "CONTACT SHADOWS"},
     {Kind::Value, kShotLightsRow, "SHOT AND EXPLOSION LIGHTS"},
     {Kind::Value, kBloomRow, "BLOOM"},
+    {Kind::Value, kWaterRow, "WATER EFFECTS"},
+    {Kind::Value, kReflectionsRow, "FLOOR REFLECTIONS"},
+    {Kind::Value, kSnowRow, "SNOW EFFECTS"},
+    {Kind::Value, kBumpsRow, "BUMPY SURFACES"},
     {Kind::Value, kAntiAliasingRow, "ANTI ALIASING"},
     {Kind::Value, kSmaaRow, "SMAA"},
     {Kind::Value, kAnisoRow, "ANISOTROPIC FILTERING"},
@@ -1308,7 +1319,6 @@ void RestorePadDefaults() {
 
 void RestoreDefaults(int page) {
     CancelCapture();
-    if (page == kAchievementsPage) return;
     if (page == kInputPage) {
         RestoreMouseDefaults();
         return;
@@ -1362,6 +1372,10 @@ void RestoreDefaults(int page) {
     game::Opt().contact_shadows = game::Options{}.contact_shadows;
     game::Opt().shot_lights = game::Options{}.shot_lights;
     game::Opt().bloom = game::Options{}.bloom;
+    game::Opt().water = game::Options{}.water;
+    game::Opt().reflections = game::Options{}.reflections;
+    game::Opt().snow = game::Options{}.snow;
+    game::Opt().bumps = game::Options{}.bumps;
     game::Opt().pause_on_focus_loss = game::Options{}.pause_on_focus_loss;
     game::Opt().impact_effects = game::Options{}.impact_effects;
     game::Opt().impact_size = game::Options{}.impact_size;
@@ -1670,29 +1684,6 @@ void DrawRow(const Row& row) {
     }
 }
 
-// The achievements, to read: title left, when it was unlocked or how far it is right, the description in the hint line.
-
-std::string g_achievement_hint;  // the focused one's
-
-void DrawAchievements() {
-    std::vector<game::Achievement> list = game::Achievements();
-    g_achievement_hint.clear();
-    DrawHeading(game::AchievementsSummary(list).c_str());
-    for (const game::Achievement& a : list) {
-        RowLayout row = MeasureRow();
-        ImGui::PushID(a.title.c_str());
-        DrawNavStop(row);
-        if (ImGui::IsItemFocused() || (g_achievement_hint.empty() && ImGui::IsItemHovered())) {
-            g_achievement_hint = a.description + " " + std::to_string(a.points) + " points";
-        }
-        if (!a.unlocked) ImGui::PushStyleColor(ImGuiCol_Text, kDim);
-        DrawLabel(row, a.title.c_str());
-        DrawValueText(row, (a.unlocked ? a.when : a.state).c_str());
-        if (!a.unlocked) ImGui::PopStyleColor();
-        EndRow(row);
-    }
-}
-
 // Pages. LB and RB step the tabs, one tab a page as wide as they share the line.
 
 int TabStep() {
@@ -1750,8 +1741,6 @@ void DrawHint() {
         hint = "Press a key or mouse button to bind, Escape cancels";
     } else if (g_page == kInputPage && g_hovered_box >= 0) {
         hint = "Right click or Delete clears the key";
-    } else if (g_page == kAchievementsPage) {
-        hint = g_achievement_hint.c_str();
     } else if (g_page == kDebugPage) {
         hint = "Enter or a click loads the level, from the main menu or in game";
     }
@@ -1858,7 +1847,6 @@ void DrawPanel() {
         size_t count = 0;
         const Row* list = rows::Page(g_page, &count);
         for (size_t i = 0; i < count; i++) DrawRow(list[i]);
-        if (g_page == kAchievementsPage) DrawAchievements();
         ImGui::EndChild();
         ImGui::Separator();
         DrawHint();

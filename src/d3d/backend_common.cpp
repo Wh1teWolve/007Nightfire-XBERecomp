@@ -19,6 +19,8 @@
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/cas_shader.h"
+#include "d3d/surface_hlsl.h"
+#include "d3d/surfaces.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -680,19 +682,29 @@ void KeyDepthStencil(const State& s, const Assembled& a, const TargetBase* ds, P
     if (OffsetsPolygons(s, a.topology)) k.zslope = -HostSlopeScale(s, ds);
 }
 
-bool MarksCharacters(const PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_h) {
-    if (!game::MarksCharacters() || k.sten || !k.zen || !k.zwrite) return false;
-    return ds && ds->gw == guest_w && ds->gh == guest_h;
-}
-
-void KeyCharacterMark(PsoKey& k) {
+void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_h, uint32_t surface) {
+    if (!(game::MarksCharacters() || game::MarksSurfaces()) || k.sten || !k.zen) return;
+    if (!ds || ds->gw != guest_w || ds->gh != guest_h) return;
+    // water added over what is under it leaves no depth of its own
+    if (game::Opt().water && surface == uint32_t(surfaces::Kind::Water)) k.zwrite = 1;
+    if (!k.zwrite) return;
     k.ao_mark = 1;
     k.sten = 1;
     k.sfunc = kStencilAlways;
-    k.swmask = kAoCharacterBit;
+    k.swmask = kAoCharacterBit | kSurfaceBits;
     k.sfail = kStencilKeep;
     k.szfail = kStencilKeep;
     k.spass = kStencilReplace;
+}
+
+uint32_t MarkRef(bool character, uint32_t surface) {
+    return character ? kAoCharacterBit : (surface << kSurfaceShift) & kSurfaceBits;
+}
+
+const std::string& AoHlsl(bool ms) {
+    static const std::string one = std::string(kAoHlsl) + kSurfaceHlsl;
+    static const std::string many = "#define MS 1\n" + one;
+    return ms ? many : one;
 }
 
 void KeyRasterizer(const State& s, const Assembled& a, PsoKey& k) {

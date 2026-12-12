@@ -290,7 +290,7 @@ void DrawModel(X86Context& ctx, uint8_t* base, GuestFn original) {
 // an actor's render, every character: also kept out of ambient occlusion so their low poly corners stay lit
 X86_EXTERN_FUNC(__imp__sub_00016C20);
 X86_FUNC(sub_00016C20) {
-    bool marked = game::MarksCharacters();
+    bool marked = game::MarksCharacters() || game::MarksSurfaces();
     if (marked) d3d::MarkCharacters(true);
     game::BeginHeldGun(ctx, R32(ctx.esp + 4));
     DrawModel(ctx, base, __imp__sub_00016C20);
