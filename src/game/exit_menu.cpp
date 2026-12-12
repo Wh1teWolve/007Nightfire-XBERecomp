@@ -22,6 +22,7 @@
 #include "core/log.h"
 #include "game/main_menu.h"
 #include "game/options_menu.h"
+#include "game/pc_fighters.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -215,6 +216,7 @@ X86_FUNC(sub_00072630) {
     uint32_t b = R32(ctx.esp + 16);
     if (widget && widget == g_codenames.widget) g_codenames.sent.push_back({message, a, b});
     game::LatchScoreMessage(widget, message, a, b);
+    game::ListPcFighters(ctx, widget, message);
     bool quit = message == kPressed && b == 0 && widget && a && R32(a + kId) == kQuitId &&
                 R32(a + kParent) == widget && R32(widget + kId) == kMainMenuId;
     __imp__sub_00072630(ctx, base);

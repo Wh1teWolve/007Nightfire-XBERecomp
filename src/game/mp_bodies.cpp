@@ -14,6 +14,7 @@
 #include "game/blood.h"
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
+#include "game/pc_fighters.h"
 #include "game/stains.h"
 #include "kernel/memory.h"
 
@@ -229,6 +230,7 @@ X86_FUNC(sub_0009F0B0) {
     one.copy.of = object;
     one.body = one.copy.object;
     one.dead = false;
+    game::CopyPcFighter(object, one.body);
     game::MoveStains(object, one.body);
     game::MoveBlood(object, one.body);
     static int logged = 0;
