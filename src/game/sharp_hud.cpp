@@ -1,0 +1,526 @@
+// The crosshair's lines are one texel of a 64x64 picture wide and the scope is a 256x256 quarter drawn over half the
+// screen's height, so both came out soft at any resolution past the console's. Here each gets a picture of its own with
+// one texel for every pixel it covers, placed on whole pixels: lines are a whole number of pixels wide, and curves and
+// slopes are smooth over a single pixel. The shapes and their sizes are the game's. Where the crosshair becomes an icon
+// (a door, a friend, the camera) that icon's picture is enlarged with its edges kept.
+#include "game/sharp_hud.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <future>
+#include <map>
+#include <mutex>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
+
+#include "app/app.h"
+#include "common/aspect.h"
+#include "common/guest_call.h"
+#include "common/options.h"
+#include "game/bar_art.h"
+#include "game/blood_texture.h"
+#include "gpu/fsr.h"
+#include "kernel/memory.h"
+#include "xdk/hle.h"
+
+namespace {
+
+using game::Picture;
+using kernel::G;
+using kernel::R32;
+
+constexpr uint32_t kDeviceSetTexture = 0x103EB0;  // D3DDevice_SetTexture (stage, texture)
+constexpr uint32_t kSprite = 0xE6790;   // cdecl (x, y, w, h, u, v, uw, vh, colour)
+constexpr uint32_t kTextureSet = 0x2C6F84;  // the number of the texture last set
+constexpr uint32_t kTextures = 0x2CC400;    // by number, 0x24 each: its D3DTexture
+constexpr uint32_t kTextureSize = 0x24;
+constexpr uint32_t kNone = 0xFFFFFFFF;
+constexpr float kFrameWidth = 640;
+constexpr float kFrameHeight = 480;
+
+// 2D item
+constexpr uint32_t kItemTextureW = 0x28;  // ushort
+constexpr uint32_t kItemTextureH = 0x2A;
+constexpr uint32_t kItemU = 0x30;  // shorts, texels
+constexpr uint32_t kItemV = 0x32;
+constexpr uint32_t kItemUw = 0x34;
+constexpr uint32_t kItemVh = 0x36;
+
+// by game::Options::crosshair_colour less one, the first being the game's own
+constexpr uint32_t kColours[] = {0x00FF00, 0x00FFFF, 0x2060FF, 0xFFFF00, 0xFF8000, 0xFF40C0, 0xFFFFFF, 0x000000};
+
+// by game::Options::crosshair_stroke_colour
+constexpr uint32_t kStrokeColours[] = {0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x00FFFF,
+                                       0x2060FF, 0xFFFF00, 0xFF8000, 0xFF40C0};
+
+std::mutex g_lock;
+std::unordered_map<uint32_t, game::Sharp> g_items;
+
+// the pixels of the target the HUD draws on
+struct Screen {
+    float w, h;
+};
+Screen TheScreen() {
+    float scale = app::RenderScale(uint32_t(kFrameHeight));
+    // with FSR the scene alone is smaller
+    if (game::Opt().fsr && fsr::Upscaling()) scale *= 100.0f / float(app::Get().render_percent);
+    return {std::round(kFrameWidth * scale * game::WideStretch()), std::round(kFrameHeight * scale)};
+}
+
+uint8_t Byte(float v) { return uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255)); }
+
+// how much of a pixel is within a shape whose edge passes its middle at distance 0 and is in by d pixels
+float In(float d) { return std::clamp(d + 0.5f, 0.0f, 1.0f); }
+
+Picture Blank(uint32_t side) {
+    Picture p;
+    p.width = p.height = std::bit_ceil(std::max(side, 1u));
+    p.alpha.assign(size_t(p.width) * p.height, 0);
+    p.grey.assign(size_t(p.width) * p.height, 255);
+    return p;
+}
+
+// crosshair: the game's middle cross alone, or with the outer arms and the ring; or the player's dot or ring
+struct CrossShape {
+    int line;   // the lines' width
+    int side;   // of the whole, as even or odd as the lines so that it has one middle
+    float scale;  // pixels per texel of the game's picture
+    bool ring;
+    uint32_t type;
+};
+
+CrossShape ShapeCross(float scale, bool ring, uint32_t type) {
+    if (type == game::kCrosshairDot || type == game::kCrosshairRing) ring = false;
+    int line = std::max(1, int(std::lround(scale)));
+    float reach = (ring ? 14.5f : 5.5f) * scale;
+    int side = 2 * int(std::ceil(reach)) + (line & 1);
+    return {line, side, scale, ring, type};
+}
+
+Picture DrawCross(const CrossShape& s) {
+    Picture p = Blank(uint32_t(s.side));
+    float middle = float(s.side) / 2;
+    // a distance from the middle moved to a pixel's edge
+    float odd = (s.line & 1) ? 0.5f : 0.0f;
+    auto edge = [&](float texels) { return std::round(texels * s.scale - odd) + odd; };
+    float arm0 = edge(1.5f), arm1 = std::max(edge(5.5f), arm0 + 1);
+    float outer0 = edge(6.5f), outer1 = edge(14.5f);
+    for (int y = 0; y < s.side; y++) {
+        for (int x = 0; x < s.side; x++) {
+            float dx = std::fabs(float(x) + 0.5f - middle), dy = std::fabs(float(y) + 0.5f - middle);
+            float along = std::max(dx, dy), across = std::min(dx, dy);
+            float a = 0;
+            if (s.type == game::kCrosshairDot) {
+                a = In(1.5f * s.scale - std::hypot(dx, dy));
+            } else if (s.type == game::kCrosshairRing) {
+                a = In(float(s.line) / 2 - std::fabs(std::hypot(dx, dy) - 4.5f * s.scale));
+            } else if (across < float(s.line) / 2) {
+                if (along > arm0 && along < arm1) a = 1;
+                if (s.ring && along > outer0 && along < outer1) a = 1;
+                if (s.type == game::kCrosshairCrossDot && along < float(s.line) / 2) a = 1;
+            }
+            if (s.ring) {
+                float off = std::fabs(std::hypot(dx, dy) - 13.0f * s.scale);
+                a = std::max(a, 0.62f * In(0.9f * s.scale - off));
+            }
+            p.alpha[size_t(y) * p.width + size_t(x)] = Byte(a);
+        }
+    }
+    return p;
+}
+
+// The scope's quarter, its middle at the last pixel's corner; k pixels per texel of the game's 256x256 one. It is
+// taken away from the scene: white is black on the screen.
+Picture DrawScope(uint32_t side) {
+    Picture p = Blank(side);
+    float k = float(side) / 256;
+    // the dark past the glass, from 207 texels off the middle to 240
+    static constexpr uint8_t kRim[] = {0,   0,   1,   2,   5,   8,   13,  19,  27,  38,  51,  65,
+                                       81,  99,  118, 137, 155, 173, 189, 203, 215, 225, 234, 240,
+                                       245, 248, 250, 252, 253, 254, 254, 254, 255, 255};
+    constexpr float kRimStart = 207.5f;
+    constexpr int kRimSteps = int(std::size(kRim)) - 1;
+    auto whole = [](float v) { return std::max(1.0f, std::round(v)); };
+    float line = whole(0.6f * k);  // half a line's width: the other quarters have the other halves
+    float bar = whole(9.6f * k);   // and a bar's
+    float point = 151 * k, slope = (158.4f - 9.6f) * k;
+    float tick0 = std::round(89.5f * k - whole(k) / 2), tick1 = tick0 + whole(k), tick = whole(16 * k);
+    for (uint32_t y = 0; y < side; y++) {
+        for (uint32_t x = 0; x < side; x++) {
+            float dx = float(side - x) - 0.5f, dy = float(side - y) - 0.5f;
+            float r = std::hypot(dx, dy);
+            float at = r / k - kRimStart;
+            float v = 0;
+            if (at > 0) {
+                int i = std::min(int(at), kRimSteps);
+                int next = std::min(i + 1, kRimSteps);
+                v = std::lerp(float(kRim[i]), float(kRim[next]), std::min(at - float(i), 1.0f)) / 255;
+            }
+            v = std::max(v, In(1.06f * k - std::fabs(r - 124 * k)));
+            float along = std::max(dx, dy), across = std::min(dx, dy);
+            if (across < line) v = 1;
+            if (across < bar && along > point) v = std::max(v, In((along - slope - across) * 0.7071f));
+            if (dy < tick && dx > tick0 && dx < tick1) v = 1;
+            p.grey[size_t(y) * p.width + x] = Byte(v);
+        }
+    }
+    std::fill(p.alpha.begin(), p.alpha.end(), uint8_t(255));
+    return p;
+}
+
+// The mark on a grapple point: a ring open at its top, bottom and sides, a bracket at each corner and a tick at either
+// side. It is added to the scene: black is clear. Lengths are in texels of the game's 64x64 picture, from its middle.
+constexpr float kGrappleReach = 29;
+
+uint32_t GrappleTick(float k) { return uint32_t(std::max(1L, std::lround(2 * k))); }  // a tick's height
+// as even or odd as the ticks so that they lie on whole pixels
+uint32_t GrappleSide(float k) { return 2 * uint32_t(std::ceil(kGrappleReach * k)) + (GrappleTick(k) & 1); }
+
+Picture DrawGrapplePoint(float k) {
+    constexpr float kRing = 89.0f / 255, kTick = 84.0f / 255, kBracket = 34.0f / 255;
+    constexpr float kRadius = 14, kRingHalf = 1.35f, kGapX = 5, kGapY = 5.5f;
+    constexpr float kTickStart = 21.2f, kTickEnd = 26.4f;
+    // a bracket's long side runs at a slope between two corners, and a short one goes inwards from each
+    constexpr float kLineAt = 39.15f * 0.7071f;        // from the middle to the long side
+    constexpr float kCorner = 14.7f * 0.7071f;         // along it, from its middle to a corner
+    constexpr float kShort = 5.1f, kLineHalf = 1.38f;
+    uint32_t side = GrappleSide(k);
+    Picture p = Blank(side);
+    std::fill(p.grey.begin(), p.grey.end(), uint8_t(0));
+    std::fill(p.alpha.begin(), p.alpha.end(), uint8_t(255));
+    float middle = float(side) / 2, tick = float(GrappleTick(k)) / 2;
+    for (uint32_t y = 0; y < side; y++) {
+        for (uint32_t x = 0; x < side; x++) {
+            float dx = std::fabs(float(x) + 0.5f - middle), dy = std::fabs(float(y) + 0.5f - middle);
+            float ring = In(kRingHalf * k - std::fabs(std::hypot(dx, dy) - kRadius * k));
+            ring *= In(dx - kGapX * k) * In(dy - kGapY * k);
+            float out = (dx + dy) * 0.7071f - kLineAt * k, along = std::fabs(dx - dy) * 0.7071f;
+            float half = kLineHalf * k;
+            float line = std::min(In(half - std::fabs(out)), In(kCorner * k + half - along));
+            float end = std::min(In(half - std::fabs(along - kCorner * k)), std::min(In(half - out), In(out + kShort * k)));
+            float mark = dy < tick ? In(dx - kTickStart * k) * In(kTickEnd * k - dx) : 0;
+            float v = std::max({ring * kRing, mark * kTick, std::max(line, end) * kBracket});
+            p.grey[size_t(y) * p.width + x] = Byte(v);
+        }
+    }
+    return p;
+}
+
+// the game's picture of the texture set, as alpha; empty when it is in another form
+Picture GamePicture() {
+    constexpr uint32_t kA8R8G8B8 = 0x06;  // swizzled
+    uint32_t number = R32(kTextureSet);
+    uint32_t texture = number == kNone ? 0 : R32(kTextures + number * kTextureSize);
+    Picture p;
+    if (!texture) return p;
+    uint32_t format = R32(texture + 12);
+    if ((format >> 8 & 0xFF) != kA8R8G8B8) return p;
+    p.width = 1u << (format >> 20 & 0xF);
+    p.height = 1u << (format >> 24 & 0xF);
+    uint32_t at = mem::VirtualFromPhysical(R32(texture + 4));
+    p.alpha.resize(size_t(p.width) * p.height);
+    for (uint32_t y = 0; y < p.height; y++) {
+        for (uint32_t x = 0; x < p.width; x++) {
+            p.alpha[size_t(y) * p.width + x] = G<uint8_t>(at + game::Swizzled(x, y, p.width, p.height) * 4 + 3);
+        }
+    }
+    return p;
+}
+
+struct Part {
+    int x, y, w, h;  // texels
+};
+
+// Part of a picture enlarged to w x h: between texels the alpha changes over one pixel, halfway, and where the texels
+// around are alike it stays as it is.
+Picture Enlarge(const Picture& from, const Part& part, uint32_t w, uint32_t h) {
+    Picture out = Blank(std::max(w, h));
+    auto texel = [&](int x, int y) {
+        x = std::clamp(x, 0, part.w - 1) + part.x, y = std::clamp(y, 0, part.h - 1) + part.y;
+        return float(from.alpha[size_t(y) * from.width + size_t(x)]) / 255;
+    };
+    float step = float(part.w) / float(w);
+    for (uint32_t y = 0; y < h; y++) {
+        for (uint32_t x = 0; x < w; x++) {
+            float u = (float(x) + 0.5f) * float(part.w) / float(w) - 0.5f;
+            float v = (float(y) + 0.5f) * float(part.h) / float(h) - 0.5f;
+            int x0 = int(std::floor(u)), y0 = int(std::floor(v));
+            float fx = u - float(x0), fy = v - float(y0);
+            // Catmull-Rom across the sixteen texels around
+            auto weights = [](float t, float* o) {
+                o[0] = t * (-0.5f + t * (1 - 0.5f * t));
+                o[1] = 1 + t * t * (-2.5f + 1.5f * t);
+                o[2] = t * (0.5f + t * (2 - 1.5f * t));
+                o[3] = t * t * (-0.5f + 0.5f * t);
+            };
+            float wx[4], wy[4];
+            weights(fx, wx), weights(fy, wy);
+            float sum = 0, low = 1, high = 0;
+            for (int j = 0; j < 4; j++) {
+                for (int i = 0; i < 4; i++) {
+                    float t = texel(x0 + i - 1, y0 + j - 1);
+                    sum += t * wx[i] * wy[j];
+                    if ((i == 1 || i == 2) && (j == 1 || j == 2)) low = std::min(low, t), high = std::max(high, t);
+                }
+            }
+            float range = high - low;
+            float a = std::clamp(sum, low, high);
+            if (range > 0.02f) a = low + range * std::clamp(((a - low) / range - 0.5f) / step + 0.5f, 0.0f, 1.0f);
+            out.alpha[size_t(y) * out.width + x] = Byte(a);
+        }
+    }
+    return out;
+}
+
+// A picture w x h with its stroke to its right, one pixel larger on every side: the stroke has what the picture leaves
+// of each pixel, so the two cover the pixel between them. Corners are filled where the picture's are square.
+Picture WithStroke(const Picture& from, uint32_t w, uint32_t h, bool square) {
+    if (!from.width) return {};
+    Picture out = Blank(std::max(2 * w + 4, h + 2));
+    auto at = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= int(w) || y >= int(h)) return 0.0f;
+        return float(from.alpha[size_t(y) * from.width + size_t(x)]) / 255;
+    };
+    for (int y = -1; y <= int(h); y++) {
+        for (int x = -1; x <= int(w); x++) {
+            float own = at(x, y);
+            float around = std::max({own, at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)});
+            for (int corner = 0; corner < 4; corner++) {
+                float a = at(corner & 1 ? x + 1 : x - 1, corner & 2 ? y + 1 : y - 1);
+                around = std::max(around, square && a == 1 ? a : a / 2);
+            }
+            float stroke = own < 1 ? (around - own) / (1 - own) : 0;
+            out.alpha[size_t(y + 1) * out.width + w + 2 + size_t(x + 1)] = Byte(stroke);
+            if (x >= 0 && y >= 0 && x < int(w) && y < int(h)) out.alpha[size_t(y) * out.width + size_t(x)] = Byte(own);
+        }
+    }
+    return out;
+}
+
+// textures made, by what they show; a size's oldest is drawn over once there are many of it
+struct Made {
+    uint32_t texture = 0;
+    uint32_t side = 0;  // of the texture
+    uint64_t used = 0;
+};
+using Key = std::tuple<int, int, int, int, bool>;
+std::map<Key, Made> g_made;
+uint64_t g_uses = 0;
+
+template <class Draw>
+Made* Find(const Key& key, Draw draw) {
+    constexpr int kOfOneSize = 24;
+    auto it = g_made.find(key);
+    if (it == g_made.end()) {
+        Picture picture = draw();
+        if (!picture.width) return nullptr;
+        Made made{0, picture.width, 0};
+        auto oldest = g_made.end();
+        int alike = 0;
+        for (auto i = g_made.begin(); i != g_made.end(); ++i) {
+            if (i->second.side != made.side) continue;
+            alike++;
+            if (oldest == g_made.end() || i->second.used < oldest->second.used) oldest = i;
+        }
+        if (alike >= kOfOneSize) {
+            made.texture = oldest->second.texture;
+            g_made.erase(oldest);
+            game::FillGreyTexture(made.texture, std::move(picture));
+        } else {
+            made.texture = game::MakeGreyTexture(std::move(picture));
+        }
+        it = g_made.emplace(key, made).first;
+    }
+    it->second.used = ++g_uses;
+    return it->second.texture ? &it->second : nullptr;
+}
+
+// the scope's picture being made, or made
+struct ScopeToCome {
+    uint32_t side = 0;
+    std::shared_future<uint32_t> texture;
+};
+std::vector<ScopeToCome> g_scopes;  // by size: two players' are half as high
+
+const std::shared_future<uint32_t>& ScopeTexture(uint32_t side) {
+    for (const ScopeToCome& s : g_scopes) {
+        if (s.side == side) return s.texture;
+    }
+    auto make = [side] { return game::MakeGreyTexture(DrawScope(side)); };
+    g_scopes.push_back({side, std::async(std::launch::async, make).share()});
+    return g_scopes.back().texture;
+}
+
+// of a quarter that high on the frame
+uint32_t ScopeSide(float height, const Screen& screen) {
+    return uint32_t(std::lround(height * screen.h / kFrameHeight));
+}
+
+// pixels of the screen showing texels of a texture, one each, from its corner; a mirrored side runs back to it
+struct Pixels {
+    float x, y;
+    float w, h;
+    bool mirror_x = false, mirror_y = false;
+    float from = 0;  // the texel its left side starts at
+};
+
+constexpr float kQueueShift = 0.03125f;  // what the sprite queue takes from positions (0xE6030)
+
+void Queue(X86Context& ctx, const Pixels& p, const Screen& screen, float texture_side, uint32_t item,
+           uint32_t colour) {
+    // the queue divides by the size of the game's texture
+    float su = float(G<uint16_t>(item + kItemTextureW)) / texture_side;
+    float sv = float(G<uint16_t>(item + kItemTextureH)) / texture_side;
+    float across = kFrameWidth / screen.w, down = kFrameHeight / screen.h;
+    float values[8] = {p.x * across + kQueueShift,
+                       p.y * down + kQueueShift,
+                       p.w * across,
+                       p.h * down,
+                       (p.from + (p.mirror_x ? p.w : 0)) * su,
+                       (p.mirror_y ? p.h : 0) * sv,
+                       (p.mirror_x ? -p.w : p.w) * su,
+                       (p.mirror_y ? -p.h : p.h) * sv};
+    uint32_t args[9];
+    for (int i = 0; i < 8; i++) args[i] = std::bit_cast<uint32_t>(values[i]);
+    args[8] = colour;
+    kernel::CallGuest(ctx, kSprite, args, 9);
+}
+
+// the 2D layer draws a mirrored item in quarters, the top left one first: all four go here
+bool DrawScopeSprite(X86Context& ctx, const game::SharpSprite& s) {
+    Screen screen = TheScreen();
+    uint32_t side = ScopeSide(s.h, screen);
+    if (side < 64) return false;
+    uint32_t texture = ScopeTexture(side).get();
+    if (!texture) return false;
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, texture});
+    float middle_x = std::round((s.x + s.w) * screen.w / kFrameWidth);
+    float middle_y = std::round((s.y + s.h) * screen.h / kFrameHeight);
+    float q = float(side);
+    for (int i = 0; i < 4; i++) {
+        bool right = i & 1, low = i & 2;
+        Pixels p{right ? middle_x : middle_x - q, low ? middle_y : middle_y - q, q, q, right, low};
+        Queue(ctx, p, screen, float(std::bit_ceil(side)), s.item, s.colour);
+    }
+    return true;
+}
+
+// the game's own picture as multiplayer shows it, smooth: single player has no number for its texture
+bool DrawBarSprite(X86Context& ctx, game::Sharp what, const game::SharpSprite& s) {
+    using enum game::BarPart;
+    uint32_t texture = game::BarTexture(what == game::Sharp::BarFrame    ? Frame
+                                        : what == game::Sharp::BarHealth ? Health
+                                                                         : Armour);
+    if (!texture) return false;
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, texture});
+    // the queue divides by the size of the game's texture
+    float uw = G<int16_t>(s.item + kItemUw), vh = G<int16_t>(s.item + kItemVh);
+    uw *= float(G<uint16_t>(s.item + kItemTextureW)) / float(game::kBarArtWidth);
+    vh *= float(G<uint16_t>(s.item + kItemTextureH)) / float(game::kBarArtHeight);
+    using game::Bits;
+    kernel::CallGuest(ctx, kSprite, {Bits(s.x), Bits(s.y), Bits(s.w), Bits(s.h), 0, 0, Bits(uw), Bits(vh), s.colour});
+    return true;
+}
+
+bool DrawCrosshairSprite(X86Context& ctx, game::SharpSprite& s) {
+    const game::Options& options = game::Opt();
+    if (uint32_t c = options.crosshair_colour; c && c <= std::size(kColours)) {
+        // a sprite's colour is full at half
+        s.colour = 0xFF000000 | (kColours[c - 1] >> 1 & 0x7F7F7F);
+    }
+    float size = float(std::clamp(options.crosshair_size, game::kMinCrosshair, game::kMaxCrosshair)) / 100;
+    Screen screen = TheScreen();
+    float down = screen.h / kFrameHeight;
+    Part part{G<int16_t>(s.item + kItemU), G<int16_t>(s.item + kItemV), G<int16_t>(s.item + kItemUw),
+              G<int16_t>(s.item + kItemVh)};
+    if (part.w <= 0 || part.h <= 0) return false;
+    // two players' views have their items at the size they are on a whole one
+    float scale = s.h / float(part.h) * down * size;
+    float middle_x = (s.x + s.w / 2) * screen.w / kFrameWidth, middle_y = (s.y + s.h / 2) * down;
+    uint32_t w, h;
+    Made* made;
+    int steps = int(std::lround(scale * 100));
+    bool stroke = options.crosshair_stroke;
+    if (part.x < 14 && part.y < 14) {
+        CrossShape shape = ShapeCross(scale, part.w > 11, options.crosshair_type);
+        w = h = uint32_t(shape.side);
+        made = Find({shape.ring ? 1 : 2, steps, int(shape.type), 0, stroke}, [&] {
+            Picture cross = DrawCross(shape);
+            bool square = shape.type != game::kCrosshairDot && shape.type != game::kCrosshairRing;
+            return stroke ? WithStroke(cross, w, h, square) : cross;
+        });
+    } else {
+        w = std::max(1u, uint32_t(std::lround(float(part.w) * scale)));
+        h = std::max(1u, uint32_t(std::lround(float(part.h) * scale)));
+        made = Find({3, steps, part.x, part.y, stroke}, [&] {
+            Picture from = GamePicture();
+            bool within = part.x >= 0 && part.y >= 0 && uint32_t(part.x + part.w) <= from.width &&
+                          uint32_t(part.y + part.h) <= from.height;
+            if (!within) return Picture{};
+            Picture icon = Enlarge(from, part, w, h);
+            return stroke ? WithStroke(icon, w, h, false) : icon;
+        });
+    }
+    if (!made) {
+        s.x += s.w * (1 - size) / 2, s.y += s.h * (1 - size) / 2;
+        s.w *= size, s.h *= size;
+        return false;
+    }
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    Pixels p{std::round(middle_x - float(w) / 2), std::round(middle_y - float(h) / 2), float(w), float(h)};
+    if (stroke) {
+        uint32_t colour = kStrokeColours[std::min<size_t>(options.crosshair_stroke_colour, std::size(kStrokeColours) - 1)];
+        Pixels around{p.x - 1, p.y - 1, p.w + 2, p.h + 2, false, false, float(w + 2)};
+        Queue(ctx, around, screen, float(made->side), s.item, 0xFF000000 | (colour >> 1 & 0x7F7F7F));
+    }
+    Queue(ctx, p, screen, float(made->side), s.item, s.colour);
+    return true;
+}
+
+bool DrawGrappleSprite(X86Context& ctx, const game::SharpSprite& s) {
+    float texels = G<int16_t>(s.item + kItemVh) + 1;
+    if (texels < 2) return false;
+    Screen screen = TheScreen();
+    float scale = s.h / texels * screen.h / kFrameHeight;
+    Made* made = Find({4, int(std::lround(scale * 100)), 0, 0, false}, [&] { return DrawGrapplePoint(scale); });
+    if (!made) return false;
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    float side = float(GrappleSide(scale));
+    float middle_x = (s.x + s.w / 2) * screen.w / kFrameWidth, middle_y = (s.y + s.h / 2) * screen.h / kFrameHeight;
+    Pixels p{std::round(middle_x - side / 2), std::round(middle_y - side / 2), side, side};
+    Queue(ctx, p, screen, float(made->side), s.item, s.colour);
+    return true;
+}
+
+}  // namespace
+
+void game::MarkSharp(uint32_t item, Sharp what) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    g_items[item] = what;
+}
+
+void game::ForgetSharp(uint32_t item) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    g_items.erase(item);
+}
+
+game::Sharp game::SharpItem(uint32_t item) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    auto it = g_items.find(item);
+    return it == g_items.end() ? Sharp::No : it->second;
+}
+
+bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
+    switch (what) {
+        case Sharp::Crosshair: return DrawCrosshairSprite(ctx, sprite);
+        case Sharp::Scope: return DrawScopeSprite(ctx, sprite);
+        case Sharp::GrapplePoint: return DrawGrappleSprite(ctx, sprite);
+        default: return DrawBarSprite(ctx, what, sprite);
+    }
+}
+
+void game::EndSharp() { kernel::W32(kTextureSet, kNone); }
+
+void game::PrepareScope() { ScopeTexture(ScopeSide(kFrameHeight / 2, TheScreen())); }

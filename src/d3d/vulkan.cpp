@@ -28,12 +28,14 @@
 #include "common/weapon_wheel.h"
 #include "common/aspect.h"
 #include "common/options.h"
+#include "common/screenshot.h"
 #include "core/diag.h"
 #include "core/log.h"
 #include "gpu/fsr.h"
 #include "gpu/spirv.h"
 #include "gpu/texturedumper.h"
 #include "d3d/backend_common.h"
+#include "d3d/sharp_art.h"
 #include "d3d/occlusion.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
@@ -429,6 +431,8 @@ struct Tex {
     Tex* swap = nullptr;        // the texture pack's image drawn in its place
     uint64_t pack_key = 0;      // its pack image is still loading
     uint32_t pack_gen = 0;      // texturedumper::Generation the key was taken at, 0 after new bytes
+    uint32_t sharp_gen = 0;     // sharp::Generation, the same
+    sharp::Copy sharp;          // its sharpened copy, drawn when the pack has no image of it
 };
 
 // a draw's four texture stages: BindStageTexturesAndTargets fills them, the constants, views and samplers read them
@@ -475,6 +479,7 @@ struct PassKey {
 
 // Shrink's settings past the source and the size
 struct ShrinkOptions {
+    bool gamma = false;  // through the gamma lookup
     uint32_t taps = 1;
     float mul = 1;
 };
@@ -674,7 +679,8 @@ private:
     VkImageView ResolveCopy(Target& t);
     bool EnsureCopyImage(Target& t);
     Image* ReadableTarget(Target& t);
-    float TargetScale() const;  // host pixels per console pixel of the bound target
+    float TargetScale() const;    // host pixels per console pixel of the bound target, down its height
+    float TargetStretch() const;  // how many times that across its width
 
     // Draw, in call order, each callee right after its caller
     bool DepthCopy(const State& s);
@@ -691,6 +697,7 @@ private:
     void UploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, const std::vector<uint8_t>& px, uint32_t pitch);
     void LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint32_t* colours);
     void LatchPackImage(Tex& tx);
+    void LatchSharpCopy(Tex& tx, const TextureDesc& d, const uint32_t* colours);
     void CreatePackTexture(Tex& r, const texturedumper::Image& img);
     void ReleasePackTextures();
     void EnsurePixelShader(const PixelKey& pk, DrawShaders& sh);
@@ -804,6 +811,7 @@ private:
     void UploadGammaRamp();
     bool Acquire(VkSemaphore acquired, uint32_t& index);
     Image* ShownFrame(Target* t);
+    void Screenshot(Image& shown);
     Image* Smaa(Image& src, DXGI_FORMAT fmt);
     bool EnsureSmaaLookups();
     bool EnsureSmaaTargets(DXGI_FORMAT fmt, uint32_t w, uint32_t h);
@@ -931,6 +939,7 @@ private:
     uint32_t guest_w_ = 640;
     uint32_t guest_h_ = 480;
     float scale_ = 1.0f;
+    float stretch_ = 1.0f;  // game::WideStretch, the screen's targets are that much wider
     uint32_t msaa_ = 1;      // samples of the screen sized targets
     uint32_t msaa_set_ = 0;  // game::Options::msaa they came from
     bool wide_box_ = false;  // draws between the game's 16:9 box marks
@@ -1433,6 +1442,7 @@ bool VulkanBackend::InitUi() {
 
 void VulkanBackend::LoadSettings() {
     scale_ = BaseScale();
+    stretch_ = game::WideStretch();
     scene_scale_ = SceneScale();
     texturedumper::Update();
     msaa_set_ = game::Opt().msaa;
@@ -2037,9 +2047,10 @@ void VulkanBackend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
 // depth are multisampled, shadow maps and smaller passes are not
 bool VulkanBackend::CreateTargetResource(Target& t) {
     float sc = UpscaledScene(t) ? scene_scale_ : scale_;
-    t.w = std::max(1u, uint32_t(std::lround(t.gw * sc)));
-    t.h = std::max(1u, uint32_t(std::lround(t.gh * sc)));
     bool screen = t.gw == guest_w_ && t.gh == guest_h_;
+    // the console's 4:3 pixels fill a wider output: the screen gets one pixel across for each the output has
+    t.w = std::max(1u, uint32_t(std::lround(t.gw * sc * (screen ? stretch_ : 1.0f))));
+    t.h = std::max(1u, uint32_t(std::lround(t.gh * sc)));
     t.samples = screen ? msaa_ : 1;
     ImageDesc d{t.depth ? kDepthVk : Vk(t.fmt), t.w, t.h, t.depth ? kDepthUsage : kColorUsage};
     d.samples = t.samples;
@@ -2190,8 +2201,14 @@ Image* VulkanBackend::ReadableTarget(Target& t) {
 
 float VulkanBackend::TargetScale() const {
     const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
-    if (!t || !t->gw) return 1;
-    return float(t->w) / float(t->gw);
+    if (!t || !t->gh) return 1;
+    return float(t->h) / float(t->gh);
+}
+
+float VulkanBackend::TargetStretch() const {
+    const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
+    if (!t || !t->gw || !t->gh) return 1;
+    return float(t->w) * float(t->gh) / (float(t->gw) * float(t->h));
 }
 
 // a depth buffer drawn as colour into another depth buffer's memory: copied as depth
@@ -2363,8 +2380,12 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
             tx.pack_gen = 0;
         }
     }
-    if (tx.pack_gen != texturedumper::Generation()) LatchPackKey(tx, d, fi, colours);
+    if (tx.pack_gen != texturedumper::Generation() || tx.sharp_gen != sharp::Generation()) {
+        LatchPackKey(tx, d, fi, colours);
+    }
     if (tx.pack_key) LatchPackImage(tx);
+    if (!tx.swap && !tx.pack_key && sharp::Wanted(s, d, fi, tx.sharp, presents_)) LatchSharpCopy(tx, d, colours);
+    stages.sharp[stage] = tx.swap && tx.sharp.drawn;
     const Tex& drawn = tx.swap ? *tx.swap : tx;
     stages.levels[stage] = drawn.levels;
     if (fi.depth) info.shadow = ShadowDepthKind(d.format);
@@ -2450,6 +2471,8 @@ void VulkanBackend::UploadTexture(Tex& tx, const TextureDesc& d, const uint8_t* 
 void VulkanBackend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint32_t* colours) {
     const uint8_t* p = static_cast<const uint8_t*>(kernel::HostPtr(d.data));
     tx.pack_gen = texturedumper::Generation();
+    tx.sharp_gen = sharp::Generation();
+    tx.sharp = {.changed = presents_};
     tx.swap = nullptr;
     uint64_t key = texturedumper::Key(d, fi, p, colours);
     texturedumper::Dump(key, d, p, colours);
@@ -2473,6 +2496,26 @@ void VulkanBackend::LatchPackImage(Tex& tx) {
     }
     if (it->second.img.view) tx.swap = &it->second;
     tx.pack_key = 0;
+}
+
+// tx's sharpened copy once it is made, kept beside the pack's images
+void VulkanBackend::LatchSharpCopy(Tex& tx, const TextureDesc& d, const uint32_t* colours) {
+    const uint8_t* p = static_cast<const uint8_t*>(kernel::HostPtr(d.data));
+    if (!tx.sharp.key) tx.sharp.key = sharp::Key(d, p, colours);
+    auto it = pack_textures_.find(tx.sharp.key);
+    if (it == pack_textures_.end()) {
+        texturedumper::Image img;
+        texturedumper::Lookup got = sharp::Take(tx.sharp.key, d, p, colours, img);
+        if (got == texturedumper::Lookup::Loading) return;
+        tx.sharp.settled = true;
+        if (got == texturedumper::Lookup::None) return;
+        it = pack_textures_.emplace(tx.sharp.key, Tex{}).first;
+        CreatePackTexture(it->second, img);
+    }
+    tx.sharp.settled = true;
+    if (!it->second.img.view) return;
+    tx.swap = &it->second;
+    tx.sharp.drawn = true;
 }
 
 void VulkanBackend::CreatePackTexture(Tex& r, const texturedumper::Image& img) {
@@ -2652,7 +2695,7 @@ bool VulkanBackend::UploadConstants(const State& s, const DrawShaders& sh, const
     FillDepthConstants(s, sh, k, c);
     bool reads_target = stages.rt[0] || stages.rt[1] || stages.rt[2] || stages.rt[3];
     float rt_shift = reads_target ? RenderTargetShift(s, sh, TargetScale()) : 0.0f;
-    FillTextureConstants(s, stages, rt_shift, c);
+    FillTextureConstants(s, stages, rt_shift, TargetStretch(), c);
     if (sh.fixed_transform) {
         FillTransformConstants(s, size, c);
         FillLightConstants(s, sh.fk, c);
@@ -2733,6 +2776,7 @@ SamplerDesc StageSampler(const State& s, int i, const DrawTextures& stages, bool
     uint32_t min = t[kTssMinFilter];
     uint32_t mip = t[kTssMipFilter];
     auto lin = [](uint32_t f) { return f >= kTexfLinear; };
+    if (stages.sharp[i]) min = mag = mip = kTexfLinear;
     sd.min = lin(min) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     sd.mag = lin(mag) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     sd.mip = mip == kTexfLinear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -2750,7 +2794,7 @@ SamplerDesc StageSampler(const State& s, int i, const DrawTextures& stages, bool
     sd.u = Address(clamp && t[kTssAddressU] == kTaddressWrap ? kTaddressClamp : t[kTssAddressU]);
     sd.v = Address(clamp && t[kTssAddressV] == kTaddressWrap ? kTaddressClamp : t[kTssAddressV]);
     sd.w = Address(t[kTssAddressW]);
-    sd.bias = Bits(t[kTssMipLodBias]);
+    sd.bias = stages.sharp[i] ? kSharpLodBias : Bits(t[kTssMipLodBias]);
     sd.min_lod = float(t[kTssMaxMipLevel]);
     sd.max_lod = mip ? VK_LOD_CLAMP_NONE : sd.min_lod;
     bool border = sd.u == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER || sd.v == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER ||
@@ -2782,7 +2826,8 @@ void VulkanBackend::SetTextureViewsAndSamplers(const State& s, const Assembled& 
 void VulkanBackend::SetViewportScissor(const State& s, uint32_t gw) {
     const Target* bound = bound_rt_ ? bound_rt_ : bound_ds_;
     bool screen = bound->gw == guest_w_ && bound->gh == guest_h_;
-    ViewRect v = ViewportScissorRect(s, gw, float(bound->w), float(bound->h), wide_box_ && screen, wide_box_side_);
+    ViewRect v = ViewportScissorRect(s, gw, bound->gh, float(bound->w), float(bound->h), wide_box_ && screen,
+                                     wide_box_side_);
     if (taa_frame_.Open() && SceneTarget(*bound)) {
         v.x += taa_frame_.Jitter()[0];
         v.y += taa_frame_.Jitter()[1];
@@ -3157,6 +3202,7 @@ void VulkanBackend::CopyByDraw(const Target& src_t, Image& src, Target& dst_t, c
     BeginRendering(&dst_t.img, nullptr);
     float src_scale = float(src_t.w) / src_t.gw;
     float dst_scale = float(dst_t.w) / dst_t.gw;
+    float dst_rows = float(dst_t.h) / dst_t.gh;
     bool listed = l.count && l.src_rects;
     uint32_t n = listed ? l.count : 1;
     for (uint32_t i = 0; i < n; i++) {
@@ -3166,9 +3212,9 @@ void VulkanBackend::CopyByDraw(const Target& src_t, Image& src, Target& dst_t, c
         if (listed) r = ReadDrawnRect(l.src_rects, l.dst_points, i);
         if (r.x1 <= r.x0 || r.y1 <= r.y0) continue;
         float x = r.dx * dst_scale;
-        float y = r.dy * dst_scale;
+        float y = r.dy * dst_rows;
         float w = (r.x1 - r.x0) * dst_scale;
-        float h = (r.y1 - r.y0) * dst_scale;
+        float h = (r.y1 - r.y0) * dst_rows;
         // a Vulkan scissor starts inside the target
         RECT scissor{std::max(LONG(x), 0L), std::max(LONG(y), 0L), std::min(LONG(x + w), LONG(dst_t.w)),
                      std::min(LONG(y + h), LONG(dst_t.h))};
@@ -3190,6 +3236,7 @@ void VulkanBackend::CopyByRegion(const Target& src_t, Image& src, Target& dst_t,
     Transition(dst_t.img, kCopyDest);
     EndRendering();
     float dst_scale = float(dst_t.w) / dst_t.gw;
+    float dst_rows = float(dst_t.h) / dst_t.gh;
     bool listed = l.count && l.src_rects;
     uint32_t n = listed ? l.count : 1;
     std::vector<VkImageCopy> regions;
@@ -3203,15 +3250,15 @@ void VulkanBackend::CopyByRegion(const Target& src_t, Image& src, Target& dst_t,
         if (listed) {
             GuestRect r = ReadGuestRect(l.src_rects, i);
             left = ScaleUnsigned(r.left, dst_scale);
-            top = ScaleUnsigned(r.top, dst_scale);
+            top = ScaleUnsigned(r.top, dst_rows);
             right = std::min(ScaleUnsigned(r.right, dst_scale), src_t.w);
-            bottom = std::min(ScaleUnsigned(r.bottom, dst_scale), src_t.h);
+            bottom = std::min(ScaleUnsigned(r.bottom, dst_rows), src_t.h);
             dx = left;
             dy = top;
             if (l.dst_points) {
                 GuestPoint p = ReadGuestPoint(l.dst_points, i);
                 dx = ScaleUnsigned(p.x, dst_scale);
-                dy = ScaleUnsigned(p.y, dst_scale);
+                dy = ScaleUnsigned(p.y, dst_rows);
             }
         }
         if (right <= left || bottom <= top || dx >= dst_t.w || dy >= dst_t.h) continue;
@@ -3249,8 +3296,10 @@ void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count,
     if (!dst_t || src_t == dst_t) return;
     CopyList l{.count = count, .src_rects = src_rects, .dst_points = dst_points};
     bool multisampled = src_t->samples > 1 || dst_t->samples > 1;
-    if (src_t->fmt != dst_t->fmt || multisampled) {
-        // formats differ, or the samples of a multisampled target have to be read or written: drawn across
+    bool reshaped = src_t->w * dst_t->gw != dst_t->w * src_t->gw;
+    if (src_t->fmt != dst_t->fmt || multisampled || reshaped) {
+        // formats differ, the samples of a multisampled target have to be read or written, or the screen goes to a
+        // target that is not widened with it: drawn across
         if (Image* r = ReadableTarget(*src_t)) CopyByDraw(*src_t, *r, *dst_t, l);
         return;
     }
@@ -3621,9 +3670,8 @@ void VulkanBackend::BlitFrame(VkImageView shown, DXGI_FORMAT rtv) {
     float uv[4] = {0, 0, 1, 1};
     SetViewport((w - vw) / 2, (h - vh) / 2, vw, vh);
     SetScissor({0, 0, LONG(bb_w_), LONG(bb_h_)});
-    uint32_t mode = game::Opt().colour_blind;
-    std::array<float, 9> colour = mode ? ColourBlindMatrix(mode) : std::array<float, 9>{};
-    Blit(shown, uv, {.gamma = gamma_, .rtv = rtv, .colour = mode ? colour.data() : nullptr});
+    std::optional<std::array<float, 9>> colour = FrameColour();
+    Blit(shown, uv, {.gamma = gamma_, .rtv = rtv, .colour = colour ? colour->data() : nullptr});
 }
 
 void VulkanBackend::RenderUi() {
@@ -3959,6 +4007,17 @@ void VulkanBackend::UpscaleDepth(Target& ds, Target& out) {
     out.drawn = true;
 }
 
+// the frame as the window shows it, without the panel, when the screenshot key asked for it
+void VulkanBackend::Screenshot(Image& shown) {
+    GuestExtent size = ScreenshotSize(bb_w_, bb_h_);
+    Image copy;
+    std::vector<uint8_t> px;
+    if (Shrink(shown, copy, size.w, size.h, {.gamma = gamma_}) && ReadBack(copy, size.w, size.h, px)) {
+        game::SaveScreenshot(std::move(px), size.w, size.h);
+    }
+    Retire(copy);
+}
+
 void VulkanBackend::Present(const Surface& front) {
     PerfScope perf_present{g_perf.present};
     if (cap_.file) {
@@ -3975,6 +4034,9 @@ void VulkanBackend::Present(const Surface& front) {
     Target* t = EnsureTarget(front, false);
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     if (ramp_dirty_) UploadGammaRamp();
+    if (game::TakeScreenshotRequest()) {
+        if (Image* shown = ShownFrame(t)) Screenshot(*shown);
+    }
     Frame& f = CurrentFrame();
     uint32_t index = 0;
     auto perf_swap = PerfClock::now();
@@ -4008,15 +4070,17 @@ void VulkanBackend::ApplySettings() {
     if (texturedumper::Update()) ReleasePackTextures();
     float want = BaseScale();
     float scene = SceneScale();
+    float stretch = game::WideStretch();
     uint32_t msaa = msaa_;
     if (game::Opt().msaa != msaa_set_) {
         msaa_set_ = game::Opt().msaa;
         msaa = Samples(msaa_set_);
     }
-    bool scaled = std::fabs(want - scale_) > 1e-4f || std::fabs(scene - scene_scale_) > 1e-4f;
+    bool scaled = std::fabs(want - scale_) > 1e-4f || std::fabs(scene - scene_scale_) > 1e-4f || stretch != stretch_;
     if (!scaled && msaa == msaa_) return;
     ReleaseTargets();
     scale_ = want;
+    stretch_ = stretch;
     scene_scale_ = scene;
     msaa_ = msaa;
 }
@@ -4028,7 +4092,7 @@ bool VulkanBackend::Shrink(Image& src, Image& down, uint32_t w, uint32_t h, cons
     Transition(src, kReadOnly);
     SetBlitTarget(down);
     float uv[4] = {0, 0, 1, 1};
-    Blit(src.view, uv, {.alpha = true, .taps = o.taps, .mul = o.mul});
+    Blit(src.view, uv, {.gamma = o.gamma, .alpha = true, .taps = o.taps, .mul = o.mul});
     Transition(down, kCopySource);
     return true;
 }

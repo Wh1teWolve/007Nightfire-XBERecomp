@@ -1,19 +1,23 @@
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstring>
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include "game/prompts.h"
+#include "common/key_pictures.h"
 #include "common/mouse_keyboard.h"
 #include "common/translations.h"
 #include "game/main_menu.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
-// PC prompts: while the keyboard and mouse drive the menus, the button legends name the keys, key first, as
-// "(ENTER) Select". The game draws a button as "~" and a code inside its text (0x69C50 lays out and measures text),
-// so the codes are swapped for key names there. The controller layout in the pause menu keeps its buttons: its
+// PC prompts: while the keyboard and mouse play, the button legends show pictures of the keys. The game draws a button
+// as "~" and a code inside its text (0x69C50 lays out and measures text) from a table of pictures, whose entries are
+// swapped for the keys' while such a text is laid out. The controller layout in the pause menu keeps its buttons: its
 // lines hold one code each, legends several apart or "Press ~". Elsewhere in the menus a legend can be one button
 // first, as the stats screen's "~B Back". The title screen's line is a legend too.
 namespace {
@@ -38,18 +42,18 @@ constexpr char kQuitLegend[] = "Press ~A";
 constexpr char kQuitCancel[] = " or ~B to cancel";
 
 // the key doing a button's work in the menus (src/common/mouse_keyboard.cpp); empty keeps the button
-std::string KeyFor(char code) {
+std::string MenuKey(char code) {
     switch (code) {
         case 'A':
             return "ENTER";
         case 'B':
             return "ESC";
         case 'V':
-            return "UP/DN";  // short: the pause menu's legend has four keys on one bar
+            return gpu::key_art::kUpDown;
         case 'H':
-            return "LT/RT";
+            return gpu::key_art::kLeftRight;
         case 'W':
-            return "ARROWS";
+            return gpu::key_art::kArrows;
         case 'X':
             return input::FirstKey("menu_x");
         case 'Y':
@@ -61,6 +65,137 @@ std::string KeyFor(char code) {
     }
 }
 
+struct Key {
+    char code;
+    std::string name;
+};
+
+std::vector<Key> MenuKeys(std::string_view text) {
+    std::vector<Key> keys;
+    for (size_t i = 0; i + 1 < text.size(); i++) {
+        if (text[i] == kGlyph) keys.push_back({text[i + 1], MenuKey(text[i + 1])});
+    }
+    return keys;
+}
+
+// the codes' pictures, 23 of them: a code, the texture's id, its place and size there, and the size shown
+constexpr uint32_t kPictures = 0x17BDC0;
+constexpr uint32_t kPictureCount = 23;
+constexpr uint32_t kPictureSize = 0x18;
+constexpr uint32_t kPictureId = 0x04;
+constexpr uint32_t kPicturePlace = 0x0C;  // s16 each: left, top, width, height, then the width and height shown
+constexpr int16_t kShownHeight = 20;
+
+// the game's textures: a slot's record by its id (0x6B500), the record by its slot, the D3DTexture by the record's number
+constexpr uint32_t kRecords = 0x2ABE80;
+constexpr uint32_t kD3DTextures = 0x2CC400;
+constexpr uint32_t kD3DTextureSize = 0x24;
+constexpr uint32_t kTableSize = 0x800;
+constexpr uint32_t kRecordSize = 0x80;
+constexpr uint32_t kRecordFrames = 0x24;
+constexpr uint32_t kRecordFrameTime = 0x28;
+constexpr uint32_t kRecordNumber = 0x54;
+constexpr uint32_t kFound = 0x10;        // what 0x6B500 returns: the slot, the width and the height
+constexpr uint32_t kOurIds = 0xF7E50000;  // of no texture of the game's
+
+struct Texture {
+    std::string key;
+    uint32_t record = 0;  // and after it what 0x6B500 returns
+    uint32_t slot = 0;
+    uint32_t number = 0;
+};
+std::vector<Texture> g_textures;  // by id, less kOurIds
+
+uint32_t D3DEntry(uint32_t number) { return kD3DTextures + number * kD3DTextureSize; }
+
+// the last free one, away from the game's own which come from the start
+template <typename Address>
+uint32_t FreeEntry(const Address& address) {
+    for (uint32_t i = kTableSize - 1; i > 0; i--) {
+        if (!kernel::R32(address(i))) return i;
+    }
+    return 0;
+}
+
+// puts the key's texture in the game's tables, again if a level took it out
+bool Install(Texture& t) {
+    const game::KeyPicture& picture = game::KeyPictureOf(t.key);
+    if (!picture.texture) return false;
+    if (!t.record) t.record = mem::AllocSystem(kRecordSize + kFound);
+    if (!t.record) return false;
+    if (!t.number || kernel::R32(D3DEntry(t.number)) != picture.texture) {
+        t.number = FreeEntry(D3DEntry);
+        if (!t.number) return false;
+        uint32_t entry = D3DEntry(t.number);
+        constexpr uint32_t kSize = 0x04;
+        constexpr uint32_t kLocked = 0x08;  // not the game's to free
+        kernel::W32(entry, picture.texture);
+        G<uint16_t>(entry + kSize) = uint16_t(picture.texture_width);
+        G<uint16_t>(entry + kSize + 2) = uint16_t(picture.texture_height);
+        G<uint16_t>(entry + kLocked) = 1;
+    }
+    auto record_of = [](uint32_t slot) { return kRecords + slot * 4; };
+    if (!t.slot || kernel::R32(record_of(t.slot)) != t.record) {
+        t.slot = FreeEntry(record_of);
+        if (!t.slot) return false;
+        kernel::W32(record_of(t.slot), t.record);
+    }
+    std::memset(kernel::HostPtr(t.record), 0, kRecordSize + kFound);
+    kernel::W32(t.record + kRecordFrames, 1);
+    kernel::W32(t.record + kRecordFrameTime, 1);
+    kernel::W32(t.record + kRecordNumber, t.number);
+    uint32_t found = t.record + kRecordSize;
+    kernel::W32(found, t.slot);
+    G<uint16_t>(found + 4) = uint16_t(picture.texture_width);
+    G<uint16_t>(found + 6) = uint16_t(picture.texture_height);
+    return true;
+}
+
+// the key's id, 0 if it can't be shown
+uint32_t IdOf(const std::string& key) {
+    auto it = std::find_if(g_textures.begin(), g_textures.end(), [&](const Texture& t) { return t.key == key; });
+    if (it == g_textures.end()) it = g_textures.insert(g_textures.end(), {.key = key});
+    return Install(*it) ? kOurIds + uint32_t(it - g_textures.begin()) : 0;
+}
+
+// the keys' pictures in the place of their buttons' while it is in scope
+class ShownKeys {
+public:
+    explicit ShownKeys(const std::vector<Key>& keys) {
+        for (const Key& key : keys) {
+            if (key.name.empty()) continue;
+            for (uint32_t i = 0; i < kPictureCount; i++) {
+                uint32_t at = kPictures + i * kPictureSize;
+                if (G<char>(at) == key.code) Swap(at, key.name);
+            }
+        }
+    }
+    ~ShownKeys() {
+        for (size_t i = was_.size(); i-- > 0;) std::memcpy(kernel::HostPtr(was_[i].at), was_[i].bytes.data(), kPictureSize);
+    }
+    ShownKeys(const ShownKeys&) = delete;
+    ShownKeys& operator=(const ShownKeys&) = delete;
+
+private:
+    struct Entry {
+        uint32_t at;
+        std::array<uint8_t, kPictureSize> bytes;
+    };
+    void Swap(uint32_t at, const std::string& name) {
+        uint32_t id = IdOf(name);
+        if (!id) return;
+        const game::KeyPicture& picture = game::KeyPictureOf(name);
+        Entry was{at, {}};
+        std::memcpy(was.bytes.data(), kernel::HostPtr(at), kPictureSize);
+        was_.push_back(was);
+        kernel::W32(at + kPictureId, id);
+        const int16_t place[] = {0, 0, int16_t(picture.width), int16_t(picture.height),
+                                 int16_t(picture.Width(kShownHeight) + 0.5f), kShownHeight};
+        std::memcpy(kernel::HostPtr(at + kPicturePlace), place, sizeof(place));
+    }
+    std::vector<Entry> was_;
+};
+
 bool Legend(std::string_view text) {
     if (text.rfind("Press ~", 0) == 0 || text.find("  ~") != text.npos) return true;
     size_t buttons = size_t(std::count(text.begin(), text.end(), kGlyph));
@@ -68,29 +203,6 @@ bool Legend(std::string_view text) {
     if (button_first && buttons > 1) return true;  // the other languages space their legends once
     if (game::QuitAsked() && buttons > 0) return true;  // its "Press ~A" in any language
     return button_first && !game::PauseMenuUp();
-}
-
-struct Rewritten {
-    std::string text;
-    int count;  // the characters laid out of it, as many as the original count covered
-};
-
-Rewritten Rewrite(std::string_view text, int count) {
-    Rewritten out{{}, -1};
-    for (size_t i = 0; i < text.size(); i++) {
-        if (count >= 0 && int(i) == count) out.count = int(out.text.size());
-        std::string key = text[i] == kGlyph && i + 1 < text.size() ? KeyFor(text[i + 1]) : std::string();
-        if (key.empty()) {
-            // the key names are longer than the buttons, so the legend's double spaces go single
-            bool doubled = text[i] == ' ' && !out.text.empty() && out.text.back() == ' ';
-            if (!doubled) out.text += text[i];
-            continue;
-        }
-        out.text += "(" + key + ")";
-        i++;
-    }
-    if (count >= 0 && out.count < 0) out.count = int(out.text.size());
-    return out;
 }
 
 std::string_view GuestText(uint32_t at) {
@@ -114,8 +226,9 @@ bool TitleLine(X86Context& ctx, std::string_view text, std::string& line, int& c
     size_t word = FindStartWord(line);
     if (word == line.npos || line.find(kGlyph) != line.npos) return true;
     line.replace(word, sizeof(kStartWord) - 1, kStartButton);
-    int shrink = int(sizeof(kStartWord) - sizeof(kStartButton));
-    if (count > int(word)) count = std::max(int(word), count - shrink);
+    // a button counts as one character
+    int shrink = int(sizeof(kStartWord) - sizeof(kStartButton)) + 1;
+    if (count > int(word)) count = std::max(int(word) + 1, count - shrink);
     return true;
 }
 
@@ -128,29 +241,34 @@ std::string QuitLegend(std::string_view text, int& count) {
     return std::string(text) + cancel;
 }
 
-void SetText(X86Context& ctx, uint32_t scratch, const Rewritten& keys) {
-    size_t length = std::min<size_t>(keys.text.size(), kScratchSize - 1);
-    std::memcpy(kernel::HostPtr(scratch), keys.text.data(), length);
+void SetText(X86Context& ctx, const std::string& text, int count) {
+    static const uint32_t scratch = mem::AllocSystem(kScratchSize);
+    size_t length = std::min<size_t>(text.size(), kScratchSize - 1);
+    std::memcpy(kernel::HostPtr(scratch), text.data(), length);
     G<char>(scratch + uint32_t(length)) = 0;
     kernel::W32(ctx.esp + kTextArg, scratch);
-    if (keys.count >= 0) kernel::W32(ctx.esp + kCountArg, uint32_t(keys.count));
+    kernel::W32(ctx.esp + kCountArg, uint32_t(count));
 }
 
 }  // namespace
+
+uint32_t game::KeyTexture(uint32_t id) {
+    uint32_t ours = id - kOurIds;
+    return ours < g_textures.size() ? g_textures[ours].record + kRecordSize : 0;
+}
 
 X86_EXTERN_FUNC(__imp__sub_00069C50);
 X86_FUNC(sub_00069C50) {
     std::string_view text = GuestText(kernel::R32(ctx.esp + kTextArg));
     int count = int(kernel::R32(ctx.esp + kCountArg));
-    std::string title;
-    bool title_keys = input::KeyboardActive() && TitleLine(ctx, text, title, count);
-    if (title_keys) text = title;
+    std::string changed;
+    bool title = input::KeyboardActive() && TitleLine(ctx, text, changed, count);
+    if (title) text = changed;
     std::string quit = QuitLegend(text, count);
-    if (!quit.empty()) text = quit;
-    bool legend = title_keys || (input::CursorShown() && Legend(text));
-    bool keys_shown = legend && text.find(kGlyph) != text.npos;
-    if (!keys_shown && quit.empty()) return __imp__sub_00069C50(ctx, base);
-    static const uint32_t scratch = mem::AllocSystem(kScratchSize);
-    SetText(ctx, scratch, keys_shown ? Rewrite(text, count) : Rewritten{quit, count});
+    if (!quit.empty()) text = changed = quit;
+    if (!changed.empty()) SetText(ctx, changed, count);
+    std::vector<Key> keys;
+    if (title || (input::CursorShown() && Legend(text))) keys = MenuKeys(text);
+    ShownKeys shown(keys);
     __imp__sub_00069C50(ctx, base);
 }

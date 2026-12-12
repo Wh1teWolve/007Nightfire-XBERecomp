@@ -1,10 +1,10 @@
-// Quit on the main menu, as the other recomps have: a QUIT button under CODENAMES asks with the game's own popup
-// whether to exit, and closes the game on yes. The stock buttons move up half a row so the four stay clear of the
-// description text below them.
+// Achievements and Quit on the main menu, under CODENAMES. ACHIEVEMENTS opens the settings panel on their list; QUIT
+// asks with the game's own popup whether to exit, and closes the game on yes. The stock buttons move up and
+// closer together so the five stay clear of the description text below them.
 //
 // The menu loader (0x93AF9) makes a widget from its definition, clears its event animation slots, sends it the
-// file's property messages (style, label string, colours), then finishes it. QUIT is made the same way when
-// CODENAMES is finished, with CODENAMES' properties and its own label.
+// file's property messages (style, label string, colours), then finishes it. The two are made the same way when
+// CODENAMES is finished, with CODENAMES' properties and their own labels.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -14,10 +14,12 @@
 #include <windows.h>
 
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
 #include "app/app.h"
+#include "common/menu.h"
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/main_menu.h"
@@ -36,6 +38,7 @@ constexpr uint32_t kMainMenuId = 0x40000002;
 constexpr uint32_t kFirstButtonId = 0x10000002;  // NightFire, Multiplayer, Codenames
 constexpr uint32_t kLastButtonId = 0x10000004;
 constexpr uint32_t kQuitId = 0x10000005;
+constexpr uint32_t kAchievementsId = 0x10000007;
 
 // menu records, one a player: +0x1BC the page taking input, and the one widgets are made for
 constexpr uint32_t kRecords = 0x25F1D0;
@@ -69,20 +72,30 @@ constexpr uint32_t kAnswerYes = 3;
 constexpr uint32_t kDefSize = 0x24;
 constexpr uint32_t kDefId = 0x00;
 constexpr uint32_t kDefY = 0x1A;  // s16, from the page's top
-constexpr int16_t kRowPitch = 32;
-constexpr int16_t kLift = kRowPitch / 2;
+constexpr int16_t kRowPitch = 27;  // the game's is 32, too much for five
+constexpr int16_t kRowCloser = 32 - kRowPitch;
+constexpr int16_t kLift = 32;  // the first button's, just under the logo
 
-constexpr char kQuitLabel[] = "Quit";
-constexpr char kQuitDescription[] = "Exit the game.";
+// the added buttons, top to bottom
+struct Added {
+    uint32_t id;
+    const char* label;
+    const char* description;
+};
+constexpr Added kAdded[] = {
+    {kAchievementsId, "Achievements", "See what you have unlocked."},
+    {kQuitId, "Quit", "Exit the game."},
+};
+constexpr uint32_t kAddedCount = uint32_t(std::size(kAdded));
 constexpr char kQuitQuestion[] = "Are you sure you want to exit?";
 
-// guest memory: a lifted definition, QUIT's definition, then the texts in the game's language
+// guest memory: a lifted definition, the added buttons' definitions, then the texts in the game's language
 constexpr uint32_t kTextSize = 128;
 constexpr uint32_t kLiftedAt = 0;
-constexpr uint32_t kQuitDefAt = kDefSize;
-constexpr uint32_t kLabelAt = kDefSize * 2;
-constexpr uint32_t kDescriptionAt = kLabelAt + kTextSize;
-constexpr uint32_t kQuestionAt = kDescriptionAt + kTextSize;
+constexpr uint32_t kDefsAt = kDefSize;
+constexpr uint32_t kLabelsAt = kDefsAt + kDefSize * kAddedCount;
+constexpr uint32_t kDescriptionsAt = kLabelsAt + kTextSize * kAddedCount;
+constexpr uint32_t kQuestionAt = kDescriptionsAt + kTextSize * kAddedCount;
 constexpr uint32_t kScratchSize = kQuestionAt + kTextSize;
 
 struct Message {
@@ -108,8 +121,10 @@ void PutText(uint32_t at, const char* english) {
 uint32_t Scratch() {
     static const uint32_t base = [] {
         uint32_t at = mem::AllocSystem(kScratchSize);
-        PutText(at + kLabelAt, kQuitLabel);
-        PutText(at + kDescriptionAt, kQuitDescription);
+        for (uint32_t i = 0; i < kAddedCount; i++) {
+            PutText(at + kLabelsAt + i * kTextSize, kAdded[i].label);
+            PutText(at + kDescriptionsAt + i * kTextSize, kAdded[i].description);
+        }
         PutText(at + kQuestionAt, kQuitQuestion);
         return at;
     }();
@@ -123,40 +138,43 @@ bool BuildingMainMenu(uint32_t record) {
     return page && R32(page + kId) == kMainMenuId;
 }
 
-// the definition with its row moved up, in guest memory the widget is made from
+// the definition with its row moved up and closer to the first, in guest memory the widget is made from
 uint32_t Lifted(uint32_t def) {
     uint32_t copy = Scratch() + kLiftedAt;
     std::memcpy(kernel::HostPtr(copy), kernel::HostPtr(def), kDefSize);
-    G<int16_t>(copy + kDefY) = int16_t(G<int16_t>(copy + kDefY) - kLift);
+    uint32_t row = R32(def + kDefId) - kFirstButtonId;
+    G<int16_t>(copy + kDefY) = int16_t(G<int16_t>(copy + kDefY) - kLift - kRowCloser * int16_t(row));
     return copy;
 }
 
-// CODENAMES' definition a row lower, as QUIT; its label comes with the messages
-void LatchQuitDefinition(uint32_t codenames_def) {
-    uint32_t def = Scratch() + kQuitDefAt;
-    std::memcpy(kernel::HostPtr(def), kernel::HostPtr(codenames_def), kDefSize);
-    kernel::W32(def + kDefId, kQuitId);
-    G<int16_t>(def + kDefY) = int16_t(G<int16_t>(def + kDefY) + kRowPitch);
+// CODENAMES' definition, each button a row lower; their labels come with the messages
+void LatchDefinitions(uint32_t codenames_def) {
+    for (uint32_t i = 0; i < kAddedCount; i++) {
+        uint32_t def = Scratch() + kDefsAt + i * kDefSize;
+        std::memcpy(kernel::HostPtr(def), kernel::HostPtr(codenames_def), kDefSize);
+        kernel::W32(def + kDefId, kAdded[i].id);
+        G<int16_t>(def + kDefY) = int16_t(G<int16_t>(def + kDefY) + kRowPitch * int16_t(i + 1));
+    }
 }
 
 // as the loader makes a widget: made, event slots cleared, the file's messages, finished
-void MakeQuit(X86Context& ctx, uint32_t record, const std::vector<Message>& sent) {
-    uint32_t def = Scratch() + kQuitDefAt;
-    uint32_t quit = kernel::CallGuest(ctx, kRecordMessage, {record, kMakeWidget, def, 0});
-    if (!quit) {
-        LOGE("quit: the QUIT button was not made");
+void MakeButton(X86Context& ctx, uint32_t record, uint32_t index, const std::vector<Message>& sent) {
+    uint32_t def = Scratch() + kDefsAt + index * kDefSize;
+    uint32_t button = kernel::CallGuest(ctx, kRecordMessage, {record, kMakeWidget, def, 0});
+    if (!button) {
+        LOGE("main menu: the %s button was not made", kAdded[index].label);
         return;
     }
-    for (uint32_t i = 0; i < kEventSlotCount; i++) kernel::W32(quit + kEventSlots + i * 4, 0);
+    for (uint32_t i = 0; i < kEventSlotCount; i++) kernel::W32(button + kEventSlots + i * 4, 0);
     for (const Message& m : sent) {
         if (m.id == kSetLabel) {
-            kernel::CallGuest(ctx, kPostMessage, {quit, kSetLabel, Scratch() + kLabelAt, 0});
+            kernel::CallGuest(ctx, kPostMessage, {button, kSetLabel, Scratch() + kLabelsAt + index * kTextSize, 0});
         } else {
-            kernel::CallGuest(ctx, kPostMessage, {quit, m.id, m.a, m.b});
+            kernel::CallGuest(ctx, kPostMessage, {button, m.id, m.a, m.b});
         }
     }
-    kernel::CallGuest(ctx, kRecordMessage, {record, kFinishWidget, quit, 0});
-    kernel::CallGuest(ctx, kPageMessage, {R32(record + kRecordPage), kFinishWidget, quit, 1});
+    kernel::CallGuest(ctx, kRecordMessage, {record, kFinishWidget, button, 0});
+    kernel::CallGuest(ctx, kPageMessage, {R32(record + kRecordPage), kFinishWidget, button, 1});
 }
 
 void AskToQuit(X86Context& ctx, uint32_t page) {
@@ -187,7 +205,7 @@ X86_FUNC(sub_00092C40) {
         __imp__sub_00092C40(ctx, base);
         Codenames codenames = std::move(g_codenames);
         g_codenames = {};
-        MakeQuit(ctx, record, codenames.sent);
+        for (uint32_t i = 0; i < kAddedCount; i++) MakeButton(ctx, record, i, codenames.sent);
         return;
     }
     bool stock = message == kMakeWidget && a && StockButton(R32(a + kDefId)) && BuildingMainMenu(record);
@@ -203,12 +221,12 @@ X86_FUNC(sub_00092C40) {
     kernel::W32(ctx.esp + 12, lifted);
     __imp__sub_00092C40(ctx, base);
     if (id != kLastButtonId || !ctx.eax) return;
-    LatchQuitDefinition(lifted);
+    LatchDefinitions(lifted);
     g_codenames = {ctx.eax, {}};
 }
 
-// a widget's message, cdecl (widget, message, a, b): CODENAMES' are kept for QUIT, and QUIT pressed on the main
-// menu asks to exit
+// a widget's message, cdecl (widget, message, a, b): CODENAMES' are kept for the added buttons, and one of
+// those pressed on the main menu does its thing
 X86_EXTERN_FUNC(__imp__sub_00072630);
 X86_FUNC(sub_00072630) {
     uint32_t widget = R32(ctx.esp + 4);
@@ -218,13 +236,15 @@ X86_FUNC(sub_00072630) {
     if (widget && widget == g_codenames.widget) g_codenames.sent.push_back({message, a, b});
     game::LatchScoreMessage(widget, message, a, b);
     game::ListPcFighters(ctx, widget, message);
-    bool quit = message == kPressed && b == 0 && widget && a && R32(a + kId) == kQuitId &&
-                R32(a + kParent) == widget && R32(widget + kId) == kMainMenuId;
+    bool pressed = message == kPressed && b == 0 && widget && a && R32(a + kParent) == widget &&
+                   R32(widget + kId) == kMainMenuId;
+    uint32_t id = pressed ? R32(a + kId) : 0;
     __imp__sub_00072630(ctx, base);
-    if (quit && !g_asking) AskToQuit(ctx, widget);
+    if (id == kQuitId && !g_asking) AskToQuit(ctx, widget);
+    if (id == kAchievementsId && !g_asking && !app::MenuOpen()) app::OpenAchievements();
 }
 
-// the description box follows the focus; the game's table has no line for QUIT
+// the description box follows the focus; the game's table has no line for the added buttons
 X86_EXTERN_FUNC(__imp__sub_000959E0);
 X86_FUNC(sub_000959E0) {
     uint32_t page = R32(ctx.esp + 4);
@@ -232,8 +252,11 @@ X86_FUNC(sub_000959E0) {
     if (game::ExplainWeaponSet(ctx, page)) return;
     uint32_t focus = R32(page + kPageFocus);
     uint32_t box = R32(kDescriptionBox);
-    if (!box || !focus || R32(focus + kId) != kQuitId) return;
-    kernel::CallGuest(ctx, kPostMessage, {box, kSetLabel, Scratch() + kDescriptionAt, 0});
+    if (!box || !focus) return;
+    for (uint32_t i = 0; i < kAddedCount; i++) {
+        if (R32(focus + kId) != kAdded[i].id) continue;
+        kernel::CallGuest(ctx, kPostMessage, {box, kSetLabel, Scratch() + kDescriptionsAt + i * kTextSize, 0});
+    }
 }
 
 // the main menu's handler, cdecl (player, page, page id, message, a, b): the popup's answer

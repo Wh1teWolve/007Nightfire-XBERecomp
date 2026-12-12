@@ -34,3 +34,4 @@ settings.toml
 # weapon wheel icons drawn from the game's own models (its art: never committed)
 /tools/wheel_icons/png_game/
 /src/common/wheel_icons_game.h
+tools/pc_maps/__pycache__/

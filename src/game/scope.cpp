@@ -1,3 +1,4 @@
+#include "game/sharp_hud.h"
 #include "xdk/hle.h"
 
 // The sniper scope is a HUD panel: a 480x480 circle between two black bars on the 640x480 view. On a view 240 high
@@ -39,9 +40,12 @@ X86_FUNC(sub_000B5E80) {
     uint32_t slot = R32(ctx.esp + 8);
     uint32_t descriptor = R32(ctx.esp + 12);
     __imp__sub_000B5E80(ctx, base);
-    if (descriptor != kScope || !HalvedHeightOnly(player)) return;
+    if (descriptor != kScope) return;
     uint32_t items = R32(slot + kSlotItems);
     uint32_t circle = R32(items + kCircle * 4);
+    if (circle) game::MarkSharp(circle, game::Sharp::Scope);
+    game::PrepareScope();
+    if (!HalvedHeightOnly(player)) return;
     uint32_t left = R32(items + kLeftBar * 4);
     uint32_t right = R32(items + kRightBar * 4);
     if (!circle || !left || !right) return;

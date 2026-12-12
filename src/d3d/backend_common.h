@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -167,6 +168,7 @@ struct DrawShaders {
     bool quad = false;
     bool fixed_transform = false;  // fixed function on untransformed vertices: the shader reads matrices and lights
     bool sprite = false;           // a program's points drawn as point sprites (SpriteHlsl)
+    bool film = false;             // reads a film's picture, enlarged by FilmHlsl
     SceneOutput output = SceneOutput::None;
     const float* last = nullptr;  // SceneOutput::Motion: last frame's vertex constants of the draw it matched
     FixedKey fk;
@@ -190,12 +192,14 @@ struct StageInfo {
     bool rt[4] = {};            // stage samples a render target
     float k[4] = {1, 1, 1, 1};  // Extension::Sample's k
     float wide[4] = {};         // host texels per console texel of a target read into a smaller one, 0 otherwise
+    bool sharp[4] = {};         // the texture is a sharpened copy (sharp_art.h): filtered across its mip levels
 };
 
 // a smaller depth surface's console size, above the address bits
 constexpr int kKeyWidthShift = 34;
 constexpr int kKeyHeightShift = 48;
 
+constexpr float kSharpLodBias = -0.5f;  // a sharpened copy's: between two mip levels, more of the finer
 constexpr float kUpscaledMin = 1.01f;  // host texels per console texel past rounding: the target is upscaled
 
 // a P8 texture's palette: its colours, their address (part of the texture's key) and their hash, all 0 without one
@@ -306,9 +310,11 @@ RECT ScaledViewportRect(const Viewport& v, const TargetBase& rt);
 RECT XrayRect(const uint8_t* rect, const TargetBase& rt);
 // a w x h target's viewport over it all, the guest viewport being in the shader, and the scissor clipping to it;
 // wide: the draw sits in the largest 16:9 box of the target, at side of its spare width
-ViewRect ViewportScissorRect(const State& s, uint32_t gw, float w, float h, bool wide, float side);
+ViewRect ViewportScissorRect(const State& s, uint32_t gw, uint32_t gh, float w, float h, bool wide, float side);
 
 // shaders and pipeline keys
+// the part of a w x h window the frame fills, as BlitFrame places it
+GuestExtent ScreenshotSize(uint32_t w, uint32_t h);
 DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count);
 void EnsureProgramHash(const State& s);
 uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh);
@@ -340,8 +346,8 @@ void FillCombinerConstants(const State& s, DrawConstants& c);
 void FillDepthConstants(const State& s, const DrawShaders& sh, const PsoKey& k, DrawConstants& c);
 // target_scale: host pixels per console pixel of the bound target
 float RenderTargetShift(const State& s, const DrawShaders& sh, float target_scale);
-// rt_shift: RenderTargetShift, for the stages that read a target
-void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, DrawConstants& c);
+// rt_shift: RenderTargetShift, for the stages that read a target; stretch: how many times that the shift is across
+void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, float stretch, DrawConstants& c);
 void FillTransformConstants(const State& s, GuestExtent size, DrawConstants& c);
 void FillLightConstants(const State& s, const FixedKey& fk, DrawConstants& c);
 WRange DrawWRange(const State& s, bool program);
@@ -357,7 +363,8 @@ bool FindOutput(IDXGIFactory4* factory, HMONITOR mon, DXGI_OUTPUT_DESC1& desc);
 float SdrWhiteNits(HMONITOR mon);
 
 // colour blind mode 1 to 3 as the frame's colour matrix, by rows
-std::array<float, 9> ColourBlindMatrix(uint32_t mode);
+// the shown picture's colours: photo mode's look, then the colour blind mode; none when they stay as they are
+std::optional<std::array<float, 9>> FrameColour();
 
 // one F3 frame capture: every draw in a text file, each target as the frame leaves it, the textures it read
 struct CaptureLog {

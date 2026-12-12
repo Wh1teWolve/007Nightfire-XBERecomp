@@ -1,0 +1,94 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+#include "xdk/hle.h"
+
+// A character's bones, for feet.cpp and ragdoll.cpp. The object's instance (+0xB8, +0x58 in) has a world matrix a bone
+// (+0x40), which 0xDD290 makes; the human skeleton has 73, its pelvis first. From 007 Nightfire Remastered (MIT,
+// third_party/nightfire_remastered).
+namespace bones {
+
+using kernel::G;
+using kernel::R32;
+
+// objects
+inline constexpr uint32_t kRoom = 0x20;
+inline constexpr uint32_t kPosition = 0x24;  // a character's middle
+inline constexpr uint32_t kYaw = 0x40;
+inline constexpr uint32_t kHolder = 0xB8;
+inline constexpr uint32_t kObjectData = 0xBC;
+inline constexpr uint32_t kObjectType = 0xDB;
+inline constexpr uint8_t kCharacter = 2;  // an NPC or a bot
+inline constexpr uint8_t kPlayer = 3;
+inline constexpr uint32_t kHealth = 0x90;  // float, in the character's data
+inline constexpr uint32_t kPlayerHealth = 0x824;  // float, in a player's
+// the instance
+inline constexpr uint32_t kModel = 0x1C;
+inline constexpr uint32_t kWorld = 0x40;
+inline constexpr uint32_t kMade = 0x50;
+inline constexpr uint32_t kWorldMade = 4;  // its bit in kMade, this frame's
+
+inline constexpr uint32_t kBones = 73;
+inline constexpr uint32_t kMatrixSize = 0x3C;
+inline constexpr uint32_t kNoParent = 0x7F;
+
+struct V {
+    float x = 0;
+    float y = 0;
+    float z = 0;
+};
+inline V operator+(V a, V b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+inline V operator-(V a, V b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+inline V operator*(V a, float k) { return {a.x * k, a.y * k, a.z * k}; }
+inline float Dot(V a, V b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline V Cross(V a, V b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+inline float Length(V a) { return std::sqrt(Dot(a, a)); }
+inline V Unit(V a) {
+    float l = Length(a);
+    return l > 1e-9f ? a * (1 / l) : V{};
+}
+inline V Mix(V a, V b, float t) { return a + (b - a) * t; }
+inline bool Finite(V a) { return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z); }
+inline constexpr V kUp{0, 1, 0};
+
+// a world matrix: a point p goes to p.x r0 + p.y r1 + p.z r2 + t
+struct M {
+    V r[3];
+    V t;
+};
+inline constexpr M kSame{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {}};
+inline V Turned(V v, const M& m) { return m.r[0] * v.x + m.r[1] * v.y + m.r[2] * v.z; }
+
+M Load(uint32_t at);
+void Store(uint32_t at, const M& m);
+M Then(const M& a, const M& b);  // a, then b
+bool Inverse(const M& m, M& out);
+// the turn about pivot that takes unit a to unit b the short way
+M TurnAbout(V a, V b, V pivot);
+
+// where a line from a to b first meets the level or an object but this one
+struct Hit {
+    bool met = false;
+    V at;
+    V normal = kUp;
+};
+Hit Ray(X86Context& ctx, uint32_t object, V a, V b);
+
+// true for an instance with the human skeleton; parents has a byte a bone, kNoParent in its low 7 bits for none
+bool Human(uint32_t instance, uint32_t& parents);
+inline uint32_t Parent(uint32_t parents, uint32_t bone) { return G<uint8_t>(parents + bone) & 0x7Fu; }
+
+// seconds of play this frame, none while the game is paused
+float FrameSeconds();
+
+}  // namespace bones
+
+namespace game {
+
+// a character's bones as just posed, for each to change; BodyFalls is true for a body it laid
+void FeetOnGround(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents);
+bool BodyFalls(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents);
+
+}  // namespace game

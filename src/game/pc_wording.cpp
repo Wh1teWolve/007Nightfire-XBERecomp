@@ -2,6 +2,7 @@
 #include "game/custom_layout.h"
 #include "game/pc_fighters.h"
 #include "game/pc_guns.h"
+#include "game/pc_maps.h"
 #include "xdk/hle.h"
 
 // a text by its id, cdecl (id, ...): see src/common/pc_wording.cpp
@@ -13,4 +14,5 @@ X86_FUNC(sub_0006D460) {
     if (uint32_t custom = game::CustomLayoutText(id)) ctx.eax = custom;
     if (uint32_t gun = game::PcGunTextAt(id, from)) ctx.eax = gun;
     if (uint32_t fighter = game::PcFighterText(id)) ctx.eax = fighter;
+    if (uint32_t map = game::PcMapText(id)) ctx.eax = map;
 }

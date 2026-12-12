@@ -11,6 +11,8 @@ float OutputAspect();  // width over height, kConsoleAspect at the least
 inline bool Wide() { return OutputAspect() > kConsoleAspect; }
 // a 4:3 picture's share of the output's width: 1 on a 4:3 output, 0.75 on a 16:9 one
 inline float NarrowShare() { return kConsoleAspect / OutputAspect(); }
+// the output's width over that of a 4:3 one as high: what screen sized render targets are widened by
+inline float WideStretch() { return OutputAspect() / kConsoleAspect; }
 // the largest 16:9 box in the middle of the output, as shares of its width and height
 inline float WideBoxWidth() { return std::min(1.0f, kWideAspect / OutputAspect()); }
 inline float WideBoxHeight() { return std::min(1.0f, OutputAspect() / kWideAspect); }

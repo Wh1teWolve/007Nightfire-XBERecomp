@@ -1,0 +1,35 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Achievements, the set of 007 Nightfire Remastered (third_party/nightfire_remastered/LICENSE). Every mission is scored
+// by default.xbe, the driving ones too, so it alone awards them; Driving.xbe shows the same list. Unlocks are kept in
+// achievements.toml beside the exe.
+namespace game {
+
+struct Achievement {
+    std::string title;
+    std::string description;
+    uint32_t points = 0;
+    bool unlocked = false;
+    std::string when;   // the day it was unlocked
+    std::string state;  // UNLOCKED, else how far it is or LOCKED
+};
+
+struct AchievementTotals {
+    int unlocked = 0;
+    int count = 0;
+    uint32_t points = 0;
+    uint32_t all_points = 0;
+};
+
+void AchievementsFrame();  // default.xbe's game thread, once a frame
+std::vector<Achievement> Achievements();
+AchievementTotals CountAchievements(const std::vector<Achievement>& list);
+std::string AchievementsSummary(const std::vector<Achievement>& list);  // "3 of 19 unlocked, 45 of 480 points"
+bool UnlockToShow(std::string& title, uint32_t& points);  // the pop-up's, false when none is due
+
+bool ScoresMissions();  // each image's: the scores are in this image's memory
+
+}  // namespace game
