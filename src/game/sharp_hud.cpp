@@ -209,8 +209,8 @@ Picture DrawGrapplePoint(float k) {
     return p;
 }
 
-// The modern radars, see-through discs with a beam ahead: the sonar has a thin rim with ticks and two circles; the other
-// has four arcs for a rim, the one ahead brighter, over a dial of ticks, a circle and a cross. The picture has three
+// The modern radars, see-through discs with a beam a quarter wide ahead: the first has a thin rim with ticks and two circles;
+// the second has four arcs for a rim, the one ahead brighter, over a dial of ticks, a circle and a cross. The picture has three
 // parts, each with a colour of its own: the disc, to its right the lines, and below it the mark of the player, which
 // points ahead. Others are drawn up to 0.45 of the side off the middle.
 Picture DrawRadar(uint32_t side, bool arcs) {
@@ -220,7 +220,7 @@ Picture DrawRadar(uint32_t side, bool arcs) {
     constexpr float kTick = 0.045f, kLongTick = 0.10f;
     constexpr float kBeamIn = 0.12f, kBeamOut = 0.97f;
     constexpr float kTwoPi = 6.2831853f;
-    const float beam_half = kTwoPi / (arcs ? 8 : 10);  // to either side of straight ahead
+    constexpr float kBeamHalf = kTwoPi / 8;  // to either side of straight ahead
     constexpr int kArcs = 4, kDialTicks = 36;
     constexpr float kArcGap = 0.26f, kDial = 0.91f, kDialTick = 0.05f, kDialCircle = 0.45f;
     constexpr float kCrossIn = 0.20f, kCrossOut = 0.84f;
@@ -262,7 +262,7 @@ Picture DrawRadar(uint32_t side, bool arcs) {
                 ticks(kLongTicks, 1 - kLongTick, 1, kLongMark);
             }
             // brighter away from the player
-            float beam = std::min(In((beam_half - std::fabs(angle)) * r), In(kBeamOut * reach - r));
+            float beam = std::min(In((kBeamHalf - std::fabs(angle)) * r), In(kBeamOut * reach - r));
             if (r > kBeamIn * reach) lines = std::max(lines, kBeam * r / (kBeamOut * reach) * beam);
             // an arrowhead notched at its back
             float side_edge = (dy + tall) * half / (2 * tall) - std::fabs(dx);

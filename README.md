@@ -51,7 +51,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Crosshair Stroke Colour** - Black (the default), white, red, green, cyan, blue, yellow, orange or pink.
 - **Single Player Health Bar** - Choose between the wheel (the original) and the line that multiplayer uses, with its original art read from your game files. It is for the missions on foot.
 - **Multiplayer Name Colours** - Team (the original) gives the names over players their team's colour. Friend or Enemy makes enemies Phoenix red and the players on your side MI6 blue, on the radar too; without teams everyone else is an enemy.
-- **Multiplayer Radar Style** - Original, Sonar or Four Arcs. The last two are see-through with a beam ahead and round dots for the players: Sonar has a thin rim and two circles, Four Arcs a rim in four parts over a dial of ticks.
+- **Multiplayer Radar Style** - Original, Modern 1 or Modern 2. The last two are see-through with a beam ahead and round dots for the players: Modern 1 has a thin rim and two circles, Modern 2 a rim in four parts over a dial of ticks.
 - **Multiplayer Radar Colour** - Red (the original), green, blue, black or gold, for either style.
 - **Multiplayer Radar Size** - From 100% (the original) to 150%, for either radar.
 - **Multiplayer Score Style** - Team Outline (the original) draws your score with an outline in your team's colour. Shadow gives it the dark shadow the ammo has.

@@ -642,7 +642,7 @@ std::string StepNameColours(Settings&, int step) {
 
 std::string StepRadar(Settings&, int step) {
     uint32_t& radar = game::Opt().radar;
-    constexpr const char* kStyles[] = {"ORIGINAL (DEFAULT)", "SONAR", "FOUR ARCS"};
+    constexpr const char* kStyles[] = {"ORIGINAL (DEFAULT)", "MODERN 1", "MODERN 2"};
     constexpr int count = int(std::size(kStyles));
     if (radar >= uint32_t(count)) radar = 0;
     if (step) radar = uint32_t(StepIndex(int(radar), step, count));
