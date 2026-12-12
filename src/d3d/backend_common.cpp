@@ -15,6 +15,7 @@
 #include "app/app.h"
 #include "common/aspect.h"
 #include "common/options.h"
+#include "common/photo_mode.h"
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/cas_shader.h"
@@ -45,6 +46,8 @@ constexpr uint64_t kPretransformedSalt = 0x5A5A;  // screen space fixed function
 constexpr uint64_t kQuadSalt = 0xC3C30000;        // the QuadHlsl variant, apart from the plain shader
 constexpr uint64_t kSpriteSalt = 0x3C3C0000;      // the SpriteSizeHlsl variant
 constexpr uint64_t kMotionSalt = 0x3C3C00000000;  // the MotionVertexHlsl variant
+constexpr uint64_t kFilmSalt = 0xF11A0000F11Aull;
+constexpr uint32_t kFormatYuy2 = 0x24;
 constexpr uint64_t kSceneOutputSalt = 0xA5A50000;  // pixel shaders by SceneOutput
 
 // a point sprite's program hands its point size to SpriteHlsl in tc3, whose coordinates the sprite makes
@@ -80,7 +83,7 @@ bool OffsetsPolygons(const State& s, Topology topology) {
 
 // polygon offset slopes are per console pixel, an upscaled target's pixels are smaller
 float HostSlopeScale(const State& s, const TargetBase* ds) {
-    return Bits(SimpleState(s, kMSlopeScale)) * (ds ? float(ds->w) / ds->gw : 1.0f);
+    return Bits(SimpleState(s, kMSlopeScale)) * (ds ? float(ds->h) / ds->gh : 1.0f);
 }
 
 constexpr uint32_t kStencilAlways = 0x207;    // D3DCMP_ALWAYS
@@ -421,20 +424,22 @@ uint64_t TargetMapKey(uint32_t data, bool depth) { return uint64_t(data) << 1 | 
 
 // a guest rect scaled to the target and clamped to it
 RECT ScaledRect(const TargetBase& t, int x0, int y0, int x1, int y1) {
-    float sc = float(t.w) / t.gw;
-    return {std::clamp<LONG>(LONG(x0 * sc), 0, t.w), std::clamp<LONG>(LONG(y0 * sc), 0, t.h),
-            std::clamp<LONG>(LONG(x1 * sc), 0, t.w), std::clamp<LONG>(LONG(y1 * sc), 0, t.h)};
+    float sx = float(t.w) / t.gw;
+    float sy = float(t.h) / t.gh;
+    return {std::clamp<LONG>(LONG(x0 * sx), 0, t.w), std::clamp<LONG>(LONG(y0 * sy), 0, t.h),
+            std::clamp<LONG>(LONG(x1 * sx), 0, t.w), std::clamp<LONG>(LONG(y1 * sy), 0, t.h)};
 }
 
 // the viewport in the target's pixels, clamped to it
 RECT ScaledViewportRect(const Viewport& v, const TargetBase& rt) {
-    float sc = float(rt.w) / float(rt.gw);
+    float sx = float(rt.w) / float(rt.gw);
+    float sy = float(rt.h) / float(rt.gh);
     LONG w = LONG(rt.w);
     LONG h = LONG(rt.h);
-    LONG x0 = std::clamp<LONG>(LONG(v.x * sc), 0, w);
-    LONG y0 = std::clamp<LONG>(LONG(v.y * sc), 0, h);
-    LONG x1 = std::clamp<LONG>(LONG((v.x + v.w) * sc), 0, w);
-    LONG y1 = std::clamp<LONG>(LONG((v.y + v.h) * sc), 0, h);
+    LONG x0 = std::clamp<LONG>(LONG(v.x * sx), 0, w);
+    LONG y0 = std::clamp<LONG>(LONG(v.y * sy), 0, h);
+    LONG x1 = std::clamp<LONG>(LONG((v.x + v.w) * sx), 0, w);
+    LONG y1 = std::clamp<LONG>(LONG((v.y + v.h) * sy), 0, h);
     return {x0, y0, x1, y1};
 }
 
@@ -449,23 +454,36 @@ RECT XrayRect(const uint8_t* rect, const TargetBase& rt) {
     return ScaledViewportRect(v, rt);
 }
 
-ViewRect ViewportScissorRect(const State& s, uint32_t gw, float w, float h, bool wide, float side) {
+ViewRect ViewportScissorRect(const State& s, uint32_t gw, uint32_t gh, float w, float h, bool wide, float side) {
     ViewRect vp{0, 0, w, h, {}};
-    float sc = w / gw;
-    LONG x0 = LONG(s.viewport.x * sc);
-    LONG y0 = LONG(s.viewport.y * sc);
-    LONG x1 = LONG((s.viewport.x + s.viewport.w) * sc);
-    LONG y1 = LONG((s.viewport.y + s.viewport.h) * sc);
+    float sx = w / gw;
+    float sy = h / gh;
+    LONG x0 = LONG(s.viewport.x * sx);
+    LONG y0 = LONG(s.viewport.y * sy);
+    LONG x1 = LONG((s.viewport.x + s.viewport.w) * sx);
+    LONG y1 = LONG((s.viewport.y + s.viewport.h) * sy);
     if (s.scissor_count) {
-        x0 = std::max(x0, LONG(s.scissors[0] * sc));
-        y0 = std::max(y0, LONG(s.scissors[1] * sc));
-        x1 = std::min(x1, LONG(s.scissors[2] * sc));
-        y1 = std::min(y1, LONG(s.scissors[3] * sc));
+        x0 = std::max(x0, LONG(s.scissors[0] * sx));
+        y0 = std::max(y0, LONG(s.scissors[1] * sy));
+        x1 = std::min(x1, LONG(s.scissors[2] * sx));
+        y1 = std::min(y1, LONG(s.scissors[3] * sy));
     }
     if (wide) FitWideBox(vp, x0, y0, x1, y1, side);
     vp.scissor = {std::clamp<LONG>(x0, 0, LONG(w)), std::clamp<LONG>(y0, 0, LONG(h)), std::clamp<LONG>(x1, 0, LONG(w)),
                   std::clamp<LONG>(y1, 0, LONG(h))};
     return vp;
+}
+
+GuestExtent ScreenshotSize(uint32_t w, uint32_t h) {
+    float aspect = game::OutputAspect();
+    float shown = std::min(float(w), float(h) * aspect);
+    return {std::max(uint32_t(std::lround(shown)), 1u), std::max(uint32_t(std::lround(shown / aspect)), 1u)};
+}
+
+// the films are the one thing the game draws from YUY2
+bool ReadsFilm(const State& s) {
+    TextureDesc d;
+    return s.textures[0] && Describe(s.textures[0], d) && d.format == kFormatYuy2 && d.width > 1 && d.height > 1;
 }
 
 DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count) {
@@ -478,6 +496,7 @@ DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count) 
     sh.fixed_transform = !sh.prog && !a.pretransformed;
     sh.sprite = points && sh.prog && s.rs[kRsPointSpriteEnable];
     if (!sh.prog) sh.fk = MakeFixedKey(s);
+    sh.film = game::Opt().sharp_movies && ReadsFilm(s);
     return sh;
 }
 
@@ -506,12 +525,92 @@ std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh
     return FixedVertexHlsl(a.regs, a.pretransformed, a.decode, sh.fk);
 }
 
+// A film's picture enlarged as 007 Nightfire Remastered does (third_party/nightfire_remastered/LICENSE), in the draw
+// itself: Lanczos 2 over 4x4 texels kept within the nearest 2x2's range, so hard edges don't ring, then contrast
+// adaptive sharpening as AMD's RCAS, each pixel pushed from its four neighbours as far as their range allows.
+constexpr char kFilmTapHlsl[] = R"(float lanczos2(float x) {
+    x = abs(x);
+    if (x < 1e-4) return 1;
+    if (x >= 2) return 0;
+    float a = 3.14159265 * x;
+    return 2 * sin(a) * sin(a * 0.5) / (a * a);
+}
+float3 filmup(Texture2D t, float2 uv, float2 size) {
+    float2 pos = uv * size - 0.5;
+    float2 base = floor(pos);
+    float2 f = pos - base;
+    float3 sum = 0;
+    float3 mn = 1e9;
+    float3 mx = -1e9;
+    float ws = 0;
+    [unroll] for (int y = -1; y <= 2; y++) {
+        float wy = lanczos2(y - f.y);
+        [unroll] for (int x = -1; x <= 2; x++) {
+            float3 c = t.Load(int3(clamp(base + float2(x, y), 0, size - 1), 0)).rgb;
+            float w = lanczos2(x - f.x) * wy;
+            sum += c * w;
+            ws += w;
+            if (x >= 0 && x <= 1 && y >= 0 && y <= 1) {
+                mn = min(mn, c);
+                mx = max(mx, c);
+            }
+        }
+    }
+    return clamp(sum / ws, mn, mx);
+}
+float4 filmtap(Texture2D t, SamplerState s, float2 uv) {
+    float2 size;
+    t.GetDimensions(size.x, size.y);
+    float2 dx = ddx(uv);
+    float2 dy = ddy(uv);
+    float4 plain = t.Sample(s, uv);
+    float3 e = filmup(t, uv, size);
+    if (max(length(dx * size), length(dy * size)) >= 1) return plain;  // not enlarged
+    float3 b = filmup(t, uv - dy, size);
+    float3 h = filmup(t, uv + dy, size);
+    float3 l = filmup(t, uv - dx, size);
+    float3 r = filmup(t, uv + dx, size);
+    float3 mn = min(min(b, h), min(l, r));
+    float3 mx = max(max(b, h), max(l, r));
+    float3 hit_min = mn / (4 * mx + 1e-4);
+    float3 hit_max = (1 - mx) / (4 * mn - 4 - 1e-4);
+    float3 lobes = max(-hit_min, hit_max);
+    float lobe = max(-0.1875, min(max(lobes.r, max(lobes.g, lobes.b)), 0)) * 0.8;
+    return float4(saturate((lobe * (b + h + l + r) + e) / (4 * lobe + 1)), plain.a);
+}
+)";
+
+std::string FilmHlsl(std::string s) {
+    constexpr std::string_view kTap = "tex0.Sample(smp0, ";
+    constexpr std::string_view kFilmTap = "filmtap(tex0, smp0, ";
+    size_t at = s.find(kTap);
+    if (at == std::string::npos) return s;
+    s.replace(at, kTap.size(), kFilmTap);
+    s.insert(s.find("float4 main(VOut i, bool front"), kFilmTapHlsl);
+    return s;
+}
+
+// a render target's reads move as many console pixels across as down, which on a widened target is more host pixels
+static std::string WideTargetShift(std::string s) {
+    for (int i = 0; i < 4; i++) {
+        std::string stage = std::to_string(i);
+        std::string shift = " + rtshift[" + stage + "] * (";
+        std::string across = "spread[" + stage + "].w * ";
+        for (size_t at = s.find(shift + "ddx("); at != std::string::npos; at = s.find(shift + "ddx(", at)) {
+            s.insert(at + shift.size(), across);
+        }
+    }
+    return s;
+}
+
 std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
-    return ScenePixelHlsl(PixelHlsl(pk), sh.output);
+    std::string src = WideTargetShift(PixelHlsl(pk));
+    if (sh.film) src = FilmHlsl(std::move(src));
+    return ScenePixelHlsl(std::move(src), sh.output);
 }
 
 uint64_t PixelShaderKey(const PixelKey& pk, const DrawShaders& sh) {
-    return Hash(&pk, sizeof(pk)) ^ kSceneOutputSalt * uint64_t(sh.output);
+    return Hash(&pk, sizeof(pk)) ^ kSceneOutputSalt * uint64_t(sh.output) ^ (sh.film ? kFilmSalt : 0);
 }
 
 std::string InsertReversedClip(std::string s) {
@@ -726,11 +825,14 @@ float RenderTargetShift(const State& s, const DrawShaders& sh, float target_scal
     return offset ? -0.5f * target_scale : 0.0f;
 }
 
-void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, DrawConstants& c) {
+void FillTextureConstants(const State& s, const StageInfo& stages, float rt_shift, float stretch, DrawConstants& c) {
     for (int i = 0; i < 4; i++) {
         TextureDesc d;
         if (s.textures[size_t(i)] && Describe(s.textures[size_t(i)], d)) FillTexelConstants(i, d, stages, c);
-        if (stages.rt[i]) c.rtshift[i] = rt_shift;
+        if (stages.rt[i]) {
+            c.rtshift[i] = rt_shift;
+            c.spread[i][3] = stretch;  // for WideTargetShift
+        }
         const auto& t = s.tss[size_t(i)];
         c.bump[i][0] = Bits(t[kTssBumpEnvMat00]);
         c.bump[i][1] = Bits(t[kTssBumpEnvMat01]);
@@ -878,6 +980,8 @@ float SdrWhiteNits(HMONITOR mon) {
     return kDefaultPaperNits;
 }
 
+namespace {
+
 // mode 1 to 3: identity + shift * (identity - simulate)
 std::array<float, 9> ColourBlindMatrix(uint32_t mode) {
     const float* sim = kColourBlindSimulate[mode - 1];
@@ -891,6 +995,24 @@ std::array<float, 9> ColourBlindMatrix(uint32_t mode) {
         }
     }
     return m;
+}
+
+}  // namespace
+
+std::optional<std::array<float, 9>> FrameColour() {
+    std::array<float, 9> photo{};
+    bool graded = game::PhotoColour(photo);
+    uint32_t mode = game::Opt().colour_blind;
+    if (!mode) return graded ? std::optional(photo) : std::nullopt;
+    std::array<float, 9> blind = ColourBlindMatrix(mode);
+    if (!graded) return blind;
+    std::array<float, 9> both{};
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) {
+            for (int k = 0; k < 3; k++) both[r * 3 + c] += blind[r * 3 + k] * photo[k * 3 + c];
+        }
+    }
+    return both;
 }
 
 namespace {

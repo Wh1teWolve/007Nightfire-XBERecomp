@@ -9,6 +9,10 @@
 #include "common/aspect.h"
 #include "common/options.h"
 #include "game/fpsfixes/animated_textures.h"
+#include "game/health_bar.h"
+#include "game/name_colours.h"
+#include "game/photo_mode.h"
+#include "game/sharp_hud.h"
 #include "xdk/hle.h"
 
 // The 2D is laid out on the 640x480 frame, which a wider output shows at its own shape. While a player's view, the
@@ -64,6 +68,7 @@ constexpr uint32_t kSpriteW = 0xC;
 constexpr uint32_t kSpriteH = 0x10;
 constexpr uint32_t kSpriteU = 0x14;
 constexpr uint32_t kSpriteUw = 0x1C;
+constexpr uint32_t kSpriteColour = 0x24;
 
 constexpr float kFrameMiddleX = 320;
 constexpr float kFrameMiddleY = 240;
@@ -112,10 +117,13 @@ uint32_t g_view = 0;  // while its 2D layer draws
 // 0xB1F90 the grapple's icon on the right); kAuto while none does
 float g_marker_anchor = kAuto;
 bool g_film = false;  // the film player's frame draws
-bool g_side_bars = false;  // DrawSideBars draws
+bool g_placed = false;  // sprites drawn from here, already where they belong
 bool g_film_43 = false;  // the film playing stays 4:3: a menu page's background, the EA logo or the ending
 float g_anchor = kCenter;
 bool g_marker = false;  // the run of items is placed on the world
+game::Sharp g_sharp = game::Sharp::No;  // the run is one item, drawn at the screen's pixels
+uint32_t g_sharp_item = 0;
+bool g_sharp_drawn = false;
 std::mutex g_lock;
 std::unordered_map<uint32_t, float> g_anchors;  // 2D item -> its panel's anchor
 // 2D items placed on the world -> the anchor their place was moved out by, which places them in place of their panel's
@@ -177,13 +185,13 @@ void Place(float& x, float& w, float anchor, float left, float right) {
 // the sides beside a picture narrowed to 4:3, where older frames would show: its texture times black, as sprites so
 // they keep their place among its draws
 void DrawSideBars(X86Context& ctx, float width) {
-    g_side_bars = true;
+    g_placed = true;
     for (float left : {0.0f, kFrameWidth - width}) {
         std::array<uint32_t, 9> args = {std::bit_cast<uint32_t>(left), 0, std::bit_cast<uint32_t>(width),
                                         std::bit_cast<uint32_t>(kFrameHeight), 0, 0, 0, 0, kBlack};
         kernel::CallGuest(ctx, kSprite, args.data(), args.size());
     }
-    g_side_bars = false;
+    g_placed = false;
 }
 
 // a sprite into the 4:3 middle of the frame
@@ -276,6 +284,7 @@ X86_FUNC(sub_000B4B60) {
     uint32_t controller = ctx.eax;
     uint32_t item = ctx.esi;
     __imp__sub_000B4B60(ctx, base);
+    if (item) game::MarkSharp(item, game::Sharp::Crosshair);
     if (!item || !game::Wide()) return;
     int16_t& item_x = kernel::G<int16_t>(item + kItemX);
     float x = item_x;
@@ -333,13 +342,14 @@ X86_FUNC(sub_000B54D0) {
     uint32_t slot = kernel::R32(ctx.esp + 8);
     uint32_t descriptor = slot ? kernel::R32(slot) : 0;
     uint32_t added = slot ? kernel::R32(slot + kSlotAdded) : 0;
-    if (added && descriptor) {
-        uint32_t count = kernel::G<uint16_t>(descriptor + kDescriptorAdded);
+    uint32_t count = descriptor ? kernel::G<uint16_t>(descriptor + kDescriptorAdded) : 0;
+    if (added) {
         std::lock_guard<std::mutex> lock(g_lock);
         for (uint32_t i = 0; i < count; i++) g_markers.erase(kernel::R32(added + i * 4));
     }
     g_names_view = controller ? kernel::G<int8_t>(controller + kControllerPlayer) : 0;
     __imp__sub_000B54D0(ctx, base);
+    game::ColourNames(uint32_t(g_names_view), added, count);
 }
 
 void NameOnWorld(X86Context& ctx, uint8_t*) { CenterOnWorld(ctx.ecx, kernel::G<float>(ctx.esp + kNameHalfWidth)); }
@@ -375,10 +385,12 @@ X86_EXTERN_FUNC(__imp__sub_000B6AA0);
 X86_FUNC(sub_000B6AA0) {
     uint32_t player = kernel::R32(ctx.esp + 4);
     uint32_t from = kernel::R32(ctx.esp + 8);
+    game::OfferHealthBar();
     __imp__sub_000B6AA0(ctx, base);
     uint8_t kind = from ? kernel::G<uint8_t>(from + kFromKind) : 0;
     uint32_t hud = kind == 0x02 || kind == 0x11 ? 0 : kernel::R32(player + kPlayerHud);
     if (!hud) return;
+    game::PlaceHealthBar(hud);
     std::lock_guard<std::mutex> lock(g_lock);
     for (uint32_t s = 0; s < kSlotCount; s++) {
         uint32_t slot = hud + kHudSlots + s * kSlotSize;
@@ -405,6 +417,7 @@ X86_FUNC(sub_000CEC90) {
     std::lock_guard<std::mutex> lock(g_lock);
     g_anchors.erase(ctx.eax);
     g_markers.erase(ctx.eax);
+    game::ForgetSharp(ctx.eax);
 }
 
 X86_EXTERN_FUNC(__imp__sub_000D9410);
@@ -414,14 +427,17 @@ X86_FUNC(sub_000D9410) {
     for (uint32_t i = 0; i < kLayerArgs; i++) args[i] = kernel::R32(ctx.esp + 4 + i * 4);
     uint32_t index = 0;
     while (index < kViewCount && kernel::R32(kViews + index * 4) != args[kArgView]) index++;
-    if (index == kHudView && game::g_hud_hidden) {
+    if (game::PhotoActive() || (index == kHudView && game::g_hud_hidden)) {
         kernel::Return(ctx, 0, 0);
         return;
     }
     bool narrowed = index < kPlayerViews || index == kHudView || index == kMenuView || index == kLoadingView;
     uint32_t first = args[kArgFirst];
     uint32_t end = args[kArgEnd];
-    if (!narrowed || !game::Wide() || first >= end) return __imp__sub_000D9410(ctx, base);
+    auto sharp = [&](uint32_t i) { return game::SharpItem(kernel::R32(args[kArgItems] + i * 4)); };
+    bool runs = game::Wide();
+    for (uint32_t i = first; i < end && !runs; i++) runs = sharp(i) != game::Sharp::No;
+    if (!narrowed || !runs || first >= end) return __imp__sub_000D9410(ctx, base);
     // runs of items with one anchor: each call flushes its sprites before it returns
     uint32_t ret = kernel::R32(ctx.esp);
     g_view = args[kArgView];
@@ -430,7 +446,10 @@ X86_FUNC(sub_000D9410) {
         float anchor = AnchorOf(item);
         bool marker = IsMarker(item);
         uint32_t next = i + 1;
-        while (anchor != kAuto && next < end) {
+        g_sharp = sharp(i);
+        g_sharp_item = item;
+        g_sharp_drawn = false;
+        while (anchor != kAuto && next < end && g_sharp == game::Sharp::No && sharp(next) == game::Sharp::No) {
             uint32_t other = kernel::R32(args[kArgItems] + next * 4);
             if (AnchorOf(other) != anchor || IsMarker(other) != marker) break;
             next++;
@@ -445,10 +464,12 @@ X86_FUNC(sub_000D9410) {
         g_anchor = anchor;
         g_marker = marker;
         __imp__sub_000D9410(ctx, base);
+        if (g_sharp_drawn) game::EndSharp();
         i = next;
     }
     g_view = 0;
     g_marker = false;
+    g_sharp = game::Sharp::No;
 }
 
 // an auto item takes its side from the first sprites it flushes; the sprites' animated textures read their own clock
@@ -461,7 +482,7 @@ X86_FUNC(sub_000DE3D0) {
 
 X86_EXTERN_FUNC(__imp__sub_000E6790);
 X86_FUNC(sub_000E6790) {
-    if (g_side_bars) return __imp__sub_000E6790(ctx, base);
+    if (g_placed) return __imp__sub_000E6790(ctx, base);
     if (g_film) PlaceFilm(ctx);
     // the menus and the loading screen stay 4:3, so their full screen picture does too
     if (!g_film && game::Wide() && Background(ctx)) {
@@ -512,5 +533,19 @@ X86_FUNC(sub_000E6790) {
         return __imp__sub_000E6790(ctx, base);
     }
     Place(x, w, g_anchor == kAuto ? kCenter : g_anchor, left, right);
+    if (g_sharp != game::Sharp::No) {
+        float& y = kernel::G<float>(ctx.esp + kSpriteY);
+        float& h = kernel::G<float>(ctx.esp + kSpriteH);
+        uint32_t& colour = kernel::G<uint32_t>(ctx.esp + kSpriteColour);
+        game::SharpSprite sprite{g_sharp_item, x, y, w, h, colour};
+        g_placed = true;
+        if (!g_sharp_drawn) g_sharp_drawn = game::DrawSharp(ctx, g_sharp, sprite);
+        g_placed = false;
+        if (g_sharp_drawn) {
+            kernel::Return(ctx, ctx.eax, 0);
+            return;
+        }
+        x = sprite.x, y = sprite.y, w = sprite.w, h = sprite.h, colour = sprite.colour;
+    }
     __imp__sub_000E6790(ctx, base);
 }

@@ -1,0 +1,257 @@
+#include "common/achievements.h"
+
+#include <array>
+#include <chrono>
+#include <ctime>
+#include <deque>
+#include <fstream>
+#include <mutex>
+
+#include <toml++/toml.hpp>
+
+#include "app/app.h"
+#include "core/log.h"
+#include "kernel/kernel.h"
+
+namespace game {
+
+namespace {
+
+using kernel::R32;
+
+// A mission completed: the Results page is up, the mission state says success. Loading a saved game restores the whole
+// profile at once and never makes that state, so a finished save awards nothing by itself.
+constexpr uint32_t kMenuPage = 0x25F388;  // player 1's
+constexpr uint32_t kResultsPage = 0x40000036;
+constexpr uint32_t kMissionState = 0x17E544;
+constexpr uint32_t kSuccess = 6;
+constexpr uint32_t kMissionDone = 0x25FE20;  // its first level; 0x1F65C8 keeps the furthest mission instead
+constexpr uint32_t kDifficulty = 0x1F65A8;
+constexpr uint32_t k00Agent = 3;
+
+// a mission's score record: the medals' targets, the best total and this run's
+constexpr uint32_t kRecords = 0x17F198;
+constexpr uint32_t kRecordSize = 0x3C;
+constexpr uint32_t kGoldTarget = 0x0C;
+constexpr uint32_t kPlatinumTarget = 0x10;
+constexpr uint32_t kBest = 0x30;
+constexpr uint32_t kThisRun = 0x34;
+// its categories, Bond Moves first: how many there are, how many this run found
+constexpr uint32_t kStats = 0x17E8F8;
+constexpr uint32_t kStatsSize = 0xB8;
+constexpr uint32_t kFound = 0x08;
+
+struct Mission {
+    const char* id;
+    const char* name;
+    uint32_t level;
+    bool bond_moves;  // it has some to find
+};
+constexpr int kMissionCount = 12;
+constexpr std::array<Mission, kMissionCount> kMissions = {{
+    {"paris_prelude", "Paris Prelude", 0x09000001, false},
+    {"the_exchange", "The Exchange", 0x07000005, true},
+    {"alpine_escape", "Alpine Escape", 0x09000005, true},
+    {"enemies_vanquished", "Enemies Vanquished", 0x09000006, true},
+    {"double_cross", "Double Cross", 0x07000001, true},
+    {"night_shift", "Night Shift", 0x07000009, true},
+    {"chain_reaction", "Chain Reaction", 0x0700000C, true},
+    {"phoenix_fire", "Phoenix Fire", 0x07000011, true},
+    {"deep_descent", "Deep Descent", 0x09000002, true},
+    {"island_infiltration", "Island Infiltration", 0x09000003, true},
+    {"countdown", "Countdown", 0x07000014, true},
+    {"equinox", "Equinox", 0x0700001B, false},
+}};
+constexpr int kLastMission = kMissionCount - 1;
+constexpr uint32_t kMissionPoints = 10;
+constexpr uint32_t kLastMissionPoints = 25;
+
+uint32_t Record(int mission) { return kRecords + kRecordSize * uint32_t(mission); }
+
+bool Reaches(int mission, uint32_t score, uint32_t medal) {
+    uint32_t target = R32(Record(mission) + medal);
+    return target && R32(Record(mission) + score) >= target;
+}
+
+int BestMedals(uint32_t medal) {
+    int count = 0;
+    for (int i = 0; i < kMissionCount; i++) count += Reaches(i, kBest, medal);
+    return count;
+}
+
+// what a mission just completed has to be, for each of the set past the missions themselves
+bool Gold(int mission) { return Reaches(mission, kThisRun, kGoldTarget); }
+bool Platinum(int mission) { return Reaches(mission, kThisRun, kPlatinumTarget); }
+bool AllGold(int) { return BestMedals(kGoldTarget) == kMissionCount; }
+bool AllPlatinum(int) { return BestMedals(kPlatinumTarget) == kMissionCount; }
+bool As00Agent(int) { return R32(kDifficulty) == k00Agent; }
+bool LastAs00Agent(int mission) { return mission == kLastMission && As00Agent(mission); }
+bool AllBondMoves(int mission) {
+    uint32_t stats = kStats + kStatsSize * uint32_t(mission);
+    return kMissions[size_t(mission)].bond_moves && R32(stats) && R32(stats + kFound) >= R32(stats);
+}
+
+struct Feat {
+    const char* id;
+    const char* title;
+    const char* description;
+    uint32_t points;
+    bool (*met)(int mission);
+    uint32_t medal = 0;  // counted towards every mission's
+};
+constexpr Feat kFeats[] = {
+    {"gold_standard", "Gold Standard", "Earn a gold medal on any mission.", 10, Gold},
+    {"platinum_standard", "Platinum Standard", "Earn a platinum medal on any mission.", 25, Platinum},
+    {"golden_service", "Golden Service", "Hold a gold medal on every mission.", 50, AllGold, kGoldTarget},
+    {"platinum_service", "Platinum Service", "Hold a platinum medal on every mission.", 100, AllPlatinum,
+     kPlatinumTarget},
+    {"double_o", "Double-O Status", "Complete any mission on 00 Agent.", 10, As00Agent},
+    {"licensed_to_thrill", "Licensed to Thrill", "Complete Equinox on 00 Agent.", 50, LastAs00Agent},
+    {"bond_moves", "Shaken, Not Stirred", "Find every Bond Move in a mission.", 10, AllBondMoves},
+};
+constexpr size_t kCount = kMissionCount + std::size(kFeats);
+
+struct Unlock {
+    std::string title;
+    uint32_t points;
+};
+
+using Clock = std::chrono::steady_clock;
+constexpr auto kShownFor = std::chrono::seconds(5);
+
+std::mutex g_lock;
+bool g_loaded = false;
+std::array<std::string, kCount> g_when;  // empty while locked
+std::deque<Unlock> g_shown;  // the pop-up's, the first on screen
+Clock::time_point g_shown_since;
+
+const char* IdOf(size_t i) { return i < kMissionCount ? kMissions[i].id : kFeats[i - kMissionCount].id; }
+const char* TitleOf(size_t i) { return i < kMissionCount ? kMissions[i].name : kFeats[i - kMissionCount].title; }
+uint32_t PointsOf(size_t i) {
+    if (i == kLastMission) return kLastMissionPoints;
+    return i < kMissionCount ? kMissionPoints : kFeats[i - kMissionCount].points;
+}
+
+std::filesystem::path File() { return app::ExeDir() / "achievements.toml"; }
+
+void Load() {
+    if (g_loaded) return;
+    g_loaded = true;
+    std::error_code ec;
+    if (!std::filesystem::exists(File(), ec)) return;
+    try {
+        toml::table t = toml::parse_file(File().string());
+        for (size_t i = 0; i < kCount; i++) g_when[i] = t["unlocked"][IdOf(i)].value_or(std::string());
+    } catch (const std::exception& e) {
+        LOGE("achievements: the file could not be read: %s", e.what());
+    }
+}
+
+void Save() {
+    toml::table unlocked;
+    for (size_t i = 0; i < kCount; i++) {
+        if (!g_when[i].empty()) unlocked.insert(IdOf(i), g_when[i]);
+    }
+    std::ofstream(File()) << toml::table{{"unlocked", unlocked}} << "\n";
+}
+
+std::string Today() {
+    std::time_t now = std::time(nullptr);
+    char text[32];
+    std::strftime(text, sizeof(text), "%Y-%m-%d", std::localtime(&now));
+    return text;
+}
+
+int MissionDone() {
+    uint32_t level = R32(kMissionDone);
+    for (int i = 0; i < kMissionCount; i++)
+        if (kMissions[size_t(i)].level == level) return i;
+    return -1;
+}
+
+void Award(size_t i) {
+    g_when[i] = Today();
+    if (g_shown.empty()) g_shown_since = Clock::now();
+    g_shown.push_back({TitleOf(i), PointsOf(i)});
+    LOGR("achievements: %s unlocked", IdOf(i));
+}
+
+}  // namespace
+
+void AchievementsFrame() {
+    static bool logged = false;
+    bool done = R32(kMenuPage) == kResultsPage && R32(kMissionState) == kSuccess;
+    if (!done) {
+        logged = false;
+        return;
+    }
+    if (!logged) LOGR("achievements: a mission done, %08X", R32(kMissionDone));
+    logged = true;
+    int mission = MissionDone();
+    if (mission < 0) return;
+    // each frame the page is up, as the scores may be written after it opens
+    std::lock_guard<std::mutex> lock(g_lock);
+    Load();
+    bool awarded = false;
+    for (size_t i = 0; i < kCount; i++) {
+        if (!g_when[i].empty()) continue;
+        bool met = i < kMissionCount ? int(i) == mission : kFeats[i - kMissionCount].met(mission);
+        if (!met) continue;
+        Award(i);
+        awarded = true;
+    }
+    if (awarded) Save();
+}
+
+std::vector<Achievement> Achievements() {
+    std::lock_guard<std::mutex> lock(g_lock);
+    Load();
+    std::vector<Achievement> list;
+    for (size_t i = 0; i < kCount; i++) {
+        Achievement a;
+        bool mission = i < kMissionCount;
+        a.title = TitleOf(i);
+        a.description = mission ? "Complete " + a.title + "." : kFeats[i - kMissionCount].description;
+        a.points = PointsOf(i);
+        a.when = g_when[i];
+        a.unlocked = !a.when.empty();
+        uint32_t medal = mission ? 0 : kFeats[i - kMissionCount].medal;
+        if (a.unlocked) a.state = "UNLOCKED";
+        else if (medal && ScoresMissions()) a.state = std::to_string(BestMedals(medal)) + " / " + std::to_string(kMissionCount);
+        else a.state = "LOCKED";
+        list.push_back(std::move(a));
+    }
+    return list;
+}
+
+AchievementTotals CountAchievements(const std::vector<Achievement>& list) {
+    AchievementTotals t;
+    for (const Achievement& a : list) {
+        t.count++;
+        t.all_points += a.points;
+        if (!a.unlocked) continue;
+        t.unlocked++;
+        t.points += a.points;
+    }
+    return t;
+}
+
+std::string AchievementsSummary(const std::vector<Achievement>& list) {
+    AchievementTotals t = CountAchievements(list);
+    return std::to_string(t.unlocked) + " of " + std::to_string(t.count) + " unlocked, " + std::to_string(t.points) +
+           " of " + std::to_string(t.all_points) + " points";
+}
+
+bool UnlockToShow(std::string& title, uint32_t& points) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    if (!g_shown.empty() && Clock::now() - g_shown_since > kShownFor) {
+        g_shown.pop_front();
+        g_shown_since = Clock::now();
+    }
+    if (g_shown.empty()) return false;
+    title = g_shown.front().title;
+    points = g_shown.front().points;
+    return true;
+}
+
+}  // namespace game

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "common/menu.h"
+#include "common/photo_mode.h"
 #include "common/recomp_pages.h"
 #include "common/translations.h"
 #include "core/log.h"
@@ -357,11 +358,13 @@ std::string JoinLegend(const char* first, const char* last, bool rows) {
     return legend + kPartGap + last;
 }
 
-std::string Legend(const Row* selected) {
+// selected: the row on a section's rows; description: the achievement's on their list
+std::string Legend(const Row* selected, const std::string& description) {
     if (g_tab.pages.level() == Level::Categories) return JoinLegend("~A Select", "~S Continue", false);
     Level level = g_tab.pages.level();
     bool lists = level == Level::Sections || level == Level::Confirm || level == Level::Extra;
     if (lists) return JoinLegend("~A Select", "~B Back", false);
+    if (level == Level::Achievements) return description + kPartGap + "~B Back";
     if (app::CapturingPad()) return "Press a controller button to bind, Escape cancels";
     if (app::Capturing()) return "Press a key or mouse button to bind, Escape cancels";
     if (selected && selected->kind == Kind::Bind) return JoinLegend("~A Change key", "~B Back", true);
@@ -399,8 +402,8 @@ void ResetList(X86Context& ctx, uint32_t player) {
     SendToList(ctx, player, kColumnAlign, kValueColumn, kAlignValue);
 }
 
-void UpdateLegend(X86Context& ctx, uint32_t player, const Row* selected) {
-    std::string legend = Legend(selected);
+void UpdateLegend(X86Context& ctx, uint32_t player, const Row* selected, const std::string& description) {
+    std::string legend = Legend(selected, description);
     if (legend == g_tab.legend) return;
     g_tab.legend = legend;
     kernel::CallGuest(ctx, kSendToId, {player, kLegendId, kSetLabel, GuestText(kLegendAt, legend), 0});
@@ -426,7 +429,7 @@ void ApplyLevel(X86Context& ctx, uint32_t player) {
         kernel::W32(list + kListFirstRow, uint32_t(first));
         G<uint8_t>(list + kListLoops) = 1;
     }
-    UpdateLegend(ctx, player, nullptr);
+    UpdateLegend(ctx, player, nullptr, g_tab.pages.Description(g_tab.pages.line()));
     ApplyNav();
 }
 
@@ -479,6 +482,7 @@ void Press(X86Context& ctx, uint32_t player) {
     Pressed pressed = g_tab.pages.Press(line);
     if (pressed == Pressed::Opened || pressed == Pressed::Restored) ApplyLevel(ctx, player);
     if (pressed == Pressed::Stepped) PlayStep(ctx, 1);
+    if (pressed == Pressed::Photo) game::RequestPhotoMode();
     if (pressed == Pressed::Picked) game::LoadCheckpoint(ctx, player, g_tab.pages.picked());
 }
 
@@ -505,13 +509,18 @@ void UpdateValues(X86Context& ctx, uint32_t player) {
 
 void UpdateTab(X86Context& ctx, uint32_t player) {
     g_tab.frame++;
+    if (g_tab.shown && g_tab.pages.level() == Level::Achievements) {
+        int line = int(SendToList(ctx, player, kSelectedRow));
+        UpdateLegend(ctx, player, nullptr, g_tab.pages.Description(line));
+        return;
+    }
     if (!g_tab.shown || g_tab.pages.level() != Level::Rows) return;
     uint32_t port = G<uint16_t>(kRecords + (player & 0xFF) * kRecordSize + kRecordPort);
     int step = int(ActionDown(ctx, port, kRight)) - int(ActionDown(ctx, port, kLeft));
     int line = int(SendToList(ctx, player, kSelectedRow));
     if (step && !app::BindingHeld() && g_tab.pages.Step(line, step)) PlayStep(ctx, step);
     UpdateValues(ctx, player);
-    UpdateLegend(ctx, player, g_tab.pages.RowAt(line));
+    UpdateLegend(ctx, player, g_tab.pages.RowAt(line), {});
 }
 
 // MISSION's choices.

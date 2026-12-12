@@ -22,6 +22,11 @@ inline constexpr uint32_t kMinVibration = 10;
 inline constexpr uint32_t kMaxVibration = 200;
 inline constexpr uint32_t kMinImpactSize = 100;  // percent, of dust and smoke already over the stock size
 inline constexpr uint32_t kMaxImpactSize = 400;
+inline constexpr uint32_t kMinCrosshair = 50;  // percent of the game's size
+inline constexpr uint32_t kMaxCrosshair = 300;
+// crosshair_type
+inline constexpr uint32_t kCrosshairCross = 0, kCrosshairDot = 1, kCrosshairRing = 2, kCrosshairCrossDot = 3;
+inline constexpr uint32_t kCrosshairTypes = 4;
 inline constexpr uint32_t kDefaultAniso = 16;  // anisotropic filtering with none saved
 inline constexpr uint32_t kGameFov = 75;  // the game's 60 degrees vertical as horizontal degrees on a 4:3 frame
 // the F10 DEBUG page and its cheats, debug builds only
@@ -57,6 +62,10 @@ struct Options {
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     uint32_t fmv_scale = 0;  // the full screen films on a wider screen: 0 fill it, 1 in a 4:3 frame
+    bool sharp_movies = true;  // the films enlarged with a sharper filter than the game's (FilmHlsl)
+    bool sharp_art = true;  // text, HUD and menu pictures enlarged with sharp edges (src/d3d/sharp_art.cpp)
+    bool xbox_buttons = true;  // the button pictures as today's Xbox controller has them (src/d3d/button_art.cpp)
+    bool tight_movement = false;  // quicker jumps and falls, faster grenades (src/game/tight_movement.cpp)
     uint32_t voice_volume = 100;  // percent of the level the game gives the spoken lines, 0 to 100
     bool ask_to_start = false;  // once the game's code is compiled, wait on Start or Exit instead of starting
     bool pause_on_focus_loss = true;  // the game and its sound stop while the window is in the background
@@ -97,6 +106,12 @@ struct Options {
     bool infinite_ammo = false;
     bool noclip = false;
     uint32_t debug_level = 0;  // the level the debug page asked for, default.xbe's id, until default.xbe starts it
+    // the HUD (src/game/sharp_hud.cpp, src/game/health_bar.cpp, src/game/name_colours.cpp)
+    uint32_t crosshair_colour = 0;  // 0 the game's red, then green, cyan, blue, yellow, orange, pink, white, black
+    uint32_t crosshair_size = 100;  // percent of the game's, 50 to 300
+    uint32_t health_bar = 0;  // in single player: 0 the game's wheel, 1 the multiplayer's line
+    uint32_t crosshair_type = 0;  // kCrosshairCross and on
+    uint32_t name_colours = 0;  // over players in multiplayer: 0 the team's, 1 enemies red and friends blue
 };
 Options& Opt();
 bool ControllerPlugged(int slot);  // game_info.cpp
