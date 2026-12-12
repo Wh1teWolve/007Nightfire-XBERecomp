@@ -511,10 +511,22 @@ X86_FUNC(sub_000B4EC0) {
 // A glasses panel's full-screen layers are toned down to this much of the game's. Its items are at +8, an item's
 // colour at +0x10 with the alpha in the low byte.
 constexpr float kFilter = 0.6f;
+constexpr float kXrayFilter = 0.5f;  // x-ray's, of infrared's
+constexpr uint32_t kXrayGrey = 0x474E58;
+constexpr uint32_t kInfraredBlue = 0x0000FF;
+constexpr uint8_t kBlendOver = 0, kBlendAdd = 1;  // an item's blend, at +0x23
 
 void SetLayer(uint32_t panel, int i, float alpha) {
     uint32_t items = R32(panel + 8), item = items ? R32(items + i * 4) : 0;
     if (item) W32(item + 0x10, (R32(item + 0x10) & ~0xFFu) | uint32_t(alpha + 0.5f));
+}
+
+// its colour (red in the top byte, the alpha kept) and how it goes over the scene
+void PaintLayer(uint32_t panel, int i, uint32_t colour, uint8_t blend) {
+    uint32_t items = R32(panel + 8), item = items ? R32(items + i * 4) : 0;
+    if (!item) return;
+    W32(item + 0x10, colour << 8 | (R32(item + 0x10) & 0xFF));
+    G<uint8_t>(item + 0x23) = blend;
 }
 
 // the noise: its alpha is drawn anew each frame the game isn't paused
@@ -537,7 +549,7 @@ X86_FUNC(sub_000B3DA0) {
 }
 
 // the infrared panel each frame (player, panel), cdecl: noise and a blue layer added. X-ray borrows it for the charge
-// bar, with neither, so its bodies are seen as they are
+// bar, without the noise: its layer is grey, half as strong and blended over the scene, which takes colour out of it
 X86_EXTERN_FUNC(__imp__sub_000B3EE0);
 X86_FUNC(sub_000B3EE0) {
     uint32_t player = R32(ctx.esp + 4);
@@ -552,7 +564,13 @@ X86_FUNC(sub_000B3EE0) {
         SetLayer(panel, 0, 0);
     else
         SoftenNoise(panel);
-    SetLayer(panel, 1, xray ? 0 : 0xFF * kFilter);
+    if (xray) {
+        PaintLayer(panel, 1, kXrayGrey, kBlendOver);
+        SetLayer(panel, 1, game::Opt().xray_filter ? 0xFF * kFilter * kXrayFilter : 0);
+    } else {
+        PaintLayer(panel, 1, kInfraredBlue, kBlendAdd);
+        SetLayer(panel, 1, 0xFF * kFilter);
+    }
 }
 
 // a mesh record loaded (cdecl, a load item whose +4 holds the record, and on return the mesh's number)

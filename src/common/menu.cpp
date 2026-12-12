@@ -722,6 +722,7 @@ enum RowId {
     kHitSoundRow,
     kCharacterModelsRow,
     kXraySkeletonsRow,
+    kXrayFilterRow,
 };
 
 // in RowId order
@@ -786,6 +787,7 @@ constexpr StepFn kSteps[] = {
     StepToggle<&game::Options::hit_sound>,
     StepCharacterModels,
     StepToggle<&game::Options::xray_skeletons>,
+    StepToggle<&game::Options::xray_filter>,
 };
 
 bool Held(int id) { return id == kMonitorRow || id == kDisplayModeRow || id == kResolutionRow; }
@@ -841,6 +843,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Heading, -1, "CHARACTERS"},
     {Kind::Value, kCharacterModelsRow, "CHARACTER MODELS"},
     {Kind::Value, kXraySkeletonsRow, "X-RAY SKELETONS"},
+    {Kind::Value, kXrayFilterRow, "X-RAY FILTER"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntrosRow, "SKIP INTROS"},
     {Kind::Value, kPauseOnFocusLossRow, "PAUSE ON FOCUS LOSS"},
@@ -1124,6 +1127,7 @@ void RestoreDefaults(int page) {
     game::Opt().hit_sound = game::Options{}.hit_sound;
     game::Opt().pc_characters = game::Options{}.pc_characters;
     game::Opt().xray_skeletons = game::Options{}.xray_skeletons;
+    game::Opt().xray_filter = game::Options{}.xray_filter;
     game::Opt().language = game::Options{}.language;
     game::Opt().voice_volume = game::Options{}.voice_volume;
     audio::SetOutputMode(s.audio_output);

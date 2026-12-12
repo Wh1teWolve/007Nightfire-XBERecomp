@@ -67,6 +67,7 @@ struct Options {
     bool hit_sound = true;  // a tick when player 1's shot hits a character, hitmarker.wav beside the exe if there
     bool pc_characters = false;  // the PC version's characters in place of the Xbox's, where xray\ has them (src/game/xray.cpp)
     bool xray_skeletons = true;  // x-ray shows skeletons inside see-through bodies; off, only the hidden guns
+    bool xray_filter = true;  // a pale grey wash over x-ray vision
     uint32_t language = 0;  // 0 the Windows display language, then English, French, German, Italian, Spanish, Dutch, Swedish
     float mouse_sensitivity = 1.8f;  // horizontal
     float mouse_vertical_sensitivity = 1.8f;

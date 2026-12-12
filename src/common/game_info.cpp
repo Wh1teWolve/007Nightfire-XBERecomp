@@ -328,6 +328,7 @@ const app::GameInfo app::kGame = {
                 {"hit_sound", &game::Opt().hit_sound, nullptr},
                 {"pc_characters", &game::Opt().pc_characters, nullptr},
                 {"xray_skeletons", &game::Opt().xray_skeletons, nullptr},
+                {"xray_filter", &game::Opt().xray_filter, nullptr},
                 {"language", nullptr, &game::Opt().language},
                 {"mouse_static_aim", &game::Opt().mouse_static_aim, nullptr},
                 {"pad_static_aim", &game::Opt().pad_static_aim, nullptr},
