@@ -1,13 +1,13 @@
 # 007: Nightfire - XBE Recomp
 An unofficial native PC port of the original Xbox version of 007: Nightfire, with extended graphics options, keyboard and mouse support, and other enhancements.
 
-This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool.
+This is a fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp), the original port, which was created using the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool. It adds gameplay, graphics and menu features, many of them from [007 Nightfire Remastered](https://github.com/papand7/007-Nightfire-Remastered) by papand7 and Harry. See [Credits](#credits).
 
 > [!NOTE]
-> This project does not include any game assets. You must provide the files from your own legally acquired copy of the game to install or build.
+> This project does not include any game assets. You must provide the files from your own legally acquired copy of the Xbox version to install or build. The maps, guns and characters of the PC version are optional, and are made from your own copy of that version too: see [PC Content](#pc-content-optional).
 
 ## Installation
-The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nightfire-XBERecomp/releases) can be found in the Releases page.
+The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBERecomp/releases) can be found in the Releases page. The original port has [releases of its own](https://github.com/TGP482/007Nightfire-XBERecomp/releases), without this fork's features.
 
 - Place your game files in the `assets` folder. This can be an ISO, or the extracted data files. The USA and Europe releases are supported.
 - Run `nightfire.exe`. The first start compiles the game's code for your PC, this only happens once.
@@ -28,7 +28,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **FPS Counter** - Displays the frame rate on screen.
 - **FMV Scale** - Choose between Fill, which makes the FMVs fill widescreen displays, and 4:3, which shows them in a 4:3 frame as on the original Xbox.
 - **Sharp Movies** - Enlarges the FMVs with a sharper filter than the original's soft stretch.
-- **Sharp Text And HUD** - Draws the letters of the menus, the HUD and the driving missions anew, and enlarges the rest of the HUD with smooth, sharp edges. The magazines' rounds and the menus' pictures stay the game's own. With ITC Conduit's own file, which is sold and doesn't come with the game, as `fonts\conduit-itc-regular.otf` beside the exe, the letters are drawn from it. The health meters keep the game's own pictures, with their circles drawn anew.
+- **Sharp Text And HUD** - Enlarges the text and the HUD with smooth, sharp edges. The magazines' rounds and the menus' pictures stay the game's own, and so do the health meters, with their circles drawn anew. The menus' letters get crisper still with a font file of your own: see [Menu Font](#menu-font-optional).
 - **Modern Button Pictures** - Shows the buttons of today's Xbox controllers in prompts and menus: LB and RB for White and Black, Menu and View for Start and Back.
 - **Keyboard and Mouse Pictures** - Prompts and menus show the keys and mouse buttons themselves while you play with them, and the controller's buttons while you play with one, on foot and driving.
 - **Colour Blind Mode** - Adjusts the colours for Protanopia, Deuteranopia or Tritanopia.
@@ -74,6 +74,7 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 ### Characters
 - **Character Models** - Xbox or PC. PC draws the PC version's characters, with their heads and clothes, where the `xray` folder beside the exe has them.
 - **Feet On Slopes And Steps** - Characters bend their legs so that both feet rest on the ground under them.
+- **PC Maps** - twelve multiplayer maps of the PC version, with working doors, lifts and ladders and routes for the computer players, after the Xbox's own in the map list, where the `maps` folder beside the exe has them.
 - **Q and Zoe** - two of the PC version's multiplayer characters, after the Xbox's own in the player and bot lists, where the `xray` folder has them.
 - **PC Weapons** - one more weapon set for multiplayer: the PC version's P90, silenced MP9 and minigun, with their own sounds, beside the P99 and the sniper rifle, where the `xray` folder has them. The P90 also lies in The Nightshift, Chain Reaction, Phoenix Fire and Countdown, where some of Drake's guards carry it.
 - **Custom weapon set** - pick a multiplayer match's six weapons yourself, from all of the console's and the PC guns: choose Custom under Player Mods and confirm. The choice is kept.
@@ -109,8 +110,6 @@ The latest version of [007Nightfire-XBERecomp](https://github.com/TGP482/007Nigh
 - **Photo Mode** - <kbd>F9</kbd> (rebindable), or PHOTO MODE in the pause menu's OPTIONS tab, pauses a mission, takes the HUD away and frees the camera. Fly with the mouse and the move keys or with a controller, and change the field of view, the exposure, the look and whether Bond is in the picture. <kbd>F12</kbd>, or Y on a controller, takes it.
 - **Screenshots** - <kbd>F12</kbd> (rebindable) saves the picture without the Settings overlay to the `Screenshots` folder beside the exe.
 
-Sharp Movies, Sharp Text And HUD, Modern Button Pictures, Photo Mode, Ragdolls, Feet On Slopes And Steps, Tighter Movement, LAN Game and 19 of the achievements come from [007 Nightfire Remastered](https://github.com/papand7/007-Nightfire-Remastered) (MIT); see [third_party/nightfire_remastered](third_party/nightfire_remastered).
-
 ### Miscellaneous
 - **Boot Splash** - Place a `splash.png` (or `.bmp`) beside the exe to display a splash screen at launch.
 - **Custom Menu Cursor** - Place a `cursor.png` (or `cursor.dds`) beside the exe to replace the Windows arrow in the game's menus.
@@ -135,7 +134,7 @@ Sharp Movies, Sharp Text And HUD, Modern Button Pictures, Photo Mode, Ragdolls, 
 ### 1. Clone the Repository
 Clone this repository using [Git](https://git-scm.com/).
 ```
-git clone https://github.com/TGP482/007Nightfire-XBERecomp.git
+git clone https://github.com/Wh1teWolve/007Nightfire-XBERecomp.git
 ```
 
 ### 2. Add the Required Game Files
@@ -156,3 +155,38 @@ Install [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) and 
 ### 4. Build the Project
 - Run `build.bat`. The first build recompiles the entire game and can take 30 to 90 minutes on weaker systems.
 - When it finishes, run `out\build\release\nightfire.exe`.
+
+## Optional Extras
+None of these are needed to build or play. They are made on your PC from your own files, and are not to be passed on.
+
+### PC Content (optional)
+The PC version's twelve multiplayer maps, its P90, silenced MP9 and minigun, and its characters, Q and Zoe among them, are converted from your own PC disc. It needs [Python 3](https://www.python.org/downloads/) with two packages, the build tools above, and the extracted Xbox files in `assets`:
+```
+pip install numpy pillow
+python tools/pc_content/make.py "D:\path\to\the PC disc.iso"
+```
+The disc's drive or a folder with its files will do in place of the `.iso`. The guns and characters take a few minutes, the maps about an hour; `--only characters guns` leaves the maps out, and `--out` names another game folder than `out\build\release`. The `maps` and `xray` folders it makes go beside `nightfire.exe`. Without them the game shows only what the Xbox version has.
+
+### HD Textures (optional)
+A pack of sharper textures, made out of your own game files with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases) (the `ncnn-vulkan` download for Windows, unpacked to a folder). It needs a graphics card with Vulkan, about 2 GB of space and some patience:
+```
+python tools/hd_textures/make_pack.py --esrgan "C:\path\to\realesrgan" --out out/build/release/textures/hd
+```
+`--maps out/build/release/maps` adds the PC maps' textures.
+
+### Menu Font (optional)
+The game's letters are small pictures of the ITC Conduit typeface. Enlarging them only goes so far, so with a font file in a `fonts` folder beside `nightfire.exe`, Sharp Text And HUD draws them from it. ITC Conduit is sold by its foundry and can't be included; its regular weight, as `fonts\conduit-itc-regular.otf`, gives the game's own look. Without that file the first `.otf` or `.ttf` in the folder is used, each letter fitted to the space of the game's. Without any font the game's letters are enlarged.
+
+### Icon (optional)
+`nightfire.exe` gets an icon when `res\nightfire.ico` is there as you build. `python tools/exe_icon/make_icon.py picture.png res/nightfire.ico` makes one from a picture on white.
+
+## Credits
+- **[TGP482](https://github.com/TGP482)** made the [original port](https://github.com/TGP482/007Nightfire-XBERecomp) this is a fork of, and the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool under it, with **[Joshhhuaaa](https://github.com/Joshhhuaaa)**. The renderers, the settings overlay, widescreen, mouse and keyboard, controller support, MSAA, SMAA, HDR and much else are theirs. The Sponsor button on this page goes to them.
+- **[007 Nightfire Remastered](https://github.com/papand7/007-Nightfire-Remastered)** by **papand7** and **Harry** (MIT) is where Sharp Movies, Sharp Text And HUD, Modern Button Pictures, Water and Snow Effects, Photo Mode, Ragdolls, Feet On Slopes And Steps, Tighter Movement, LAN Game and 19 of the achievements come from.
+- **[game-icons.net](https://game-icons.net)**: the weapon wheel's icons, by **Skoll**, **Delapouite** and **Lorc** (CC BY 3.0).
+- **[AMD FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK)**: FSR 3 (MIT).
+- **[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)** enlarges the textures of the optional HD pack. It is not included.
+
+The licences are in [THIRD_PARTY.md](THIRD_PARTY.md). This project's own code is under the [MIT License](LICENSE), as the original port's is.
+
+007: Nightfire, its characters and its art belong to their owners. This is an unofficial fan project, not connected with or endorsed by them.

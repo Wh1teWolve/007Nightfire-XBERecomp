@@ -34,6 +34,22 @@ settings.toml
 # weapon wheel icons drawn from the game's own models (its art: never committed)
 /tools/wheel_icons/png_game/
 /src/common/wheel_icons_game.h
-tools/pc_maps/__pycache__/
-tools/hd_textures/__pycache__/
-tools/wheel_icons/game/__pycache__/
+__pycache__/
+
+# the games' files and what the tools make of them, fonts, and the player's own files beside the exe
+*.iso
+*.xbe
+*.007
+*.xry
+*.xrm
+*.xrp
+*.pcg
+*.snd
+*.otf
+*.ttf
+hitmarker.wav
+achievements.toml
+/maps/
+/xray/
+/textures/
+/fonts/

@@ -23,18 +23,18 @@
 // night vision (1) and infrared (2); 0xB4EC0 runs it for a player each frame. Here infrared steps on to x-ray (3) and
 // x-ray back to off. While it is on, some characters' clothes textures show what the PC version showed instead: the
 // PC's own underwear textures where its characters share the console's art (Kiko's party dress, Alura's combat
-// outfit), as DXT1 files in xray\ beside nightfire.exe that tools/xray/make_xray.py makes from the player's own PC
+// outfit), as DXT1 files in xray\ beside nightfire.exe that tools/pc_content/make.py makes from the player's own PC
 // disc. They are the game's art, so they are not in git.
 //
 // A loaded texture keeps its "KXT" record in memory: the name at +0x34, and at +0x54 the number of the texture the
 // loader (0xDDF90) made over the pixels that follow, in the engine's table of D3D textures (0x2CC400). The pixels are written over in place and
 // the texture marked for upload again; turning x-ray off puts the saved pixels back.
 //
-// xray\*.xrm are whole bodies from the PC's models, fitted and skinned to a console character's skeleton (.local tools
-// make them). A mesh record ("KXE") is matched by its vertices when the loader (0xDE220) registers it; the bodies the
-// settings call for are then built in memory outside the console's 64 MB, with the game's own vertex, index and texture
-// calls, and drawn in place of the original (0xDDE50). Their textures get records of their own in free slots at the top
-// of the texture table. Level loads (0xE02E0) and the buffer reset (0xE7370) let them go.
+// xray\*.xrm are whole bodies from the PC's models, fitted and skinned to a console character's skeleton
+// (tools/pc_content makes them). A mesh record ("KXE") is matched by its vertices when the loader (0xDE220) registers
+// it; the bodies the settings call for are then built in memory outside the console's 64 MB, with the game's own
+// vertex, index and texture calls, and drawn in place of the original (0xDDE50). Their textures get records of their
+// own in free slots at the top of the texture table. Level loads (0xE02E0) and the buffer reset (0xE7370) let them go.
 //
 // CHARACTER MODELS picks who is drawn: the console's characters or the PC's. In x-ray the women wear the PC's underwear
 // body; the others go see-through over the PC's skeleton, and a guard's hidden pistol shows until a weapon is in hand.

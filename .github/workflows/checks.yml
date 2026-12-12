@@ -1,0 +1,14 @@
+name: Checks
+# The game can't be built here: its code is recompiled from game files, which are not in the repository.
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No game files
+        run: python3 tools/check_repo.py
+      - name: The tools' syntax
+        run: python3 -m compileall -q tools
