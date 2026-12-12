@@ -23,6 +23,7 @@
 #include "core/log.h"
 #include "game/pc_maps.h"
 #include "game/pc_sight.h"
+#include "game/ravine.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -342,6 +343,24 @@ bool Sees(X86Context& ctx, uint32_t room, uint32_t ignore, std::array<float, 3> 
     return false;
 }
 
+// How far a converted map's pickups are taken from. The PC version's lie on shelves, ledges and racks further from where
+// one can stand than the game's own, which ask for a player within 1.1 metres of them.
+constexpr uint32_t kPickupState = 0x18;
+constexpr uint32_t kHealthLeft = 0x90, kBotFlags = 0x3F4;
+constexpr float kAside = 1.5f, kBelow = -1.7f, kAbove = 3.0f, kMiddleUp = 1.1f;  // metres, the heights from the feet
+
+bool Reaches(X86Context& ctx, uint32_t who, uint32_t pickup) {
+    float x = G<float>(who + kPlace) - G<float>(pickup + kMiddle), z = G<float>(who + kPlace + 8) - G<float>(pickup + kMiddle + 8),
+          up = G<float>(pickup + kMiddle + 4) - G<float>(who + kPlace + 4) + kMiddleUp;
+    if (x * x + z * z > kAside * kAside || up < kBelow || up > kAbove) return false;
+    auto at = [](uint32_t p, float up) { return std::array<float, 3>{G<float>(p), G<float>(p + 4) + up, G<float>(p + 8)}; };
+    const X86Context before = ctx;
+    bool sees = false;
+    for (float eye : {0.0f, 0.6f}) sees = sees || Sees(ctx, R32(who + kThingRoom), who, at(who + kPlace, eye), at(pickup + kMiddle, 0.15f), 0x725);
+    ctx = before;
+    return sees;
+}
+
 // the picked one's row number, 0 for none of ours
 uint32_t Picked() {
     for (uint32_t i = 0; i < Offered().size(); i++)
@@ -452,8 +471,11 @@ X86_EXTERN_FUNC(__imp__sub_000E04A0);
 X86_FUNC(sub_000E04A0) {
     bool replace = !g_name.empty() && Read(g_name);
     if (replace && MapSize() > Head().replaced_size) g_extra = MapSize() - Head().replaced_size;
+    uint32_t routes = game::RavineGrowth();
+    if (routes) g_extra = routes;
     __imp__sub_000E04A0(ctx, base);
     g_extra = 0;
+    if (routes) game::AddRavineRoutes(R32(kPackage));
     game::LoadPcSight(replace && Replace() ? Path(g_name, L".vis") : std::wstring());
     g_file = {};
 }
@@ -515,4 +537,33 @@ X86_FUNC(sub_0002C5B0) {
     bool sees = Sees(ctx, room, ignore, at(from, 0), at(to, 0.1f), kSolid) || Sees(ctx, room, ignore, at(from, 0.6f), at(to, 0.15f), kSolid);
     ctx = after;
     if (sees) ctx.eax |= 1;
+}
+
+// a pickup's frame, cdecl (pickup)
+X86_EXTERN_FUNC(__imp__sub_000A84D0);
+X86_FUNC(sub_000A84D0) {
+    uint32_t pickup = R32(ctx.esp + 4), own = pickup ? R32(pickup + kOwn) : 0;
+    auto there = [&] { return G<uint16_t>(own + kPickupState) == 1 && !(R32(pickup + kRemoved) & 0x10); };
+    if (!g_name.empty() && own && there()) {
+        std::array<uint32_t, 10> who = {};
+        for (uint32_t i = 0; i < 4; i++) {
+            uint32_t t = R32(kPlayer + i * 4);
+            if (t && G<uint16_t>(t + kDoorState) == 1 && G<uint8_t>(t + kThingKind) != 0x12) who[i] = t;
+        }
+        for (uint32_t i = 0; i < 6 && i < R32(kBotCount); i++) {
+            uint32_t t = R32(kBots + i * kBotSize), o = t ? R32(t + kOwn) : 0;
+            if (!o || G<uint8_t>(t + kThingKind) == 0x11 || (G<uint8_t>(t + 0xDA) & 1)) continue;
+            uint32_t flags = R32(o + kBotFlags);
+            if ((flags & 0x100) && !(flags & 0x600) && G<float>(o + kHealthLeft) > 0) who[4 + i] = t;
+        }
+        for (uint32_t t : who) {
+            if (!t || !Reaches(ctx, t, pickup)) continue;
+            const X86Context before = ctx;
+            ctx.edi = own;  // it wants this one there
+            kernel::CallGuest(ctx, 0xA7710, {pickup, t});
+            ctx = before;
+            if (!there()) break;
+        }
+    }
+    __imp__sub_000A84D0(ctx, base);
 }

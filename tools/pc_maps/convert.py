@@ -31,7 +31,7 @@ PIECE = 8000  # triangles in one mesh
 STARTS = 32  # the most the game's own levels have
 FEWEST = 16
 STEP = 4.0  # metres between route points
-TOUCH = 1.25  # metres from a player's middle to what they can still pick up
+ASIDE, BELOW, ABOVE = 1.4, -0.6, 2.4  # metres a computer's player reaches to a pickup, the last two from the feet: within src/game/pc_maps.cpp's
 GLOW = 1.5  # the light on players over the floors'
 LIGHT = 1.0  # the PC version's light as corner colour
 
@@ -623,10 +623,12 @@ def convert(bsp, routes, textures, donor, out):
         for p, _ in pickups:
             p = p + [0, 0.1, 0]
             d = np.linalg.norm(stand - p, axis=1)
+            flat, up = np.hypot(*(stand - p)[:, [0, 2]].T), p[1] - (stand[:, 1] - 1.1)
+            d[(flat > ASIDE) | (up < BELOW) | (up > ABOVE)] = np.inf
             best = cells[int(d.argmin())]
-            if d.min() > TOUCH:
+            if d.min() == np.inf:
                 far += 1
-                print("out of reach: pickup at", np.round(p, 1), "%.1f metres" % d.min())
+                print("out of reach: pickup at", np.round(p, 1))
                 continue
             if best not in number:
                 way = where.route(best, set(number), 60)
@@ -664,33 +666,6 @@ def convert(bsp, routes, textures, donor, out):
         ahead = [next((r for r in range(1, 13) if not where.clear(where.middle(c), where.middle(c) + [np.sin(v) * r, 0, np.cos(v) * r])), 13) for v in views]
         starts.append((where.middle(c) + [0, 1.15, 0], views[int(np.argmax(ahead))]))
         sides.append(len(starts) % 2)
-    # What lies where the PC's players get by the grapple, which a match here only has if its setup says so, or by a longer
-    # jump is set down at the nearest place one gets to without
-    open_to = where.got_to([c for c in (where.near(s - [0, 1.15, 0]) for s, _ in starts) if c is not None], [(b.min(0), b.max(0)) for b in ladders])
-    cells = sorted(open_to)
-    stand, moved_down = np.array([where.middle(c) for c in cells]), 0
-    for i, (p, values) in enumerate(pickups):
-        if np.linalg.norm(stand + [0, 1, 0] - p, axis=1).min() <= TOUCH:
-            continue
-        away = np.linalg.norm((stand - p) * [1, 0.5, 1], axis=1)
-        others_at = np.array([q for j, (q, _) in enumerate(pickups) if j != i]).reshape(-1, 3)
-        for k in np.argsort(away):
-            if cells[k] in where.reached and where.tight(cells[k]) <= 2.5 and (np.linalg.norm(others_at - stand[k], axis=1) > 1.2).all():
-                print("a pickup at", np.round(p, 1), "goes to", np.round(stand[k], 1))
-                pickups[i] = (stand[k], values)
-                moved_down += 1
-                break
-    print(f"{moved_down} of {len(pickups)} pickups set down where one gets to")
-    # A computer player that took one of two plates side by side goes to the other, has no use for it and stays there
-    vest, apart = ARMOUR["item_armor_vest"], []
-    for p, values in pickups:
-        twin = next((i for i, (q, v) in enumerate(apart) if values[0] == v[0] == vest[0] and np.linalg.norm(p - q) < 5), None)
-        if twin is None:
-            apart.append((p, values))
-        else:
-            apart[twin] = (apart[twin][0], vest)
-    print(len(pickups) - len(apart), "plates beside another made into one vest")
-    pickups = apart
     points, links = network(where)
     extra = len(placed_things)
 
