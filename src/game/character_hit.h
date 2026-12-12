@@ -15,9 +15,12 @@ Wound WoundOf(X86Context& ctx, uint32_t shot, uint32_t contact, uint32_t charact
 // gives bodies no contacts, so this is the way they take hits.
 bool ShotThroughBody(X86Context& ctx, uint32_t shot, uint32_t contact, Wound& wound, uint32_t& body);
 
-// a triangle of a character's skin as it stands now, and where its corners are in its group's texture
+// a triangle of a character's skin as it stands now, and where its corners are in its group's texture. All are wound
+// the same way.
 struct SkinTriangle {
     uint32_t mesh, group;
+    uint32_t number;    // in the group
+    uint16_t index[3];  // its corners among the mesh's vertices
     float at[3][3];
     float uv[3][2];
 };

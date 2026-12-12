@@ -30,7 +30,14 @@ bool DrawBloodParticle(X86Context& ctx, uint32_t object, uint32_t view);
 // a dried splat, one of kSplats
 const Picture& SplatPicture(int which);
 
-// draw draws a mesh (0xDD4C0) once more: here as its stains alone, a texture for each of its groups or 0
-void DrawStains(X86Context& ctx, const std::vector<uint32_t>& groups, const std::function<void()>& draw);
+// some of a mesh's triangles with a texture of blood over them
+struct StainDraw {
+    uint32_t texture;
+    uint32_t indices;  // a strip, its address
+    uint32_t count;
+};
+
+// draw draws a mesh (0xDD4C0) once more: here as its stains alone, those of each of its groups
+void DrawStains(X86Context& ctx, const std::vector<std::vector<StainDraw>>& groups, const std::function<void()>& draw);
 
 }  // namespace game

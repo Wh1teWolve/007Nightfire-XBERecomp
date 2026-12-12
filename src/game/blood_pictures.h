@@ -12,7 +12,7 @@ struct Picture {
 };
 
 inline constexpr int kSprayFrames = 14;
-inline constexpr int kSplats = 4;
+inline constexpr int kSplats = 6;
 
 struct BloodPictures {
     std::vector<Picture> burst;  // a spurt seen along its way, from the picture's middle: kSprayFrames, in order

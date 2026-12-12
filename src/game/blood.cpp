@@ -9,8 +9,8 @@
 // which 0x21110 fills) on the blood's red.
 //
 // A hit makes a spray, its pictures (blood_pictures.cpp) played through once, loose drops, and splats where rays from
-// the wound (the game's own, 0x2C4E0) meet the floor and walls. The splats are particles too, lying on the surface,
-// the oldest going as new ones come.
+// the wound (the game's own, 0x2C4E0) meet the floor and walls. The splats are particles too, lying on the surface;
+// the oldest fade as new ones come, sooner where many land together.
 #include "game/blood.h"
 
 #include <algorithm>
@@ -23,7 +23,9 @@
 #include "common/guest_call.h"
 #include "game/blood_pictures.h"
 #include "game/blood_texture.h"
+#include "common/options.h"
 #include "game/fpsfixes/step.h"
+#include "game/stains.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -55,6 +57,8 @@ constexpr uint32_t kDrawMesh = 0xDDE50;     // cdecl (mesh, matrix, 0xC8's)
 constexpr uint32_t kSetColour = 0xDDF00;    // cdecl (alpha, red, green, blue)
 constexpr uint32_t kSetSecondTexture = 0xE3C10;  // cdecl (texture or 0, how)
 constexpr uint32_t kSetTexture = 0xE4950;   // cdecl (texture)
+constexpr uint32_t kDrawStrip = 0xE4B80;    // cdecl (first index, triangles)
+constexpr uint32_t kMeshIndices = 0x1117C8;  // where the first index is
 constexpr uint32_t kSetBlend = 0xE5060;     // cdecl (blend)
 constexpr uint32_t kSetAlphaRef = 0xE5650;  // cdecl (reference)
 constexpr uint32_t kTextureSet = 0x2C6F84;  // what each last set
@@ -108,6 +112,7 @@ constexpr Vec kRed{150.0f, 8.0f, 6.0f};  // in full light
 constexpr float kLeastLight = 0.32f;     // of it, so blood in a dark room still shows against black
 constexpr float kMeshHalf = 1.0f;        // the sprite's mesh, from its middle to its edge
 constexpr float kForever = 1e9f;
+constexpr float kLeaves = 80.0f;        // how long an old splat takes to go
 
 enum class Kind { kBurst, kJet, kDrop, kSplat };
 
@@ -172,8 +177,8 @@ struct Drawing {
     uint32_t texture = 0;  // the blood's, 0 when none is drawn
     uint32_t blend = kNone;
     uint32_t alpha_ref = kNone;
-    const std::vector<uint32_t>* groups = nullptr;  // a mesh's stains: a texture for each of its groups or 0
-    uint32_t group = 0;                             // the next
+    const std::vector<std::vector<game::StainDraw>>* groups = nullptr;  // a mesh's stains
+    uint32_t group = 0;                                                 // the next
     bool On() const { return texture || groups; }
 };
 Drawing g_drawing;
@@ -252,9 +257,15 @@ bool Lies(X86Context& ctx, const Contact& c, float size) {
     return true;
 }
 
+void Leave(uint32_t splat) {
+    auto it = g_blood.find(splat);
+    if (it != g_blood.end()) it->second.life = std::max(it->second.age, 0.0f) + kLeaves;
+}
+
 void SpawnSplat(X86Context& ctx, const Throw& t) {
-    constexpr size_t kMostSplats = 60;
-    constexpr float kLeaves = 45.0f;  // how long an old one takes to go
+    constexpr size_t kMostSplats = 36;
+    constexpr int kMostTogether = 5;  // splats this near one another: more would run into a pool
+    constexpr float kNear = 0.65f;
     Contact c;
     bool met = Ray(ctx, t.room, t.from, t.to, c);
     if (!met || !c.room || c.material == kDeepWater || c.material == kShallowWater) return;
@@ -272,9 +283,14 @@ void SpawnSplat(X86Context& ctx, const Throw& t) {
                             .picture = int(Unit() * float(game::kSplats) * 0.999f)});
     if (!splat) return;
     g_splats.push_back(splat);
+    int together = 0;
+    for (size_t i = g_splats.size(); i-- > 0;) {
+        if (Length(G<Vec>(g_splats[i] + kPosition) - c.at) > kNear || ++together <= kMostTogether) continue;
+        Leave(g_splats[i]);
+        g_splats.erase(g_splats.begin() + std::ptrdiff_t(i));
+    }
     if (g_splats.size() > kMostSplats) {
-        auto it = g_blood.find(g_splats.front());
-        if (it != g_blood.end()) it->second.life = std::max(it->second.age, 0.0f) + kLeaves;
+        Leave(g_splats.front());
         g_splats.pop_front();
     }
 }
@@ -328,7 +344,7 @@ void DrawBlood(X86Context& ctx, uint32_t object, uint32_t view, const Blood& b) 
         along = other * c + side * -s;
         forward = into;
         width = length = b.size * (0.55f + 0.45f * Smooth(0.0f, 7.0f, b.age));  // it spreads as it lands
-        alpha = Smooth(0.0f, 2.0f, b.age) * (1.0f - Smooth(b.life - 45.0f, b.life, b.age)) * 0.96f;
+        alpha = Smooth(0.0f, 2.0f, b.age) * (1.0f - Smooth(b.life - kLeaves, b.life, b.age)) * 0.96f;
         // and stays over the surface at a distance, where depths run together
         at = at + (G<Vec>(view + kViewPosition) - at) * 0.008f;
         break;
@@ -416,7 +432,8 @@ void game::SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound) {
 
 const game::Picture& game::SplatPicture(int which) { return TheTextures().splat_pictures[size_t(which)]; }
 
-void game::DrawStains(X86Context& ctx, const std::vector<uint32_t>& groups, const std::function<void()>& draw) {
+void game::DrawStains(X86Context& ctx, const std::vector<std::vector<StainDraw>>& groups,
+                      const std::function<void()>& draw) {
     uint32_t blend = R32(kBlendSet), alpha_ref = R32(kAlphaRefSet);
     kernel::CallGuest(ctx, kSetBlend, {kBlendOver});
     kernel::CallGuest(ctx, kSetAlphaRef, {kLowAlphaRef});
@@ -430,6 +447,13 @@ void game::DrawStains(X86Context& ctx, const std::vector<uint32_t>& groups, cons
 
 void game::UpdateBlood(X86Context& ctx) {
     ForgetLastLevel();
+    if (!Opt().blood) {  // turned off: what is there goes too
+        for (auto& [particle, blood] : g_blood) blood.life = 0.0f, blood.age = std::max(blood.age, 0.0f);
+        g_splats.clear();
+        g_throws.clear();
+        ForgetAllStains();
+        return;
+    }
     if (g_throws.empty()) return;
     std::vector<Throw> throws = std::move(g_throws);
     g_throws.clear();
@@ -500,18 +524,24 @@ X86_FUNC(sub_000E5650) {
     __imp__sub_000E5650(ctx, base);
 }
 
-// draws a group's triangles, cdecl (first index, count)
+// draws a group's triangles, a strip, cdecl (first of the mesh's indices, triangles)
 X86_EXTERN_FUNC(__imp__sub_000E4B80);
 X86_FUNC(sub_000E4B80) {
-    if (g_drawing.groups) {
-        uint32_t group = g_drawing.group++;
-        uint32_t texture = group < g_drawing.groups->size() ? (*g_drawing.groups)[group] : 0;
-        if (!texture) {
-            kernel::Return(ctx, ctx.eax, 0);
-            return;
-        }
-        kernel::CallGuest(ctx, kSetSecondTexture, {0, 0});  // a shine would go over the stain twice
-        kernel::CallGuest(ctx, kDeviceSetTexture, {0, texture});
+    if (!g_drawing.groups) {
+        __imp__sub_000E4B80(ctx, base);
+        return;
     }
-    __imp__sub_000E4B80(ctx, base);
+    uint32_t eax = ctx.eax;
+    uint32_t group = g_drawing.group++;
+    const auto* groups = g_drawing.groups;
+    if (group < groups->size()) {
+        for (const game::StainDraw& stain : (*groups)[group]) {
+            kernel::CallGuest(ctx, kSetSecondTexture, {0, 0});  // a shine would go over the stain twice
+            kernel::CallGuest(ctx, kDeviceSetTexture, {0, stain.texture});
+            g_drawing.groups = nullptr;
+            kernel::CallGuest(ctx, kDrawStrip, {(stain.indices - R32(kMeshIndices)) >> 1, stain.count - 2});
+            g_drawing.groups = groups;
+        }
+    }
+    kernel::Return(ctx, eax, 0);
 }

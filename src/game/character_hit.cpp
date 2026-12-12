@@ -107,9 +107,10 @@ void TryTriangle(const Path& p, V a, V b, V c, Crossing& out) {
 struct Posed {
     V at;
     float u, v;
+    uint16_t index;
 };
 
-// each(group, a, b, c) for a mesh's triangles as posed; false if the mesh isn't laid out as characters' are
+// each(group, number, a, b, c) for a mesh's triangles as posed, all wound the same way; false if the mesh isn't laid out as characters' are
 template <typename Each>
 bool MeshTriangles(uint32_t record, uint32_t world, uint32_t rest, uint32_t bones, const Each& each) {
     uint32_t count = R32(record + 8), indices = R32(record + 0xC), groups = R32(record + 0x10);
@@ -142,9 +143,9 @@ bool MeshTriangles(uint32_t record, uint32_t world, uint32_t rest, uint32_t bone
                 V q = local + G<V>(rest + bone * kMatrixSize + 0x30);
                 sum = sum + (G<V>(m) * q.x + G<V>(m + 0x10) * q.y + G<V>(m + 0x20) * q.z + G<V>(m + 0x30)) * weight;
             }
-            posed.push_back({sum, G<float>(vertex + 20), G<float>(vertex + 24)});
+            posed.push_back({sum, G<float>(vertex + 20), G<float>(vertex + 24), uint16_t(v)});
         }
-        for (uint32_t i = 0; i + 2 < strip; i++) each(g, posed[i], posed[i + 1], posed[i + 2]);
+        for (uint32_t i = 0; i + 2 < strip; i++) each(g, i, posed[i], posed[i + 1 + (i & 1)], posed[i + 2 - (i & 1)]);
         at += strip;
     }
     return true;
@@ -191,7 +192,7 @@ bool PoseOf(X86Context& ctx, uint32_t object, Pose& out) {
     return true;
 }
 
-// each(mesh, group, a, b, c) for all of a character's triangles; false if none could be had
+// each(mesh, group, number, a, b, c) for all of a character's triangles; false if none could be had
 template <typename Each>
 bool Triangles(const Pose& p, const Each& each) {
     bool any = false;
@@ -200,7 +201,9 @@ bool Triangles(const Pose& p, const Each& each) {
         if (i == 0 && R32(p.instance + 0x30)) mesh = R32(p.instance + 0x30);
         uint32_t record = mesh ? R32(kMeshRecords + R32(mesh + 4) * 4) : 0;
         if (!record) continue;
-        auto with_mesh = [&](uint32_t g, const Posed& a, const Posed& b, const Posed& c) { each(mesh, g, a, b, c); };
+        auto with_mesh = [&](uint32_t g, uint32_t n, const Posed& a, const Posed& b, const Posed& c) {
+            each(mesh, g, n, a, b, c);
+        };
         if (MeshTriangles(record, p.world, R32(p.model + 0x24), p.bones, with_mesh)) any = true;
     }
     return any;
@@ -209,7 +212,7 @@ bool Triangles(const Pose& p, const Each& each) {
 bool TryCharacter(X86Context& ctx, uint32_t object, const Path& path, Crossing& out) {
     Pose pose;
     if (!PoseOf(ctx, object, pose)) return false;
-    bool meshes = Triangles(pose, [&](uint32_t, uint32_t, const Posed& a, const Posed& b, const Posed& c) {
+    bool meshes = Triangles(pose, [&](uint32_t, uint32_t, uint32_t, const Posed& a, const Posed& b, const Posed& c) {
         TryTriangle(path, a.at, b.at, c.at, out);
     });
     if (!meshes) {
@@ -298,7 +301,7 @@ void game::TrianglesNear(X86Context& ctx, uint32_t character, const float at[3],
     Pose pose;
     if (!PoseOf(ctx, character, pose)) return;
     V middle{at[0], at[1], at[2]};
-    Triangles(pose, [&](uint32_t mesh, uint32_t group, const Posed& a, const Posed& b, const Posed& c) {
+    Triangles(pose, [&](uint32_t mesh, uint32_t group, uint32_t number, const Posed& a, const Posed& b, const Posed& c) {
         auto outside = [&](float m, float x, float y, float z) {
             return std::max({x, y, z}) < m - reach || std::min({x, y, z}) > m + reach;
         };
@@ -306,10 +309,11 @@ void game::TrianglesNear(X86Context& ctx, uint32_t character, const float at[3],
             outside(middle.z, a.at.z, b.at.z, c.at.z)) {
             return;
         }
-        SkinTriangle t{.mesh = mesh, .group = group};
+        SkinTriangle t{.mesh = mesh, .group = group, .number = number};
         const Posed* corners[] = {&a, &b, &c};
         for (int i = 0; i < 3; i++) {
             Put(t.at[i], corners[i]->at);
+            t.index[i] = corners[i]->index;
             t.uv[i][0] = corners[i]->u, t.uv[i][1] = corners[i]->v;
         }
         each(t);

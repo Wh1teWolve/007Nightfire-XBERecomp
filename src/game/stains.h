@@ -11,5 +11,6 @@ void StainCharacter(X86Context& ctx, uint32_t character, const Wound& wound);
 
 // the object is freed: the next at its address is clean
 void ForgetStains(uint32_t object);
+void ForgetAllStains();
 
 }  // namespace game

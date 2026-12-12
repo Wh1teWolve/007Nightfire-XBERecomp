@@ -221,7 +221,8 @@ std::vector<Picture> Spray(bool jet, uint32_t seed) {
     return out;
 }
 
-// A splat: a pool with a ragged edge where the most fell, and drops around it, longer the further out they landed.
+// A splat: a few torn patches where the most fell, the surface showing between them, and drops around, longer the
+// further out they landed.
 Picture Splat(uint32_t seed) {
     Random r{seed};
     Canvas canvas(kSplatSize, kSplatSize);
@@ -231,9 +232,9 @@ Picture Splat(uint32_t seed) {
     };
     std::vector<Blob> blobs;
     float lean = r.Unit() * kTurn;  // most of it to one side
-    for (int i = 0; i < 9; i++) {
-        float a = lean + r.Bell() * 1.6f, d = r.Between(0.0f, 0.15f);
-        blobs.push_back({std::cos(a) * d, std::sin(a) * d, r.Between(0.02f, 0.075f)});
+    for (int i = 0; i < 13; i++) {
+        float a = lean + r.Bell() * 1.5f, d = 0.24f * r.Unit();
+        blobs.push_back({std::cos(a) * d, std::sin(a) * d, r.Between(0.011f, 0.036f) * (1.15f - 1.6f * d)});
     }
     for (uint32_t y = 0; y < kSplatSize; y++) {
         for (uint32_t x = 0; x < kSplatSize; x++) {
@@ -247,14 +248,14 @@ Picture Splat(uint32_t seed) {
             }
             float rough = Rough(u * 40.0f, v * 40.0f, seed + 7);
             float wet = Smooth(0.3f, 0.46f, field + 0.16f * (rough - 0.5f));
-            if (wet > 0.0f) canvas.Add(x, y, wet * (1.3f + 1.4f * Smooth(0.5f, 1.6f, field)), 0.66f + 0.2f * rough);
+            if (wet > 0.0f) canvas.Add(x, y, wet * (0.55f + 1.3f * Smooth(0.5f, 1.6f, field)), 0.66f + 0.2f * rough);
         }
     }
-    for (int i = 0; i < 620; i++) {
+    for (int i = 0; i < 760; i++) {
         float a = r.Unit() < 0.6f ? lean + r.Bell() * 1.0f : r.Unit() * kTurn;
         float u = r.Unit();
         float d = 0.05f + 0.41f * std::pow(r.Unit(), 1.6f);
-        float radius = (0.0011f + 0.0115f * std::pow(u, 9.0f)) * (1.2f - d);
+        float radius = (0.0011f + 0.0115f * std::pow(u, 8.0f)) * (1.2f - d);
         // it lands as a drop with its tail ahead of it
         float length = radius * r.Between(0.0f, 1.5f + 12.0f * d), light = r.Between(0.62f, 0.85f);
         int parts = length > radius ? 6 : 1;
