@@ -7,6 +7,7 @@
 // whose +0x04 is 1 is one to step to; its +0x02 is the weapon it is a mode of. The player's controller keeps, 12
 // bytes a record from +0x15C: the rounds in the clip (u16), whether he has it (byte, +2) and the mode in use (byte,
 // +4, added to the record). Its ammo by kind is at +0x114 (u16 each, the kind the record's +0x90).
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -63,6 +64,9 @@ constexpr uint32_t kUsable = 0xB9EB0;  // cdecl (controller, record): it has the
 
 constexpr int kUnarmed = 1;
 
+constexpr uint32_t kMultiplayer = 0x260018;  // nonzero in a multiplayer game
+constexpr uint32_t kAgentsGrapple = 0x260068;  // its setup's grapple, the one gadget agents start with (0x9D635)
+
 uint32_t Record(int r) { return kRecords + uint32_t(r) * kRecordSize; }
 uint32_t Slot(uint32_t controller, int r) { return controller + kControllerSlots + uint32_t(r) * kSlotSize; }
 
@@ -98,6 +102,12 @@ std::string Text(X86Context& ctx, uint32_t id) {
         }
     }
     return out;
+}
+
+// a multiplayer game without the grapple has no gadgets, unless the player has one all the same
+bool ShowGadgets(const std::vector<wheel::Item>& items) {
+    if (!R32(kMultiplayer) || R32(kAgentsGrapple)) return true;
+    return std::any_of(items.begin(), items.end(), [](const wheel::Item& item) { return item.gadget; });
 }
 
 bool Usable(X86Context& ctx, uint32_t controller, int r) {
@@ -180,7 +190,8 @@ bool game::WeaponWheel(X86Context& ctx, uint32_t player, uint32_t controller) {
         Add(ctx, controller, in_hand, kFirstGadget, kLastGadget, items);
         input::TakeMouse(dx, dy);
     }
-    wheel::Update(held, std::move(items), dx, dy);
+    bool gadgets = ShowGadgets(items);
+    wheel::Update(held, std::move(items), gadgets, dx, dy);
     int pick = wheel::TakePick();
     if (pick >= 0 && CanSwitch(player, controller)) Switch(player, controller, pick);
     return held;

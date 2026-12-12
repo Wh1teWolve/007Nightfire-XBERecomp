@@ -53,6 +53,7 @@ struct Slot {
 struct State {
     bool open = false;
     std::vector<Item> items;
+    bool gadgets = true;  // the gadget ring is there, else the hub fills its place
     float x = 0.0f;  // the pointer, counts right and down
     float y = 0.0f;
     Slot hovered;
@@ -91,7 +92,7 @@ float Angle(float x, float y) {
 Slot Hovered(const State& s) {
     float distance = std::hypot(s.x, s.y) / kReach;
     if (distance < kDeadZone) return {};
-    bool gadget = distance < kInnerEdge;
+    bool gadget = s.gadgets && distance < kInnerEdge;
     int slots = Slots(s.items, gadget);
     float slice = kTwoPi / float(slots);
     return {gadget, int(std::floor((Angle(s.x, s.y) + slice / 2.0f) / slice)) % slots};
@@ -99,7 +100,7 @@ Slot Hovered(const State& s) {
 
 }  // namespace
 
-void Update(bool held, std::vector<Item> items, float dx, float dy) {
+void Update(bool held, std::vector<Item> items, bool gadgets, float dx, float dy) {
     std::lock_guard lock(g_lock);
     State& s = g_state;
     if (held && !s.open) {
@@ -115,6 +116,7 @@ void Update(bool held, std::vector<Item> items, float dx, float dy) {
     }
     s.open = true;
     s.items = std::move(items);
+    s.gadgets = gadgets;
     s.x += dx;
     s.y += dy;
     float distance = std::hypot(s.x, s.y);
@@ -367,12 +369,13 @@ void Draw(const std::string& key) {
     dl->AddCircleFilled(c, h * kRim, kBack, 128);
     dl->AddCircle(c, h * kRim, kEdge, 128, 1.5f);
     DrawRing(dl, c, h * kOuterIn, h * kOuterOut, s, false, h);
-    DrawRing(dl, c, h * kInnerIn, h * kInnerOut, s, true, h);
-    dl->AddCircleFilled(c, h * kHole, kHub, 96);
-    dl->AddCircle(c, h * kHole, kEdge, 96, 1.5f);
+    if (s.gadgets) DrawRing(dl, c, h * kInnerIn, h * kInnerOut, s, true, h);
+    float hole = h * (s.gadgets ? kHole : kInnerOut);
+    dl->AddCircleFilled(c, hole, kHub, 96);
+    dl->AddCircle(c, hole, kEdge, 96, 1.5f);
     float line = ImGui::GetFontSize();
     int item = ItemAt(s.items, s.hovered);
-    float hub = h * kHole * 1.6f;  // the text's width in the hub
+    float hub = hole * 1.6f;  // the text's width in the hub
     if (item >= 0) {
         const Item& i = s.items[size_t(item)];
         Label name = FitName(i.name, hub, 0.95f);
