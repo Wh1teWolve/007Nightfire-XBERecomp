@@ -34,6 +34,8 @@ constexpr uint32_t kMultiplayer = 0x260018;  // nonzero in a multiplayer game
 constexpr uint32_t kGameState = 0x6AA70;
 constexpr uint32_t kPlayer1 = 0x1F6654;  // player 1's character, null outside a level
 constexpr uint32_t kCharacterData = 0xBC;
+constexpr uint32_t kObjectType = 0xDB;  // byte
+constexpr uint8_t kLivingPlayer = 3;
 
 // what the pause menu's RESTART and the death menu's choices set and call
 constexpr uint32_t kRetrying = 0x1F65D1;  // byte, a level's start sets it, both menus clear it
@@ -96,7 +98,10 @@ void LeaveThePause(X86Context& ctx, uint32_t player) {
 
 bool game::MissionToSave() {
     if (!InMission()) return false;
-    uint32_t bond = R32(R32(kPlayer1) + kCharacterData);
+    // a level that goes frees the character some frames before its pointer is cleared: the freed one has no type
+    uint32_t character = R32(kPlayer1);
+    if (G<uint8_t>(character + kObjectType) != kLivingPlayer) return false;
+    uint32_t bond = R32(character + kCharacterData);
     return bond && G<float>(bond + bones::kPlayerHealth) > 0.0f;
 }
 
