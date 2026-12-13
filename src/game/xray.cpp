@@ -190,6 +190,18 @@ std::wstring Folder() {
     return folder;
 }
 
+// without the PC version's files the glasses have the console's two modes alone
+bool HasFiles() {
+    static const bool has = [] {
+        WIN32_FIND_DATAW f;
+        HANDLE h = FindFirstFileW((Folder() + L"*.xr?").c_str(), &f);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        FindClose(h);
+        return true;
+    }();
+    return has;
+}
+
 // xray\<texture>.xry: "XRY1", width, height, then DXT1 levels down to 1x1
 void LoadMeshes();
 
@@ -492,7 +504,7 @@ X86_FUNC(sub_000B4EC0) {
     if (!view) return;
     G<float>(player + kBattery) = std::max(charge, G<float>(player + kBattery));
     uint16_t& mode = G<uint16_t>(view + kVisionMode);
-    if (before == kInfrared && mode == 0 && pressed) {
+    if (before == kInfrared && mode == 0 && pressed && HasFiles()) {
         mode = kXray;
         ShowPanel(player, true);
     } else if (before == kXray && (pressed || G<float>(player + kBattery) <= 0)) {
