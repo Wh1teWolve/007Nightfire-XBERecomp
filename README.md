@@ -25,6 +25,7 @@ Running the Xbox game on a PC at all, with its renderers, widescreen, mouse and 
 
 ### Combat
 - **Sniper shots that hit**: in the original port, a scoped shot could pass straight through its target at some frame rates. This fork fixes it.
+- **Deaths without a delay**: enemies fall the moment they are killed. In the original there was a pause before the animation started.
 - **Better bullet hits**: dust and smoke in the colour of the surface, a hit sound, and lights from shots and explosions.
 - **Ragdolls**: bodies go limp, settle on steps and against walls, and move when shot or walked into.
 - **Blood**: spray, splashes on floors and walls, and stains on characters. It is off until you turn on BLOOD in the EFFECTS settings.
@@ -39,7 +40,7 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 ![The weapon wheel with ten weapons](docs/screenshots/weapon-wheel.jpg)
 
 ### Visuals
-- **A sharp UI**: menus, text, HUD, crosshair and sniper scopes are drawn at your screen's resolution instead of being stretched from the Xbox's 640x480, with crosshair type, colour, size and width to choose.
+- **A sharp UI**: menus, text, HUD, crosshair and sniper scopes are drawn at your screen's resolution instead of being stretched from the Xbox's 640x480.
 - **Snow**: more flakes, footprints that stay behind you, and snow that sparkles.
 - **Reflections**: the castle's marble floors, polished wood, metal and wet ground mirror the room.
 - **Golden guns**: the gold PPK, the gold P99 and the Golden Gun are polished metal that mirrors what is around them.
@@ -52,8 +53,19 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 | **The castle's marble floor** | **Gold PPK, gold P99 and Golden Gun** |
 | ![A painting mirrored in a marble floor](docs/screenshots/castle-marble.jpg) | ![The three golden guns in the Casino](docs/screenshots/gold-guns.jpg) |
 
+### Crosshair and radar
+Both are yours to set up, along with the health bar, name colours and score style, under HUD in the game's settings.
+- **Crosshair**: cross, dot, ring, or cross and dot, in nine colours, at any size and line width, with an optional outline.
+- **Multiplayer radar**: the original or two modern styles, in five colours and up to 150% in size, with white or red dots.
+
+![The HUD options in the pause menu](docs/screenshots/hud-options.jpg)
+
+| Crosshairs by width | Radar styles: Modern 1, Modern 2, Original |
+|---|---|
+| ![A cross and a ring in five widths](docs/screenshots/crosshairs.jpg) | ![The three radar styles in red](docs/screenshots/radar-styles.jpg) |
+
 ### Multiplayer
-- **Split screen** with computer players, as on the Xbox, with more to set up: your own six weapons for a match, radar style, colour and size, name colours for friends and enemies, and score style.
+- **Split screen** with computer players, as on the Xbox, with more to set up: your own six weapons for a match, a choice of [radar](#crosshair-and-radar), and name colours for friends and enemies.
 - **[LAN and online](#general)** for up to seven PCs. Online, the host gets a six-letter code and friends join with it.
 
 > [!WARNING]
@@ -140,6 +152,7 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - The crosshair, the mark on grapple points and the sniper scopes, the opening mission's among them, are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
 
 ### Effects
+- **Faster Deaths** - A character's fall starts on the frame they die, without the original's delay. It has no setting.
 - **Impact Effects** - Bullets kick up dust and smoke in the surface's colour on every solid material, where most of them only flashed.
 - **Impact Size** - Sizes the dust and smoke at a bullet's hit, from 100% (the original) to 400%.
 - **Ragdolls** - A character who dies goes limp once the death animation has played, and settles on steps, railings and against walls. Bodies move when they are shot or walked into. The bodies of multiplayer players keep the animations.
