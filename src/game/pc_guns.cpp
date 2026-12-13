@@ -9,13 +9,18 @@
 #include <iterator>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "common/save_keep.h"
 #include "common/resources.h"
 #include "core/log.h"
+#include "d3d/surfaces.h"
 #include "game/bones.h"
+#include "game/pc_content.h"
 #include "game/pc_guns.h"
+#include "game/pc_model.h"
+#include "game/scope_pictures.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -25,11 +30,17 @@
 // Which PC animation shows, and how far in, follows the console animation the figure plays, so reloads, weapon changes
 // and shots keep the game's own timing. The mesh is skinned here each draw, into the next of a ring of vertex copies:
 // the renderer reads the vertices after the draw is recorded.
+// The FAMAS comes from the console's own disc, where it is only a gun on a stand. It is drawn part by part in place of
+// the AIMS-20, which holds its magazine behind the grip as well, so its arms and animations are the console's.
 namespace {
 
 using kernel::G;
 using kernel::R32;
 using kernel::W32;
+using pcmodel::Layout;
+using pcmodel::Model;
+using pcmodel::Reader;
+using pcmodel::Word;
 
 constexpr uint32_t kPlayers = 0x1F6654;  // the players' objects, 4
 constexpr uint32_t kPlayerCharacter = 0xB8;
@@ -81,12 +92,9 @@ constexpr uint32_t kTableSize = 0x800;
 constexpr uint32_t kMeshes = 0x2A0E68;
 constexpr uint32_t kTextures = 0x2ABE80;
 constexpr uint32_t kVertexBuffers = 0x2DECEC;    // 0x24 apart, the data's address at +4
-constexpr uint32_t kMakeVertexBuffer = 0xE4680;  // (count, data, skinned, 0)
-constexpr uint32_t kMakeIndexBuffer = 0xE4890;   // (count, data)
 constexpr uint32_t kDrawMesh = 0xDDE50;
 
-constexpr uint32_t kHeader = 0x60;
-constexpr uint32_t kVertexSize = 28;  // position, packed normal, colour, texture coordinates
+using pcmodel::kVertexSize;
 constexpr uint32_t kCopies = 24;      // of the vertices: four players' draws over the frames the renderer may be behind
 
 enum Role {
@@ -116,19 +124,6 @@ struct SkinVertex {
     float at[3], normal[3], weight[4];
 };
 
-// a mesh of the file, and where it is in the level
-struct Model {
-    std::vector<uint8_t> mesh;
-    struct Texture {
-        uint32_t width, height;
-        std::vector<uint8_t> dxt;
-    };
-    std::vector<Texture> textures;
-    uint32_t data = 0;  // its record, indices and copies of its vertices
-    uint32_t vertex_buffer = 0, index_buffer = 0;
-    bool tried = false;
-};
-
 // what is the PC weapon's own in the record of the console weapon that lends itself
 struct Traits {
     uint32_t like;  // the record it starts as: another mode of the same weapon may fit better
@@ -143,6 +138,7 @@ struct Traits {
     uint32_t pause;  // between shots, in 60ths of a second; 0 as the console weapon's
     bool silenced = false;
     float reload = 0;  // its animation's speed, 0 for the console weapon's
+    float burst_spread = 0;  // of its second mode, three rounds at a time; 0 without one
 };
 
 // from where the PC has a gun before the eyes to where the console's are: further aside, its muzzle turned in
@@ -157,10 +153,14 @@ struct Gun {
     Traits traits;
     Placing placing;
     bool spins = false;
+    bool dark = false;    // its pictures are too dark beside the console's guns
+    float idle = 1;       // how much of its idle movement is kept
+    bool in_parts = false;  // what it has in hand stands in for parts of the console's
     uint32_t record = 0;  // the weapon it is now, 0 while not in play
     float stand[3] = {};  // where its figure stands from the eyes, at rest
     bool read = false, good = false;
     Model held, world;  // in the player's hands, and in others' or on the ground
+    Model magazine;     // of one in parts, whose gun in hand is without it
     std::vector<SkinVertex> vertices;
     std::vector<uint8_t> vertex_bones;  // 4 each
     struct Point {
@@ -180,16 +180,20 @@ constexpr uint32_t kUntilReleased = 0x3E7;
 constexpr float kMinigunReload = 200 / 60.0f / 6.0f;  // its 200 frames in 6 s, not 2.5; its sound is made for that
 Gun g_guns[] = {
     {L"p90.pcg", 0x14, {0x15, "P90", "P90", kAuto, 3.5f, 12.0f, kUntilReleased, 50, 0x427, 4},
-     {3, 1, {-0.03f, -0.01f, 0.03f}}},
-    {L"mp9s.pcg", 0x12, {0x12, "MP9 Silenced", "MP9", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 0x426, 5, true},
-     {6, 1, {-0.09f, 0, -0.06f}}},
+     {3, 1, {-0.03f, -0.01f, 0.03f}}, false, true, 0.2f},
+    {L"mp9s.pcg", 0x12, {0x12, "Silenced MAC-10", "Silenced MAC-10", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 0x426, 5, true},
+     {1, -1, {-0.12f, 0.02f, -0.01f}}},
     {L"minigun.pcg", 0x19, {0x19, "Minigun", "Minigun", kAuto, 6.0f, 24.0f, kUntilReleased, 100, 0x430, 3, false, kMinigunReload},
      {4, 1, {-0.05f, -0.02f, 0}}, true},
+    {L"famas.pcg", 0x16, {0x19, "FAMAS", "FAMAS", kAuto, 4.0f, 10.0f, kUntilReleased, 25, 0x422, 4, false, 0, 6.0f},
+     {}, false, false, 1, true},
 };
 constexpr size_t kGuns = std::size(g_guns);
 static_assert(kGuns == game::kPcGuns);
-// for a gun whose own lender is in the match as itself: loaded in every match, and none a gun starts as
-constexpr uint32_t kOtherLenders[] = {0x16, 0x0E, 0x10, 0x1C};
+// for a gun whose own lender is in the match as itself: loaded in every match, and enough for any set
+constexpr uint32_t kOtherLenders[] = {0x16, 0x0E, 0x10, 0x1C, 0x14, 0x12, 0x1E};
+// the FAMAS needs one with a second mode right after it
+constexpr uint32_t kTwoModeLenders[] = {0x16, 0x0E, 0x1C, 0x12, 0x14, 0x1E};
 
 // the P90 in the missions: a weapon of its own beside the console's, in the record of a second Korsakov K5 which the
 // game never hands out. It lends the figure, animations and ammunition of a gun the level has loaded.
@@ -229,54 +233,6 @@ struct Drawing {
     bool arms = false;  // the figure's own arms are drawn, on the PC's bones
 } g_drawing;
 
-struct Reader {
-    std::vector<uint8_t> b;
-    size_t p = 0;
-    bool ok = true;
-
-    bool Take(void* to, size_t n) {
-        if (!ok || n > b.size() - p) return ok = false;
-        std::memcpy(to, b.data() + p, n);
-        p += n;
-        return true;
-    }
-    uint32_t Word() {
-        uint32_t v = 0;
-        Take(&v, 4);
-        return v;
-    }
-    template <class T>
-    void Many(std::vector<T>& v, size_t n) {
-        if (!ok || n > (b.size() - p) / sizeof(T)) {
-            ok = false;
-            return;
-        }
-        v.resize(n);
-        Take(v.data(), n * sizeof(T));
-    }
-};
-
-// the mesh record's size and bytes; the texture count and each: width, height, size, DXT1
-bool ReadModel(Reader& r, Model& m) {
-    r.Many(m.mesh, r.Word());
-    uint32_t textures = r.Word();
-    for (uint32_t t = 0; r.ok && t < textures; t++) {
-        Model::Texture x{r.Word(), r.Word(), {}};
-        r.Many(x.dxt, r.Word());
-        m.textures.push_back(std::move(x));
-    }
-    uint32_t head[5] = {};
-    if (m.mesh.size() >= kHeader) std::memcpy(head, m.mesh.data(), sizeof head);
-    return r.ok && head[2] && head[4] == textures &&
-           m.mesh.size() >= kHeader + size_t(head[2]) * kVertexSize + size_t(head[3]) * 2 + size_t(textures) * 12;
-}
-
-uint32_t Word(const Model& m, uint32_t at) {
-    uint32_t v;
-    std::memcpy(&v, m.mesh.data() + at, 4);
-    return v;
-}
-
 void Place(const Placing& p, Bone& bone) {
     constexpr float kDegrees = 57.29578f;
     float cy = std::cos(p.yaw / kDegrees), sy = std::sin(p.yaw / kDegrees);
@@ -289,10 +245,47 @@ void Place(const Placing& p, Bone& bone) {
                            (c == 3 ? p.move[r] : 0);
 }
 
+// DXT1 pictures made lighter, the dark most of all, but for a red light
+void Lighten(std::vector<uint8_t>& dxt) {
+    constexpr float kLift = 1.0f;
+    auto lighter = [](uint16_t c) {
+        float v[3] = {float(c >> 11) / 31, float(c >> 5 & 63) / 63, float(c & 31) / 31};
+        float red = std::clamp((v[0] - std::max(v[1], v[2]) - 0.12f) * 3, 0.0f, 1.0f);
+        for (float& x : v) x = std::min(x * (1 + kLift * (1 - x) * (1 - x) * (1 - red)), 1.0f);
+        return uint16_t(std::lround(v[0] * 31) << 11 | std::lround(v[1] * 63) << 5 | std::lround(v[2] * 31));
+    };
+    for (size_t at = 0; at + 8 <= dxt.size(); at += 8) {
+        uint16_t c[2];
+        uint32_t texels;
+        std::memcpy(c, &dxt[at], 4), std::memcpy(&texels, &dxt[at + 4], 4);
+        bool four = c[0] > c[1];  // colours between the two, or three and a clear one
+        c[0] = lighter(c[0]), c[1] = lighter(c[1]);
+        if (four && c[0] == c[1]) texels = 0;
+        if (four != (c[0] > c[1]) && c[0] != c[1]) {
+            std::swap(c[0], c[1]);
+            // the first two trade places, and with four the two between them as well
+            texels ^= four ? 0x55555555 : ~(texels >> 1) & 0x55555555;
+        }
+        std::memcpy(&dxt[at], c, 4), std::memcpy(&dxt[at + 4], &texels, 4);
+    }
+}
+
+// how much of it is strong red
+size_t Reds(const std::vector<uint8_t>& dxt) {
+    size_t reds = 0;
+    for (size_t at = 0; at + 8 <= dxt.size(); at += 8) {
+        uint16_t c;
+        std::memcpy(&c, &dxt[at], 2);
+        reds += (c >> 11) > 18 && (c >> 11) > 2 * std::max(c >> 6 & 31, c & 31);
+    }
+    return reds;
+}
+
 // "PCG3"; the model in hand; its vertices' count, places at rest and weights, and bones; the bone and place of the
 // muzzle and of the spent shells; the bone count, the animation count and each: frames, frames a second, every bone's
 // matrix by frame, from the place at rest; the model for others' hands and the ground. Then, if it has them, "ARMS", how
-// many of the first model's groups are the gun, and the console arms' bones
+// many of the first model's groups are the gun, and the console arms' bones. One in parts has only its models: the gun
+// in hand without its magazine, the magazine, and the whole.
 void Read(Gun& gun) {
     gun.read = true;
     std::ifstream in(game::Resource("xray") / gun.file, std::ios::binary);
@@ -300,7 +293,12 @@ void Read(Gun& gun) {
     Reader r;
     r.b.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     if (r.Word() != 0x33474350) return;
-    if (!ReadModel(r, gun.held)) return;
+    if (!pcmodel::ReadModel(r, gun.held)) return;
+    if (gun.in_parts) {
+        gun.good = pcmodel::ReadModel(r, gun.magazine) && pcmodel::ReadModel(r, gun.world);
+        LOGR("pc guns: %ls %s", gun.file, gun.good ? "read" : "is not a gun for this version");
+        return;
+    }
     uint32_t count = r.Word();
     r.Many(gun.vertices, count);
     r.Many(gun.vertex_bones, size_t(count) * 4);
@@ -316,10 +314,17 @@ void Read(Gun& gun) {
         r.Many(seq.bones, size_t(seq.frames) * gun.bones);
         whole = seq.frames > 1;
         for (Bone& bone : seq.bones) Place(gun.placing, bone);
+        if (q > kIdle3 || gun.idle == 1) continue;
+        for (size_t i = gun.bones; i < seq.bones.size(); i++)
+            for (int row = 0; row < 3; row++)
+                for (int c = 0; c < 4; c++) {
+                    float rest = seq.bones[i % gun.bones].m[row][c], &at = seq.bones[i].m[row][c];
+                    at = rest + (at - rest) * gun.idle;
+                }
     }
     bool bones = gun.muzzle.bone < gun.bones && gun.shells.bone < gun.bones &&
                  std::all_of(gun.vertex_bones.begin(), gun.vertex_bones.end(), [&](uint8_t b) { return b < gun.bones; });
-    gun.good = whole && bones && count == Word(gun.held, 8) && ReadModel(r, gun.world);
+    gun.good = whole && bones && count == Word(gun.held, 8) && pcmodel::ReadModel(r, gun.world);
     constexpr uint32_t kArms = 0x534D5241;
     if (gun.good && r.b.size() - r.p >= 12 && r.Word() == kArms) {
         gun.own_groups = r.Word();
@@ -328,57 +333,17 @@ void Read(Gun& gun) {
                     std::all_of(gun.arms.begin(), gun.arms.end(), [&](const ArmBone& a) { return a.bone < gun.bones; });
         if (!fits) gun.arms.clear();
     }
+    if (gun.good && gun.dark) {
+        // the sleeves and hands come after the gun
+        size_t own = gun.own_groups ? gun.own_groups : gun.held.textures.size();
+        for (size_t i = 0; i < std::min(own, gun.held.textures.size()); i++) Lighten(gun.held.textures[i].dxt);
+        auto sight = std::max_element(gun.held.textures.begin(), gun.held.textures.begin() + std::min(own, gun.held.textures.size()),
+                                      [](const auto& a, const auto& b) { return Reds(a.dxt) < Reds(b.dxt); });
+        if (Reds(sight->dxt) && sight->dxt.size() >= size_t(sight->width) * sight->height / 2)
+            gpu::surfaces::Add(gpu::surfaces::Kind::LensP90, sight->width, sight->height, sight->dxt.data());
+        for (pcmodel::Texture& t : gun.world.textures) Lighten(t.dxt);
+    }
     LOGR("pc guns: %ls %s", gun.file, gun.good ? "read" : "is not a gun for this version");
-}
-
-uint32_t AnyTexture() {
-    for (uint32_t i = 1; i < 0x800; i++)
-        if (uint32_t record = R32(kTextures + i * 4)) return record;
-    return 0;
-}
-
-// where the parts of a model are in its memory
-struct Layout {
-    uint32_t count, indices, groups, table_at, copies_at, copy_size;
-    explicit Layout(const Model& m) : count(Word(m, 8)), indices(Word(m, 12)), groups(Word(m, 16)) {
-        table_at = (kHeader + indices * 2 + 3) & ~3u;
-        copies_at = (table_at + groups * 12 + 15) & ~15u;
-        copy_size = (count * kVertexSize + 15) & ~15u;
-    }
-};
-
-bool Build(X86Context& ctx, Model& m, uint32_t copies) {
-    if (m.tried) return m.vertex_buffer && m.index_buffer;
-    m.tried = true;
-    std::vector<uint16_t> slots;
-    uint32_t like = AnyTexture();
-    for (const auto& t : m.textures) {
-        uint32_t slot = like ? game::MakePictureSlot(ctx, t.width, t.height, t.dxt, like) : 0;
-        if (!slot) return false;
-        slots.push_back(uint16_t(slot));
-    }
-    Layout l(m);
-    if (!m.data) m.data = mem::AllocSystem(l.copies_at + l.copy_size * copies, 0x1000);
-    uint32_t r = m.data;
-    if (!r) return false;
-    const uint8_t* from = m.mesh.data();
-    size_t file_indices = kHeader + size_t(l.count) * kVertexSize + 1;
-    std::memcpy(&G<uint8_t>(r), from, kHeader);
-    std::memcpy(&G<uint8_t>(r + kHeader), from + file_indices, l.indices * 2);
-    std::memcpy(&G<uint8_t>(r + l.table_at), from + file_indices + l.indices * 2 + 3, l.groups * 12);
-    for (uint32_t i = 0; i < copies; i++)
-        std::memcpy(&G<uint8_t>(r + l.copies_at + i * l.copy_size), from + kHeader, l.count * kVertexSize);
-    m.vertex_buffer = kernel::CallGuest(ctx, kMakeVertexBuffer, {l.count, r + l.copies_at, 0, 0});
-    m.index_buffer = kernel::CallGuest(ctx, kMakeIndexBuffer, {l.indices, r + kHeader});
-    if (!m.vertex_buffer || !m.index_buffer) return false;
-    W32(kVertexBuffers + m.vertex_buffer * 0x24 + 4, r + l.copies_at);  // the engine keeps 28 bits of it
-    W32(r + 0x4C, m.vertex_buffer);
-    W32(r + 0x50, m.index_buffer);
-    W32(r + 0x54, r + l.table_at);
-    W32(r + 0x58, 0);
-    W32(r + 0x5C, 0);
-    for (uint32_t g = 0; g < l.groups; g++) G<uint16_t>(r + l.table_at + g * 12) = slots[g];
-    return true;
 }
 
 Role RoleOf(uint32_t record, uint32_t animation) {
@@ -492,7 +457,52 @@ void Skin(const Gun& gun, const std::vector<Bone>& pose, uint32_t to) {
     }
 }
 
+// the parts of the AIMS-20 in the player's hands, by their meshes' names: what the FAMAS has there
+enum class Part { kOwn, kGun, kMagazine, kNone };
+Part PartOf(uint32_t mesh) {
+    constexpr uint32_t kName = 0x2C, kNameSize = 0x20;
+    struct {
+        std::string_view name;
+        Part part;
+    } constexpr kParts[] = {{"Case", Part::kGun},           {"Magazine2", Part::kMagazine}, {"Magazine", Part::kNone},
+                            {"Cockinglever", Part::kNone}, {"Cockinglever1", Part::kNone}, {"Shellejector", Part::kNone}};
+    const char* at = &G<char>(R32(kMeshes + mesh * 4) + kName);
+    std::string_view name(at, strnlen(at, kNameSize));
+    for (const auto& p : kParts)
+        if (p.name == name) return p.part;
+    return Part::kOwn;  // the arms and the trigger
+}
+
 uint32_t Record(uint32_t weapon) { return kRecords + weapon * kRecordSize; }
+
+// The AIMS-20's hands take hold of a magazine further back than the FAMAS has its own, which would float before them. So
+// it moves into them as it leaves the gun, and back as the next one goes in.
+struct HeldParts {
+    bones::M gun{}, magazine{};  // as last drawn
+    float out = 0;               // how far the magazine has gone to the hand, 1 in it
+} g_held_parts[4];
+constexpr bones::V kMagazineSeat = {-0.001f, -0.148f, -0.551f};  // in the gun's space (tools/famas)
+constexpr bones::V kMagazineToHand = {0, -0.047f, -0.15f};       // in its own
+constexpr float kMagazineFree = 0.3f;                            // how far from its seat it is in the hand
+constexpr bones::V kMuzzleShorter = {0, -0.036f, -0.186f};       // from the AIMS-20's muzzle to the FAMAS's
+
+bones::V Turned(const bones::M& m, const bones::V& v) { return m.r[0] * v.x + m.r[1] * v.y + m.r[2] * v.z; }
+
+// about to draw one of them with its matrix, which may move; the magazine comes first
+void FollowPart(HeldParts& held, Part part, uint32_t matrix) {
+    bones::M m = bones::Load(matrix);
+    if (part == Part::kGun) {
+        held.gun = m;
+        bones::V away = held.magazine.t - m.t;
+        bones::V at = bones::V{bones::Dot(away, m.r[0]), bones::Dot(away, m.r[1]), bones::Dot(away, m.r[2])} - kMagazineSeat;
+        float gone = std::clamp(std::sqrt(bones::Dot(at, at)) / kMagazineFree, 0.0f, 1.0f);
+        held.out = gone * gone * (3 - 2 * gone);
+    } else if (part == Part::kMagazine) {
+        held.magazine = m;
+        m.t = m.t + Turned(m, kMagazineToHand * held.out);
+        bones::Store(matrix, m);
+    }
+}
 
 // the records lent, as they were
 struct Lent {
@@ -510,6 +520,13 @@ void TakeBack() {
     g_mission_lender = 0;
 }
 
+// of a record, as it is while not lent
+uint32_t OwnWord(uint32_t weapon, uint32_t offset) {
+    for (const Lent& l : g_lent)
+        if (l.record == weapon) return *reinterpret_cast<const uint32_t*>(l.own.data() + offset);
+    return R32(Record(weapon) + offset);
+}
+
 // the record becomes the PC weapon's, otherwise as the console weapon it is like
 void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
     const Traits& t = gun.traits;
@@ -517,9 +534,11 @@ void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
     const uint8_t* at = &G<uint8_t>(r);
     g_lent.push_back({record, {at, at + kRecordSize}});
     gun.record = record;
-    std::memmove(&G<uint8_t>(r), &G<uint8_t>(Record(like)), kRecordSize);
+    auto own = std::ranges::find(g_lent, like, &Lent::record);
+    if (own != g_lent.end()) std::memcpy(&G<uint8_t>(r), own->own.data(), kRecordSize);
+    else std::memcpy(&G<uint8_t>(r), &G<uint8_t>(Record(like)), kRecordSize);
     G<uint16_t>(r) = G<uint16_t>(r + 2) = uint16_t(record);
-    W32(r + 4, (R32(Record(like) + 4) & 0xFF0000) | 1);  // no other mode
+    W32(r + 4, (R32(r + 4) & 0xFF0000) | 1);  // no other mode
     G<float>(r + 0x0C) = t.damage;
     G<float>(r + 0x24) = t.spread;
     G<uint16_t>(r + 0x28) = uint16_t(t.burst);
@@ -527,6 +546,7 @@ void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
     W32(r + 0x38, name);
     W32(r + 0x3C, name + 1);
     W32(r + 0x60, t.sound);
+    W32(r + 0x68, R32(r + 0x68) & ~game::kAimsThroughScope);  // the SG552's, which none of them has
     if (t.pause) W32(r + 0x40, t.pause);
     if (t.silenced) {  // no flash, light or noise, as the console's silenced weapons have it
         W32(r + 0x48, 0);
@@ -540,6 +560,30 @@ void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
     G<uint16_t>(r + 0x92) = t.clip;
     constexpr uint32_t kHeldAt = 0xE0;
     for (uint32_t i = 0; i < 3; i++) gun.stand[i] = G<float>(r + kHeldAt + i * 4);
+}
+
+// and the record after it, its second mode. They are held as the AIMS-20, whose other mode loads the magazine behind the
+// grip.
+void LendModes(Gun& gun, uint32_t record) {
+    constexpr uint32_t kAims = 0x1A, kAimsGrenade = 0x1B, kTwoModes = 0x16, kPlainSight = 0x16;
+    constexpr uint32_t kModes = 0x04, kRounds = 0x28, kRounds2 = 0x2C, kModeName = 0x30, kOtherModes = 0x34, kZoom = 0x88;
+    constexpr uint32_t kFigure = 0xA0, kReloading = 0xA4, kSpread = 0x24;
+    const uint32_t mesh = R32(Record(record) + kRecordWorldMesh);
+    for (uint32_t mode : {0u, 1u}) {
+        uint32_t r = Record(record + mode);
+        LendRecord(gun, record + mode, gun.traits.like);
+        G<uint16_t>(r + 2) = uint16_t(record);
+        W32(r + kModes, OwnWord(kTwoModes + mode, kModes));
+        std::memcpy(&G<uint8_t>(r + kFigure), &G<uint8_t>(Record(kAims) + kFigure), kRecordSize - kFigure);
+        W32(r + kReloading, R32(Record(kAimsGrenade) + kReloading));
+        W32(r + kZoom, OwnWord(kPlainSight, kZoom));
+        W32(r + kOtherModes, OwnWord(kTwoModes, kOtherModes));
+        W32(r + kRecordWorldMesh, mesh);
+        if (!mode) continue;
+        for (uint32_t field : {kRounds, kRounds2, kModeName}) W32(r + field, OwnWord(kTwoModes, field));
+        G<float>(r + kSpread) = gun.traits.burst_spread;
+    }
+    gun.record = record;
 }
 
 // the level has the weapon's figure and its animations
@@ -620,19 +664,43 @@ uint32_t MakeRounds(X86Context& ctx, uint32_t sheet) {
 
 }  // namespace
 
+namespace {
+
+bool IsPartOf(uint32_t object, uint32_t figure) {
+    uint32_t body = figure ? R32(figure + kFigure) : 0;
+    uint32_t rig = body ? R32(body + kFigureRig) : 0, parts = rig ? R32(body + kFigureParts) : 0;
+    uint32_t count = parts ? G<uint8_t>(rig + kRigPartCount) : 0;
+    for (uint32_t k = 0; k < count; k++)
+        if (R32(parts + k * 4) == object) return true;
+    return false;
+}
+
+}  // namespace
+
 bool game::HidesPart(uint32_t object) {
     if (!object) return false;
     for (uint32_t i = 0; i < 4; i++) {
         uint32_t player = R32(kPlayers + i * 4);
         uint32_t controller = player ? R32(player + kPlayerController) : 0;
-        uint32_t figure = controller ? R32(controller + kControllerHand) : 0;
-        uint32_t body = g_hands[i].gun && figure ? R32(figure + kFigure) : 0;
-        uint32_t rig = body ? R32(body + kFigureRig) : 0, parts = rig ? R32(body + kFigureParts) : 0;
-        uint32_t count = parts ? G<uint8_t>(rig + kRigPartCount) : 0;
-        for (uint32_t k = 0; k < count; k++)
-            if (R32(parts + k * 4) == object) return true;
+        if (controller && g_hands[i].gun && IsPartOf(object, R32(controller + kControllerHand))) return true;
     }
     return false;
+}
+
+void game::BeginHeldPart(X86Context& ctx, uint32_t object) {
+    g_drawing = {};
+    if (!object || !g_active) return;
+    for (uint32_t i = 0; i < 4; i++) {
+        uint32_t player = R32(kPlayers + i * 4), controller = player ? R32(player + kPlayerController) : 0;
+        uint32_t character = controller ? R32(player + kPlayerCharacter) : 0;
+        int weapon = character ? G<int8_t>(character + kWeaponInHand) : 0;
+        int at = weapon > 0 ? PcGunAt(uint32_t(weapon)) : -1;
+        if (at < 0 || !g_guns[at].in_parts || !IsPartOf(object, R32(controller + kControllerHand))) continue;
+        Gun& gun = g_guns[at];
+        if (pcmodel::Build(ctx, gun.held, 1) && pcmodel::Build(ctx, gun.magazine, 1))
+            g_drawing = {&gun, R32(controller + kControllerHand), i};
+        return;
+    }
 }
 
 void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
@@ -642,8 +710,9 @@ void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
     uint32_t player = R32(kPlayers + i * 4), controller = R32(player + kPlayerController);
     int weapon = G<int8_t>(R32(player + kPlayerCharacter) + kWeaponInHand);
     for (Gun& gun : g_guns) {
-        if (weapon <= 0 || uint32_t(weapon) != gun.record) continue;
-        if (!Build(ctx, gun.held, kCopies)) return;
+        if (weapon <= 0 || PcGunAt(uint32_t(weapon)) != int(&gun - g_guns)) continue;
+        if (gun.in_parts) break;  // its parts draw by themselves, and the console's arms as they are
+        if (!pcmodel::Build(ctx, gun.held, kCopies)) return;
         Role before = g_hands[i].gun == &gun ? g_hands[i].role : kIdle;
         Follow(g_hands[i], gun, Record(gun.record), object,
                G<int16_t>(controller + kRounds + gun.record * kRoundsSize));
@@ -659,9 +728,12 @@ bool game::PcGunsInPlay() { return g_active; }
 
 int game::PcGunAt(uint32_t record) {
     for (size_t g = 0; record && g < kGuns; g++)
-        if (g_guns[g].record == record) return int(g);
+        if (g_guns[g].record == record || (g_guns[g].in_parts && g_guns[g].record && g_guns[g].record + 1 == record))
+            return int(g);
     return -1;
 }
+
+bool game::PcGunInPlay(size_t gun) { return g_guns[gun].record != 0; }
 
 void game::SlowPcGunReload(uint32_t player) {
     constexpr uint32_t kHandState = 0xD0, kRecordReload = 0xA4;
@@ -678,6 +750,24 @@ void game::SlowPcGunReload(uint32_t player) {
     G<float>(animation + kAnimationSpeed) = g_guns[gun].traits.reload;
 }
 
+bool game::FamasAt(uint32_t place) {
+    if (!g_guns[kFamas].record || !place) return false;
+    float nearest = 1e9f;
+    bool famas = false;
+    for (uint32_t i = 0; i < 4; i++) {
+        uint32_t player = R32(kPlayers + i * 4), controller = player ? R32(player + kPlayerController) : 0;
+        uint32_t figure = controller ? R32(controller + kControllerHand) : 0;
+        if (!figure) continue;
+        float away = 0;
+        for (uint32_t k = 0; k < 12; k += 4) away += std::abs(G<float>(figure + kObjectMatrix + 48 + k) - G<float>(place + k));
+        if (away >= nearest) continue;
+        nearest = away;
+        int weapon = G<int8_t>(R32(player + kPlayerCharacter) + kWeaponInHand);
+        famas = weapon > 0 && PcGunAt(uint32_t(weapon)) == int(kFamas);
+    }
+    return famas;
+}
+
 int game::PcGunChanging(bool up) {
     constexpr uint32_t kChange = 0xD0;  // word, in the first-person figure
     constexpr int kGoingDown = 2, kComingUp = 4;
@@ -688,7 +778,7 @@ int game::PcGunChanging(bool up) {
         if (!figure || G<int16_t>(figure + kChange) != (up ? kComingUp : kGoingDown)) continue;
         int weapon = G<int8_t>(R32(player + kPlayerCharacter) + kWeaponInHand);
         for (size_t g = 0; g < kGuns; g++)
-            if (weapon > 0 && uint32_t(weapon) == g_guns[g].record) return int(g);
+            if (weapon > 0 && uint32_t(weapon) == g_guns[g].record && !g_guns[g].in_parts) return int(g);
     }
     return -1;
 }
@@ -697,7 +787,19 @@ void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uin
     constexpr uint32_t kShells = 2;  // 0 and 4 are muzzles
     constexpr float kFlashAway = 1.6f;  // the PC's guns are shorter: as far as the console's, or the flash looks too big
     uint32_t i = point <= 4 ? PlayerOf(object) : 4;
-    if (i == 4 || !g_hands[i].gun || g_hands[i].pose.empty()) return;
+    if (i == 4) return;
+    uint32_t player = R32(kPlayers + i * 4), character = player ? R32(player + kPlayerCharacter) : 0;
+    int weapon = character ? G<int8_t>(character + kWeaponInHand) : 0, at_hand = weapon > 0 ? PcGunAt(uint32_t(weapon)) : -1;
+    if (at_hand >= 0 && g_guns[at_hand].in_parts) {
+        if (point == kShells) return;
+        bones::V by = Turned(g_held_parts[i].gun, kMuzzleShorter);
+        for (uint32_t to : {position, matrix ? matrix + 48 : 0}) {
+            if (!to) continue;
+            G<float>(to) += by.x, G<float>(to + 4) += by.y, G<float>(to + 8) += by.z;
+        }
+        return;
+    }
+    if (!g_hands[i].gun || g_hands[i].pose.empty()) return;
     const Gun& gun = *g_hands[i].gun;
     const Gun::Point& p = point == kShells ? gun.shells : gun.muzzle;
     const auto& m = g_hands[i].pose[p.bone].m;
@@ -756,9 +858,23 @@ void game::PoseHeldArms(uint32_t instance) {
 
 void game::EndHeldGun() { g_drawing = {}; }
 
-bool game::DrawHeldGun(X86Context& ctx, uint32_t item) {
+bool game::DrawHeldGun(X86Context& ctx, uint32_t item, uint32_t matrix) {
     if (!g_drawing.gun || g_drawing.inside) return false;
     uint32_t mesh = item ? R32(item + 4) : 0;
+    if (g_drawing.gun->in_parts) {
+        Part part = mesh && R32(kMeshes + mesh * 4) ? PartOf(mesh) : Part::kOwn;
+        if (part == Part::kOwn || part == Part::kNone) return part == Part::kNone;
+        uint32_t own = R32(kMeshes + mesh * 4);
+        W32(kMeshes + mesh * 4, part == Part::kGun ? g_drawing.gun->held.data : g_drawing.gun->magazine.data);
+        const bones::M before = bones::Load(matrix);
+        FollowPart(g_held_parts[g_drawing.player], part, matrix);
+        g_drawing.inside = true;
+        kernel::CallGuest(ctx, kDrawMesh, {item, matrix, 0});
+        g_drawing.inside = false;
+        bones::Store(matrix, before);
+        W32(kMeshes + mesh * 4, own);
+        return true;
+    }
     if (g_drawing.drawn || !mesh) return !g_drawing.arms;
     g_drawing.drawn = true;
     Gun& gun = *g_drawing.gun;
@@ -785,7 +901,7 @@ uint32_t game::WorldGun(X86Context& ctx, uint32_t mesh) {
             uint32_t found = kernel::CallGuest(ctx, kFindResource, {R32(Record(gun.record) + kRecordWorldMesh)});
             gun.world_mesh = found ? R32(found + 4) : kTableSize;
         }
-        if (gun.world_mesh == mesh && Build(ctx, gun.world, 1)) return gun.world.data;
+        if (gun.world_mesh == mesh && pcmodel::Build(ctx, gun.world, 1)) return gun.world.data;
     }
     return 0;
 }
@@ -806,39 +922,49 @@ uint32_t game::PcGunText(uint32_t id) {
 
 uint32_t game::PcGunName(size_t gun) { return PcGunText(kFirstText + uint32_t(gun) * 2); }
 
-bool game::PcGunsOffered() {
-    for (Gun& gun : g_guns) {
-        if (!gun.read) Read(gun);
-        if (!gun.good) return false;
+bool game::PcGunsOffered() { return PcContent() & kPcGunsToo; }
+
+bool game::FamasOffered() { return PcContent() & kFamasToo; }
+
+bool game::PcGunOffered(size_t gun) { return gun == kFamas ? FamasOffered() : PcGunsOffered(); }
+
+bool game::FamasHere() {
+    if (!g_guns[kFamas].read) Read(g_guns[kFamas]);
+    return g_guns[kFamas].good;
+}
+
+bool game::PcGunsHere() {
+    for (size_t g = 0; g < kGuns; g++) {
+        if (g == kFamas) continue;
+        if (!g_guns[g].read) Read(g_guns[g]);
+        if (!g_guns[g].good) return false;
     }
     return true;
 }
 
-uint32_t game::OwnWeaponWord(uint32_t weapon, uint32_t offset) {
-    for (const Lent& l : g_lent)
-        if (l.record == weapon) return *reinterpret_cast<const uint32_t*>(l.own.data() + offset);
-    return R32(Record(weapon) + offset);
-}
+uint32_t game::OwnWeaponWord(uint32_t weapon, uint32_t offset) { return OwnWord(weapon, offset); }
 
 void game::TakeBackPcGuns() { TakeBack(); }
 
 void game::LendPcGuns(std::span<uint32_t> weapons) {
-    if (!PcGunsOffered()) return;
     auto taken = [&](uint32_t record) {
         uint32_t mesh = R32(Record(record) + kRecordWorldMesh);
         for (uint32_t w : weapons)
             if (w == record || (w < kPcGun && R32(Record(w) + kRecordWorldMesh) == mesh)) return true;
         return std::ranges::any_of(g_guns, [&](const Gun& gun) { return gun.record == record; });
     };
-    for (size_t g = 0; g < kGuns; g++) {
+    constexpr size_t kOrder[] = {kFamas, 0, 1, 2};  // the one with the fewest to choose from first
+    static_assert(std::size(kOrder) == kGuns);
+    for (size_t g : kOrder) {
         Gun& gun = g_guns[g];
-        if (std::ranges::find(weapons, kPcGun + uint32_t(g)) == weapons.end()) continue;
+        if (!PcGunOffered(g) || std::ranges::find(weapons, kPcGun + uint32_t(g)) == weapons.end()) continue;
         uint32_t record = gun.lender;
-        for (uint32_t other : kOtherLenders)
+        for (uint32_t other : gun.in_parts ? std::span<const uint32_t>(kTwoModeLenders) : kOtherLenders)
             if (taken(record)) record = other;
         // the mesh on the ground tells whose it is, so it stays the lender's
         uint32_t mesh = R32(Record(record) + kRecordWorldMesh);
-        LendRecord(gun, record, gun.traits.like);
+        if (gun.in_parts) LendModes(gun, record);
+        else LendRecord(gun, record, gun.traits.like);
         W32(Record(record) + kRecordWorldMesh, mesh);
         std::ranges::replace(weapons, kPcGun + uint32_t(g), record);
         g_active = true;
@@ -848,7 +974,7 @@ void game::LendPcGuns(std::span<uint32_t> weapons) {
 
 void game::FreePcGuns(X86Context& ctx) {
     for (Gun& gun : g_guns) {
-        for (Model* m : {&gun.held, &gun.world}) {
+        for (Model* m : {&gun.held, &gun.magazine, &gun.world}) {
             FreeMeshBuffers(ctx, m->vertex_buffer, m->index_buffer);
             m->vertex_buffer = m->index_buffer = 0;
             m->tried = false;
@@ -864,7 +990,7 @@ void game::FreePcGuns(X86Context& ctx) {
 
 void game::ForgetPcGunBuffers() {
     for (Gun& gun : g_guns)
-        for (Model* m : {&gun.held, &gun.world}) m->vertex_buffer = m->index_buffer = 0;
+        for (Model* m : {&gun.held, &gun.magazine, &gun.world}) m->vertex_buffer = m->index_buffer = 0;
 }
 
 uint32_t game::LendMissionGun(X86Context& ctx) {
@@ -875,7 +1001,7 @@ uint32_t game::LendMissionGun(X86Context& ctx) {
     for (const Lender& lender : kMissionLenders) {
         uint32_t theirs = kernel::CallGuest(ctx, kFindResource, {R32(Record(lender.mesh) + kRecordWorldMesh)});
         if (!theirs || !Loaded(ctx, lender.weapon)) continue;
-        if (R32(kMeshes + kMissionSlot * 4) || !Build(ctx, gun.world, 1)) return 0;
+        if (R32(kMeshes + kMissionSlot * 4) || !pcmodel::Build(ctx, gun.world, 1)) return 0;
         if (!g_mission_resource) g_mission_resource = mem::AllocSystem(kResourceSize);
         for (uint32_t i = 0; i < kResourceSize; i += 4) W32(g_mission_resource + i, R32(theirs + i));
         W32(g_mission_resource + 4, kMissionSlot);
@@ -922,10 +1048,37 @@ X86_FUNC(sub_0006B610) {
     __imp__sub_0006B610(ctx, base);
 }
 
+namespace {
+
+// the game stops a burst when the trigger is let go: the FAMAS's goes on to its third round
+void HoldBurst(X86Context& ctx, uint16_t player) {
+    constexpr ULONGLONG kBurst = 170;  // ms
+    static struct {
+        bool down = false;
+        ULONGLONG since = 0;
+    } triggers[4];
+    uint32_t figure = R32(kPlayers + player * 4), character = figure ? R32(figure + kPlayerCharacter) : 0;
+    int weapon = character ? G<int8_t>(character + kWeaponInHand) : 0;
+    uint32_t famas = g_guns[game::kFamas].record;
+    auto& trigger = triggers[player];
+    bool down = (ctx.eax & 0xFFFF) != 0;
+    if (!famas || weapon != int(famas + 1)) {
+        trigger = {down, 0};
+        return;
+    }
+    ULONGLONG now = GetTickCount64();
+    if (down && !trigger.down) trigger.since = now;
+    trigger.down = down;
+    if (!down && now - trigger.since < kBurst) ctx.eax = (ctx.eax & 0xFFFF0000) | 1;
+}
+
+}  // namespace
+
 void game::HoldFire(X86Context& ctx, uint16_t player, uint32_t action, uint32_t which) {
     constexpr uint32_t kFireAction = 9;
     if (!g_active || action != kFireAction || player >= 4) return;
     Hands& hands = g_hands[player];
+    if (which == 1) HoldBurst(ctx, player);
     if (!hands.gun || !hands.gun->spins) return;
     if (which == 1) hands.trigger = (ctx.eax & 0xFFFF) != 0;
     if (hands.rounds <= 0) return;

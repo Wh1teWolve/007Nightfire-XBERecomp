@@ -5,12 +5,15 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "game/bones.h"
+#include "game/fpsfixes/step.h"
 #include "game/scene_pass.h"
 #include "kernel/memory.h"
 
@@ -43,17 +46,18 @@ constexpr float kRoof = 15;
 constexpr uint32_t kFirstThing = 0x1DF34C;
 constexpr uint32_t kNextThing = 0x14;
 
+// The footprints go by their age alone, wherever the player is: nearing an old track must not bring it back.
 struct Print {
     float at[3];
     float turn;  // 0 to 1
-    float when;
+    float when;  // by g_played
 };
-constexpr size_t kMostPrints = 400;
-constexpr float kPrintLasts = 150;  // seconds until the snow has filled it
-constexpr float kPrintNear = 0.3f;
-std::vector<Print> g_prints;
-size_t g_next_print = 0;
-save::Keep g_keep{g_prints, g_next_print};
+constexpr float kPrintFades = 0.5f;   // the share of its time a print takes to fade, the last of it
+constexpr float kPrintTrodden = 0.15f;  // a new print takes the place of those nearer than this
+constexpr size_t kPrintsLeaving = gpu::kMostPrints / 8;  // the oldest of a full list, fading to make room
+std::vector<Print> g_prints;  // the oldest first
+float g_played = 0;           // seconds, without the pauses
+save::Keep g_keep{g_prints, g_played};
 
 float Seconds() {
     using Clock = std::chrono::steady_clock;
@@ -148,46 +152,58 @@ float FlakesFrom(X86Context& ctx, const float (&eye)[3], float now) {
     return kFlakesFrom + (kFlakesFromInside - kFlakesFrom) * c.inside;
 }
 
-// the nearest prints, how fresh in whole hundredths and the turn as the fraction
-size_t AddPrints(const float (&eye)[3], float now, float* out) {
-    constexpr float kWholeTurn = 0.999f;
-    std::vector<const Print*> near;
-    for (const Print& f : g_prints) {
-        if (now - f.when < kPrintLasts) near.push_back(&f);
+void CountPlayed() {
+    static uint32_t counted = 0;
+    uint32_t frame = R32(game::kFrameCount);
+    if (std::exchange(counted, frame) != frame) g_played += bones::FrameSeconds();
+}
+
+// every print, by its cell (occlusion.h); how many
+size_t AddPrints(std::vector<float>& params) {
+    constexpr uint32_t kCells = gpu::kPrintCells * gpu::kPrintCells;
+    const float lasts = float(std::max(game::Opt().footprint_seconds, 1u));
+    std::erase_if(g_prints, [&](const Print& f) { return g_played - f.when >= lasts; });
+    if (g_prints.empty()) return 0;
+    auto cell_of = [](const Print& f) {
+        auto side = [](float at) { return uint32_t(int32_t(std::floor(at))) % gpu::kPrintCells; };
+        return side(f.at[2]) * gpu::kPrintCells + side(f.at[0]);
+    };
+    uint32_t first[kCells + 1] = {};
+    for (const Print& f : g_prints) first[cell_of(f) + 1]++;
+    for (uint32_t i = 0; i < kCells; i++) first[i + 1] += first[i];
+    std::vector<uint32_t> words(kCells + (g_prints.size() + 1) / 2 * 4);
+    for (uint32_t i = 0; i < kCells; i++) words[i] = first[i] | (first[i + 1] - first[i]) << 16;
+    size_t room = gpu::kMostPrints - g_prints.size();
+    for (size_t i = 0; i < g_prints.size(); i++) {
+        const Print& f = g_prints[i];
+        auto part = [](float at, float parts) { return uint32_t(int32_t(std::floor(at * parts))); };
+        float left = (1 - (g_played - f.when) / lasts) / kPrintFades;
+        float fresh = std::clamp(std::min(left, float(room + i) / kPrintsLeaving), 0.0f, 1.0f);
+        uint32_t* out = &words[kCells + size_t(first[cell_of(f)]++) * 2];
+        out[0] = (part(f.at[0], 256) & 0x3FFFF) | part(f.at[1], 32) << 18;
+        out[1] = (part(f.at[2], 256) & 0x3FFFF) | (uint32_t(f.turn * 128) & 127) << 18 | uint32_t(fresh * 127) << 25;
     }
-    size_t count = std::min<size_t>(near.size(), gpu::kSurfacePrints);
-    std::partial_sort(near.begin(), near.begin() + std::ptrdiff_t(count), near.end(),
-                      [&](const Print* a, const Print* b) { return Squared(a->at, eye) < Squared(b->at, eye); });
-    for (size_t i = 0; i < count; i++, out += 4) {
-        std::copy_n(near[i]->at, 3, out);
-        float left = 1 - (now - near[i]->when) / kPrintLasts;
-        out[3] = std::floor(std::min(left * 2, 1.0f) * 100) + near[i]->turn * kWholeTurn;
-    }
-    return count;
+    size_t at = params.size();
+    params.resize(at + words.size());
+    std::memcpy(&params[at], words.data(), words.size() * sizeof(uint32_t));
+    return g_prints.size();
 }
 
 }  // namespace
 
 void game::AddFootprint(const float place[3], float turn) {
-    float now = Seconds();
-    for (const Print& f : g_prints) {
-        if (now - f.when < kPrintLasts / 2 && Squared(f.at, place) < kPrintNear * kPrintNear) return;
-    }
-    if (g_prints.size() < kMostPrints) g_prints.resize(g_prints.size() + 1);
-    g_next_print %= g_prints.size();
-    if (g_prints.size() < kMostPrints) g_next_print = g_prints.size() - 1;
+    std::erase_if(g_prints, [&](const Print& f) { return Squared(f.at, place) < kPrintTrodden * kPrintTrodden; });
+    if (g_prints.size() >= gpu::kMostPrints) g_prints.erase(g_prints.begin());
     constexpr float kRound = 6.2831853f;
     float part = turn / kRound;
-    g_prints[g_next_print++] = {{place[0], place[1], place[2]}, part - std::floor(part), now};
+    g_prints.push_back({{place[0], place[1], place[2]}, part - std::floor(part), g_played});
 }
 
-void game::ForgetFootprints() {
-    g_prints.clear();
-    g_next_print = 0;
-}
+void game::ForgetFootprints() { g_prints.clear(); }
 
 void game::ApplySurfaces(X86Context& ctx, bool late) {
     const Options& o = Opt();
+    CountPlayed();
     PassParams p = BasePassParams();
     p[9] = gpu::kAoSurface;
     p[11] = late;
@@ -209,6 +225,8 @@ void game::ApplySurfaces(X86Context& ctx, bool late) {
     for (int i = 0; i < 3; i++) flakes[i] = kFall[i] * std::fmod(now, kClock);
     flakes[3] = kFlakesLit;
     if (o.water) AddNearLights(eye, more + gpu::kSurfaceLightsAt * 4);
-    if (o.snow) weather[3] = float(AddPrints(eye, now, more + gpu::kSurfacePrintsAt * 4));
-    d3d::Occlusion(p.data(), gpu::kOcclusionRects + gpu::kOcclusionMoreRects);
+    static std::vector<float> all;
+    all.assign(p.begin(), p.end());
+    if (o.snow && !late) all[size_t(weather + 3 - p.data())] = float(AddPrints(all));
+    d3d::Occlusion(all.data(), uint32_t(all.size() / 4));
 }

@@ -76,6 +76,11 @@ int Slots(const std::vector<Item>& items, bool gadget) {
     return std::max(gadget ? kGadgetSlots : kWeaponSlots, int(Ring(items, gadget).size()));
 }
 
+// too many for their names to be read: the icons alone, and the hub has the pointed one's name and ammo
+bool IconsOnly(const std::vector<Item>& items, bool gadget) {
+    return int(Ring(items, gadget).size()) > (gadget ? kGadgetSlots : kWeaponSlots);
+}
+
 // the item in a slot, -1 for an empty one
 int ItemAt(const std::vector<Item>& items, Slot s) {
     if (s.slot < 0) return -1;
@@ -233,6 +238,7 @@ const ImU32 kSoft = IM_COL32(200, 190, 175, 220);
 const ImU32 kDim = IM_COL32(130, 122, 110, 200);
 const ImU32 kRimStroke = IM_COL32(244, 198, 112, 255);
 const ImU32 kMark = IM_COL32(236, 172, 96, 255);
+const ImU32 kBand = IM_COL32(255, 196, 32, 255);
 
 // Icons: game-icons.net masks (src/common/wheel_icons.h), or ones drawn from the game's models, in the font atlas,
 // so they draw as the text does. The kind comes from the item's name, as the game's text has it.
@@ -293,15 +299,24 @@ int IconFor(const Item& item) {
     if (Has(n, {"commando", "sg5", "sg 552", "bullpup"})) return kBullpup;
     if (Has(n, {"storm", "m32", "uzi", "mac"})) return kUzi;
     if (Has(n, {"m9k", "smg", "mp5", "mp9"})) return silenced ? kSmgSilenced : kSmg;
-    if (Has(n, {"rifle", "assault", "carbine", "famas"})) return kRifle;
+    if (Has(n, {"famas"})) return kFamas;
+    if (Has(n, {"rifle", "assault", "carbine"})) return kRifle;
     if (Has(n, {"p2k", "p99"})) return silenced ? kP99Silenced : kP99;
+    if (Has(n, {"glock 18", "type 80", "typ 80", "tipo 80", "k-80"})) return kGlock18;
     if (Has(n, {"kowloon", "type 40", "k-40", "k-80", "glock"})) return kGlock;
     if (Has(n, {"raptor", "magnum", "eagle", "mustang"})) return kMagnum;
     return silenced ? kPistolSilenced : kPistol;
 }
 
+// the Scorpion, whose yellow band tells it from the other launcher
+bool Banded(const Item& item) {
+    std::string n = item.name;
+    for (char& ch : n) ch = char(std::tolower(uint8_t(ch)));
+    return !item.gadget && Has(n, {"at-600", "scorpion"});
+}
+
 // size is its height: a mask is wider than high, for the long guns
-void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour) {
+void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour, bool banded) {
     if (!g_icons) return;
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
     const ImFontAtlasCustomRect* rect = atlas->GetCustomRectByIndex(g_rects[size_t(icon)]);
@@ -311,7 +326,15 @@ void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour) {
     float half = size / 2.0f;
     float across = half * float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
     dl->AddImage(atlas->TexID, {at.x - across, at.y - half}, {at.x + across, at.y + half}, uv0, uv1, colour);
+    if (!banded) return;
+    // round the tube, as on the gun but wide enough to see: parts of the mask
+    constexpr float kFrom = 0.457f, kTo = 0.5f, kUnder = 0.31f;
+    auto x = [&](float part) { return at.x + across * (part * 2.0f - 1.0f); };
+    auto u = [&](float part) { return uv0.x + (uv1.x - uv0.x) * part; };
+    dl->AddImage(atlas->TexID, {x(kFrom), at.y - half}, {x(kTo), at.y + half * (kUnder * 2.0f - 1.0f)}, {u(kFrom), uv0.y},
+                 {u(kTo), uv0.y + (uv1.y - uv0.y) * kUnder}, (colour & IM_COL32_A_MASK) | (kBand & ~IM_COL32_A_MASK));
 }
+
 void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool gadget, float h) {
     std::vector<int> ring = Ring(s.items, gadget);
     int slots = Slots(s.items, gadget);
@@ -321,6 +344,9 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
     // the text keeps to the slot's narrowest width, its inner chord, and an icon above it
     float width = std::min(thick * 1.45f, 2.0f * r0 * std::sin(slice / 2.0f) - gap * 3.0f) * (gadget ? 0.9f : 0.8f);
     float scale = gadget ? 0.82f : 0.9f;
+    bool icons_only = IconsOnly(s.items, gadget) && g_icons;
+    constexpr float kWide = float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
+    float across = (r0 + r1) * std::sin(slice / 2.0f) - gap * 3.0f;
     for (int k = 0; k < slots; k++) {
         float a0 = slice * float(k) - slice / 2.0f;
         float a1 = a0 + slice;
@@ -334,6 +360,10 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
         float mid = (a0 + a1) / 2.0f;
         ImVec2 centre = At(c, (r0 + r1) / 2.0f, mid);
         ImU32 colour = item.usable ? kText : kDim;
+        if (icons_only) {
+            DrawIcon(dl, centre, std::min(thick * 0.5f, across / kWide), IconFor(item), colour, Banded(item));
+            continue;
+        }
         Label name = FitName(item.name, width, scale);
         float line = ImGui::GetFontSize() * name.scale;
         bool ammo = !item.ammo.empty();
@@ -342,7 +372,7 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
         float text_height = line * float(name.lines.size()) + (ammo ? ammo_line : 0.0f);
         float total = icon + thick * 0.06f + text_height;
         float top = centre.y - total / 2.0f;
-        DrawIcon(dl, {centre.x, top + icon / 2.0f}, icon, IconFor(item), colour);
+        DrawIcon(dl, {centre.x, top + icon / 2.0f}, icon, IconFor(item), colour, Banded(item));
         float y = top + icon + thick * 0.06f + line / 2.0f;
         for (const std::string& l : name.lines) {
             CentredText(dl, {centre.x, y}, colour, l, name.scale);
@@ -382,12 +412,14 @@ void Draw(const std::string& key) {
         const Item& i = s.items[size_t(item)];
         Label name = FitName(i.name, hub, 0.95f);
         float name_line = line * name.scale;
-        float y = c.y - name_line * float(name.lines.size() - 1) / 2.0f - (i.usable ? 0.0f : line * 0.4f);
+        float y = c.y - name_line * float(name.lines.size() - 1) / 2.0f - (!i.usable || (IconsOnly(s.items, s.hovered.gadget) && !i.ammo.empty()) ? line * 0.4f : 0.0f);
         for (const std::string& l : name.lines) {
             CentredText(dl, {c.x, y}, i.usable ? kText : kDim, l, name.scale);
             y += name_line;
         }
         if (!i.usable) CentredText(dl, {c.x, y + line * 0.1f}, kDim, "No ammo", 0.7f);
+        else if (IconsOnly(s.items, s.hovered.gadget) && !i.ammo.empty())
+            CentredText(dl, {c.x, y + line * 0.1f}, kSoft, i.ammo, 0.7f);
     } else if (s.hovered.slot >= 0) {
         CentredText(dl, c, kSoft, "Empty", 0.9f);
     }
@@ -398,15 +430,14 @@ void Draw(const std::string& key) {
     CentredText(dl, {c.x, c.y + h * kRim + line * 1.1f}, kSoft, hint, 0.8f);
 }
 
-// the icons into the font atlas, its pixels made again with them: before the renderer first takes the atlas
-void AddIcons() {
-    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
-    if (g_icons || atlas->Locked) return;
+void ReserveIcons(ImFontAtlas* atlas) {
+    g_icons = false;
     for (int i = 0; i < wheel_icons::kCount; i++) {
         g_rects[size_t(i)] = atlas->AddCustomRectRegular(wheel_icons::kWidth, wheel_icons::kHeight);
     }
-    atlas->ClearTexData();
-    if (!atlas->Build()) return;
+}
+
+void FillIcons(ImFontAtlas* atlas) {
     unsigned char* pixels = nullptr;
     int width = 0, height = 0;
     atlas->GetTexDataAsAlpha8(&pixels, &width, &height);

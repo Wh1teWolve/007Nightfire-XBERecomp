@@ -859,6 +859,12 @@ void game::BlastBodies(X86Context& ctx, const float at[3], float radius) {
     }
 }
 
+void game::ForgetRagdoll(uint32_t object) {
+    g_bodies.erase(object);
+    g_alive.erase(object);
+    g_dying.erase(object);
+}
+
 void game::BodyPlace(uint32_t object, float at[3]) {
     auto it = g_bodies.find(object);
     if (it == g_bodies.end()) return;

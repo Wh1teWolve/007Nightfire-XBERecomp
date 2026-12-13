@@ -8,4 +8,7 @@ namespace gpu::sharp {
 // of the game's or there is no font file. texels: its own size, width across
 bool DrawLetters(const std::vector<uint32_t>& texels, uint32_t width, uint32_t scale, std::vector<uint32_t>& picture);
 
+// whether they are of the sheet with the slanted letters of the menus' titles, and there is a file to draw those from
+bool TitleLetters(const std::vector<uint32_t>& texels);
+
 }  // namespace gpu::sharp

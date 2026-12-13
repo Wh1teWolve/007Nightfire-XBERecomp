@@ -6,6 +6,7 @@
 #include "common/save_keep.h"
 #include "d3d/occlusion.h"
 #include "game/blood.h"
+#include "game/gun_look.h"
 #include "game/laser_sight.h"
 #include "game/pc_guns.h"
 #include "kernel/memory.h"
@@ -34,15 +35,11 @@ constexpr uint32_t kPlayerMatrix = 0x70;
 // controller
 constexpr uint32_t kControllerModel = 0x778;  // the first person model
 constexpr uint32_t kControllerPitch = 0x838;  // quarter turns
+constexpr uint32_t kControllerCraft = 0x808;  // the missile, helicopter or tank it steers
 constexpr uint32_t kControllerPlayer = 0x8DE;
 constexpr uint32_t kControllerCamera = 0x8E0;  // 0xA8A60's camera: 0 and 0xE the player's own eyes
 constexpr uint8_t kCameraEyes = 0;
 constexpr uint8_t kCameraEyesToo = 0xE;
-// object: its animation, which holds the parts carried with it (the gun in the hand), as 0xDB320 walks them
-constexpr uint32_t kObjectAnimation = 0xB8;
-constexpr uint32_t kAnimationRig = 0x74;
-constexpr uint32_t kAnimationParts = 0xA0;
-constexpr uint32_t kRigPartCount = 0x29;  // byte
 
 // 0xE84A0 (out, aspect, 0, vertical degrees, near, far) makes it, 0xE3AA0 (matrix) sets it into the globals below;
 // the draws read the projection times the view, which 0xE4E80 (view matrix) remakes
@@ -107,31 +104,19 @@ void UpdateView(uint32_t player) {
     uint32_t view = R32(kViews + uint32_t(index) * 4);
     ViewFov& fov = g_views[size_t(index)];
     if (!view || fov.game_angle == 0) return;
+    // what is flown by remote has no zoom: the scope's it was fired through would stay
+    if (R32(controller + kControllerCraft)) G<float>(view + kViewZoom) = 1.0f;
     bool play = FirstPersonPlay(controller, view);
     fov.player = play ? player : 0;
     fov.model = play ? R32(controller + kControllerModel) : 0;
     ApplyAngle(view, play ? Widen(fov.game_angle, game::Opt().fov) : fov.game_angle);
 }
 
-bool PartOf(uint32_t model, uint32_t object) {
-    if (!model) return false;
-    if (object == model) return true;
-    uint32_t animation = R32(model + kObjectAnimation);
-    uint32_t rig = animation ? R32(animation + kAnimationRig) : 0;
-    if (!rig) return false;
-    uint32_t parts = R32(animation + kAnimationParts);
-    uint32_t count = G<uint8_t>(rig + kRigPartCount);
-    for (uint32_t i = 0; i < count; i++) {
-        if (R32(parts + i * 4) == object) return true;
-    }
-    return false;
-}
-
 // the view whose first person model, or a part of it, this is while it has an angle of its own; -1 otherwise
 int ModelView(uint32_t object) {
     for (uint32_t i = 0; i < kPlayers; i++) {
         const ViewFov& fov = g_views[i];
-        if (!object || !PartOf(fov.model, object)) continue;
+        if (!object || !game::PartOf(fov.model, object)) continue;
         uint32_t view = R32(kViews + i * 4);
         float own = Widen(fov.game_angle, game::Opt().viewmodel_fov);
         return own != G<float>(view + kViewAngle) ? int(i) : -1;
@@ -278,6 +263,7 @@ using GuestFn = void (*)(X86Context&, uint8_t*);
 void DrawModel(X86Context& ctx, uint8_t* base, GuestFn original) {
     int index = ModelView(R32(ctx.esp + 4));
     uint32_t view = R32(ctx.esp + 8);
+    game::GunLook look(ctx, R32(ctx.esp + 4), view);
     if (index < 0 || view != R32(kViews + uint32_t(index) * 4)) return original(ctx, base);
     Projection scene = SaveProjection();
     SetProjection(ctx, view, ModelAngle(index));
@@ -307,13 +293,17 @@ X86_FUNC(sub_000DA750) {
         return;
     }
     if (game::HidesPart(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
+    game::BeginHeldPart(ctx, R32(ctx.esp + 4));
     DrawModel(ctx, base, __imp__sub_000DA750);
+    game::EndHeldGun();
 }
 
 X86_EXTERN_FUNC(__imp__sub_00068930);
 X86_FUNC(sub_00068930) {
     if (game::HidesPart(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
+    game::BeginHeldPart(ctx, R32(ctx.esp + 4));
     DrawModel(ctx, base, __imp__sub_00068930);
+    game::EndHeldGun();
 }
 
 // a bone of an animated model (object, bone, part, position out, matrix out or 0), cdecl

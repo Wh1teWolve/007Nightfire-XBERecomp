@@ -9,21 +9,35 @@ constexpr uint32_t kOcclusionRects = 3;  // and what kAoContact and kAoLights ad
 // 1 / the projection's x and y scale, its x and y centre, view z = [4] / (depth - [5]), then the fog
 // (slope, offset and amount over view z), the AoKind, view z per clip w unit of a w buffer, and how many lights
 constexpr uint32_t kOcclusionParams = kOcclusionRects * 4;
-enum AoKind : int { kAoSsao, kAoGtao, kAoContact, kAoLights, kAoSurface };
+enum AoKind : int { kAoSsao, kAoGtao, kAoContact, kAoLights, kAoSurface, kAoHaze, kAoVisor };
 // after them, in the view (x right, y up, z ahead): for kAoContact the world's up and 0; for kAoLights a place and
 // reach, then a colour and 0, for each light
 constexpr uint32_t kMostLights = 8;
-// for kAoSurface what surface_hlsl.h lists: its settings, then lights and footprints; its [11] is 1 for the water
-// alone that came after the first pass
+// for kAoSurface what surface_hlsl.h lists: its settings, then lights, and the footprints past kOcclusionMoreRects; its
+// [11] is 1 for the water alone that came after the first pass
 constexpr uint32_t kSurfaceWeatherAt = 4;  // its y and z: the flakes and the wetness
 constexpr uint32_t kSurfaceLightsAt = 6;
 constexpr uint32_t kSurfaceLights = 6;
-constexpr uint32_t kSurfacePrintsAt = kSurfaceLightsAt + 2 * kSurfaceLights;
-constexpr uint32_t kSurfacePrints = 42;
-constexpr uint32_t kOcclusionMoreRects = kSurfacePrintsAt + kSurfacePrints;
+// for kAoHaze what haze_hlsl.h lists: a vector, then two for each hot place
+constexpr uint32_t kMostHaze = 8;
+// for kAoVisor the two vectors visor_hlsl.h lists
+constexpr uint32_t kOcclusionMoreRects = kSurfaceLightsAt + 2 * kSurfaceLights;
 constexpr uint32_t kOcclusionMostParams = (kOcclusionRects + kOcclusionMoreRects) * 4;
+// All the level's footprints, whatever their distance, so that none comes into view as the player nears it. The ground
+// is in cells a metre wide, kPrintCells a side before they repeat: first, for each, where its prints start and how many
+// (16 bits each). Then the prints, two words each: x in 1/256 m (18 bits) and y in 1/32 m (14); z as x (18), the turn
+// (7) and how fresh (7).
+constexpr uint32_t kPrintCells = 32;
+constexpr uint32_t kPrintCellRects = kPrintCells * kPrintCells / 4;
+constexpr uint32_t kMostPrints = 6144;  // with the rest just under the 64 KB of constants a pass can have
+constexpr uint32_t kPrintRects = kPrintCellRects + kMostPrints / 2;
 // no rects, stencil 1 or 0: the draws that follow are characters or not
 constexpr uint32_t kClearCharacters = 0x40000000;
+// no rects, the stencil a percentage: how much of the reflective steel the draws that follow show, and their Detail
+// from bit 8 on
+constexpr uint32_t kClearSteel = 0x02000000;
+// no rects, stencil 1 or 0: the draws that follow are a player's own gun or not
+constexpr uint32_t kClearOwnGun = 0x01000000;
 
 }  // namespace gpu
 
@@ -31,5 +45,12 @@ namespace d3d {
 
 void Occlusion(const float* p, uint32_t rects);  // over the scene drawn so far
 void MarkCharacters(bool on);  // the draws between on and off stay unoccluded
+// what tells a gun from another with the same model: a painted band round a rocket launcher, in the player's hands or
+// elsewhere, or the finishes game/glock18.cpp gives parts of the Glock 18 Auto (gold_hlsl.h)
+enum class Detail : uint32_t { None, Band, BandElsewhere, Marks };
+// how much of the reflective steel the draws from here on show, 100 all of it, and the detail they have
+void SteelShare(uint32_t percent, Detail detail = Detail::None);
+void OwnGun(bool on);  // the draws between on and off are the gun in a player's view: it does not mirror itself
+inline constexpr uint32_t kSteelShare = 18;  // of a gun with no share of its own
 
 }  // namespace d3d

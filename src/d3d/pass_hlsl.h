@@ -17,7 +17,58 @@ O vs(uint id : SV_VertexID) {
     o.uv = uvrect.xy + t * uvrect.zw;
     return o;
 }
+float Grain(float2 p) {
+    uint2 q = uint2(int2(p) + 65536) * uint2(1597334673u, 3812015801u);
+    uint n = (q.x ^ q.y) * 1597334673u;
+    n = (n ^ (n >> 15)) * 2246822519u;
+    return float(n >> 8) / 16777215.0;
+}
+// The night vision (3) and infrared (4) glasses: what their tubes and their lens do to the scene. colour[0]: seconds,
+// the turn and the pitch of the view, which; [1]: the view in the target, 0 to 1; [2]: its width by its height, and
+// its height in pixels
+float3 Goggles(float2 uv, float2 pixel) {
+    bool night = colour[0].w < 3.5;
+    float2 size = colour[1].zw * 0.5, mid = colour[1].xy + size, q = (uv - mid) / size;
+    // the lens is as wide as the view, with round corners, and bends and splits the light toward its edge
+    float r = pow(pow(abs(q.x), 3.2) + pow(abs(q.y), 3.2), 1 / 3.2), r3 = r * r * r;
+    float2 at = mid + q * size * (1 - 0.03 * r3), split = q * size * 0.0045 * r3;
+    float3 c = float3(img.SampleLevel(ls, at + split, 0).r, img.SampleLevel(ls, at, 0).g, img.SampleLevel(ls, at - split, 0).b);
+    // the tube turns itself up in the dark and down in daylight
+    float mean = 0;
+    for (int j = 0; j < 36; j++) {
+        float3 s = img.SampleLevel(ls, colour[1].xy + (float2(j % 6, j / 6) + 0.5) / 6 * colour[1].zw, 0).rgb;
+        mean += dot(s, float3(0.35, 0.5, 0.15)) / 36;
+    }
+    float from = max(0.35, min(mean * 1.4, 0.85));
+    // bright lights bloom in the tube
+    float frame = floor(colour[0].x * 30), turn = Grain(pixel + frame * 17) * 6.2831853;
+    float3 glow = 0;
+    for (int k = 0; k < 24; k++) {
+        float f = (k + 0.5) / 24, a = k * 2.3999632 + turn;
+        float2 p = clamp(at + float2(cos(a), sin(a) * colour[2].x) * (f * 0.11 / colour[2].x * 2 * size.x), colour[1].xy, colour[1].xy + colour[1].zw);
+        float3 s = img.SampleLevel(ls, p, 0).rgb;
+        glow += s * (smoothstep(from, from + 0.4, max(s.r, max(s.g, s.b))) * (1 - f));
+    }
+    glow *= (1 - 0.5 * saturate(mean * 1.5)) / 12;
+    // grain about two console pixels wide, anew thirty times a second
+    float2 speck = floor(pixel / max(colour[2].y / 480, 1));
+    float grain = Grain(speck + frame * float2(37, 91)) + Grain(speck + frame * float2(53, 29) + 400) - 1;
+    if (night) {
+        float v = 1 - exp(-min(1.05 / (mean + 0.08), 5) * dot(c, float3(0.35, 0.5, 0.15))) + dot(glow, float3(0.35, 0.5, 0.15));
+        v += grain * lerp(0.13, 0.05, saturate(v));
+        c = float3(0.14, 1, 0.3) * v + 0.4 * pow(saturate(v), 6);
+    } else {
+        c = float3(0.02, 0.02, 0.5) + c * 0.9 + glow * 0.8 + grain * 0.05;
+    }
+    // the rim: a little darker, with a gleam on the glass that slides as the view turns, as a scope's does
+    float around = atan2(-q.y, q.x) - 2.2 + sin(colour[0].y) * 0.9 + colour[0].z;
+    float gleam = pow(saturate(cos(around)), 10) + 0.35 * pow(saturate(cos(around + 3.6)), 16);
+    float ring = exp(-pow((r - 0.965) / 0.03, 2));
+    c = saturate(c) * lerp(0.3, 1, smoothstep(1.26, 0.95, r));
+    return c + ring * gleam * 0.45 * (night ? float3(0.5, 1, 0.6) : float3(0.55, 0.7, 1));
+}
 float4 psmain(O i) : SV_Target {
+    if (colour[0].w > 2.5) return float4(saturate(Goggles(i.uv, i.p.xy)), img.SampleLevel(ls, i.uv, 0).a);
     float4 c = 0;
     int n = max((int)opts.z, 1);
     float2 px = fwidth(i.uv);
@@ -152,7 +203,7 @@ float4 smaa_blend(SmaaBlendV i) : SV_Target { return SMAANeighborhoodBlendingPS(
 // from the scene's depth: occlusion pass, then a blur across and one down that multiplies it into the colour
 // the sky is far enough that nothing reaches it
 inline constexpr const char* kAoHlsl = R"(
-cbuffer A : register(b1) { float4 proj; float4 zp; float4 vp; float4 opt; float4 fog; float4 more[60]; };
+cbuffer A : register(b1) { float4 proj; float4 zp; float4 vp; float4 opt; float4 fog; float4 more[18]; uint4 prints[3328]; };
 // stencil bit 6: a character, left unoccluded itself but still occluding what is behind it; bits 3 to 5: surfaces.h's
 #ifdef MS
 Texture2DMS<float> depth : register(t0);

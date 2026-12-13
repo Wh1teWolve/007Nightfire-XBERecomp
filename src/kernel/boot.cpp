@@ -4,6 +4,7 @@
 #include <fstream>
 
 #include "app/app.h"
+#include "common/options.h"
 #include "kernel/kernel.h"
 
 #ifdef _WIN32
@@ -215,6 +216,7 @@ void Relaunch(const char* exe) {
     line = L"\"" + path + L"\"" + rest + kImageArgument + std::wstring(exe, exe + std::strlen(exe)) + WindowArgument();
     if (line.find(L"--relaunched") == std::wstring::npos) line += L" --relaunched";  // no boot splash again
     // this process lives on through the handover: the new one binds the same ports
+    game::StopRumble();
     xnet::CloseSockets();
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};

@@ -11,6 +11,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
 
 #include "common/lan.h"
 
@@ -22,6 +23,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <random>
 #include <set>
 #include <thread>
 
@@ -29,11 +31,13 @@
 #include "common/options.h"
 #include "core/log.h"
 
+#pragma comment(lib, "iphlpapi.lib")
+
 namespace {
 
 using namespace lan;
 
-constexpr uint32_t kMagic = 0x334C464E;  // NFL and the version: copies of another do not meet
+constexpr uint32_t kMagic = 0x384C464E;  // NFL and the version: copies of another do not meet
 constexpr uint16_t kPort = 27788;
 constexpr int64_t kBodiesEvery = 33, kListsEvery = 400, kPingEvery = 500, kHelloEvery = 500, kQueryEvery = 1000;  // ms
 constexpr int64_t kGone = 5000, kHostQuiet = 2500, kGameGone = 3500;
@@ -41,11 +45,20 @@ constexpr int64_t kResend = 120, kResendOnline = 250, kGiveUp = 4800;  // less t
 constexpr float kLeastDelay = 60, kMostDelay = 350;
 constexpr int64_t kMostGuess = 250;  // past the newest place
 constexpr size_t kKeptPlaces = 32;
-constexpr int kMostPeers = 6;
+constexpr int kMostPeers = match_slots::kMostHumans - 1;
 constexpr uint32_t kMostSeen = 4096;
 constexpr size_t kMostPacket = 1400;
+// what others send may be anything: no more of it is kept or passed on than a match can need
+constexpr uint8_t kFirstComputer = match_slots::kPeople, kLocals = match_slots::kAll;  // a copy's places: its people's, then the host's computer players'
+constexpr uint8_t kCharacters = 0x1D + 2, kLastNumber = 250;  // the game's, then Q and Zoe (game/pc_fighters.cpp)
+constexpr float kFar = 5000;  // metres
+constexpr size_t kMostArrived = 2048, kMostWaiting = 4096, kMostTracks = 64, kMostGames = 32;
+constexpr double kPacketsEachSecond = 600, kEventsEachSecond = 300;
+constexpr double kChatEachSecond = 1, kChatAtOnce = 4;  // of one copy's
+constexpr double kPassedEachSecond = 8, kPassedAtOnce = 24;  // of all the others', from the host
+constexpr size_t kMostChatWaiting = 8, kMostSaid = 64;
 
-enum class Type : uint8_t { Hello = 1, Welcome, Bodies, Ping, Pong, Players, Lobby, Match, Event, Ack, Query, Answer, Bye };
+enum class Type : uint8_t { Hello = 1, Welcome, Bodies, Ping, Pong, Players, Lobby, Match, Event, Ack, Query, Answer, Bye, Chat, ChatAck };
 
 struct Header {
     uint32_t magic;
@@ -59,6 +72,16 @@ struct Entry {
     uint32_t time;
     Body body;
 };
+// said by a player, numbered by the copy it comes from here: the one who said it, or the host
+struct ChatLine {
+    uint32_t series;  // of the sender's session
+    uint32_t number;  // from 1
+    uint8_t peer, local, team, size;
+    char text[kMostChat];
+};
+struct ChatAck {
+    uint32_t series, number;
+};
 struct Answer {
     char host[24];
     char map[32];
@@ -67,6 +90,7 @@ struct Answer {
 struct MatchHead {
     uint32_t number;
     float played, limit;
+    Scores scores;
     Rules rules;
 };
 
@@ -85,8 +109,35 @@ struct Track {
     float lag = 50, jitter = 15;
     float delay = 100;
 };
+// so many a second, twice that at once unless told
+class Allowance {
+public:
+    explicit Allowance(double each_second, double at_once = 0)
+        : rate_(each_second), most_(at_once > 0 ? at_once : 2 * each_second), left_(most_) {}
+    bool Take() {
+        int64_t now = Now();
+        left_ = std::min(most_, left_ + double(now - last_) * rate_ / 1000);
+        last_ = now;
+        if (left_ < 1) return false;
+        left_--;
+        return true;
+    }
+
+private:
+    double rate_, most_, left_;
+    int64_t last_ = Now();
+};
+// what was said on its way to one copy, a line at a time so that they come in order and once
+struct ChatWay {
+    std::deque<ChatLine> out;
+    int64_t next = 0, until = 0;  // of the first
+    uint32_t series = 0, taken = 0;  // what came from there last
+    Allowance allowed{kChatEachSecond, kChatAtOnce};
+};
 struct Peer {
     sockaddr_in address{};
+    Allowance packets{kPacketsEachSecond}, events{kEventsEachSecond};
+    ChatWay chat;
     int64_t heard = 0;
     std::vector<Player> players;
 };
@@ -103,6 +154,7 @@ struct Session {
     int64_t host_heard = 0;
     std::string map;
     Rules rules{};
+    Scores scores{};
     bool has_rules = false;
     std::vector<Player> mine, everyone;
     std::vector<std::pair<uint8_t, Body>> bodies;
@@ -118,6 +170,11 @@ struct Session {
     std::deque<uint32_t> seen_order;
     std::vector<Unacknowledged> waiting;
     uint32_t next_event = 0;
+    ChatWay chat;  // a guest's, with the host
+    Allowance own_chat{kChatEachSecond, kChatAtOnce};
+    uint32_t chat_series = 0, next_chat = 0;
+    std::vector<Said> said;
+    bool chat_lost = false;
     bool tell_now = false;
 };
 std::mutex g_lock;
@@ -143,12 +200,41 @@ bool StartSockets() {
     return started;
 }
 
-SOCKET OpenSocket(uint16_t port) {
+// on this network: a home's address, or one that a network of this PC reaches without a router, as a VPN's
+bool Nearby(const sockaddr_in& a) {
+    uint32_t ip = ntohl(a.sin_addr.s_addr);
+    if (ip >> 24 == 10 || ip >> 24 == 127 || ip >> 20 == 0xAC1 || ip >> 16 == 0xC0A8 || ip >> 16 == 0xA9FE || ip >> 22 == 0x191)
+        return true;
+    static std::mutex lock;
+    static std::map<uint32_t, std::pair<bool, int64_t>> known;  // asking Windows for each packet would take long
+    std::lock_guard hold(lock);
+    constexpr int64_t kKeep = 30000;
+    if (auto found = known.find(ip); found != known.end() && Now() - found->second.second < kKeep) return found->second.first;
+    constexpr ULONG kFlags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    ULONG size = 32768;
+    std::vector<uint64_t> room(size / 8);
+    auto* adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(room.data());
+    bool near_us = false;
+    if (GetAdaptersAddresses(AF_INET, kFlags, nullptr, adapters, &size) == NO_ERROR)
+        for (auto* i = adapters; i; i = i->Next)
+            for (auto* u = i->FirstUnicastAddress; u; u = u->Next) {
+                uint32_t own = ntohl(reinterpret_cast<const sockaddr_in*>(u->Address.lpSockaddr)->sin_addr.s_addr);
+                uint32_t bits = std::min<uint32_t>(u->OnLinkPrefixLength, 32);
+                near_us |= bits && (own ^ ip) >> (32 - bits) == 0;
+            }
+    if (known.size() > 256) known.clear();
+    known[ip] = {near_us, Now()};
+    return near_us;
+}
+
+// alone: only this PC reaches it, for a match whose packets all go by way of the server
+SOCKET OpenSocket(uint16_t port, bool alone = false) {
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET) return s;
     sockaddr_in here{};
     here.sin_family = AF_INET;
     here.sin_port = htons(port);
+    if (alone) here.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     u_long nonblocking = 1;
     BOOL exclusive = TRUE;
     setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof exclusive);
@@ -175,8 +261,8 @@ public:
     }
     void SendTo(SOCKET s, const sockaddr_in& to) const {
         if (bytes_.size() > kMostPacket) return;
-        if (!g_online || !online::Send(s, to, bytes_.data(), bytes_.size()))
-            sendto(s, bytes_.data(), int(bytes_.size()), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+        if (g_online) online::Send(s, to, bytes_.data(), bytes_.size());
+        else sendto(s, bytes_.data(), int(bytes_.size()), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
     }
 
 private:
@@ -213,41 +299,44 @@ private:
     bool good_ = true;
 };
 
-std::vector<Player> TakePlayers(Reader& in, size_t count) {
+// a name the game's font has, without what its texts read as a button or a format
+template <size_t N>
+void CleanText(char (&text)[N]) {
+    text[N - 1] = 0;
+    for (char* c = text; *c; c++) {
+        auto code = uint8_t(*c);
+        constexpr uint8_t kFirstAccented = 0xA0;
+        if (code < ' ' || (code >= '~' && code < kFirstAccented) || *c == '%' || *c == '\\') *c = '?';
+    }
+}
+
+// those of one list; none of them when one is not sound
+std::vector<Player> TakePlayers(Reader& in, size_t count, uint8_t locals) {
+    if (count > size_t(kMostPlayers)) return {};
     std::vector<Player> players = in.TakeAll<Player>(count);
-    for (Player& p : players) p.name[sizeof p.name - 1] = 0;
+    for (size_t i = 0; i < players.size(); i++) {
+        Player& p = players[i];
+        bool again = std::any_of(players.begin(), players.begin() + i, [&](const Player& o) { return Key(o) == Key(p); });
+        if (again || p.local >= locals || p.character >= kCharacters) return {};
+        p.team = p.team == 1;
+        CleanText(p.name);
+    }
     return players;
 }
 
-// "Bond", then "Bond 2"
-void TellApart(std::vector<Player>& players) {
-    for (size_t i = 0; i < players.size(); i++) {
-        std::string name = players[i].name;
-        auto taken = [&](const std::string& n) {
-            return std::any_of(players.begin(), players.begin() + i, [&](const Player& p) { return n == p.name; });
-        };
-        std::string shown = name;
-        for (int n = 2; taken(shown); n++) shown = name.substr(0, sizeof(Player::name) - 4) + " " + std::to_string(n);
-        strncpy_s(players[i].name, shown.c_str(), _TRUNCATE);
-    }
-}
-
-// the host's players, the guests', then the host's computer players, as many as each copy has room for
+// the host's players, the guests', then the host's computer players, as many as a match may have
 std::vector<Player> Everyone(const Session& s) {
-    constexpr uint8_t kFirstComputer = 4;
-    constexpr size_t kMostOthers = 6;  // the game's places for bots
+    // each copy has room for all but one of them besides its own
+    static_assert(match_slots::kMostInMatch - 1 <= match_slots::kComputers);
     std::vector<Player> all;
     for (const Player& p : s.mine)
         if (p.local < kFirstComputer) all.push_back(p);
-    size_t fewest = all.size();  // of one copy's own
     for (const auto& [number, peer] : s.peers) {
-        size_t own = peer.players.size();
-        if (!own || all.size() + own - std::min(fewest, own) > kMostOthers) continue;
-        fewest = std::min(fewest, own);
+        if (all.size() + peer.players.size() > match_slots::kMostHumans) continue;
         all.insert(all.end(), peer.players.begin(), peer.players.end());
     }
     for (const Player& p : s.mine)
-        if (p.local >= kFirstComputer && all.size() - fewest < kMostOthers) all.push_back(p);
+        if (p.local >= kFirstComputer && all.size() < match_slots::kMostInMatch) all.push_back(p);
     TellApart(all);
     return all;
 }
@@ -256,7 +345,6 @@ int64_t Resend() { return g_online ? kResendOnline : kResend; }
 
 // what the game can take, whoever sent it
 bool Sound(const Body& b) {
-    constexpr float kFar = 5000;  // metres
     for (float at : b.at)
         if (!(std::abs(at) < kFar)) return false;
     constexpr uint16_t kPostures = 0x77;
@@ -265,6 +353,7 @@ bool Sound(const Body& b) {
 
 void KeepPlace(Session& s, const Entry& e) {
     if (e.peer == uint8_t(g_me.load()) || !Sound(e.body)) return;
+    if (!s.tracks.count(Key(e.peer, e.local)) && s.tracks.size() >= kMostTracks) return;
     Track& t = s.tracks[Key(e.peer, e.local)];
     if (!t.places.empty() && int64_t(e.time) <= t.places.back().time) return;
     t.places.push_back({int64_t(e.time), e.body});
@@ -283,6 +372,7 @@ void Post(Session& s, const Event& e, const sockaddr_in& to) {
     Packet packet(Type::Event, Now());
     packet.Add(e);
     packet.SendTo(s.socket, to);
+    if (s.waiting.size() >= kMostWaiting) s.waiting.erase(s.waiting.begin());
     s.waiting.push_back({e, to, Now() + Resend(), Now() + kGiveUp});
 }
 
@@ -305,7 +395,16 @@ void SendAgain(Session& s) {
     }
 }
 
+// one the sender can have made: its own players' shots and hits, and their deaths
+bool Own(const Event& e) {
+    auto place = [](uint8_t peer, uint8_t local) { return local < kLocals || (peer == kNobody && local == kNobody); };
+    if (!place(e.victim_peer, e.victim_local) || !place(e.by_peer, e.by_local)) return false;
+    if (e.kind == Kind::Death) return e.victim_peer == e.origin;
+    return (e.kind == Kind::Hit || e.kind == Kind::Shot) && e.by_peer == e.origin;
+}
+
 void TakeEvent(Session& s, const Event& e, const sockaddr_in& from) {
+    if (!Own(e) || s.arrived.size() >= kMostArrived) return;
     Packet ack(Type::Ack, Now());
     ack.Add(IdOf(e));
     ack.SendTo(s.socket, from);
@@ -317,6 +416,90 @@ void TakeEvent(Session& s, const Event& e, const sockaddr_in& from) {
     }
     s.arrived.push_back(e);
     if (g_hosting) Spread(s, e);
+}
+
+// the match is on: who plays, and for whom, is as it was when it began
+bool Running(const Session& s) { return s.match.number && !(s.limit > 0 && s.played >= s.limit); }
+
+std::vector<Player> Present(const Session& s) {
+    return Running(s) ? s.match.players : g_hosting ? Everyone(s) : s.everyone;
+}
+
+bool HasTeams(const Session& s) {
+    constexpr size_t kModeAt = 0xC;  // in the game's block
+    constexpr uint32_t kTeamModes = 0x20000000;
+    uint32_t mode;
+    std::memcpy(&mode, (Running(s) ? s.match.rules : s.rules).options + kModeAt, sizeof mode);
+    return mode & kTeamModes;
+}
+
+bool PlaysFor(const std::vector<Player>& players, uint8_t peer, uint8_t team) {
+    return std::ranges::any_of(players, [&](const Player& p) { return p.peer == peer && p.local < kFirstComputer && p.team == team; });
+}
+
+void PutOut(Session& s, ChatWay& way, ChatLine line) {
+    if (way.out.size() >= kMostChatWaiting) return;
+    line.series = s.chat_series;
+    line.number = ++s.next_chat;
+    if (way.out.empty()) {
+        way.next = 0;
+        way.until = Now() + kGiveUp;
+    }
+    way.out.push_back(line);
+}
+
+// said by one of those present, to those it is meant for; nothing in it is taken on trust
+void PassOn(Session& s, uint8_t peer, uint8_t local, bool team, const std::string& text) {
+    std::vector<Player> players = Present(s);
+    auto who = std::ranges::find_if(players, [&](const Player& p) { return p.peer == peer && p.local == local; });
+    if (who == players.end() || local >= kFirstComputer || text.empty()) return;
+    team = team && HasTeams(s);
+    ChatLine line{0, 0, peer, local, team, uint8_t(text.size()), {}};
+    std::memcpy(line.text, text.data(), text.size());
+    for (auto& [number, other] : s.peers)
+        if (number != peer && (!team || PlaysFor(players, number, who->team))) PutOut(s, other.chat, line);
+    bool ours = peer == 0 || !team || PlaysFor(players, 0, who->team);
+    if (ours && s.said.size() < kMostSaid) s.said.push_back({*who, team, text});
+}
+
+// false when it is not sound or comes too fast, and is to come again
+bool TakeChat(Session& s, ChatWay& way, Reader& in, const sockaddr_in& from, ChatLine& line) {
+    line = in.Take<ChatLine>();
+    if (!in.Good() || line.size > kMostChat || !line.number) return false;
+    bool again = line.series == way.series && line.number <= way.taken;
+    if (!again && !way.allowed.Take()) return false;
+    Packet ack(Type::ChatAck, Now());
+    ack.Add(ChatAck{line.series, line.number});
+    ack.SendTo(s.socket, from);
+    if (again) return false;
+    way.series = line.series;
+    way.taken = line.number;
+    return true;
+}
+
+void TakeChatAck(ChatWay& way, Reader& in) {
+    ChatAck ack = in.Take<ChatAck>();
+    if (!in.Good() || way.out.empty() || way.out.front().series != ack.series || way.out.front().number != ack.number) return;
+    way.out.pop_front();
+    way.next = 0;
+    way.until = Now() + kGiveUp;
+}
+
+// true when one was given up
+bool SendChat(Session& s, ChatWay& way, const sockaddr_in& to) {
+    int64_t now = Now();
+    if (way.out.empty() || now < way.next) return false;
+    bool lost = now >= way.until;
+    if (lost) {
+        way.out.pop_front();
+        way.until = now + kGiveUp;
+        if (way.out.empty()) return true;
+    }
+    Packet packet(Type::Chat, now);
+    packet.Add(way.out.front());
+    packet.SendTo(s.socket, to);
+    way.next = now + Resend();
+    return lost;
 }
 
 void Drop(Session& s, uint8_t number) {
@@ -334,8 +517,19 @@ void Welcome(Session& s, const sockaddr_in& from) {
     if (!number) {
         if (s.peers.size() >= kMostPeers) return;
         // a number is not given again: the one who had it may still be in the match as left
-        number = 1;
-        while (s.peers.count(number) || s.left.count(number)) number++;
+        auto free = [&] {
+            uint8_t n = 1;
+            while (n <= kLastNumber && (s.peers.count(n) || s.left.count(n))) n++;
+            return n;
+        };
+        number = free();
+        if (number > kLastNumber) {  // all given out: those of the match alone are kept
+            s.left.clear();
+            for (const Player& p : s.match.players) s.left.insert(p.peer);
+            s.seen.clear();
+            s.seen_order.clear();
+            number = free();
+        }
         LOGR("lan: guest %u joined", number);
         s.peers[number].address = from;
     }
@@ -360,10 +554,10 @@ void TellHostInfo(Session& s, const sockaddr_in& to) {
 }
 
 void HostTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from) {
-    if (h.type == Type::Query) return TellHostInfo(s, from);
+    if (h.type == Type::Query) return g_online ? void() : TellHostInfo(s, from);  // it has this PC's name
     if (h.type == Type::Hello) return Welcome(s, from);
     auto found = s.peers.find(h.peer);
-    if (found == s.peers.end() || !Same(found->second.address, from)) return;
+    if (found == s.peers.end() || !Same(found->second.address, from) || !found->second.packets.Take()) return;
     Peer& peer = found->second;
     peer.heard = Now();
     if (h.type == Type::Bye) return Drop(s, h.peer);
@@ -372,18 +566,24 @@ void HostTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from)
         packet.Add(h.time);
         packet.SendTo(s.socket, from);
     } else if (h.type == Type::Players) {
-        std::vector<Player> players = TakePlayers(in, std::min<size_t>(h.count, 4));
+        std::vector<Player> players = TakePlayers(in, h.count, kFirstComputer);
         for (Player& p : players) p.peer = h.peer;
         s.tell_now |= players.size() != peer.players.size();
         peer.players = std::move(players);
     } else if (h.type == Type::Bodies) {
         for (Entry e : in.TakeAll<Entry>(h.count)) {
             e.peer = h.peer;
+            if (e.local >= kFirstComputer || !Sound(e.body)) continue;
             int64_t behind = Now() - int64_t(e.time);
             if (behind < -50 || behind > 2000) e.time = uint32_t(Now());
             KeepPlace(s, e);
             s.latest[Key(e.peer, e.local)] = e;
         }
+    } else if (h.type == Type::Chat) {
+        ChatLine line;
+        if (TakeChat(s, peer.chat, in, from, line)) PassOn(s, h.peer, line.local, line.team, CleanChat({line.text, line.size}));
+    } else if (h.type == Type::ChatAck) {
+        TakeChatAck(peer.chat, in);
     }
 }
 
@@ -392,7 +592,7 @@ void GuestTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from
     s.host_heard = Now();
     if (h.type == Type::Welcome) {
         uint8_t number = in.Take<uint8_t>();
-        if (!in.Good() || g_me == number) return;
+        if (!in.Good() || !number || number > kLastNumber || g_me == number) return;
         g_me = number;
         g_ahead = int64_t(h.time) - Now();
         s.tell_now = true;
@@ -404,21 +604,36 @@ void GuestTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from
         g_ahead = std::abs(ahead - g_ahead) > 200 ? ahead : g_ahead + (ahead - g_ahead) / 8;
     } else if (h.type == Type::Lobby) {
         Rules rules = in.Take<Rules>();
-        std::vector<Player> players = TakePlayers(in, h.count);
-        if (!in.Good()) return;
+        std::vector<Player> players = TakePlayers(in, h.count, kLocals);
+        if (!in.Good() || players.size() != h.count) return;
         s.rules = rules;
         s.has_rules = true;
         s.everyone = std::move(players);
     } else if (h.type == Type::Match) {
         MatchHead head = in.Take<MatchHead>();
-        std::vector<Player> players = TakePlayers(in, h.count);
-        if (!in.Good()) return;
+        std::vector<Player> players = TakePlayers(in, h.count, kLocals);
+        auto sound = [](float value) { return std::isfinite(value) && std::abs(value) < 1e6f; };
+        bool fine = std::isfinite(head.played) && std::isfinite(head.limit);
+        fine &= std::ranges::all_of(head.scores.team, sound) && std::ranges::all_of(head.scores.player, sound);
+        if (!in.Good() || players.size() != h.count || !fine) return;
+        s.scores = head.scores;
         s.match = {head.number, head.rules, std::move(players)};
         s.played = head.played;
         s.limit = head.limit;
         s.match_heard = Now();
     } else if (h.type == Type::Bodies) {
-        for (const Entry& e : in.TakeAll<Entry>(h.count)) KeepPlace(s, e);
+        for (const Entry& e : in.TakeAll<Entry>(h.count))
+            if (e.local < kLocals) KeepPlace(s, e);
+    } else if (h.type == Type::Chat) {
+        ChatLine line;
+        if (!TakeChat(s, s.chat, in, from, line)) return;
+        std::vector<Player> players = Present(s);
+        auto who = std::ranges::find_if(players, [&](const Player& p) { return p.peer == line.peer && p.local == line.local; });
+        std::string text = CleanChat({line.text, line.size});
+        if (who != players.end() && line.peer != g_me && !text.empty() && s.said.size() < kMostSaid)
+            s.said.push_back({*who, line.team != 0, text});
+    } else if (h.type == Type::ChatAck) {
+        TakeChatAck(s.chat, in);
     }
 }
 
@@ -430,7 +645,8 @@ void Take(Session& s, const char* data, size_t size, const sockaddr_in& from) {
         Event e = in.Take<Event>();
         auto peer = s.peers.find(e.origin);
         bool known = g_hosting ? peer != s.peers.end() && Same(peer->second.address, from) : Same(from, s.host);
-        if (in.Good() && known) TakeEvent(s, e, from);
+        // what comes too fast is not acknowledged, and comes again
+        if (in.Good() && known && (!g_hosting || peer->second.events.Take())) TakeEvent(s, e, from);
     } else if (h.type == Type::Ack) {
         uint32_t id = in.Take<uint32_t>();
         std::erase_if(s.waiting, [&](const Unacknowledged& w) { return IdOf(w.event) == id && Same(w.to, from); });
@@ -448,16 +664,18 @@ void Receive(Session& s) {
         sockaddr_in from{};
         while (online::TakePassed(passed, from)) Take(s, passed.data(), passed.size(), from);
     }
-    char data[kMostPacket];
-    for (;;) {
+    char data[kMostPacket + 64];  // a sealed one is longer
+    int most = 2000;              // at once, so that a flood does not hold the game
+    while (most--) {
         sockaddr_in from{};
         int length = sizeof from;
         int size = recvfrom(s.socket, data, sizeof data, 0, reinterpret_cast<sockaddr*>(&from), &length);
-        // a copy that has gone makes the next read fail, not those after it
-        if (size < 0 && WSAGetLastError() == WSAECONNRESET) continue;
+        // a copy that has gone makes the next read fail, and so does a packet too long, but not those after it
+        if (size < 0 && (WSAGetLastError() == WSAECONNRESET || WSAGetLastError() == WSAEMSGSIZE)) continue;
         if (size < 0) return;
-        if (g_online && !online::Sort(s.socket, data, size_t(size), from)) continue;
-        Take(s, data, size_t(size), from);
+        size_t length_inside = size_t(size);
+        if (g_online ? !online::Sort(s.socket, data, length_inside, from) : g_hosting && !Nearby(from)) continue;
+        Take(s, data, length_inside, from);
     }
 }
 
@@ -483,7 +701,7 @@ Packet LobbyPacket(const Session& s) {
 
 Packet MatchPacket(const Session& s) {
     Packet packet(Type::Match, Now(), s.match.players.size());
-    packet.Add(MatchHead{s.match.number, s.played, s.limit, s.match.rules});
+    packet.Add(MatchHead{s.match.number, s.played, s.limit, s.scores, s.match.rules});
     for (const Player& p : s.match.players) packet.Add(p);
     return packet;
 }
@@ -506,6 +724,7 @@ void HostTells(Session& s, Every& bodies, Every& lists) {
         auto peer = it++;
         if (Now() - peer->second.heard > kGone) Drop(s, peer->first);
     }
+    for (auto& [number, peer] : s.peers) SendChat(s, peer.chat, peer.address);
     if (bodies.Due()) {
         std::vector<Entry> all = MyBodies(s);
         for (const auto& [key, entry] : s.latest) all.push_back(entry);
@@ -528,6 +747,7 @@ void GuestTells(Session& s, Every& bodies, Every& lists, Every& pings) {
         return;
     }
     if (Now() - s.host_heard > kHostQuiet && hellos.Due()) Packet(Type::Hello, Now()).SendTo(s.socket, s.host);
+    s.chat_lost |= SendChat(s, s.chat, s.host);
     if (bodies.Due()) BodiesPacket(MyBodies(s)).SendTo(s.socket, s.host);
     if (pings.Due()) Packet(Type::Ping, Now()).SendTo(s.socket, s.host);
     if (!lists.Due(s.tell_now)) return;
@@ -554,8 +774,8 @@ void Run() {
 void Open(bool host, uint32_t ip, uint16_t port, bool over_internet = false) {
     Leave();
     if (!StartSockets()) return;
-    SOCKET s = OpenSocket(host ? kPort : 0);
-    if (s == INVALID_SOCKET && over_internet) s = OpenSocket(0);
+    // online no one needs to find this PC by its port
+    SOCKET s = over_internet ? OpenSocket(0, game::Opt().hide_address) : OpenSocket(host ? kPort : 0);
     if (s == INVALID_SOCKET) {
         LOGE("lan: UDP port %u could not be opened (%d)", host ? kPort : 0, WSAGetLastError());
         return;
@@ -568,6 +788,8 @@ void Open(bool host, uint32_t ip, uint16_t port, bool over_internet = false) {
         g_session.host.sin_addr.s_addr = ip;
         g_session.host.sin_port = htons(port);
         g_session.host_heard = Now();
+        g_session.chat_series = std::random_device{}();
+        g_session.chat.allowed = Allowance(kPassedEachSecond, kPassedAtOnce);
     }
     g_hosting = host;
     g_online = over_internet;
@@ -613,12 +835,14 @@ void Hear(SOCKET s) {
         Header h = in.Take<Header>();
         Answer answer = in.Take<Answer>();
         if (!in.Good() || h.magic != kMagic || h.type != Type::Answer) continue;
-        answer.host[sizeof answer.host - 1] = answer.map[sizeof answer.map - 1] = 0;
+        CleanText(answer.host);
+        CleanText(answer.map);
         Game game{answer.host, answer.map, answer.players, from.sin_addr.s_addr, ntohs(from.sin_port)};
         std::lock_guard lock(g_finder.lock);
         // this PC answers from two addresses
         auto known = std::ranges::find_if(g_finder.games, [&](const auto& g) { return g.first.host == game.host; });
         if (known == g_finder.games.end()) {
+            if (g_finder.games.size() >= kMostGames) continue;
             LOGR("lan: found a game");
             g_finder.games.push_back({game, Now()});
             continue;
@@ -739,6 +963,7 @@ void lan::StartMatch(const Rules& rules) {
     std::lock_guard lock(g_lock);
     g_session.match = {g_session.match.number + 1, rules, Everyone(g_session)};
     g_session.played = g_session.limit = 0;
+    g_session.scores = {};
     g_session.left.clear();
     g_session.latest.clear();
     g_session.tell_now = true;
@@ -772,6 +997,17 @@ bool lan::MatchTime(float& played, float& limit) {
     played = g_session.played + float(since) / 1000;
     limit = g_session.limit;
     return limit > 0 && since < 2 * kListsEvery;
+}
+
+void lan::SetScores(const Scores& scores) {
+    std::lock_guard lock(g_lock);
+    g_session.scores = scores;
+}
+
+bool lan::HostScores(Scores& scores) {
+    std::lock_guard lock(g_lock);
+    scores = g_session.scores;
+    return g_session.match.number && Now() - g_session.match_heard < 2 * kListsEvery;
 }
 
 bool lan::HasLeft(uint8_t peer) {
@@ -822,4 +1058,65 @@ void lan::Send(Event event) {
 std::vector<Event> lan::TakeEvents() {
     std::lock_guard lock(g_lock);
     return std::exchange(g_session.arrived, {});
+}
+
+std::string lan::CleanChat(std::string_view text) {
+    constexpr uint8_t kFirstAccented = 0xA1, kSoftHyphen = 0xAD;
+    std::string clean;
+    for (char ch : text) {
+        auto c = uint8_t(ch);
+        bool shown = (c >= ' ' && c <= '~') || (c >= kFirstAccented && c != kSoftHyphen);
+        if (!shown || clean.size() >= kMostChat) continue;
+        if (c == ' ' && (clean.empty() || clean.back() == ' ')) continue;
+        clean += ch;
+    }
+    while (!clean.empty() && clean.back() == ' ') clean.pop_back();
+    return clean;
+}
+
+bool lan::TeamsPlay() {
+    std::lock_guard lock(g_lock);
+    return g_on && HasTeams(g_session);
+}
+
+bool lan::Say(uint8_t local, bool team, const std::string& text) {
+    std::lock_guard lock(g_lock);
+    Session& s = g_session;
+    std::string clean = CleanChat(text);
+    if (!g_on || g_me < 0 || clean.empty() || !s.own_chat.Take()) return false;
+    if (g_hosting) {
+        PassOn(s, 0, local, team, clean);
+        return true;
+    }
+    std::vector<Player> players = Present(s);
+    auto who = std::ranges::find_if(players, [&](const Player& p) { return p.peer == g_me && p.local == local; });
+    if (who == players.end() || s.chat.out.size() >= kMostChatWaiting) return false;
+    team = team && HasTeams(s);
+    ChatLine line{0, 0, who->peer, local, team, uint8_t(clean.size()), {}};
+    std::memcpy(line.text, clean.data(), clean.size());
+    PutOut(s, s.chat, line);
+    s.said.push_back({*who, team, clean});
+    return true;
+}
+
+std::vector<Said> lan::TakeSaid() {
+    std::lock_guard lock(g_lock);
+    return std::exchange(g_session.said, {});
+}
+
+bool lan::TakeChatLost() {
+    std::lock_guard lock(g_lock);
+    return std::exchange(g_session.chat_lost, false);
+}
+
+void lan::TellApart(std::vector<Player>& players) {
+    for (size_t i = 0; i < players.size(); i++) {
+        std::string name = players[i].name;
+        auto taken = [&](const std::string& n) {
+            return std::any_of(players.begin(), players.begin() + i, [&](const Player& p) { return n == p.name; });
+        };
+        std::string shown = name;
+        for (int n = 2; taken(shown); n++) shown = name.substr(0, sizeof(Player::name) - 4) + " " + std::to_string(n);
+        strncpy_s(players[i].name, shown.c_str(), _TRUNCATE);
+    }
 }

@@ -12,6 +12,9 @@ namespace game {
 void LanFrame(X86Context& ctx);  // each frame, once the input is read
 bool LanMatchOn();               // set up or played
 bool LanPuppet(uint32_t object);   // a character another copy plays
+bool LanPerson(int slot);          // a person at another copy, in the match or its results
+uint32_t LanOthers();  // on the results of a match over the network: how many it had besides our own, else 0
+bool LanGone(int slot);            // the copy that played this place in the match has left
 float LanCrouch(uint32_t object);  // metres its body is lowered by
 
 // a round to be made by a shooter: false when it is another copy's to make. Then one that was made, for the others.

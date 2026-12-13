@@ -666,10 +666,11 @@ Image Make(const Job& job) {
     Picture texels;
     if (MenuPicture(job.d, job.menus) && !ButtonAtlas(job.d, job.bytes)) return out;
     if (AmmoSheet(job) || !Decode(job, texels)) return out;
-    uint32_t scale = Scale(job.d);
+    bool titles = Letters(job.d) && TitleLetters(texels.px);
+    uint32_t scale = titles ? kFontScale : Scale(job.d);
     Picture p;
     if (job.enlarge) {
-        p = Font(job.d) ? EnlargeFont(texels, scale) : Enlarge(texels, scale);
+        p = Font(job.d) || titles ? EnlargeFont(texels, scale) : Enlarge(texels, scale);
         if (Letters(job.d)) DrawLetters(texels.px, texels.w, scale, p.px);
         DrawIcon(job.d, job.bytes, texels.px, scale, p.px);
         if (WheelSheet(job)) {

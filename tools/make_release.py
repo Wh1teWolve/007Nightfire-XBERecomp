@@ -1,0 +1,102 @@
+"""Packs the release zip from a finished build: python tools/make_release.py
+
+Only what is listed here goes in. It stops when something is not what a fresh clone of the public repository builds:
+changes that are not committed, the player's own icon, or wheel icons drawn from the game's models. It also stops when a file
+looks like the game's or holds the path or the user name of the PC it was built on.
+
+The game's code is never in the zip. nightfire.dll and driving.dll are made from the player's own copy on the first start.
+"""
+import getpass
+import os
+import re
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+OUT = REPO / "out/build/release"
+ZIP = REPO / "007Nightfire-XBERecomp.zip"  # one name for every release, so releases/latest/download/... stays a working link
+PROGRAMS = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+
+GAME_ENDINGS = (".xbe", ".iso", ".007", ".bin", ".nav", ".vis", ".otf", ".ttf", ".wav", ".snd", ".xmv", ".bik", ".xry", ".xrm",
+                ".xrp", ".pcg", ".mdl", ".bsp", ".wpt", ".dds", ".ico", ".pdb", ".obj", ".cpp")
+GAME_STARTS = (b"XBEH", b"KXC\x04", b"KXE\x06", b"KXT\x06", b"XRM2", b"XRY1", b"XRP1", b"PCG3", b"PCS1", b"NFPM", b"NFRV", b"RIFF",
+               b"DDS ", b"OTTO", b"\0\1\0\0\0")
+GAME_CODE = ("nightfire.dll", "driving.dll")
+
+
+def stop(why):
+    sys.exit(f"no release made: {why}")
+
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def runtime():
+    """The folder of the Visual C++ runtime."""
+    where = PROGRAMS / "Microsoft Visual Studio/Installer/vswhere.exe"
+    vs = subprocess.run([where, "-latest", "-products", "*", "-property", "installationPath"], capture_output=True, text=True).stdout.strip()
+    found = sorted(Path(vs).glob("VC/Redist/MSVC/1*/x64/Microsoft.VC*.CRT"), key=lambda p: [int(n) for n in p.parts[-3].split(".")])
+    return found[-1] if found else stop("the Visual C++ runtime was not found")
+
+
+def contents():
+    """Every file of the zip: its name there and where it comes from."""
+    crt = runtime()
+    sdk = Path((OUT / "sdk_dir.txt").read_text().strip())
+    files = {name: OUT / name for name in ("nightfire.exe", "nightfireRuntime.dll", "drivingRuntime.dll", "dxcompiler.dll", "dxil.dll")}
+    files |= {name: crt / name for name in ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")}
+    files["d3dcompiler_47.dll"] = PROGRAMS / "Windows Kits/10/Redist/D3D/x64/d3dcompiler_47.dll"
+    files |= {name: REPO / name for name in ("README.md", "LICENSE", "THIRD_PARTY.md", "resources/README.md")}
+    files["THIRD_PARTY.txt"] = sdk / "THIRD_PARTY.txt"
+    files["licenses/nightfire_remastered.txt"] = REPO / "third_party/nightfire_remastered/LICENSE"
+    files["licenses/fidelityfx.txt"] = REPO / "third_party/fidelityfx/license.txt"
+    files["licenses/game_icons.txt"] = REPO / "tools/wheel_icons/license.txt"
+    # what the first start builds the game's code with; xbe_recomp.exe looks for the runtime beside itself
+    files |= {f"compiler/{name}": OUT / "compiler" / name for name in
+              ("clang.exe", "lld-link.exe", "xbe_recomp.exe", "LLVM-LICENSE.txt", "nightfireRuntime.lib", "drivingRuntime.lib")}
+    files |= {f"compiler/{name}": crt / name for name in ("msvcp140.dll", "vcruntime140.dll")}
+    for folder in ("compiler/config", "compiler/include", "compiler/xdk", "FSR"):
+        files |= {p.relative_to(OUT).as_posix(): p for p in (OUT / folder).rglob("*") if p.is_file()}
+    return files
+
+
+def check(files):
+    if git("status", "--porcelain", "--untracked-files=no"):
+        stop("there are changes that are not committed")
+    commit = re.search(r'"(.*)"', (OUT / "build_info.h").read_text())[1]
+    if not git("rev-parse", "HEAD").startswith(commit):
+        stop(f"the build is of {commit}, not of the commit checked out")
+    for own in ("src/common/wheel_icons_game.h", "resources/icon.ico"):
+        if (REPO / own).exists():
+            stop(f"{own} would be in the build; make the release in a fresh clone")
+    # paths of the PC it was built on
+    private = {str(REPO), REPO.as_posix(), str(Path.home()), Path.home().as_posix()}
+    private = [form for text in private for form in (text.lower().encode(), text.lower().encode("utf-16-le"))]
+    user = re.compile(rb"[\\/]users[\\/]" + re.escape(getpass.getuser().lower().encode()))
+    for name, path in files.items():
+        if not path.is_file():
+            stop(f"{path} is missing")
+        data = path.read_bytes()
+        if name.lower().endswith(GAME_ENDINGS) or data.startswith(GAME_STARTS) or name.rsplit("/")[-1].lower() in GAME_CODE:
+            stop(f"{name} looks like the game's")
+        low = data.lower()
+        if any(text in low for text in private) or user.search(low):
+            stop(f"{name} holds a path of this PC")
+
+
+def main():
+    files = contents()
+    check(files)
+    ZIP.unlink(missing_ok=True)
+    with zipfile.ZipFile(ZIP, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        z.writestr(zipfile.ZipInfo("assets/"), "")  # where the game goes
+        for name in sorted(files, key=lambda n: ("/" in n, n.lower())):
+            z.write(files[name], name)
+    print(f"{ZIP.name}: {len(files)} files, {ZIP.stat().st_size / 1e6:.0f} MB, from {git('rev-parse', '--short', 'HEAD')}")
+
+
+if __name__ == "__main__":
+    main()

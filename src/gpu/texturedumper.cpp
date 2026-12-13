@@ -33,6 +33,7 @@
 #include "app/app.h"
 #include "common/options.h"
 #include "common/resources.h"
+#include "common/pack_loading.h"
 #include "core/log.h"
 #include "gpu/shaders.h"
 
@@ -57,8 +58,10 @@ using Clock = std::chrono::steady_clock;
 
 // the settings as Update latched them, the render thread's
 struct Latched {
-    bool own = false;  // textures\replacement
-    bool hd = false;   // textures\hd
+    bool own = false;      // textures\replacement
+    bool loading = false;  // textures\loading
+    bool flashes = false;  // textures\flashes
+    bool hd = false;       // textures\hd
     bool dumping = false;
     uint32_t format = 0;
     bool operator==(const Latched&) const = default;
@@ -76,7 +79,9 @@ struct Folder {
 struct Pack {
     Latched set;
     uint32_t generation = 1;
-    Folder folders[2] = {{L"replacement", &Latched::own}, {L"hd", &Latched::hd}};  // the first to have a key wins
+    // the first to have a key wins
+    Folder folders[4] = {{L"replacement", &Latched::own}, {L"loading", &Latched::loading},
+                         {L"flashes", &Latched::flashes}, {L"hd", &Latched::hd}};
     fs::path root;
     fs::path dump_dir;
     std::once_flag worker;
@@ -87,6 +92,7 @@ struct Pack {
     std::unordered_set<uint64_t> asked;
     std::unordered_map<uint64_t, std::optional<Image>> loaded;  // empty: the file did not load
     std::unordered_set<uint64_t> dumped;
+    bool working = false;  // on a job taken from the list
 };
 
 Pack g;
@@ -102,8 +108,11 @@ void Work() {
             g.wake.wait(l, [] { return !g.jobs.empty(); });
             job = std::move(g.jobs.front());
             g.jobs.pop_front();
+            g.working = true;
         }
         job();
+        std::lock_guard l(g.lock);
+        g.working = false;
     }
 }
 
@@ -503,7 +512,8 @@ Image Decode(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette
 // the settings into g.set; false when none changed
 bool LatchSettings() {
     const app::Settings& s = app::Get();
-    Latched now{s.custom_textures, game::Opt().hd_textures, s.dump_textures, s.texture_dump_format};
+    Latched now{s.custom_textures, game::Opt().sharp_loading, game::Opt().sharp_flashes, game::Opt().hd_textures,
+                s.dump_textures, s.texture_dump_format};
     if (now == g.set) return false;
     g.set = now;
     g.root = game::Resource("textures");
@@ -555,12 +565,44 @@ bool UpdatePackFiles(Folder& f) {
     return true;
 }
 
-const fs::path* FileOf(uint64_t key) {
+struct Found {
+    const Folder* folder = nullptr;
+    const fs::path* file = nullptr;
+    explicit operator bool() const { return file; }
+    // a flash is on the screen for a frame or two, too short to wait for its file: those are loaded ahead and kept
+    bool Kept() const { return folder->on == &Latched::flashes; }
+};
+
+Found FileOf(uint64_t key) {
     for (const Folder& f : g.folders) {
         if (!(g.set.*f.on)) continue;
-        if (auto it = f.files.find(key); it != f.files.end()) return &it->second;
+        if (auto it = f.files.find(key); it != f.files.end()) return {&f, &it->second};
     }
-    return nullptr;
+    return {};
+}
+
+void LoadKept() {
+    for (const Folder& f : g.folders) {
+        if (f.on != &Latched::flashes || !(g.set.*f.on)) continue;
+        for (const auto& [key, path] : f.files) {
+            if (Found found = FileOf(key); !found.Kept()) continue;
+            uint32_t revision = 0;
+            {
+                std::lock_guard l(g.lock);
+                g.asked.insert(key);
+                revision = g.revision;
+            }
+            Post([key, path, revision] { Load(key, path, revision); });
+        }
+    }
+}
+
+// the key with the palette's colours past the last one the picture uses as zeros: the driving game's palettes can
+// have fewer than 256, and whatever memory holds comes after them
+uint64_t TrimmedKey(const uint8_t* texels, size_t size, uint64_t texels_key, const uint32_t* palette) {
+    uint32_t colours[kPaletteBytes / 4] = {};
+    std::copy_n(palette, size ? *std::max_element(texels, texels + size) + 1 : 0, colours);
+    return Hash(colours, sizeof(colours), texels_key);
 }
 
 }  // namespace
@@ -569,9 +611,13 @@ bool Update() {
     Latched was = g.set;
     bool changed = LatchSettings();
     // a key's image can be the other folder's now
-    bool reloaded = was.own != g.set.own || was.hd != g.set.hd;
+    bool reloaded = was.own != g.set.own || was.loading != g.set.loading ||
+                    was.flashes != g.set.flashes || was.hd != g.set.hd;
     for (Folder& f : g.folders) reloaded |= UpdatePackFiles(f);
-    if (reloaded) ForgetLoaded();
+    if (reloaded) {
+        ForgetLoaded();
+        LoadKept();
+    }
     if (changed || reloaded) g.generation++;
     return reloaded;
 }
@@ -588,8 +634,16 @@ uint64_t Key(const TextureDesc& d, const FormatInfo& fi, const uint8_t* guest, c
     // cube maps, volumes and depth stay the console's; linear ones are movie frames and the game's own copies
     if (d.cube || d.depth > 1 || d.linear || UploadFormat(fi.host) == DXGI_FORMAT_UNKNOWN) return 0;
     uint32_t shape[] = {d.format, d.width, d.height};
-    uint64_t key = Hash(guest, LevelSize(d, 0), Hash(shape, sizeof(shape)));
-    if (palette) key = Hash(palette, kPaletteBytes, key);
+    size_t size = LevelSize(d, 0);
+    uint64_t key = Hash(guest, size, Hash(shape, sizeof(shape)));
+    if (palette) {
+        uint64_t texels = key;
+        key = Hash(palette, kPaletteBytes, texels);
+        if (!FileOf(key)) {
+            uint64_t trimmed = TrimmedKey(guest, size, texels, palette);
+            if (FileOf(trimmed)) return trimmed;
+        }
+    }
     return key ? key : 1;
 }
 
@@ -611,14 +665,18 @@ void Dump(uint64_t key, const TextureDesc& d, const uint8_t* guest, const uint32
 }
 
 Lookup Take(uint64_t key, Image& out) {
-    const fs::path* file = FileOf(key);
-    if (!file) return Lookup::None;
+    Found found = FileOf(key);
+    if (!found) return Lookup::None;
     uint32_t revision = 0;
     {
         std::lock_guard l(g.lock);
         auto it = g.loaded.find(key);
         if (it != g.loaded.end()) {
             if (!it->second) return Lookup::None;
+            if (found.Kept()) {
+                out = *it->second;
+                return Lookup::Ready;
+            }
             out = std::move(*it->second);
             g.loaded.erase(it);
             // the next ask loads it again: a swapped in renderer or a texture made anew
@@ -628,8 +686,13 @@ Lookup Take(uint64_t key, Image& out) {
         if (!g.asked.insert(key).second) return Lookup::Loading;
         revision = g.revision;
     }
-    Post([key, path = *file, revision] { Load(key, path, revision); });
+    Post([key, path = *found.file, revision] { Load(key, path, revision); });
     return Lookup::Loading;
 }
 
 }  // namespace gpu::texturedumper
+
+bool app::PackLoading() {
+    std::lock_guard l(gpu::texturedumper::g.lock);
+    return gpu::texturedumper::g.working || !gpu::texturedumper::g.jobs.empty();
+}

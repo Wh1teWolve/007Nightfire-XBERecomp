@@ -71,11 +71,14 @@ struct Options {
     bool water = true;  // waves, reflections and depth on the level's water (src/game/surfaces.cpp, as the next three)
     bool reflections = true;  // ice, polished floors, and wet ground in the rain mirror the scene
     bool snow = true;  // more flakes where it snows, footprints, and snow that sparkles
+    uint32_t footprint_seconds = 600;  // how long a footprint stays, only in the settings file
     bool bumps = true;  // ground and walls lit as if their textures were raised
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     uint32_t fmv_scale = 0;  // the full screen films on a wider screen: 0 fill it, 1 in a 4:3 frame
     bool sharp_movies = true;  // the films enlarged with a sharper filter than the game's (FilmHlsl)
+    bool sharp_loading = true;  // the loading screens in textures\loading (src/gpu/texturedumper.cpp)
+    bool sharp_flashes = true;  // the muzzle flashes in textures\flashes (src/gpu/texturedumper.cpp)
     bool hd_textures = true;  // the images in textures\hd (src/gpu/texturedumper.cpp)
     bool sharp_art = true;  // text and HUD enlarged with sharp edges (src/d3d/sharp_art.cpp)
     bool xbox_buttons = true;  // the button pictures as today's Xbox controller has them (src/d3d/button_art.cpp)
@@ -83,6 +86,9 @@ struct Options {
     uint32_t voice_volume = 100;  // percent of the level the game gives the spoken lines, 0 to 100
     std::string lan_address;  // a PC to look for a LAN game on besides those that answer by themselves (src/common/lan.cpp)
     std::string online_server;  // the rooms' for online play in place of ours, ws:// or wss:// (src/common/online.cpp)
+    // online, no player is told this PC's address: all goes by way of the server, a little slower (src/common/online.cpp)
+    bool hide_address = true;
+    bool host_pc_content = true;  // the games hosted have the PC version's maps, characters and guns, and who lacks them stays out
     bool ask_to_start = false;  // once the game's code is compiled, wait on Start or Exit instead of starting
     bool pause_on_focus_loss = true;  // the game and its sound stop while the window is in the background
     // a shot's hit (src/game/impacts.cpp): dust and smoke on every surface, at this percent of the stock size
@@ -135,7 +141,7 @@ struct Options {
     uint32_t crosshair_colour = 0;  // 0 the game's red, then green, cyan, blue, yellow, orange, pink, white, black
     uint32_t crosshair_size = 100;  // percent of the game's, 50 to 300
     uint32_t crosshair_width = 2;  // its lines', in pixels; 0 follows the size
-    uint32_t health_bar = 0;  // in single player: 0 the game's wheel, 1 the multiplayer's line
+    uint32_t health_bar = 0;  // in single player: 0 the game's wheel, 1 the multiplayer's line, 2 the modern one
     uint32_t crosshair_type = 0;  // kCrosshairCross and on
     bool crosshair_stroke = false;  // a line one pixel wide around it
     uint32_t crosshair_stroke_colour = 0;  // black, white, red, green, cyan, blue, yellow, orange, pink
@@ -146,8 +152,38 @@ struct Options {
     uint32_t radar_dots = 1;  // the others on the radar without teams: 0 white, 1 red
     // the Custom weapon set (src/game/weapon_sets.cpp): the starting weapon, then five to find; its numbers
     std::array<uint32_t, 6> custom_weapons = {0x06, 0x14, 0x1A, 0x1C, 0x1E, 0x34};
+    // the driving missions' HUD (src/driving/vehicle_hud.cpp)
+    bool speedometer = true;
+    bool vehicle_radar = true;  // not in the submarine
+    bool dive_readouts = true;  // the submarine's depth and the remote torpedo's readouts
+    bool vehicle_weapon_icons = true;  // beside the weapon's name in the driving missions
+    bool vehicle_ammo = true;  // the missiles, torpedoes and the machine gun's belt over the weapon's name
+    bool jeep_readouts = true;  // the armoured jeep's compass
     uint32_t score_edge = 0;  // round the multiplayer score: 0 an outline in the team's colour, 1 a dark shadow
     bool gold_shine = true;  // gold guns are metal that mirrors the scene (src/d3d/gold_hlsl.h)
+    bool steel_shine = true;  // the other guns' steel mirrors it faintly
+    bool glass_shine = true;  // a level's windows and glass walls mirror the room faintly
+    bool shiny_cars = true;  // the driving missions' cars mirror what is round them (src/d3d/paint.h)
+    bool heat_haze = true;  // the air shimmers over fire and hot barrels
+    bool better_goggles = true;  // night vision and infrared have grain, glow and a lens's edge
+    bool scope_glass = true;  // a sniper scope's glass reflects (src/d3d/glass_hlsl.h)
+    uint32_t health_bar_multiplayer = 0;  // 0 the game's line, 1 the modern one
+    bool gadget_screens = true;  // the phone's and the Decryptor's screens move (src/game/gadget_screens.cpp)
+    bool pc_pistol = false;  // the PC version's P99 in place of the console's (src/game/pc_pistol.cpp)
+    bool pc_camera_frame = false;  // the PC version's frame round the Micro-Camera's view (src/game/camera_frame.cpp)
+    bool modern_terminals = true;  // the computers, keypads and the Q-Worm's work (src/game/terminal_screens.cpp)
+    bool laser_blinds = true;  // the laser watch in an enemy's face blinds them a moment (src/game/laser_blind.cpp)
+    // the mission in space
+    bool space_sky = true;  // sharp stars, a round sun and northern lights (src/d3d/sky.h)
+    bool space_flares = true;  // the sun's flares on the lens are the renderer's (src/game/space_suit.cpp)
+    bool space_visor = true;  // the helmet's visor reflects
+    bool space_suit_hud = true;  // the suit's readouts
+    bool damage_marker = true;  // an arc round the crosshair to who hit the player (src/game/damage_marker.cpp)
+    uint32_t text_chat = 0;  // over the network: 0 on, 1 the team's only, 2 off (src/common/chat.cpp)
+    bool sharp_results = true;  // a match's results in the scoreboard's look, with everyone in them (src/game/scoreboard.cpp)
+    bool sharp_pickups = true;  // what was picked up, a line each (src/common/captions.cpp)
+    bool sharp_subtitles = true;  // on a soft backing
+    uint32_t subtitle_size = 1;   // small, medium, large
 };
 Options& Opt();
 // the passes over the scene's depth leave characters out, or shade them less (src/game/fov.cpp marks them)
@@ -155,9 +191,11 @@ inline bool MarksCharacters() { return Opt().ambient_occlusion || Opt().contact_
 // the draws are marked with what their textures are pictures of (src/d3d/surfaces.h), for the pass over them
 inline bool MarksSurfaces() { return Opt().water || Opt().reflections || Opt().snow || Opt().bumps; }
 // what each texture is a picture of is looked up
-inline bool KnowsSurfaces() { return MarksSurfaces() || Opt().gold_shine; }
+inline bool KnowsSurfaces() { return MarksSurfaces() || Opt().gold_shine || Opt().steel_shine || Opt().glass_shine || Opt().scope_glass || Opt().space_sky; }
 // the renderer is told where the scene starts and ends
-inline bool SendsScene() { return Opt().taa || Opt().fsr || Opt().smaa || Opt().bloom; }
+inline bool SendsScene() {
+    return Opt().taa || Opt().fsr || Opt().smaa || Opt().bloom || Opt().scope_glass;  // the last for its lamp
+}
 bool ControllerPlugged(int slot);  // game_info.cpp
 int KeyboardPort();  // game_info.cpp: the port with the keyboard, -1 for none
 uint32_t LanguageId(uint32_t setting);  // language.cpp: the game's language for the language setting
@@ -170,5 +208,6 @@ inline std::atomic<bool> g_hud_hidden{false};  // the toggle HUD key's, not save
 void WaitWhileUnfocused();  // focus_pause.cpp: game thread, before the present
 uint64_t GuestTicks();  // focus_pause.cpp: rdtsc ticks less the focus pauses, held while one lasts
 bool FocusPaused();     // focus_pause.cpp: a focus pause holds the game
+void StopRumble();      // game_info.cpp: every controller keeps still until the game sets its motors again
 
 }  // namespace game

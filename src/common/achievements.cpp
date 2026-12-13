@@ -51,7 +51,7 @@ struct Mission {
 };
 constexpr int kMissionCount = 12;
 constexpr std::array<Mission, kMissionCount> kMissions = {{
-    {"paris_prelude", "Paris Prelude", 0x09000001, false, 0x03000085},
+    {"paris_prelude", "Paris Prelude", 0x09000001, true, 0x03000085},
     {"the_exchange", "The Exchange", 0x07000005, true, 0x03000084},
     {"alpine_escape", "Alpine Escape", 0x09000005, true, 0x030000B0},
     {"enemies_vanquished", "Enemies Vanquished", 0x09000006, true, 0x030000B2},
@@ -102,7 +102,7 @@ struct Feat {
     const char* title;
     const char* description;
     uint32_t points;
-    bool (*met)(int mission);  // null for those won as the game is played (game/feats.cpp)
+    bool (*met)(int mission);  // null for those won as the game is played (game/feats.cpp, driving/bond_moves.cpp)
     uint32_t image;
     uint32_t medal = 0;  // counted towards every mission's
     uint32_t goal = 0;   // how many of something it takes
@@ -126,6 +126,32 @@ constexpr Feat kFeats[] = {
      0x030000E2},
     {"ducts", "The Quiet Way In", "Reach the security office through the air ducts in Night Shift.", 10, nullptr,
      0x0300008F},
+    {"two_wheels", "On Two Wheels", "Tip the car onto two wheels and slip between the roadblock's cars in Paris Prelude.", 10,
+     nullptr, 0x03000085},
+    {"gondola", "Out of Order", "Drop the gondola on the guards below it in Alpine Escape.", 10, nullptr, 0x030000B0},
+    {"stairs", "Taking the Stairs", "Drive up the stairs and jump into the village square in Enemies Vanquished.", 10,
+     nullptr, 0x030000B2},
+    {"bath_house", "You Only Live Twice", "Swim into the bath house by its underwater entrance in Double Cross.", 10,
+     nullptr, 0x0300008C},
+    {"crane", "Going Up", "Grapple up and drop onto the moving crane in Chain Reaction.", 10, nullptr, 0x0300008D},
+    {"no_fly_zone", "No-Fly Zone", "Shoot down the helicopter outside the sky bridge in Phoenix Fire.", 10, nullptr,
+     0x0300008F},
+    {"air_tanks", "Under Pressure", "Destroy a mini-sub by blowing up the air tanks beside it in Deep Descent.", 10,
+     nullptr, 0x030000AE},
+    {"chasm", "Leap of Faith", "Find the secret route and jump the chasm in Island Infiltration.", 10, nullptr, 0x030000AF},
+    {"green_boards", "Off the Grid", "Cut the green circuit board in all three security panels in Countdown.", 10, nullptr,
+     0x03000151},
+    {"furious_q", "Q Will Be Furious", "Crash the Aston Martin 10 times.", 5, nullptr, 0x03000190, 0, 10},
+    {"mind_the_gap", "Mind the Gap", "Fall to your death.", 5, nullptr, 0x030000C3},
+    {"expect_you_to_die", "No, Mr. Bond, I Expect You to Die", "Die 25 times, in missions or matches.", 10, nullptr,
+     0x030000A5, 0, 25},
+    {"decryptor", "Cracking the Code", "Open 5 locks with the Decryptor.", 15, nullptr, 0x030000F4, 0, 5},
+    {"q_worm", "The Worm Has Turned", "Infect a Phoenix computer with the Q-Worm.", 10, nullptr, 0x030000E4},
+    {"overkill", "Overkill", "Take down a single enemy with a guided rocket launcher.", 5, nullptr, 0x03000191},
+    {"every_weapon", "Right Tool for the Job", "Take down an enemy with each of the game's 22 weapons, in missions or matches.", 50, nullptr, 0x03000138, 0,
+     kEveryWeapon},
+    {"photo_evidence", "Photo Evidence", "Photograph Kiko, Drake's bodyguard, with the lighter's camera in The Exchange.", 10, nullptr,
+     0x03000112},
     {"golden_gun", "The Man with the Golden Gun", "Take down an enemy with the Golden Gun.", 15, nullptr, 0x0300011A},
     {"view_to_a_kill", "A View to a Kill", "Take down an enemy more than 60 meters away.", 15, nullptr, 0x030000FE},
     {"live_and_let_die", "Live and Let Die", "Take down three enemies with one explosion.", 25, nullptr, 0x03000108},
@@ -257,6 +283,12 @@ void CountOnce(std::string_view id, uint32_t thing) {
     if (i == kCount || std::ranges::find(g_things[i], thing) != g_things[i].end()) return;
     g_things[i].push_back(thing);
     Step(i);
+}
+
+void WatchForDeath(uint32_t player, float health) {
+    static bool alive = false;
+    if (player && alive && health <= 0) CountTowards("expect_you_to_die");
+    alive = player && health > 0;
 }
 
 void AchievementsFrame() {

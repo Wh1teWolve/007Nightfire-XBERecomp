@@ -21,6 +21,7 @@ std::vector<Picture> Levels(Picture picture);
 // A texture of the console's with its smaller levels; 0 when there is no memory for it. Any thread may make one.
 uint32_t MakeGreyTexture(Picture picture);  // the picture's grey as it is, to be coloured when drawn
 void FillGreyTexture(uint32_t texture, Picture picture);  // another picture of that size
+uint32_t MakeColourTexture(uint32_t width, uint32_t height);  // A8R8G8B8 of one level, to be filled
 // a copy of an A8R8G8B8 texture, each texel of its first level as change has it; 0 when it has another form
 uint32_t CopyTexture(uint32_t texture, const std::function<uint32_t(uint32_t)>& change);
 // blocks are its levels' one after another, as they come in the game's files

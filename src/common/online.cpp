@@ -8,6 +8,7 @@
 
 #include <winsock2.h>
 #include <windows.h>
+#include <bcrypt.h>
 #include <winhttp.h>
 #include <ws2tcpip.h>
 
@@ -19,13 +20,13 @@
 #include <deque>
 #include <memory>
 #include <mutex>
-#include <random>
 #include <sstream>
 #include <thread>
 
 #include "common/options.h"
 #include "core/log.h"
 
+#pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "winhttp.lib")
 
 namespace {
@@ -34,7 +35,7 @@ using namespace online;
 
 constexpr const char* kServer = "wss://nightfire-online.wh1tewolf.workers.dev";
 constexpr std::string_view kLetters = "BCDFGHJKLMNPQRSTVWXZ";  // a code's, as the server's
-constexpr size_t kCodeLength = 6;
+constexpr size_t kCodeLength = 8;
 // why the server closed a connection
 constexpr USHORT kGone = 4000, kFull = 4001, kVersion = 4002, kTaken = 4003;
 
@@ -42,15 +43,25 @@ constexpr int64_t kTryEvery = 200, kTryFor = 15000, kTrySlowly = 3000;  // ms: f
 constexpr int64_t kCheckEvery = 400, kDeadAfter = 1800;                 // and whether it still is one
 constexpr int64_t kAskAddressEvery = 15000, kAskAddressAgain = 500;
 constexpr int64_t kForgetAfter = 30000;
-constexpr size_t kMostLinks = 24, kMostPlaces = 12, kMostQueued = 256, kMostLocal = 5;
-constexpr uint32_t kPunchMagic = 0x3150464E;  // NFP1
+constexpr int64_t kTryAfresh = 5000;  // at least between two rounds of tries a PC has another of ours make
+constexpr int64_t kPassEvery = 50;    // packets go to the server together, as it counts messages
+constexpr size_t kMostLinks = 12, kMostPlaces = 8, kMostQueued = 256, kMostLocal = 5;
+constexpr size_t kMostPacket = 1400, kMostTogether = 12000, kMostMessage = 0x4000;
+constexpr int kFirstPort = 1024;  // lower ones are servers', not a game's
 
-enum class PunchKind : uint32_t { Ask = 1, Answer };
-struct Punch {
+// What goes straight to another PC is encrypted and signed with a key that only its two ends have, which went by way of
+// the server: nothing else that arrives is listened to.
+constexpr uint32_t kSealedMagic = 0x3253464E;  // NFS2
+constexpr size_t kKeySize = 32, kTagSize = 16;
+using Key = std::array<uint8_t, kKeySize>;
+enum class Sealed : uint8_t { Ask = 1, Answer, Packet };
+#pragma pack(push, 1)
+struct SealedHead {
     uint32_t magic;
-    PunchKind kind;
     uint64_t token;
+    uint64_t count;  // never the same twice with one key
 };
+#pragma pack(pop)
 
 int64_t Clock() {
     using namespace std::chrono;
@@ -88,16 +99,93 @@ bool ReadAddress(const std::string& text, sockaddr_in& a) {
     a = {};
     a.sin_family = AF_INET;
     a.sin_port = htons(uint16_t(port));
-    if (port < 1 || port > 0xFFFF || inet_pton(AF_INET, text.substr(0, colon).c_str(), &a.sin_addr) != 1) return false;
+    if (port < kFirstPort || port > 0xFFFF || inet_pton(AF_INET, text.substr(0, colon).c_str(), &a.sin_addr) != 1) return false;
     uint32_t first = ntohl(a.sin_addr.s_addr) >> 24;
-    return first != 0 && first < 224;  // one PC's
+    return first != 0 && first != 127 && first < 224;  // one other PC's
 }
+
+void FillRandom(void* at, size_t size) {
+    if (BCryptGenRandom(nullptr, static_cast<PUCHAR>(at), ULONG(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) std::abort();
+}
+
+// AES-256-GCM with one key
+class Cipher {
+public:
+    explicit Cipher(const Key& key) {
+        static const BCRYPT_ALG_HANDLE aes = [] {
+            BCRYPT_ALG_HANDLE a = nullptr;
+            if (BCryptOpenAlgorithmProvider(&a, BCRYPT_AES_ALGORITHM, nullptr, 0) < 0) return BCRYPT_ALG_HANDLE(nullptr);
+            auto* mode = reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_GCM));
+            BCryptSetProperty(a, BCRYPT_CHAINING_MODE, mode, sizeof BCRYPT_CHAIN_MODE_GCM, 0);
+            return a;
+        }();
+        if (aes) BCryptGenerateSymmetricKey(aes, &key_, nullptr, 0, const_cast<PUCHAR>(key.data()), ULONG(key.size()), 0);
+    }
+    ~Cipher() {
+        if (key_) BCryptDestroyKey(key_);
+    }
+    Cipher(const Cipher&) = delete;
+    Cipher& operator=(const Cipher&) = delete;
+
+    // in place; the tag is written or checked
+    bool Run(bool seal, const SealedHead& head, bool by_host, uint8_t* tag, uint8_t* data, size_t size) const {
+        std::array<uint8_t, 12> nonce{};  // each end counts for itself
+        nonce[0] = by_host;
+        std::memcpy(nonce.data() + 4, &head.count, sizeof head.count);
+        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info;
+        BCRYPT_INIT_AUTH_MODE_INFO(info);
+        info.pbNonce = nonce.data();
+        info.cbNonce = ULONG(nonce.size());
+        info.pbAuthData = reinterpret_cast<PUCHAR>(const_cast<SealedHead*>(&head));
+        info.cbAuthData = sizeof head;
+        info.pbTag = tag;
+        info.cbTag = kTagSize;
+        ULONG done = 0;
+        auto* run = seal ? BCryptEncrypt : BCryptDecrypt;
+        return key_ && run(key_, data, ULONG(size), &info, nullptr, 0, data, ULONG(size), &done, 0) >= 0 && done == size;
+    }
+
+private:
+    BCRYPT_KEY_HANDLE key_ = nullptr;
+};
+
+// the counts that have come, none of which is taken again
+class Counts {
+public:
+    bool IsNew(uint64_t count) const {
+        if (count > newest_) return true;
+        uint64_t back = newest_ - count;
+        return back < 64 && !(seen_ >> back & 1);
+    }
+    void Take(uint64_t count) {
+        if (count > newest_) {
+            uint64_t on = count - newest_;
+            seen_ = (on < 64 ? seen_ << on : 0) | 1;
+            newest_ = count;
+        } else {
+            seen_ |= uint64_t(1) << (newest_ - count);
+        }
+    }
+
+private:
+    uint64_t newest_ = 0, seen_ = 0;
+};
 
 // one of the other PCs
 struct Link {
     uint8_t id = 0;        // of its made-up address
     uint8_t number = 0;    // at the server, 0 while it is not connected there
-    uint64_t token = 0;    // known to its two ends only
+    uint64_t token = 0;    // its name in what goes straight
+    Key key{};             // and the secret of its two ends
+    std::shared_ptr<const Cipher> cipher;
+    // from the time, so that it goes on from there for a PC that was forgotten and comes back with its key
+    uint64_t count = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::system_clock::now().time_since_epoch()).count()) << 20;
+    Counts counts;
+    bool willing = false;  // to be reached directly: only then is it told where this PC is
+    sockaddr_in outside{};  // its address on the internet
+    std::vector<sockaddr_in> local;  // and on its home network, for when that is ours
+    std::string told;      // what it last was
     struct PlaceToTry {
         sockaddr_in address;
         bool proven = false;  // it has come from there with the token
@@ -115,13 +203,15 @@ struct Link {
         auto found = std::ranges::find_if(places, [&](const PlaceToTry& p) { return ::Same(p.address, a); });
         return found == places.end() ? nullptr : &*found;
     }
-    void Add(const sockaddr_in& a) {
-        if (!Find(a) && places.size() < kMostPlaces) places.push_back({a});
+    bool Add(const sockaddr_in& a) {
+        if (Find(a) || places.size() >= kMostPlaces) return false;
+        places.push_back({a});
+        return true;
     }
 };
 
-struct Message {
-    bool text;
+struct Packet {
+    uint8_t to;  // a guest's number, the host's 0
     std::vector<char> bytes;
 };
 struct Passed {
@@ -135,11 +225,13 @@ struct Room {
     std::condition_variable wake;
     bool quit = false;
     bool hosting = false;
+    bool direct = false;  // whether the others may know this PC's address, and it theirs
     std::string code, key, version;
     State state = State::Connecting;
     Problem problem = Problem::None;
     HINTERNET socket = nullptr;  // while connected
-    std::deque<Message> out;
+    std::deque<std::string> texts;
+    std::deque<Packet> packets;
     std::deque<Passed> in;
     std::vector<Link> links;
     std::vector<sockaddr_in> here;       // where this PC can be reached
@@ -171,8 +263,9 @@ std::shared_ptr<Room> Current() {
 }
 
 uint64_t Random() {
-    static std::random_device source;
-    return uint64_t(source()) << 32 | source();
+    uint64_t value;
+    FillRandom(&value, sizeof value);
+    return value;
 }
 
 std::string Hex(uint64_t value) {
@@ -181,55 +274,133 @@ std::string Hex(uint64_t value) {
     return text;
 }
 
+std::string Hex(const Key& key) {
+    std::string text;
+    for (uint8_t b : key) {
+        char two[3];
+        std::snprintf(two, sizeof two, "%02x", b);
+        text += two;
+    }
+    return text;
+}
+
+bool ReadKey(const std::string& text, Key& key) {
+    if (text.size() != 2 * kKeySize || text.find_first_not_of("0123456789abcdef") != std::string::npos) return false;
+    for (size_t i = 0; i < kKeySize; i++) key[i] = uint8_t(std::strtoul(text.substr(2 * i, 2).c_str(), nullptr, 16));
+    return true;
+}
+
 // ---- what the PCs tell each other by way of the server ----
 
-void Queue(Room& r, bool text, std::vector<char> bytes) {
+void QueueText(Room& r, std::string text) {
     if (!r.socket) return;
-    if (r.out.size() >= kMostQueued) {
-        if (!text) return;  // packets may be lost
-        r.out.pop_front();
-    }
-    r.out.push_back({text, std::move(bytes)});
+    if (r.texts.size() >= kMostQueued) r.texts.pop_front();
+    r.texts.push_back(std::move(text));
     r.wake.notify_all();
 }
 
-void TellWhere(Room& r, const Link& l) {
+void QueuePacket(Room& r, uint8_t to, const char* data, size_t size) {
+    if (!r.socket || !size || size > kMostPacket || r.packets.size() >= kMostQueued) return;  // they may be lost
+    r.packets.push_back({to, {data, data + size}});
+    if (r.packets.size() == 1) r.wake.notify_all();
+}
+
+bool SameIp(const sockaddr_in& a, const sockaddr_in& b) {
+    return a.sin_port && b.sin_port && a.sin_addr.s_addr == b.sin_addr.s_addr;
+}
+
+// "here", the guest's number to the host, the token, a guest's key, whether this PC may be reached directly, and where:
+// only once the other has said it may be too, and on the home network only to one that is behind the same router
+void TellWhere(Room& r, Link& l) {
     if (r.hosting && !l.number) return;
     std::string text = "here " + (r.hosting ? std::to_string(l.number) + " " : "") + Hex(l.token);
-    for (const sockaddr_in& a : r.here) text += " " + Written(a);
-    Queue(r, true, {text.begin(), text.end()});
+    if (!r.hosting) text += " " + Hex(l.key);
+    text += r.direct ? " direct" : " relay";
+    if (r.direct && l.willing)
+        for (const sockaddr_in& a : r.here)
+            if (!Private(a) || SameIp(l.outside, r.outside)) text += " " + Written(a);
+    if (text == l.told) return;
+    l.told = text;
+    QueueText(r, std::move(text));
 }
 
 void TellAllWhere(Room& r) {
-    for (const Link& l : r.links) TellWhere(r, l);
+    for (Link& l : r.links) TellWhere(r, l);
 }
 
-// "here", the guest's number to the host, its token and its addresses
+Link* Newcomer(Room& r, uint64_t token, const Key& key) {
+    if (r.links.size() >= kMostLinks) {  // in place of one that has gone
+        auto gone = std::ranges::find_if(r.links, [](const Link& l) { return !l.number && !l.Live(); });
+        if (gone == r.links.end()) return nullptr;
+        r.links.erase(gone);
+    }
+    uint8_t id = 1;
+    while (r.At(MadeUp(id))) id++;
+    r.links.push_back({});
+    Link* l = &r.links.back();
+    l->id = id;
+    l->token = token;
+    l->key = key;
+    l->cipher = std::make_shared<Cipher>(key);
+    return l;
+}
+
+void TryPlaces(Link& l, const std::vector<sockaddr_in>& all) {
+    size_t others = size_t(std::ranges::count_if(all, [&](const sockaddr_in& p) { return !l.Find(p); }));
+    if (!others) return;
+    if (l.places.size() + others > kMostPlaces) {  // a PC that keeps naming new ones is not to have us send everywhere
+        if (Clock() - l.since < kTryAfresh) return;
+        std::erase_if(l.places, [](const Link::PlaceToTry& p) { return !p.proven; });
+    }
+    for (const sockaddr_in& p : all) l.Add(p);
+    l.since = Clock();
+    l.next = 0;
+}
+
+// on the home network, when it is behind the same router
+void TryLocal(const Room& r, Link& l) {
+    if (l.willing && SameIp(l.outside, r.outside)) TryPlaces(l, l.local);
+}
+
 void HearWhere(Room& r, std::istringstream& words) {
     int number = 0;
-    std::string token_text, place;
+    std::string token_text, key_text, way, place;
     if (r.hosting) words >> number;
     words >> token_text;
-    uint64_t token = std::strtoull(token_text.c_str(), nullptr, 16);
-    if (!token || number < 0 || number > 0xFF) return;
-    Link* l = r.Find(token);
-    if (!l) {
-        if (!r.hosting || r.links.size() >= kMostLinks) return;
-        uint8_t id = 1;
-        while (r.At(MadeUp(id))) id++;
-        r.links.push_back({});
-        l = &r.links.back();
-        l->id = id;
-        l->token = token;
+    Key key{};
+    if (r.hosting) {
+        words >> key_text;
+        if (number < 1 || number > 0xFF || !ReadKey(key_text, key)) return;
     }
-    if (r.hosting) l->number = uint8_t(number);
-    l->used = l->since = Clock();
-    l->next = 0;
-    std::erase_if(l->places, [](const Link::PlaceToTry& p) { return !p.proven; });
-    sockaddr_in a;
-    while (words >> place)
-        if (ReadAddress(place, a)) l->Add(a);
-    if (r.hosting) TellWhere(r, *l);
+    words >> way;
+    uint64_t token = std::strtoull(token_text.c_str(), nullptr, 16);
+    if (!token) return;
+    Link* l = r.Find(token);
+    if (l && r.hosting && l->key != key) return;
+    if (!l && r.hosting) l = Newcomer(r, token, key);
+    if (!l) return;
+    if (r.hosting && l->number != number) {
+        if (Link* before = r.Numbered(uint8_t(number))) before->number = 0;
+        l->number = uint8_t(number);
+        l->told.clear();
+    }
+    int64_t now = Clock();
+    l->used = now;
+    l->willing = r.direct && way == "direct";
+    if (l->willing) {
+        std::vector<sockaddr_in> all;
+        sockaddr_in a;
+        while (all.size() < kMostPlaces && words >> place)
+            if (ReadAddress(place, a)) all.push_back(a);
+        auto outside = std::ranges::find_if(all, [](const sockaddr_in& p) { return !Private(p); });
+        if (outside != all.end()) l->outside = *outside;
+        l->local.clear();
+        std::ranges::copy_if(all, std::back_inserter(l->local), Private);
+        std::erase_if(all, Private);
+        TryPlaces(*l, all);
+        TryLocal(r, *l);
+    }
+    TellWhere(r, *l);
 }
 
 void TakeText(Room& r, const std::string& text) {
@@ -237,7 +408,10 @@ void TakeText(Room& r, const std::string& text) {
     std::string what;
     words >> what;
     if (what == "code") {
-        words >> r.code;
+        std::string code;
+        words >> code;
+        if (CleanCode(code) != code) return;
+        r.code = code;
         r.state = State::Ready;
         LOGR("online: the room is open");
     } else if (what == "joined") {
@@ -249,17 +423,25 @@ void TakeText(Room& r, const std::string& text) {
     } else if (what == "gone") {
         int number = 0;
         words >> number;
-        if (Link* l = r.Numbered(uint8_t(number))) l->number = 0;
+        if (Link* l = number > 0 && number <= 0xFF ? r.Numbered(uint8_t(number)) : nullptr) l->number = 0;
     }
 }
 
-void TakePacket(Room& r, const char* data, size_t size) {
-    if (size < 2 || r.in.size() >= kMostQueued) return;
+// several packets, each after its size; a guest's after its number
+void TakePackets(Room& r, const char* data, size_t size) {
+    if (r.hosting && !size) return;
     Link* l = r.hosting ? r.Numbered(uint8_t(data[0])) : r.links.data();
     if (!l) return;
-    l->used = Clock();
     if (r.hosting) data++, size--;
-    r.in.push_back({MadeUp(l->id), {data, data + size}});
+    while (size > 2) {
+        uint16_t length;
+        std::memcpy(&length, data, sizeof length);
+        data += 2, size -= 2;
+        if (!length || length > size || length > kMostPacket || r.in.size() >= kMostQueued) return;
+        l->used = Clock();
+        r.in.push_back({MadeUp(l->id), {data, data + length}});
+        data += length, size -= length;
+    }
 }
 
 // ---- the connection to the server ----
@@ -286,7 +468,7 @@ HINTERNET Connect(Room& r, HINTERNET session) {
     {
         std::lock_guard lock(r.lock);
         if (!r.code.empty()) path += "/" + r.code;
-        headers = "X-Version: " + r.version + "\r\n" + (r.hosting ? "X-Key: " + r.key + "\r\n" : "");
+        headers = "X-Version: " + r.version + "\r\n" + (r.hosting ? "X-Long-Code: 1\r\nX-Key: " + r.key + "\r\n" : "");
     }
     size_t name = server.find("://");
     std::string host = name == std::string::npos ? server : server.substr(name + 3);
@@ -330,32 +512,63 @@ USHORT Receive(Room& r, HINTERNET socket) {
             return why;
         }
         message.insert(message.end(), part, part + size);
-        if (message.size() > 0x4000) return 0;
+        if (message.size() > kMostMessage) return 0;
         bool text = type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE;
         if (!text && type != WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE) continue;
         std::lock_guard lock(r.lock);
         if (r.quit) return 0;
         if (text) TakeText(r, {message.begin(), message.end()});
-        else TakePacket(r, message.data(), message.size());
+        else TakePackets(r, message.data(), message.size());
         message.clear();
     }
 }
 
+// the packets that wait, as many as one message may have: a host's says for each whom it is for (server/src/index.js)
+std::vector<char> Together(Room& r) {
+    std::vector<char> all;
+    if (r.hosting) all.push_back(0);
+    while (!r.packets.empty() && all.size() + r.packets.front().bytes.size() + 3 <= kMostTogether) {
+        const Packet& p = r.packets.front();
+        uint16_t length = uint16_t(p.bytes.size());
+        if (r.hosting) all.push_back(char(p.to));
+        all.push_back(char(length & 0xFF));
+        all.push_back(char(length >> 8));
+        all.insert(all.end(), p.bytes.begin(), p.bytes.end());
+        r.packets.pop_front();
+    }
+    return all;
+}
+
 void SendQueued(Room& r, HINTERNET socket) {
     std::unique_lock lock(r.lock);
+    int64_t next = 0;
     for (;;) {
-        r.wake.wait(lock, [&] { return !r.out.empty() || r.quit || r.socket != socket; });
+        auto ended = [&] { return r.quit || r.socket != socket; };
+        r.wake.wait(lock, [&] { return !r.texts.empty() || !r.packets.empty() || ended(); });
+        if (int64_t wait = next - Clock(); r.texts.empty() && wait > 0)
+            r.wake.wait_for(lock, std::chrono::milliseconds(wait), [&] { return !r.texts.empty() || ended(); });
         if (r.socket != socket) return;
         if (r.quit) {  // the server's answer ends Receive
+            // the last packet says that this PC leaves
+            std::vector<char> last = r.packets.empty() ? std::vector<char>{} : Together(r);
             lock.unlock();
+            if (!last.empty())
+                WinHttpWebSocketSend(socket, WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE, last.data(), DWORD(last.size()));
             WinHttpWebSocketShutdown(socket, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
             return;
         }
-        Message m = std::move(r.out.front());
-        r.out.pop_front();
+        bool text = !r.texts.empty();
+        std::vector<char> bytes;
+        if (text) {
+            bytes.assign(r.texts.front().begin(), r.texts.front().end());
+            r.texts.pop_front();
+        } else {
+            bytes = Together(r);
+            next = Clock() + kPassEvery;
+        }
         lock.unlock();
-        auto type = m.text ? WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE : WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE;
-        bool sent = WinHttpWebSocketSend(socket, type, m.bytes.data(), DWORD(m.bytes.size())) == NO_ERROR;
+        auto type = text ? WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE : WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE;
+        bool sent = WinHttpWebSocketSend(socket, type, bytes.data(), DWORD(bytes.size())) == NO_ERROR;
         lock.lock();
         if (!sent) return;
     }
@@ -393,7 +606,7 @@ bool TryAgain(Room& r, USHORT why) {
 
 void Run(std::shared_ptr<Room> room) {
     Room& r = *room;
-    std::thread([room] { FindQuestioned(*room); }).detach();
+    if (r.direct) std::thread([room] { FindQuestioned(*room); }).detach();
     Handle session = WinHttpOpen(L"Nightfire", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
                                  WINHTTP_NO_PROXY_BYPASS, 0);
     WinHttpSetTimeouts(session, 5000, 5000, 5000, 8000);
@@ -407,7 +620,9 @@ void Run(std::shared_ptr<Room> room) {
             {
                 std::lock_guard lock(r.lock);
                 if (r.quit) return;
-                r.out.clear();
+                r.texts.clear();
+                r.packets.clear();
+                for (Link& l : r.links) l.told.clear();
                 r.socket = socket;
             }
             std::thread sender([&] { SendQueued(r, socket); });
@@ -439,14 +654,17 @@ void Open(bool hosting, const std::string& code, const std::string& version) {
     Leave();
     auto room = std::make_shared<Room>();
     room->hosting = hosting;
+    room->direct = !game::Opt().hide_address;
     room->code = code;
     room->version = version;
     room->key = Hex(Random()) + Hex(Random());
-    for (uint8_t& b : room->question) b = uint8_t(Random());
+    FillRandom(room->question.data(), room->question.size());
     if (!hosting) {
         Link host;
         host.id = 1;
         host.token = Random() | 1;
+        FillRandom(host.key.data(), host.key.size());
+        host.cipher = std::make_shared<Cipher>(host.key);
         room->links.push_back(host);
     }
     {
@@ -472,8 +690,8 @@ void AskAddress(Room& r, SOCKET s) {
     sendto(s, reinterpret_cast<const char*>(ask), sizeof ask, 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
 }
 
-bool IsAnswer(const Room& r, const uint8_t* data, size_t size) {
-    return size >= kStunHead && data[0] == 1 && data[1] == 1 && !std::memcmp(data + 8, r.question.data(), r.question.size());
+bool IsAnswer(const Room& r, const uint8_t* data, size_t size, const sockaddr_in& from) {
+    return std::ranges::any_of(r.questioned, [&](const sockaddr_in& a) { return Same(a, from); }) && size >= kStunHead && data[0] == 1 && data[1] == 1 && !std::memcmp(data + 8, r.question.data(), r.question.size());
 }
 
 void UpdateHere(Room& r) {
@@ -493,6 +711,7 @@ void UpdateHere(Room& r) {
     }
     if (std::ranges::equal(here, r.here, Same)) return;
     r.here = std::move(here);
+    for (Link& l : r.links) TryLocal(r, l);
     TellAllWhere(r);
 }
 
@@ -519,33 +738,60 @@ void TakeAnswer(Room& r, const uint8_t* data, size_t size) {
 
 // ---- the ways between the PCs ----
 
-void SendPunch(SOCKET s, PunchKind kind, uint64_t token, const sockaddr_in& to) {
-    Punch p{kPunchMagic, kind, token};
-    sendto(s, reinterpret_cast<const char*>(&p), sizeof p, 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+void SendSealed(const Room& r, Link& l, SOCKET s, const sockaddr_in& to, Sealed kind, const char* data = nullptr, size_t size = 0) {
+    uint8_t packet[sizeof(SealedHead) + kTagSize + 1 + kMostPacket];
+    if (size > kMostPacket) return;
+    SealedHead head{kSealedMagic, l.token, ++l.count};
+    uint8_t *tag = packet + sizeof head, *inside = tag + kTagSize;
+    std::memcpy(packet, &head, sizeof head);
+    inside[0] = uint8_t(kind);
+    if (size) std::memcpy(inside + 1, data, size);
+    if (!l.cipher->Run(true, head, r.hosting, tag, inside, size + 1)) return;
+    int whole = int(inside + 1 + size - packet);
+    sendto(s, reinterpret_cast<const char*>(packet), whole, 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
 }
 
-void TakePunch(Room& r, SOCKET s, const Punch& p, const sockaddr_in& from) {
-    Link* l = r.Find(p.token);
-    if (!l) return;
+// true with a packet for the match, which is left in data
+bool TakeSealed(Room& r, SOCKET s, char* data, size_t& size, sockaddr_in& from) {
+    constexpr size_t kLeast = sizeof(SealedHead) + kTagSize + 1;
+    if (size < kLeast) return false;
+    SealedHead head;
+    std::memcpy(&head, data, sizeof head);
+    Link* l = head.magic == kSealedMagic ? r.Find(head.token) : nullptr;
+    if (!l || !l->willing || !l->counts.IsNew(head.count)) return false;
+    auto *tag = reinterpret_cast<uint8_t*>(data) + sizeof head, *inside = tag + kTagSize;
+    if (!l->cipher->Run(false, head, !r.hosting, tag, inside, size - kLeast + 1)) return false;
+    l->counts.Take(head.count);
     l->Add(from);
     Link::PlaceToTry* place = l->Find(from);
-    if (!place) return;
+    if (!place) return false;
     place->proven = true;
-    if (p.kind == PunchKind::Ask) return SendPunch(s, PunchKind::Answer, p.token, from);
-    if (l->Live() && !Same(l->direct, from)) return;  // the first to answer is the quickest
-    l->direct = from;
-    l->answered = l->used = Clock();
+    l->used = Clock();
+    Sealed kind = Sealed(inside[0]);
+    if (kind == Sealed::Packet) {
+        size -= kLeast;
+        std::memmove(data, inside + 1, size);
+        from = MadeUp(l->id);
+        return true;
+    }
+    if (kind == Sealed::Ask) SendSealed(r, *l, s, from, Sealed::Answer);
+    // the first to answer is the quickest
+    if (kind == Sealed::Answer && (!l->Live() || Same(l->direct, from))) {
+        l->direct = from;
+        l->answered = Clock();
+    }
+    return false;
 }
 
-void KeepWay(Link& l, SOCKET s, int64_t now) {
+void KeepWay(const Room& r, Link& l, SOCKET s, int64_t now) {
     bool live = l.Live();
     if (live != l.was_live) LOGR("online: %u is reached %s", l.id, live ? "directly" : "through the server");
     if (l.was_live && !live) l.since = now;
     l.was_live = live;
     if (now < l.next) return;
     l.next = now + (live ? kCheckEvery : now - l.since < kTryFor ? kTryEvery : kTrySlowly);
-    if (live) return SendPunch(s, PunchKind::Ask, l.token, l.direct);
-    for (const Link::PlaceToTry& p : l.places) SendPunch(s, PunchKind::Ask, l.token, p.address);
+    if (live) return SendSealed(r, l, s, l.direct, Sealed::Ask);
+    for (const Link::PlaceToTry& p : l.places) SendSealed(r, l, s, p.address, Sealed::Ask);
 }
 
 }  // namespace
@@ -606,6 +852,9 @@ void online::Tick(SOCKET s) {
     Room& r = *room;
     std::lock_guard lock(r.lock);
     int64_t now = Clock();
+    if (r.hosting)
+        std::erase_if(r.links, [&](const Link& l) { return !l.number && !l.Live() && now - l.used > kForgetAfter; });
+    if (!r.direct) return;
     if (!r.port) {
         sockaddr_in own{};
         int length = sizeof own;
@@ -616,9 +865,8 @@ void online::Tick(SOCKET s) {
         r.next_question = now + kAskAddressAgain;
         AskAddress(r, s);
     }
-    for (Link& l : r.links) KeepWay(l, s, now);
-    if (r.hosting)
-        std::erase_if(r.links, [&](const Link& l) { return !l.number && !l.Live() && now - l.used > kForgetAfter; });
+    for (Link& l : r.links)
+        if (l.willing) KeepWay(r, l, s, now);
 }
 
 bool online::Send(SOCKET s, const sockaddr_in& to, const char* data, size_t size) {
@@ -627,44 +875,21 @@ bool online::Send(SOCKET s, const sockaddr_in& to, const char* data, size_t size
     std::lock_guard lock(room->lock);
     Link* l = room->At(to);
     if (!l) return true;
-    if (l->Live()) {
-        sendto(s, data, int(size), 0, reinterpret_cast<const sockaddr*>(&l->direct), sizeof l->direct);
-        return true;
-    }
-    std::vector<char> bytes;
-    if (room->hosting) {
-        if (!l->number) return true;
-        bytes.push_back(char(l->number));
-    }
-    bytes.insert(bytes.end(), data, data + size);
-    Queue(*room, false, std::move(bytes));
+    if (l->willing && l->Live()) SendSealed(*room, *l, s, l->direct, Sealed::Packet, data, size);
+    else if (!room->hosting || l->number) QueuePacket(*room, l->number, data, size);
     return true;
 }
 
-bool online::Sort(SOCKET s, const char* data, size_t size, sockaddr_in& from) {
+bool online::Sort(SOCKET s, char* data, size_t& size, sockaddr_in& from) {
     auto room = Current();
-    if (!room) return true;
+    if (!room) return false;
     Room& r = *room;
     std::lock_guard lock(r.lock);
+    if (!r.direct) return false;
     const auto* bytes = reinterpret_cast<const uint8_t*>(data);
-    if (IsAnswer(r, bytes, size)) {
-        TakeAnswer(r, bytes, size);
-        return false;
-    }
-    Punch p{};
-    if (size == sizeof p) std::memcpy(&p, data, sizeof p);
-    if (p.magic == kPunchMagic) {
-        TakePunch(r, s, p, from);
-        return false;
-    }
-    for (Link& l : r.links) {
-        const Link::PlaceToTry* place = l.Find(from);
-        if (!place || !place->proven) continue;
-        l.used = Clock();
-        from = MadeUp(l.id);
-        return true;
-    }
-    return r.hosting && Private(from);  // from the host's own network
+    if (!IsAnswer(r, bytes, size, from)) return TakeSealed(r, s, data, size, from);
+    TakeAnswer(r, bytes, size);
+    return false;
 }
 
 bool online::TakePassed(std::vector<char>& data, sockaddr_in& from) {

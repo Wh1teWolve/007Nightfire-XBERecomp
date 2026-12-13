@@ -3,12 +3,16 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 
+#include "common/heat_haze.h"
 #include "common/options.h"
 #include "d3d/occlusion.h"
 #include "game/bones.h"
+#include "game/feats.h"
 #include "game/scene_pass.h"
+#include "game/space_suit.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -174,6 +178,48 @@ void ApplyLights() {
     d3d::Occlusion(p.data(), gpu::kOcclusionRects + count * 2);
 }
 
+constexpr uint32_t kViews = 0x1F661C;  // the players'
+constexpr uint32_t kViewPosition = 0xB8;
+constexpr int kPlayerViews = 4;
+
+// the player through whose eyes the view is drawn, -1 for others'
+int PlayerOfView() {
+    constexpr float kSame = 0.05f;
+    for (int i = 0; i < kPlayerViews; i++) {
+        uint32_t view = R32(kViews + uint32_t(i) * 4);
+        if (!view) continue;
+        float at[3], seen[3];
+        for (uint32_t c = 0; c < 3; c++) at[c] = G<float>(view + kViewPosition + c * 4);
+        ToView(at, 1, seen);
+        if (std::abs(seen[0]) + std::abs(seen[1]) + std::abs(seen[2]) < kSame) return i;
+    }
+    return -1;
+}
+
+// the player's own shots light the air right before the eye
+void FindBarrel(int player) {
+    constexpr float kNearest = 0.15f;
+    constexpr float kFarthest = 1.8f;
+    constexpr float kAside = 0.8f;
+    uint32_t light = R32(kLights);
+    float found[3] = {};
+    bool firing = false;
+    for (int i = 0; light && i < kMostListed && !firing; i++, light = R32(light + kNextLight)) {
+        if (!Passing(light)) continue;
+        float at[3];
+        for (uint32_t c = 0; c < 3; c++) at[c] = G<float>(light + kLightAt + c * 4);
+        ToView(at, 1, found);
+        firing = found[2] > kNearest && found[2] < kFarthest && std::abs(found[0]) < kAside && std::abs(found[1]) < kAside;
+    }
+    game::HeatBarrel(player, found, firing);
+}
+
+void ApplyHeat() {
+    int player = PlayerOfView();
+    FindBarrel(player);
+    game::ApplyHaze(game::BasePassParams(), player, [](const float (&world)[3], float* out) { ToView(world, 1, out); });
+}
+
 }  // namespace
 
 void game::ToView(const float (&world)[3], float w, float* out) {
@@ -193,14 +239,16 @@ game::PassParams game::BasePassParams() {
         0, 1 / G<float>(kProjectionScale)};
 }
 
-// an explosion, cdecl
+// an explosion, cdecl (what went off, ...)
 X86_EXTERN_FUNC(__imp__sub_000690A0);
 X86_FUNC(sub_000690A0) {
     uint32_t at = R32(ctx.esp + kExplosionAt);
+    game::SawBurst(R32(ctx.esp + 4), at);
     float radius = G<float>(ctx.esp + kExplosionRadius);
     if (at && radius > 0) {
         AddExplosion(at, radius);
         float place[3] = {G<float>(at), G<float>(at + 4), G<float>(at + 8)};
+        game::AddHeat(place, radius);
         game::BlastBodies(ctx, place, radius);
     }
     __imp__sub_000690A0(ctx, base);
@@ -212,7 +260,9 @@ X86_FUNC(sub_000DA890) {
     uint16_t list = kernel::R16(ctx.esp + 8);
     __imp__sub_000DA890(ctx, base);
     if (list == kAdditiveList && game::Opt().water && Perspective()) game::ApplySurfaces(ctx, true);
+    if (list == kAdditiveList && game::Opt().heat_haze && Perspective()) ApplyHeat();
     if (list != kOpaqueList || !Perspective()) return;
+    game::SeeThroughVisor(game::BasePassParams(), PlayerOfView());
     if (game::Opt().ambient_occlusion) ApplyOcclusion();
     if (game::Opt().contact_shadows) ApplyContactShadows();
     if (game::Opt().shot_lights) ApplyLights();

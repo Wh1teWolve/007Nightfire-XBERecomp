@@ -20,11 +20,14 @@
 #include <string>
 #include <vector>
 
+#include "common/match_slots.h"
 #include "core/log.h"
 #include "common/resources.h"
+#include "game/pc_content.h"
 #include "game/pc_maps.h"
 #include "game/pc_sight.h"
 #include "game/ravine.h"
+#include "game/weapon_sets.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -114,7 +117,7 @@ constexpr float kCrushReach = 0.45f;
 constexpr uint32_t kModel = 0xB4, kModelLow = 0x1C, kModelHigh = 0x28;
 constexpr uint8_t kDoorKind = 0x1C, kStill = 1;  // up to it: what just stands there
 constexpr uint32_t kPlayer = 0x1F6654;
-constexpr uint32_t kBots = 0x262814, kBotSize = 48, kBotCount = 0x260048;
+constexpr uint32_t kBots = match_slots::kComputerObjects, kBotSize = match_slots::kSize, kBotCount = match_slots::kComputerCount;
 
 std::string g_name;
 std::vector<uint8_t> g_file;
@@ -191,7 +194,7 @@ uint32_t Rows() {
 }
 
 bool IsBot(uint32_t thing) {
-    for (uint32_t i = 0; i < R32(kBotCount) && i < 8; i++)
+    for (uint32_t i = 0; i < R32(kBotCount) && i < match_slots::kComputers; i++)
         if (R32(kBots + i * kBotSize) == thing) return true;
     return false;
 }
@@ -384,6 +387,12 @@ bool game::SetPcMapNumber(uint32_t number) {
     return here;
 }
 
+uint32_t game::PcMapsHere() {
+    uint32_t maps = 0;
+    for (uint32_t i : Offered()) maps |= 1u << i;
+    return maps;
+}
+
 uint32_t game::PcMapNumber() {
     for (uint32_t i = 0; i < kMapCount; i++) {
         if (g_name == kMaps[i].file) return i + 1;
@@ -424,7 +433,7 @@ X86_FUNC(sub_00087460) {
 X86_EXTERN_FUNC(__imp__sub_00087790);
 X86_FUNC(sub_00087790) {
     uint32_t list = R32(ctx.esp + 8), message = R32(ctx.esp + 16);
-    if (Offered().empty() || !Rows()) {
+    if (game::PcContent() < game::kPcMaps || !Rows()) {
         __imp__sub_00087790(ctx, base);
         return;
     }
@@ -547,14 +556,15 @@ X86_FUNC(sub_0002C5B0) {
 X86_EXTERN_FUNC(__imp__sub_000A84D0);
 X86_FUNC(sub_000A84D0) {
     uint32_t pickup = R32(ctx.esp + 4), own = pickup ? R32(pickup + kOwn) : 0;
+    if (own) game::LightPickup(pickup, own);
     auto there = [&] { return G<uint16_t>(own + kPickupState) == 1 && !(R32(pickup + kRemoved) & 0x10); };
     if (!g_name.empty() && own && there()) {
-        std::array<uint32_t, 10> who = {};
+        std::array<uint32_t, match_slots::kAll> who = {};
         for (uint32_t i = 0; i < 4; i++) {
             uint32_t t = R32(kPlayer + i * 4);
             if (t && G<uint16_t>(t + kDoorState) == 1 && G<uint8_t>(t + kThingKind) != 0x12) who[i] = t;
         }
-        for (uint32_t i = 0; i < 6 && i < R32(kBotCount); i++) {
+        for (uint32_t i = 0; i < match_slots::kComputers && i < R32(kBotCount); i++) {
             uint32_t t = R32(kBots + i * kBotSize), o = t ? R32(t + kOwn) : 0;
             if (!o || G<uint8_t>(t + kThingKind) == 0x11 || (G<uint8_t>(t + 0xDA) & 1)) continue;
             uint32_t flags = R32(o + kBotFlags);

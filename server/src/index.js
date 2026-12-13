@@ -1,26 +1,66 @@
-// Rooms for online play: introduces the PCs of a match to each other by a six letter code, and passes their packets on
+// Rooms for online play: introduces the PCs of a match to each other by a code of letters, and passes their packets on
 // while they cannot reach each other directly. One Durable Object a room. The other end is src/common/online.cpp.
 //
 // A text message is a word, a guest's number (to and from the host only) and the rest; a binary one is a packet, with
-// the guest's number as its first byte to and from the host.
+// the guest's number as its first byte to and from the host. A host's whose first byte is 0 is for several guests: each
+// part is a guest's number, its size in two bytes and that many bytes, and a guest gets its parts as size and bytes.
+//
+// Nobody is told anyone's address by the server itself: the PCs do that, and only if both allow it.
 import { DurableObject } from "cloudflare:workers";
 
 const kLetters = "BCDFGHJKLMNPQRSTVWXZ"; // those of the game's codename keyboard, and no words
-const kCodeLength = 6;
-const kMostGuests = 6;
-const kMostPacket = 1401;
+const kCodeLength = 8, kOldCodeLength = 6; // copies from before 2026-12-13 know only the short ones
+const kMostGuests = 7; // with the host, the people a match may have
+const kMostMessage = 12_288;
 const kMostText = 512;
-const kMostEachSecond = 1200; // of one PC's messages
+const kMostEachSecond = 1200, kMostGuestEachSecond = 300; // of one PC's messages
+const kMostTextEachSecond = 10;
+const kMostBytesEachSecond = 512 * 1024;
+const kMostVersion = 32;
+const kLastNumber = 250;
 const kHostAwayFor = 60_000; // ms the room waits for its host to come back
 
 const kGone = 4000, kFull = 4001, kVersion = 4002, kTaken = 4003, kTooMuch = 4004;
 
-function newCode() {
-  const bytes = crypto.getRandomValues(new Uint8Array(kCodeLength));
-  return Array.from(bytes, (b) => kLetters[b % kLetters.length]).join("");
+function newCode(length) {
+  let code = "";
+  while (code.length < length) {
+    const [byte] = crypto.getRandomValues(new Uint8Array(1));
+    if (byte < 240) code += kLetters[byte % kLetters.length]; // every letter as likely as another
+  }
+  return code;
 }
 
-const isCode = (code) => code?.length === kCodeLength && [...code].every((c) => kLetters.includes(c));
+const isCode = (code) =>
+  (code?.length === kCodeLength || code?.length === kOldCodeLength) && [...code].every((c) => kLetters.includes(c));
+
+// whether one address asks too often, as one that guesses codes does; IPv6 gives a home many
+async function asksTooOften(request, env) {
+  const ip = request.headers.get("CF-Connecting-IP") ?? "";
+  const home = ip.includes(":") ? ip.split(":").slice(0, 4).join(":") : ip;
+  const { success } = (await env.ASKS?.limit({ key: home })) ?? { success: true };
+  return !success;
+}
+
+function* parts(bytes, at, head) {
+  while (at + head + 2 <= bytes.length) {
+    const size = bytes[at + head] | (bytes[at + head + 1] << 8);
+    const end = at + head + 2 + size;
+    if (!size || end > bytes.length) return;
+    yield { number: bytes[at], sized: bytes.subarray(at + head, end) };
+    at = end;
+  }
+}
+
+function joined(pieces) {
+  const all = new Uint8Array(pieces.reduce((sum, p) => sum + p.length, 0));
+  let at = 0;
+  for (const piece of pieces) {
+    all.set(piece, at);
+    at += piece.length;
+  }
+  return all;
+}
 
 export default {
   async fetch(request, env) {
@@ -28,9 +68,12 @@ export default {
     const [, role, given] = url.pathname.split("/");
     if (role !== "host" && role !== "join") return new Response("Nightfire online rooms\n");
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response(null, { status: 426 });
+    if (request.headers.has("Origin")) return new Response(null, { status: 403 }); // a web page, not the game
     if (role === "join" && !isCode(given)) return new Response(null, { status: 404 });
+    if ((request.headers.get("X-Version") ?? "").length > kMostVersion) return new Response(null, { status: 400 });
+    if (await asksTooOften(request, env)) return new Response(null, { status: 429 });
     // a host that lost its connection asks for its old code
-    const code = isCode(given) ? given : newCode();
+    const code = isCode(given) ? given : newCode(request.headers.has("X-Long-Code") ? kCodeLength : kOldCodeLength);
     const to = new URL(`https://room/${role}/${code}`);
     return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(new Request(to, request));
   },
@@ -85,8 +128,9 @@ export class Room extends DurableObject {
     if (room.version !== version) return refuse(kVersion);
     if (this.guests().length >= kMostGuests) return refuse(kFull);
     // a number is not given again while there are others: its packets may still be on their way
-    const number = room.next;
-    await this.ctx.storage.put("room", { ...room, next: (number % 250) + 1 });
+    let number = room.next;
+    while (this.guest(number)) number = (number % kLastNumber) + 1;
+    await this.ctx.storage.put("room", { ...room, next: (number % kLastNumber) + 1 });
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, ["guest"]);
     server.serializeAttachment({ number, here: "" });
@@ -100,30 +144,34 @@ export class Room extends DurableObject {
     if (here) host.send(`here ${number} ${here}`);
   }
 
-  tooMuch(socket) {
+  tooMuch(socket, number, message) {
     const second = Math.floor(Date.now() / 1000);
-    const rate = this.rates.get(socket);
-    if (rate?.second !== second) {
-      this.rates.set(socket, { second, count: 1 });
-      return false;
-    }
-    return ++rate.count > kMostEachSecond;
+    let rate = this.rates.get(socket);
+    if (rate?.second !== second) this.rates.set(socket, (rate = { second, count: 0, texts: 0, bytes: 0 }));
+    rate.count++;
+    rate.texts += typeof message === "string" && number ? 1 : 0;
+    rate.bytes += message.byteLength ?? message.length;
+    return (
+      rate.count > (number ? kMostGuestEachSecond : kMostEachSecond) ||
+      rate.texts > kMostTextEachSecond ||
+      rate.bytes > kMostBytesEachSecond
+    );
   }
 
   webSocketMessage(socket, message) {
-    if (this.tooMuch(socket)) return socket.close(kTooMuch);
     const { number } = socket.deserializeAttachment();
+    if (this.tooMuch(socket, number, message)) return socket.close(kTooMuch);
     if (typeof message === "string") return this.takeText(socket, number, message);
-    if (message.byteLength > kMostPacket || message.byteLength < 2) return;
-    if (number === 0) {
-      const bytes = new Uint8Array(message);
-      this.guest(bytes[0])?.send(bytes.subarray(1));
-      return;
+    if (message.byteLength > kMostMessage || message.byteLength < 2) return;
+    const bytes = new Uint8Array(message);
+    if (number) return this.host()?.send(joined([Uint8Array.of(number), bytes]));
+    if (bytes[0]) return this.guest(bytes[0])?.send(bytes.subarray(1));
+    const byGuest = new Map();
+    for (const part of parts(bytes, 1, 1)) {
+      if (!byGuest.has(part.number)) byGuest.set(part.number, []);
+      byGuest.get(part.number).push(part.sized);
     }
-    const passed = new Uint8Array(message.byteLength + 1);
-    passed[0] = number;
-    passed.set(new Uint8Array(message), 1);
-    this.host()?.send(passed);
+    for (const [to, pieces] of byGuest) this.guest(to)?.send(joined(pieces));
   }
 
   takeText(socket, number, text) {

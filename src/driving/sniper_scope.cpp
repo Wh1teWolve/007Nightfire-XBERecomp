@@ -4,15 +4,12 @@
 // queued; the long lines are the game's plain quads and sharp as they are. The rings' places were cut to a whole pixel
 // of the console's frame from a middle that wavers around one, so they twitched by one against the lines; they go to the nearest.
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <map>
 #include <utility>
 
-#include "app/app.h"
-#include "common/options.h"
+#include "driving/picture.h"
 #include "driving/prompts.h"
-#include "gpu/fsr.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -21,6 +18,10 @@ namespace {
 using kernel::G;
 using kernel::R32;
 using kernel::W32;
+using driving::In;
+using driving::kReferenceTo;
+using driving::kRendererSheets;
+using driving::Picture;
 
 constexpr uint32_t kHud = 0x23F44C;  // pointer
 // HUD: its images, pointers
@@ -28,8 +29,7 @@ constexpr uint32_t kDialMark = 0xA0;
 constexpr uint32_t kRingQuarter = 0xA4;
 constexpr uint32_t kMiddleRing = 0x288;
 constexpr uint32_t kMiddle = 0x380;  // the scope's on the frame, x and y
-// the HUD's renderer: its sheets' texture references, and the scale images are drawn at
-constexpr uint32_t kRendererSheets = 0x10;
+// the HUD's renderer: the scale images are drawn at
 constexpr uint32_t kRendererScale = 0x80;  // x and y
 // image: its part of the sheet, floats of 1, its width on the frame, and the sheet's place in the renderer
 constexpr uint32_t kImageLeft = 0x30;  // then its right, top and bottom
@@ -38,30 +38,12 @@ constexpr uint32_t kImageSheet = 0x4C;
 constexpr float kMiddleRoom = 1;  // texels: the game's middle ring is cut off by its image's sides, ours has room
 constexpr float kImageInset = 1.0f / 512;  // 0x193E34: what the draw leaves out of each side
 constexpr float kSheet = 256;
-constexpr float kFrameHeight = 480;
-
-// texture reference: what it refers to, which has the D3DTexture
-constexpr uint32_t kReferenceSize = 0x4C;
-constexpr uint32_t kReferenceSelf = 0x48;  // pointer to itself
-constexpr uint32_t kReferenceTo = 0x40;
-constexpr uint32_t kReferencePalette = 0x38;
-constexpr uint32_t kSharedSize = 0x34;
-constexpr uint32_t kSharedTexture = 0x28;
 
 struct Area {
     float x0, y0, x1, y1;  // texels of the sheet
 };
 
-// a picture made: the reference to draw it by
-struct Made {
-    uint32_t reference = 0;
-    uint32_t texture = 0;
-    uint32_t w = 0, h = 0;
-};
-std::map<std::pair<uint32_t, int>, Made> g_made;  // by the image's place in the HUD and the screen's scale
-
-// how much of a pixel is within a shape whose edge passes its middle at distance 0 and is in by d pixels
-float In(float d) { return std::clamp(d + 0.5f, 0.0f, 1.0f); }
+std::map<std::pair<uint32_t, int>, Picture> g_made;  // by the image's place in the HUD and the screen's scale
 
 // The alpha at a place on the sheet, k pixels a texel: the game's shapes, measured off it.
 float RingAt(float x, float y, float k) {
@@ -92,70 +74,16 @@ float MarkAt(float x, float y, float k) {
     return in;
 }
 
-float AlphaAt(uint32_t kind, float x, float y, float k) {
+float ShapeAt(uint32_t kind, float x, float y, float k) {
     if (kind == kRingQuarter) return RingAt(x, y, k);
     return kind == kMiddleRing ? MiddleAt(x, y, k) : MarkAt(x, y, k);
 }
 
-// where the console keeps a texel: the bits of x and y interleaved, the longer side's last ones on top
-uint32_t Swizzled(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
-    uint32_t out = 0;
-    int bit = 0;
-    for (uint32_t b = 1; b < w || b < h; b <<= 1) {
-        if (b < w) out |= (x & b ? 1u : 0u) << bit++;
-        if (b < h) out |= (y & b ? 1u : 0u) << bit++;
-    }
-    return out;
-}
-
-// white, with the shape in its alpha; under two of its texels to a pixel of the screen, so that it needs no levels
-Made Make(uint32_t kind, const Area& area, float k) {
-    constexpr uint32_t kOwnedTexture = 0x00040001;  // a texture, one reference
-    constexpr uint32_t kA8R8G8B8 = 0x06;
-    constexpr uint32_t kTwoDimensions = 0x29;
-    constexpr uint32_t kLargest = 4096;
-    auto side = [&](float texels) { return std::clamp(std::bit_ceil(uint32_t(std::ceil(texels * k))), 8u, kLargest); };
-    Made made;
-    made.w = side(area.x1 - area.x0), made.h = side(area.y1 - area.y0);
-    uint32_t texels = mem::AllocSystem(made.w * made.h * 4, 0x1000);
-    made.texture = mem::AllocSystem(20);
-    made.reference = mem::AllocSystem(kReferenceSize + kSharedSize);
-    if (!texels || !made.texture || !made.reference) return {};
-    uint32_t* out = &G<uint32_t>(texels);
-    for (uint32_t y = 0; y < made.h; y++) {
-        float v = std::lerp(area.y0, area.y1, (float(y) + 0.5f) / float(made.h));
-        for (uint32_t x = 0; x < made.w; x++) {
-            float u = std::lerp(area.x0, area.x1, (float(x) + 0.5f) / float(made.w));
-            uint32_t alpha = uint32_t(std::lround(AlphaAt(kind, u, v, k) * 255));
-            out[Swizzled(x, y, made.w, made.h)] = alpha << 24 | 0xFFFFFF;
-        }
-    }
-    W32(made.texture, kOwnedTexture);
-    W32(made.texture + 4, mem::PhysicalFromVirtual(texels));
-    W32(made.texture + 8, 0);
-    uint32_t sizes = uint32_t(std::countr_zero(made.w)) << 20 | uint32_t(std::countr_zero(made.h)) << 24;
-    W32(made.texture + 12, kA8R8G8B8 << 8 | kTwoDimensions | 1 << 16 | sizes);
-    W32(made.texture + 16, 0);
-    return made;
-}
-
-// the game's reference to the sheet, to our texture in its place
-void Refer(const Made& made, uint32_t sheet) {
-    uint32_t shared = made.reference + kReferenceSize;
-    for (uint32_t i = 0; i < kReferenceSize; i += 4) W32(made.reference + i, R32(sheet + i));
-    for (uint32_t i = 0; i < kSharedSize; i += 4) W32(shared + i, R32(R32(sheet + kReferenceTo) + i));
-    W32(made.reference + kReferenceSelf, made.reference);
-    W32(made.reference + kReferenceTo, shared);
-    W32(made.reference + kReferencePalette, 0);
-    W32(shared + kSharedTexture, made.texture);
-}
-
-// pixels of the target the HUD draws on to a pixel of its frame
-float ScreenScale() {
-    float scale = app::RenderScale(uint32_t(kFrameHeight));
-    // with FSR the scene alone is smaller
-    if (game::Opt().fsr && fsr::Upscaling()) scale *= 100.0f / float(app::Get().render_percent);
-    return scale;
+// the shape over its part of the sheet, k pixels a texel; under two of its texels to a pixel of the screen
+Picture Make(uint32_t kind, const Area& area, float k) {
+    return driving::MakePicture((area.x1 - area.x0) * k, (area.y1 - area.y0) * k, [&](float u, float v) {
+        return ShapeAt(kind, std::lerp(area.x0, area.x1, u), std::lerp(area.y0, area.y1, v), k);
+    });
 }
 
 }  // namespace
@@ -178,7 +106,7 @@ X86_FUNC(sub_000D69A0) {
               (sides[3] - kImageInset) * kSheet};
     float* size = &G<float>(image + kImageWidth);
     float scale[2] = {G<float>(renderer + kRendererScale), G<float>(renderer + kRendererScale + 4)};
-    float k = std::fabs(size[0] * scale[0]) / (area.x1 - area.x0) * ScreenScale();
+    float k = std::fabs(size[0] * scale[0]) / (area.x1 - area.x0) * driving::ScreenScale();
     if (!sheet || !R32(sheet + kReferenceTo) || area.x1 <= area.x0 || area.y1 <= area.y0 || !(k > 0)) {
         return __imp__sub_000D69A0(ctx, base);
     }
@@ -195,10 +123,10 @@ X86_FUNC(sub_000D69A0) {
         area = {area.x0 - grow_x, area.y0 - grow_y, area.x1 + grow_x, area.y1 + grow_y};
     }
     auto [it, fresh] = g_made.try_emplace({kind, int(std::lround(k * 64))});
-    Made& made = it->second;
+    Picture& made = it->second;
     if (fresh) made = Make(kind, area, k);
     if (!made.reference) return __imp__sub_000D69A0(ctx, base);
-    Refer(made, sheet);
+    driving::ReferLike(made, sheet);
     float was[4];
     std::copy_n(sides, 4, was);
     // all of ours, to the middle of its outer texels

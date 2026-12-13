@@ -7,14 +7,23 @@
 #include <unordered_map>
 
 #include "common/aspect.h"
+#include "common/match_slots.h"
 #include "common/options.h"
 #include "common/save_keep.h"
+#include "game/damage_marker.h"
 #include "game/fpsfixes/animated_textures.h"
+#include "game/gadget_screens.h"
 #include "game/health_bar.h"
+#include "game/lan_match.h"
 #include "game/name_colours.h"
+#include "game/pause_dancer.h"
 #include "game/pc_guns.h"
 #include "game/photo_mode.h"
+#include "game/flight_view.h"
+#include "game/results_screen.h"
+#include "game/scope_pictures.h"
 #include "game/sharp_hud.h"
+#include "game/space_suit.h"
 #include "game/weapon_sets.h"
 #include "xdk/hle.h"
 
@@ -289,6 +298,7 @@ X86_FUNC(sub_000B4B60) {
     uint32_t controller = ctx.eax;
     uint32_t item = ctx.esi;
     __imp__sub_000B4B60(ctx, base);
+    game::LeaveMissileView(controller);
     if (item) {
         game::MarkSharp(item, game::Sharp::Crosshair);
         game::OwnCrosshair(item, uint32_t(kernel::G<int8_t>(controller + kControllerPlayer)));
@@ -302,10 +312,26 @@ X86_FUNC(sub_000B4B60) {
 
 // the HUD's panels that place world markers, cdecl (player, slot, descriptor)
 X86_EXTERN_FUNC(__imp__sub_000B4760);
-X86_FUNC(sub_000B4760) { PlaceMarkers(ctx, base, __imp__sub_000B4760, kCenter); }
+X86_FUNC(sub_000B4760) {
+    uint32_t controller = kernel::R32(ctx.esp + 4), slot = kernel::R32(ctx.esp + 8);
+    PlaceMarkers(ctx, base, __imp__sub_000B4760, kCenter);
+    if (controller && slot) game::FlightFrame(controller, slot, true);
+}
+
+// the view from a helicopter or a tank driven by remote, as the missile's
+X86_EXTERN_FUNC(__imp__sub_000B3FF0);
+X86_FUNC(sub_000B3FF0) {
+    uint32_t controller = kernel::R32(ctx.esp + 4), slot = kernel::R32(ctx.esp + 8);
+    __imp__sub_000B3FF0(ctx, base);
+    if (controller && slot) game::FlightFrame(controller, slot, false);
+}
 
 X86_EXTERN_FUNC(__imp__sub_000B4330);
-X86_FUNC(sub_000B4330) { PlaceMarkers(ctx, base, __imp__sub_000B4330, kCenter); }
+X86_FUNC(sub_000B4330) {
+    uint32_t controller = kernel::R32(ctx.esp + 4), slot = kernel::R32(ctx.esp + 8);
+    PlaceMarkers(ctx, base, __imp__sub_000B4330, kCenter);
+    if (controller && slot) game::SuitFrame(controller, slot);
+}
 
 X86_EXTERN_FUNC(__imp__sub_000B1F90);
 X86_FUNC(sub_000B1F90) {
@@ -318,6 +344,9 @@ X86_FUNC(sub_000B1F90) {
     uint32_t items = has ? kernel::R32(slot + kSlotItems) : 0;
     uint32_t marker = items ? kernel::R32(items + kGrappleMarker * 4) : 0;
     if (!marker) return;
+    constexpr uint32_t kItemLayer = 0x38;
+    constexpr uint8_t kHidden = 0xFF;
+    game::SeeGrapplePoint(player, kernel::G<uint8_t>(marker + kItemLayer) != kHidden);
     game::MarkSharp(marker, game::Sharp::GrapplePoint);
     std::lock_guard<std::mutex> lock(g_lock);
     g_markers[marker] = kRight;
@@ -330,9 +359,15 @@ namespace {
 // slot: the items the panel adds, as many as its descriptor's +0x16; a name may be another item next frame
 constexpr uint32_t kSlotAdded = 0x04;
 constexpr uint32_t kDescriptorAdded = 0x16;
+constexpr uint32_t kViewTop = 0xE4, kViewHeight = 0xFC;
 constexpr uint32_t kNameHalfWidth = 0x54;  // from the stack pointer at 0xB5A11, the name's item in ecx
 constexpr uint32_t kTargetWidth = 0x20;    // from the stack pointer at 0xB5BB9, the target's item in esi
 int g_names_view = 0;  // the player whose names 0xB54D0 places
+struct Name {
+    uint32_t item, object;
+    float half;  // its width's, whole
+};
+std::vector<Name> g_names;  // those it has placed this time
 
 void CenterOnWorld(uint32_t item, float half) {
     if (!item) return;
@@ -344,9 +379,52 @@ void CenterOnWorld(uint32_t item, float half) {
     g_markers[item] = kCenter;
 }
 
+float Lowered(uint32_t object) {
+    constexpr uint32_t kData = 0xBC, kEyeDrop = 0x89C;
+    for (uint32_t i = 0; i < match_slots::kPeople; i++)
+        if (object == kernel::R32(match_slots::kObjects + i * match_slots::kSize) && kernel::R32(object + kData))
+            return std::clamp(kernel::G<float>(kernel::R32(object + kData) + kEyeDrop), 0.0f, 0.6f);
+    return game::LanCrouch(object);
+}
+
+// The game puts a name on the middle of its player, always as large. Here it stands over the head, and gets smaller as
+// the player does on the screen.
+void NamesOverHeads(X86Context& ctx) {
+    constexpr uint32_t kProject = 0xDB230;  // cdecl (place, out, view): out is x, y from the view's bottom, how far ahead
+    constexpr uint32_t kPosition = 0x24, kItemScale = 0x3C;
+    constexpr float kOverMiddle = 0.94f;     // metres
+    constexpr float kWhole = 60;             // the pixels from the middle to the name at which it has its full size
+    constexpr float kLeast = 0.5f, kHigh = 13;  // the least of that size, and the letters' height
+    uint32_t view = kernel::R32(kViews + uint32_t(g_names_view) * 4);
+    if (!view || g_names.empty()) return;
+    static const uint32_t place = mem::AllocSystem(24);
+    const X86Context before = ctx;
+    auto project = [&](const float (&at)[3], float& x, float& y) {
+        std::memcpy(&kernel::G<float>(place), at, sizeof at);
+        bool ahead = int16_t(kernel::CallGuest(ctx, kProject, {place, place + 12, uint32_t(g_names_view)})) > 0;
+        x = kernel::G<float>(place + 12);
+        y = kernel::G<float>(place + 16);
+        return ahead;
+    };
+    for (const Name& n : g_names) {
+        float at[3], x, y, middle_x, middle_y;
+        std::memcpy(at, &kernel::G<float>(n.object + kPosition), sizeof at);
+        bool ahead = project(at, middle_x, middle_y);
+        at[1] += kOverMiddle - Lowered(n.object);
+        if (!ahead || !project(at, x, y)) continue;
+        float scale = std::clamp(std::hypot(x - middle_x, y - middle_y) / kWhole, kLeast, 1.0f);
+        float high = kernel::G<float>(view + kViewHeight);
+        y = std::clamp(y, 4.0f, high - kHigh * scale - 2);
+        kernel::G<float>(n.item + kItemScale) = kernel::G<float>(n.item + kItemScale + 4) = scale;
+        kernel::G<int16_t>(n.item + kItemX) = int16_t(std::lround(kernel::G<float>(view + kViewLeft) + x - n.half * scale));
+        kernel::G<int16_t>(n.item + kItemY) = int16_t(std::lround(kernel::G<float>(view + kViewTop) + high - y));
+        CenterOnWorld(n.item, n.half * scale);
+    }
+    ctx = before;
+}
+
 // 0xB2750, cdecl (item, player), puts a panel's item within the player's view, off the sides of the screen but not off
 // the line between two views, where the panels of both met. The view it goes by is made smaller there.
-constexpr uint32_t kViewTop = 0xE4;
 constexpr uint32_t kViewBottom = 0xE8;
 constexpr float kOffLine = 10;
 
@@ -486,17 +564,22 @@ X86_FUNC(sub_000B54D0) {
     g_names_view = controller ? kernel::G<int8_t>(controller + kControllerPlayer) : 0;
     SizeRadar(slot);
     // each profile has its own setting, 0 for no radar; the match's stands in for it
-    constexpr uint32_t kOwnRadar = 0x25FE60, kProfileSize = 0x30;
+    constexpr uint32_t kOwnRadar = match_slots::kRadars, kProfileSize = match_slots::kSize;
     uint32_t setting = kOwnRadar + uint32_t(g_names_view) * kProfileSize;
     uint32_t own = kernel::R32(setting);
     kernel::W32(setting, game::RadarShown());
+    g_names.clear();
     __imp__sub_000B54D0(ctx, base);
+    NamesOverHeads(ctx);
     kernel::W32(setting, own);
     game::ColourNames(uint32_t(g_names_view), added, count);
     MarkRadar(slot, added, count);
 }
 
-void NameOnWorld(X86Context& ctx, uint8_t*) { CenterOnWorld(ctx.ecx, kernel::G<float>(ctx.esp + kNameHalfWidth)); }
+// edi: its player's slot, as the arrays' offset
+void NameOnWorld(X86Context& ctx, uint8_t*) {
+    g_names.push_back({ctx.ecx, kernel::R32(match_slots::kObjects + ctx.edi), kernel::G<float>(ctx.esp + kNameHalfWidth)});
+}
 
 void TargetOnWorld(X86Context& ctx, uint8_t*) {
     CenterOnWorld(ctx.esi, kernel::G<float>(ctx.esp + kTargetWidth) / 2);
@@ -572,6 +655,7 @@ X86_FUNC(sub_000CEC90) {
 
 X86_EXTERN_FUNC(__imp__sub_000D9410);
 X86_FUNC(sub_000D9410) {
+    game::DrawVisor();
     game::EndScene();  // TAA resolves the scene before a 2D layer goes over it
     uint32_t args[kLayerArgs];
     for (uint32_t i = 0; i < kLayerArgs; i++) args[i] = kernel::R32(ctx.esp + 4 + i * 4);
@@ -587,7 +671,10 @@ X86_FUNC(sub_000D9410) {
     auto sharp = [&](uint32_t i) { return game::SharpItem(kernel::R32(args[kArgItems] + i * 4)); };
     bool runs = game::Wide();
     for (uint32_t i = first; i < end && !runs; i++) runs = sharp(i) != game::Sharp::No;
-    if (!narrowed || !runs || first >= end) return __imp__sub_000D9410(ctx, base);
+    if (!narrowed || !runs || first >= end) {
+        __imp__sub_000D9410(ctx, base);
+        return game::DrawDamageMarker(ctx, index);
+    }
     // runs of items with one anchor: each call flushes its sprites before it returns
     uint32_t ret = kernel::R32(ctx.esp);
     g_view = args[kArgView];
@@ -620,6 +707,7 @@ X86_FUNC(sub_000D9410) {
     g_view = 0;
     g_marker = false;
     g_sharp = game::Sharp::No;
+    game::DrawDamageMarker(ctx, index);
 }
 
 // an auto item takes its side from the first sprites it flushes; the sprites' animated textures read their own clock
@@ -663,6 +751,7 @@ X86_FUNC(sub_000E6790) {
         Narrow(ctx);
         return __imp__sub_000E6790(ctx, base);
     }
+    if (game::AnimateResults(ctx) || game::DrawDancer(ctx)) return;
     if (!g_view) return __imp__sub_000E6790(ctx, base);
     float left = kernel::G<float>(g_view + kViewLeft);
     float right = kernel::G<float>(g_view + kViewRight);
@@ -676,6 +765,7 @@ X86_FUNC(sub_000E6790) {
         if (DrawnSharp(ctx)) return;
         return __imp__sub_000E6790(ctx, base);
     }
+    if (g_sharp == game::Sharp::Hidden && DrawnSharp(ctx)) return;
     bool at_left = x <= left + kSlack;
     bool at_right = x + w >= right - kSlack;
     // the menus stay 4:3, so a picture at one side of the frame narrows with the rest

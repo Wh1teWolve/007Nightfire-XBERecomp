@@ -3,5 +3,7 @@
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",
   "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  // new connections from one address, so that codes cannot be guessed
+  "ratelimits": [{ "name": "ASKS", "namespace_id": "1", "simple": { "limit": 20, "period": 60 } }],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
 }

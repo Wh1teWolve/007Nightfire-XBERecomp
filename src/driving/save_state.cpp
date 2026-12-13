@@ -5,6 +5,7 @@
 
 #include <atomic>
 
+#include "common/achievements.h"
 #include "common/save_state.h"
 #include "kernel/kernel.h"
 
@@ -24,7 +25,9 @@ std::atomic<kernel::Thread*> g_main{nullptr};  // which runs the frames, its sle
 void driving::StateFrame(X86Context& ctx) {
     g_main = kernel::Current();
     uint32_t player = R32(kPlayer);
-    game::StateFrame(ctx, player && G<float>(player + kPlayerHealth) > 0.0f, true);
+    float health = player ? G<float>(player + kPlayerHealth) : 0;
+    game::WatchForDeath(player, health);
+    game::StateFrame(ctx, health > 0, true);
 }
 
 // SleepEx, stdcall (ms, alertable)

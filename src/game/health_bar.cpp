@@ -5,6 +5,9 @@
 // also shows the actions' icons, what was picked up and the red flashes of damage.
 #include "game/health_bar.h"
 
+#include <algorithm>
+
+#include "common/match_slots.h"
 #include "common/options.h"
 #include "game/bar_art.h"
 #include "game/sharp_hud.h"
@@ -50,7 +53,16 @@ constexpr int kWidth = game::kBarArtWidth, kHeight = game::kBarArtHeight;
 constexpr uint32_t kPlayerHud = 0x770;   // controller: its HUD
 constexpr uint32_t kDamageFlash = 0x8F8;  // controller: a byte, what is left of it
 
+constexpr uint32_t kPlayer = 0x8DE;       // a signed byte
+constexpr uint32_t kHealthLeft = 0x824;   // float, of 100 and the player's handicap
+constexpr uint32_t kArmourLeft = 0x840;   // float, of 50
+constexpr uint32_t kHandicaps = match_slots::kHandicaps;  // by player, an int
+constexpr uint32_t kProfileSize = match_slots::kSize;
+
 bool Single() { return R32(kMultiplayer) == 0; }
+bool Modern() { return Single() ? game::Opt().health_bar >= 2 : game::Opt().health_bar_multiplayer >= 1; }
+// in single player: in place of the wheel
+bool LineChosen() { return game::Opt().health_bar != 0; }
 uint32_t SlotAt(uint32_t hud, uint32_t index) { return hud + kSlots + index * kSlotSize; }
 uint32_t Item(uint32_t slot, uint32_t index) {
     uint32_t items = R32(slot + kSlotItems);
@@ -92,7 +104,7 @@ X86_FUNC(sub_000B6190) {
     uint32_t controller = R32(ctx.esp + 4);
     uint32_t hud = controller ? R32(controller + kPlayerHud) : 0;
     if (hud && HasBar(hud)) {
-        bool on = game::Opt().health_bar && game::LoadBarArt(ctx);
+        bool on = LineChosen() && (Modern() || game::LoadBarArt(ctx));
         bool shown = on && G<uint8_t>(SlotAt(hud, kWheelSlot) + kSlotShown);
         G<uint8_t>(SlotAt(hud, kBarSlot) + kSlotShown) = shown;
     }
@@ -104,20 +116,42 @@ X86_EXTERN_FUNC(__imp__sub_000B2B50);
 X86_FUNC(sub_000B2B50) {
     uint32_t slot = R32(ctx.esp + 8);
     __imp__sub_000B2B50(ctx, base);
-    bool on = game::Opt().health_bar && game::BarTexture(game::BarPart::Frame);
+    bool on = LineChosen() && (Modern() || game::BarTexture(game::BarPart::Frame));
     if (!on || !Single() || R32(slot) != kWheelPanel) return;
     for (uint32_t i = 0; i < kWheelPieces; i++) {
         if (uint32_t item = Item(slot, i)) G<uint8_t>(item + kItemLayer) = kHidden;
     }
 }
 
+// The panel's frame stands for the whole of the modern bar, which is drawn with what the player has left; the game still
+// decides when it shows.
+static void ModernBar(uint32_t controller, uint32_t slot) {
+    uint32_t frame = Item(slot, kFrame), health = Item(slot, kHealth), armour = Item(slot, kArmour);
+    if (!frame || !health || !armour) return;
+    if (!Modern()) {
+        if (game::SharpItem(frame) != game::Sharp::ModernBar) return;
+        game::ForgetSharp(frame);
+        if (Single()) game::MarkSharp(frame, game::Sharp::BarFrame);
+        return;
+    }
+    int32_t handicap = G<int32_t>(kHandicaps + uint32_t(G<int8_t>(controller + kPlayer)) * kProfileSize);
+    float most = std::max(float(handicap) + 100, 1.0f);
+    game::MarkModernBar(frame, {G<float>(controller + kHealthLeft) / most, G<float>(controller + kArmourLeft) / 50});
+    G<uint8_t>(health + kItemLayer) = kHidden;
+    G<uint8_t>(armour + kItemLayer) = kHidden;
+}
+
 // and of the bar's: in single player the wheel's panel has the flashes of damage, and lets them fade
 X86_EXTERN_FUNC(__imp__sub_000B2870);
 X86_FUNC(sub_000B2870) {
-    uint32_t controller = R32(ctx.esp + 4);
-    if (!Single()) return __imp__sub_000B2870(ctx, base);
+    uint32_t controller = R32(ctx.esp + 4), slot = R32(ctx.esp + 8);
+    if (!Single()) {
+        __imp__sub_000B2870(ctx, base);
+        return ModernBar(controller, slot);
+    }
     uint8_t flash = G<uint8_t>(controller + kDamageFlash);
     G<uint8_t>(controller + kDamageFlash) = 0;
     __imp__sub_000B2870(ctx, base);
     G<uint8_t>(controller + kDamageFlash) = flash;
+    ModernBar(controller, slot);
 }

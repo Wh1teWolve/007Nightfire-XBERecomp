@@ -23,12 +23,18 @@
 #include <optional>
 #include <string>
 
+#include "common/chat.h"
 #include "common/guest_call.h"
+#include "common/match_slots.h"
+#include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "game/bones.h"
+#include "game/pc_content.h"
+#include "game/pc_fighters.h"
 #include "game/pc_guns.h"
 #include "game/pc_maps.h"
+#include "game/scoreboard.h"
 #include "game/tight_movement.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
@@ -43,16 +49,17 @@ constexpr uint32_t kLevel = 0x1F658C, kMenusLevel = 0x07000048;
 constexpr uint32_t kOptions = 0x260030, kMode = 0x26003C, kMap = 0x260040, kHumans = 0x260044, kBots = 0x260048;
 constexpr uint32_t kMatchStep = 0x262920, kPlayed = 0x262928, kLimit = 0x26292C;
 
-// everyone in the match: four places for this copy's players, then six for bots
-constexpr uint32_t kScores = 0x262738, kSlotSize = 0x30;
+// everyone in the match: four places for this copy's players, then those for bots
+constexpr uint32_t kScores = match_slots::kScores, kSlotSize = match_slots::kSize;
 constexpr uint32_t kKills = 0x04, kDeaths = 0x08, kStreak = 0x10, kScore = 0x18, kSlotObject = 0x1C, kKiller = 0x28;
-constexpr uint32_t kNames = 0x25FE38, kNameSize = 16;
-constexpr int kFirstBot = 4, kMostBots = 6, kSlots = kFirstBot + kMostBots;
+constexpr uint32_t kNames = match_slots::kRecords, kNameSize = 16;
+constexpr uint32_t kCharacterName = 0x7EB90;  // cdecl (character)
+constexpr int kFirstBot = match_slots::kPeople, kMostBots = match_slots::kComputers, kSlots = kFirstBot + kMostBots;
 
 // the join page's records, and those of the bots set up
 constexpr uint32_t kJoined = 0x245240, kJoinSize = 0x10, kJoinTeam = 4, kJoinCharacter = 8;
-constexpr uint32_t kSetup = 0x245280, kSetupCount = 0x245281, kBotRecords = 0x245282, kBotSize = 0x12;
-constexpr uint32_t kSetupSize = 2 + kMostBots * kBotSize;
+constexpr uint32_t kSetup = 0x245280, kSetupCount = 0x245281, kBotRecords = match_slots::kSetup, kBotSize = match_slots::kSetupSize;
+constexpr uint32_t kSetupSize = kMostBots * kBotSize;
 constexpr uint32_t kBotInUse = 0x0E, kBotTeam = 0x0F, kBotCharacter = 0x10;
 constexpr uint32_t kPlainBot = 0x163636, kPlainBotSize = 14;  // the skills of one as the menus make it
 constexpr uint32_t kCodenameLoaded = 0x17D550, kCodename = 0x17D558;
@@ -73,7 +80,6 @@ constexpr int kMostHits = 64;
 constexpr uint32_t kWeapons = 0x18CFA0, kWeaponSize = 0x10C, kLastWeapon = 0x5E;
 
 constexpr int64_t kLateHit = 400, kLateHitOnline = 800;  // ms: no one is shot that long after reaching cover
-constexpr int64_t kKeepScores = 4000;  // ms: the game counts a puppet's death too, in its own way
 constexpr int64_t kHitterFor = 2000;
 
 struct Seat {  // a bot's place
@@ -83,12 +89,18 @@ struct Seat {  // a bot's place
     int weapon = -1;
 };
 std::array<Seat, kMostBots> g_seats;
+std::array<Seat, kMostBots> g_last_seats;  // the match's before, which its results still show
 bool g_on = false;       // a match of this session is set up or played
 bool g_playing = false;  // and its characters are there
 bool g_named = false;    // the last match made was one, its names still there
-std::optional<std::array<uint8_t, kSetupSize>> g_own_setup;  // the host's bots as it chose them
+struct OwnSetup {
+    uint8_t count;
+    std::array<uint8_t, kSetupSize> bots;
+};
+std::optional<OwnSetup> g_own_setup;  // the host's bots as it chose them
 bool g_replaying = false;
 bool g_own_posture = false;
+std::array<bool, kSlots> g_own_doing{};  // whose last death was
 
 void Put(uint32_t at, float x, float y, float z) {
     G<float>(at) = x;
@@ -152,13 +164,19 @@ std::string PlayerName() {
     const char* codename = &G<char>(kCodename);
     if (R32(kCodenameLoaded) >= kFirst && R32(kCodenameLoaded) < kNone && *codename)
         return {codename, strnlen(codename, kNameSize - 1)};
-    char user[64] = {};
-    DWORD size = sizeof user;
-    return GetUserNameA(user, &size) && *user ? std::string(user).substr(0, kNameSize - 1) : "Bond";
+    return "Bond";  // never the Windows user's, which can be a full name
+}
+
+std::string CharacterName(X86Context& ctx, uint32_t character) {
+    std::string name;
+    Aside(ctx, [&] {
+        if (uint32_t text = kernel::CallGuest(ctx, kCharacterName, {character})) name = &G<char>(text);
+    });
+    return name;
 }
 
 // the host's with its computer players
-std::vector<lan::Player> OwnPlayers() {
+std::vector<lan::Player> OwnPlayers(X86Context& ctx) {
     std::vector<lan::Player> all;
     std::string name = PlayerName();
     for (uint32_t i = 0; i < kFirstBot; i++) {
@@ -172,7 +190,9 @@ std::vector<lan::Player> OwnPlayers() {
     for (uint32_t i = 0; i < std::min<uint32_t>(G<uint8_t>(kSetupCount), kMostBots); i++) {
         uint32_t record = kBotRecords + i * kBotSize;
         lan::Player p{lan::Me(), uint8_t(kFirstBot + i), G<uint8_t>(record + kBotCharacter), G<uint8_t>(record + kBotTeam), {}};
-        std::snprintf(p.name, sizeof p.name, "Bot %u", i + 1);
+        std::string name = CharacterName(ctx, p.character);
+        std::memcpy(p.name, name.data(), std::min(name.size(), sizeof p.name - 1));
+        if (!*p.name) std::snprintf(p.name, sizeof p.name, "Bot %u", i + 1);
         all.push_back(p);
     }
     return all;
@@ -189,7 +209,7 @@ void WriteBots(const std::vector<lan::Player>& players) {
         uint32_t record = kBotRecords + uint32_t(i) * kBotSize;
         size_t own = size_t(p.local) - kFirstBot;
         bool ours = lan::Hosting() && p.peer == lan::Me() && g_own_setup && own < kMostBots;
-        const void* skills = ours ? g_own_setup->data() + 2 + own * kBotSize : &G<uint8_t>(kPlainBot);
+        const void* skills = ours ? g_own_setup->bots.data() + own * kBotSize : &G<uint8_t>(kPlainBot);
         std::memcpy(&G<uint8_t>(record), skills, kPlainBotSize);
         G<uint8_t>(record + kBotInUse) = 1;
         G<uint8_t>(record + kBotTeam) = p.team == 1;
@@ -217,6 +237,19 @@ void NameAll() {
         if (p.peer == lan::Me() && p.local < kFirstBot) SetName(p.local, p.name);
 }
 
+// The game calls them Bot 1, Bot 2 and so on, over their heads and in its messages.
+void NameBots(X86Context& ctx) {
+    std::vector<lan::Player> bots(std::min<uint32_t>(R32(kBots), kMostBots));
+    for (size_t i = 0; i < bots.size(); i++) {
+        uint32_t character = R32(match_slots::kCharacters + uint32_t(kFirstBot + i) * kSlotSize);
+        std::string name = CharacterName(ctx, character);
+        std::memcpy(bots[i].name, name.data(), std::min(name.size(), sizeof bots[i].name - 1));
+    }
+    lan::TellApart(bots);
+    for (size_t i = 0; i < bots.size(); i++)
+        if (*bots[i].name) SetName(kFirstBot + int(i), bots[i].name);
+}
+
 // ---- hits, shots and deaths ----
 
 struct Pending {
@@ -232,13 +265,6 @@ std::vector<Pending> TakePending(uint32_t object) {
     g_pending.erase(found);
     return hits;
 }
-
-struct Kept {
-    uint8_t score[kSlotObject];
-    int16_t killer;
-    int64_t until;
-};
-std::map<int, Kept> g_kept;  // by slot
 
 struct Hitter {  // of a computer player of ours, from the network
     int slot = -1;
@@ -331,23 +357,50 @@ bool AllFinite(const uint8_t* data, size_t floats) {
     return true;
 }
 
-// what comes over the internet may be anything
-bool SoundHit(const lan::Event& e) {
-    constexpr uint32_t kVectors[] = {0x10, 0x2C, 0x38};
+constexpr float kFar = 5000;  // metres
+
+bool NearEnough(const uint8_t* vector, float most) {
+    return AllFinite(vector, 3) && std::ranges::all_of(std::array{0, 4, 8}, [&](int at) {
+        float value;
+        std::memcpy(&value, vector + at, sizeof value);
+        return std::abs(value) <= most;
+    });
+}
+
+// What comes over the internet may be anything: of a hit's record only what a contact writes (0x2ACD0) is taken, each
+// within what it can be, and the rest stays zero.
+bool TakeRecord(const lan::Event& e, uint8_t (&record)[kHitSize]) {
+    constexpr uint32_t kSurface = 0x44, kBodyPart = 0x46, kLastSurface = 0x3F, kLastBodyPart = 0x38;
+    constexpr uint32_t kTurn = 0x10, kWay = 0x2C, kPlace = 0x38;
     constexpr float kMostDamage = 10000;
+    std::memset(record, 0, sizeof record);
+    auto copy = [&](uint32_t at, size_t size) { std::memcpy(record + at - kDamage, e.data + at - kDamage, size); };
     float damage;
+    uint16_t part;
     std::memcpy(&damage, e.data, sizeof damage);
-    return damage > 0 && damage <= kMostDamage && AllFinite(e.data + kHitTime - kDamage, 1) &&
-           std::ranges::all_of(kVectors, [&](uint32_t at) { return AllFinite(e.data + at - kDamage, 3); });
+    std::memcpy(&part, e.data + kBodyPart - kDamage, sizeof part);
+    if (!(damage > 0 && damage <= kMostDamage) || !AllFinite(e.data + kHitTime - kDamage, 1) || part > kLastBodyPart ||
+        e.data[kSurface - kDamage] > kLastSurface)
+        return false;
+    for (uint32_t at : {kTurn, kWay, kPlace}) {
+        if (!NearEnough(e.data + at - kDamage, kFar)) return false;
+        copy(at, 12);
+    }
+    copy(kDamage, 4);
+    copy(kHitTime, 4);
+    copy(kSurface, 1);
+    copy(kBodyPart, 2);
+    return true;
 }
 
 void TakeHit(const lan::Event& e) {
     int slot = SlotOf(e.victim_peer, e.victim_local), by = SlotOf(e.by_peer, e.by_local);
     uint32_t victim = slot >= 0 ? ObjectIn(slot) : 0, shooter = by >= 0 ? ObjectIn(by) : 0;
     int64_t late = lan::Online() ? kLateHitOnline : kLateHit;
-    if (!victim || !shooter || lan::Clock() - int64_t(e.time) > late || !SoundHit(e)) return;
-    Pending hit{StandIn(by, shooter, e.weapon), {}};
-    std::memcpy(hit.record, e.data, kHitSize);
+    if (!victim || !shooter || lan::Clock() - int64_t(e.time) > late) return;
+    Pending hit{};
+    if (!TakeRecord(e, hit.record) || g_pending[victim].size() >= size_t(kMostHits)) return;
+    hit.round = StandIn(by, shooter, e.weapon);
     g_pending[victim].push_back(hit);
 }
 
@@ -379,11 +432,13 @@ void TakeShot(X86Context& ctx, const lan::Event& e) {
     constexpr uint32_t kMakeRound = 0x211F0;
     int by = SlotOf(e.by_peer, e.by_local);
     uint32_t shooter = Puppet(by) ? ObjectIn(by) : 0;
-    if (!shooter || !AllFinite(e.data, 6)) return;
+    if (!shooter || !NearEnough(e.data, kFar) || !NearEnough(e.data + 12, 2)) return;
     static const uint32_t ways = mem::AllocSystem(24);  // origin and direction
     std::memcpy(&G<uint8_t>(ways), e.data, 24);
     uint16_t sound;
     std::memcpy(&sound, e.data + 24, sizeof sound);
+    constexpr uint16_t kLastSound = 0x60C, kNoSound = 0xFFFF;
+    if (sound > kLastSound) sound = kNoSound;
     uint32_t record = WeaponRecord(e.weapon);
     g_replaying = true;
     uint32_t made = kernel::CallGuest(ctx, kMakeRound, {0xFFFFFFFF, shooter, shooter, record, ways, ways + 12, sound});
@@ -398,42 +453,36 @@ bool PointsForKills() {
     return !R32(kNoPoints) && std::ranges::find(kModes, R32(kMode)) != std::end(kModes);
 }
 
-void Keep(int slot, int64_t until) {
-    Kept& kept = g_kept[slot];
-    std::memcpy(kept.score, &G<uint8_t>(ScoreOf(slot)), sizeof kept.score);
-    kept.killer = G<int16_t>(ScoreOf(slot) + kKiller);
-    kept.until = until;
+// a kill of one's own side is none
+bool OwnSide(int victim, int by) {
+    constexpr uint32_t kSides = 0x260024;
+    auto team = [](int slot) { return R32(match_slots::kTeams + uint32_t(slot) * kSlotSize); };
+    return R32(kSides) && team(victim) == team(by);
 }
 
-// as the game counts one (0xA2211); by -1 or the victim for one of its own doing
+// as the game counts one (0xA2211): by the victim for one of its own doing, which costs it a kill, or -1 for nobody's
 void CountDeath(int victim, int by) {
-    bool own = by < 0 || by == victim;
-    uint32_t dead = ScoreOf(victim), killer = own ? dead : ScoreOf(by);
+    bool own = by == victim;
+    uint32_t dead = ScoreOf(victim);
     W32(dead + kDeaths, R32(dead + kDeaths) + 1);
     G<int16_t>(dead + kKiller) = int16_t(own ? -1 : by);
-    W32(killer + kKills, R32(killer + kKills) + (own ? uint32_t(-1) : 1));
-    W32(killer + kStreak, own ? 0 : R32(killer + kStreak) + 1);
+    if (by < 0) return;
+    uint32_t killer = ScoreOf(by);
+    if (own || !OwnSide(victim, by)) {
+        W32(killer + kKills, R32(killer + kKills) + (own ? uint32_t(-1) : 1));
+        W32(killer + kStreak, own ? 0 : R32(killer + kStreak) + 1);
+    }
     if (PointsForKills()) G<float>(killer + kScore) += own ? -1.0f : 1.0f;
-    if (auto kept = g_kept.find(by); kept != g_kept.end()) Keep(by, kept->second.until);
 }
 
 void TakeDeath(X86Context& ctx, const lan::Event& e) {
     int slot = SlotOf(e.victim_peer, e.victim_local);
     if (!Puppet(slot)) return;
     CountDeath(slot, SlotOf(e.by_peer, e.by_local));
-    Keep(slot, lan::Clock() + kKeepScores);
     uint32_t handle = Handle(ctx, ObjectIn(slot));
     if (!handle || G<float>(R32(handle + 4) + kHealth) <= 0) return;
     G<float>(R32(handle + 4) + kHealth) = 0;
     Dies(ctx, handle);
-}
-
-void KeepScores() {
-    std::erase_if(g_kept, [](const auto& k) {
-        std::memcpy(&G<uint8_t>(ScoreOf(k.first)), k.second.score, sizeof k.second.score);
-        G<int16_t>(ScoreOf(k.first) + kKiller) = k.second.killer;
-        return lan::Clock() > k.second.until;
-    });
 }
 
 // a computer player of ours killed by a hit from the network, which the game may count as its own doing
@@ -462,8 +511,8 @@ void TellDeaths() {
         death.kind = lan::Kind::Death;
         death.by_peer = death.by_local = lan::kNobody;
         if (!more || !ObjectIn(slot) || Puppet(slot) || !WhoIs(slot, death.victim_peer, death.victim_local)) continue;
-        int by = RightKiller(slot, G<int16_t>(ScoreOf(slot) + kKiller));
-        if (by != slot) WhoIs(by, death.by_peer, death.by_local);
+        int by = RightKiller(slot, g_own_doing[size_t(slot)] ? slot : G<int16_t>(ScoreOf(slot) + kKiller));
+        if (by >= 0) WhoIs(by, death.by_peer, death.by_local);
         lan::Send(death);
         LOGR("lan: %u:%u died by %u:%u", death.victim_peer, death.victim_local, death.by_peer, death.by_local);
     }
@@ -631,17 +680,35 @@ constexpr float kOver = 1;  // the limit once it is, and more played
 void EndMatch() {
     if (lan::Hosting()) lan::SetMatchTime(2 * kOver, kOver);
     g_on = g_playing = false;
-    g_seats = {};
+    g_last_seats = std::exchange(g_seats, {});
     g_pending.clear();
-    g_kept.clear();
     g_hitters = {};
     if (g_own_setup) {
-        std::memcpy(&G<uint8_t>(kSetup), g_own_setup->data(), kSetupSize);
-        W32(kBots, (*g_own_setup)[1]);
+        std::memcpy(&G<uint8_t>(kBotRecords), g_own_setup->bots.data(), kSetupSize);
+        G<uint8_t>(kSetupCount) = g_own_setup->count;
+        W32(kBots, g_own_setup->count);
     }
     g_own_setup.reset();
     game::GiveMatchWeapons(nullptr);
     LOGR("lan: the match is over");
+}
+
+// What a mode counts besides kills happens in each copy by itself, flags carried and ground held, and can differ a
+// little: the host's count goes for all.
+void ShareScores() {
+    constexpr uint32_t kTeamScores = 0x262918, kArena = 1, kTeamArena = 0x20000002;
+    if (R32(kMode) == kArena || R32(kMode) == kTeamArena) return;  // deaths are told one by one
+    lan::Scores scores{};
+    if (!lan::Hosting() && !lan::HostScores(scores)) return;
+    auto share = [](uint32_t here, float& hosts) {
+        if (lan::Hosting()) hosts = G<float>(here);
+        else G<float>(here) = hosts;
+    };
+    for (uint32_t t = 0; t < 2; t++) share(kTeamScores + t * 4, scores.team[t]);
+    const std::vector<lan::Player> players = lan::LastMatch().players;
+    for (size_t i = 0; i < std::min(players.size(), std::size(scores.player)); i++)
+        if (int slot = SlotOf(players[i].peer, players[i].local); slot >= 0) share(ScoreOf(slot) + kScore, scores.player[i]);
+    if (lan::Hosting()) lan::SetScores(scores);
 }
 
 // a guest's match ends with the host's, should it not have by itself
@@ -661,6 +728,32 @@ void KeepClock() {
     if (std::abs(G<float>(kPlayed) - played) > kApart) G<float>(kPlayed) = played;
 }
 
+// The host's options go over the game's own, which takes them for what its menus can set.
+bool SoundOptions(const uint8_t (&options)[lan::kOptionsSize]) {
+    constexpr uint32_t kMapLevels = 0x17C6AC, kModeIds = 0x17C7B4, kRowStep = 0x18, kOwnMaps = 8, kModes = 13;
+    constexpr uint32_t kScoreLimit = 0x260034, kTimeLimit = 0x260038, kWeaponSet = 0x26004C;
+    constexpr uint32_t kMostScore = 120, kMostTime = 3600, kMostWeaponSet = 10, kMostChoice = 10, kNoLimit = 0xFFFFFFFF;
+    auto given = [&](uint32_t at) {
+        uint32_t value;
+        std::memcpy(&value, options + (at - kOptions), sizeof value);
+        return value;
+    };
+    auto listed = [&](uint32_t rows, uint32_t count, uint32_t value) {
+        for (uint32_t i = 0; i < count; i++)
+            if (R32(rows + i * kRowStep) == value) return value != 0;
+        return false;
+    };
+    if (!listed(kMapLevels, kOwnMaps, given(kMap)) || !listed(kModeIds, kModes, given(kMode))) return false;
+    for (uint32_t at = kOptions; at < kOptions + lan::kOptionsSize; at += 4) {
+        uint32_t value = given(at);
+        if (at == kMap || at == kMode || at == kHumans || at == kBots) continue;
+        bool limit = at == kScoreLimit || at == kTimeLimit;
+        uint32_t most = at == kScoreLimit ? kMostScore : at == kTimeLimit ? kMostTime : at == kWeaponSet ? kMostWeaponSet : kMostChoice;
+        if (value > most && !(limit && value == kNoLimit)) return false;
+    }
+    return true;
+}
+
 void LeaveSession() {
     if (g_on) EndMatch();
     Unlock(false);
@@ -672,6 +765,21 @@ void LeaveSession() {
 
 bool game::LanMatchOn() { return g_on; }
 bool game::LanPuppet(uint32_t object) { return g_playing && Puppet(SlotOf(object)); }
+
+bool game::LanPerson(int slot) {
+    if (!g_named || slot < kFirstBot || slot >= kSlots) return false;
+    const Seat& seat = (g_playing ? g_seats : g_last_seats)[size_t(slot - kFirstBot)];
+    return seat.taken && seat.who.local < kFirstBot;
+}
+
+uint32_t game::LanOthers() {
+    if (!g_named || g_playing) return 0;
+    return uint32_t(std::ranges::count_if(g_last_seats, &Seat::taken));
+}
+
+bool game::LanGone(int slot) {
+    return Puppet(slot) && lan::HasLeft(SeatOf(slot).who.peer);
+}
 
 float game::LanCrouch(uint32_t object) {
     int slot = g_playing ? SlotOf(object) : -1;
@@ -710,10 +818,12 @@ lan::Rules game::LanRules() {
     rules.weapon_set = MatchWeaponSet();
     rules.tight_movement = Opt().tight_movement;
     rules.radar = MatchRadar();
+    rules.pc_content = PcContent();
     return rules;
 }
 
 bool game::TakeLanRules(const lan::Rules& rules) {
+    if (!SoundOptions(rules.options)) return false;
     for (uint32_t weapon : rules.weapons)
         if (weapon > kLastWeapon && weapon - kPcGun >= kPcGuns) return false;
     uint32_t humans = R32(kHumans), bots = R32(kBots);
@@ -735,8 +845,8 @@ void game::ShowLanBots(const std::vector<lan::Player>& players) {
 
 void game::SetUpLanMatch(const lan::Match& match) {
     if (lan::Hosting() && !g_own_setup) {
-        g_own_setup.emplace();
-        std::memcpy(g_own_setup->data(), &G<uint8_t>(kSetup), kSetupSize);
+        g_own_setup.emplace().count = G<uint8_t>(kSetupCount);
+        std::memcpy(g_own_setup->bots.data(), &G<uint8_t>(kBotRecords), kSetupSize);
     }
     g_seats = {};
     size_t next = 0;
@@ -753,6 +863,7 @@ void game::SetUpLanMatch(const lan::Match& match) {
 }
 
 void game::LanFrame(X86Context& ctx) {
+    chat::Frame(input::KeyboardPlayer());
     static bool was_on = false;
     if (was_on && !lan::On()) LeaveSession();
     was_on = lan::On();
@@ -763,13 +874,39 @@ void game::LanFrame(X86Context& ctx) {
     TakeEvents(ctx);
     TellBodies();
     if (g_playing) {
-        KeepScores();
         TellDeaths();
         KeepClock();
+        if (!R32(kMatchStep)) ShareScores();
     } else if (!g_on && menus) {
-        lan::SetPlayers(OwnPlayers());
+        KeepToPcContent();
+        lan::SetPlayers(OwnPlayers(ctx));
         if (lan::Hosting()) lan::SetRules(LanRules(), MapName(ctx));
     }
+}
+
+// cdecl (object, ...): counts a death. The game leaves the killer of the death before where nobody did it, and none where
+// it was the dead one's own doing, which costs it a kill. A puppet's is counted as its own copy tells it (CountDeath).
+X86_EXTERN_FUNC(__imp__sub_000A1FC0);
+X86_FUNC(sub_000A1FC0) {
+    int slot = g_playing ? SlotOf(R32(ctx.esp + 4)) : -1;
+    if (slot < 0) return __imp__sub_000A1FC0(ctx, base);
+    if (Puppet(slot)) {
+        std::array<uint8_t, kSlots * kSlotSize> before;
+        std::memcpy(before.data(), &G<uint8_t>(kScores), before.size());
+        __imp__sub_000A1FC0(ctx, base);
+        auto back = [&](uint32_t field, size_t size) {
+            for (uint32_t at = field; at < before.size(); at += kSlotSize) std::memcpy(&G<uint8_t>(kScores + at), &before[at], size);
+        };
+        for (uint32_t field : {kKills, kDeaths, kStreak}) back(field, 4);
+        back(kKiller, 2);
+        if (PointsForKills()) back(kScore, 4);
+        return;
+    }
+    auto kills = [slot] { return int32_t(R32(ScoreOf(slot) + kKills)); };
+    int32_t before = kills();
+    G<int16_t>(ScoreOf(slot) + kKiller) = -1;
+    __imp__sub_000A1FC0(ctx, base);
+    g_own_doing[size_t(slot)] = kills() < before;
 }
 
 // a match is made, its level there
@@ -777,8 +914,9 @@ X86_EXTERN_FUNC(__imp__sub_000A25F0);
 X86_FUNC(sub_000A25F0) {
     if (g_on) WriteBots(Seated());
     __imp__sub_000A25F0(ctx, base);
+    game::LoadFaces(ctx);
     g_named = g_on;
-    if (!g_on) return;
+    if (!g_on) return NameBots(ctx);
     NameAll();
     g_playing = true;
     LOGR("lan: the match is on");
@@ -833,6 +971,7 @@ X86_FUNC(sub_0007EB90) {
     uint32_t slot = ctx.ebp;
     if (g_named && R32(ctx.esp) == kFromResults && slot < uint32_t(kSlots))
         return kernel::Return(ctx, kNames + slot * kSlotSize, 0);
+    if (uint32_t name = game::PcFighterName(R32(ctx.esp + 4))) return kernel::Return(ctx, name, 0);
     __imp__sub_0007EB90(ctx, base);
 }
 

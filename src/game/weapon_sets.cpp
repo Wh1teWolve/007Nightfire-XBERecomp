@@ -2,7 +2,8 @@
 // anew for each match and which are ours instead. Custom's are picked on the Player Mods page itself: confirmed with
 // Custom chosen, it opens again with a weapon in each of its five rows and in a sixth of ours. The sixth weapon is the
 // word after the set's five, which the game leaves empty; it counts to five everywhere, so what it does with the others
-// is done for it here. While the page shows the mods, the sixth row is one of ours: whether the match has the radar, for
+// is done for it here. Any other set can be opened the same way with the page's last row, filled with its own weapons:
+// what is changed there makes one more set, Random to the game as well, kept until the game is closed. While the page shows the mods, the sixth row is one of ours: whether the match has the radar, for
 // everyone in it whatever their own profile says.
 #include <algorithm>
 #include <array>
@@ -32,6 +33,7 @@ using kernel::W32;
 constexpr uint32_t kMultiplayer = 0x260018;
 constexpr uint32_t kWeaponSet = 0x26004C;
 constexpr uint32_t kRandomSet = 10;
+constexpr uint32_t kSetWeapons = 0x17E5D8;     // 5 words each, Random's the last
 constexpr uint32_t kRandomWeapons = 0x17E63C;  // 5 words: the starting weapon first; then an unused one
 constexpr uint32_t kGamePlaces = 5, kPlaces = 6;
 constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C;
@@ -68,6 +70,7 @@ struct Row {
                               {0x1000008C, 0x260060},
                               {0x1000008D, 0x26005C},
                               {0x10000A60, 0}};  // ours: the radar among the mods
+constexpr uint32_t kEditWidget = 0x10000A61;     // and the last row: whether confirming opens the set's weapons
 constexpr uint32_t kTitleId = 0x10000001;  // the first label with it; the next is the line of buttons
 
 // widgets
@@ -79,10 +82,18 @@ constexpr uint32_t kLabelText = 0xBC;
 constexpr uint32_t kFirstChild = 0x94, kChildLink = 0xA0;  // in a page
 constexpr uint32_t kFocused = 0xAC;
 
-enum Set : uint32_t { kRandom = kRandomSet, kPc, kCustom };  // the rows' values: the game's, then ours
+enum Set : uint32_t { kRandom = kRandomSet, kPc, kCustom, kEdited };  // the rows' values: the game's, then ours
 uint32_t g_set = kRandom;                                    // while the game has Random
 std::optional<game::MatchWeapons> g_given;                   // a LAN host's
-bool g_picking = false;                                      // the page shows Custom's weapons
+bool g_picking = false;                                      // the page shows a set's weapons
+std::optional<game::MatchWeapons> g_edited;                  // the set changed here, and the name of the one it was
+std::string g_edited_name;
+std::map<uint32_t, std::string> g_set_names;                 // as the page lists them
+struct Editing {
+    game::MatchWeapons from;
+    std::string name;
+};
+std::optional<Editing> g_editing;                            // the set whose weapons the page shows, unless Custom
 bool g_pick_next = false;                                    // the next time it opens
 bool g_radar = true;                                         // the match has it
 std::optional<bool> g_given_radar;                           // a LAN host's
@@ -95,7 +106,7 @@ constexpr uint32_t kP99 = 0x06, kTacticalSniper = 0x1E;
 constexpr uint32_t kChoices[] = {
     0x02, 0x06, 0x0A, 0x0C, 0x0E, 0x10, 0x42,        // pistols
     0x12, game::kPcGun + 1, 0x14, game::kPcGun,      // submachine guns
-    0x16, kScopedSg552, 0x1A, 0x1C,                  // rifles, the shotgun
+    game::kPcGun + game::kFamas, 0x16, kScopedSg552, 0x1A, 0x1C,  // rifles, the shotgun
     0x1E, 0x24, 0x11, game::kPcGun + 2, 0x33,        // sniper rifles, the crossbow, the heavy ones
     0x2A, 0x2C, 0x2E,                                // launchers
     0x34, 0x35, 0x36, 0x37, 0x3A, 0x3B, kRonin,      // thrown and placed
@@ -103,7 +114,7 @@ constexpr uint32_t kChoices[] = {
 
 bool IsOffered(uint32_t weapon, uint32_t place) {
     if (std::ranges::find(kChoices, weapon) == std::end(kChoices)) return false;
-    if (weapon >= game::kPcGun && !game::PcGunsOffered()) return false;
+    if (weapon >= game::kPcGun && !game::PcGunOffered(weapon - game::kPcGun)) return false;
     return weapon != kRonin || place;
 }
 
@@ -129,6 +140,16 @@ uint32_t NameOf(X86Context& ctx, uint32_t weapon) {
     return Text(std::string(&G<char>(name)) + " Scoped");
 }
 
+std::string Edited(const std::string& name) {
+    return name.empty() ? std::string(&G<char>(Text("Edited"))) : name + " (" + &G<char>(Text("Edited")) + ")";
+}
+
+// the choice a set's weapon shows as: some sets have a weapon by its second mode
+uint32_t ChoiceLike(uint32_t weapon) {
+    if (!weapon || weapon >= game::kPcGun || std::ranges::find(kChoices, weapon) != std::end(kChoices)) return weapon;
+    return G<uint16_t>(kRecords + weapon * kRecordSize + kRecordBase);
+}
+
 template <class F>
 void EachChild(uint32_t page, F each) {
     uint32_t first = R32(page + kFirstChild);
@@ -149,7 +170,7 @@ uint32_t Child(uint32_t page, uint32_t id, uint8_t kind) {
 std::array<uint32_t, kPlaces + 1> g_own_labels{};  // the game's own texts, 0 while they show
 
 void Relabel(X86Context& ctx, uint32_t page, bool picking) {
-    constexpr std::string_view kOurs[] = {"Custom Weapons", "Starting Weapon", "Weapon 2",
+    const std::string_view kOurs[] = {g_editing ? "Edit Weapons" : "Custom Weapons", "Starting Weapon", "Weapon 2",
                                           "Weapon 3",       "Weapon 4",        "Weapon 5",
                                           "Weapon 6"};
     static_assert(std::size(kOurs) == kPlaces + 1);
@@ -183,29 +204,55 @@ void ShowRadarRow(X86Context& ctx, uint32_t player, uint32_t page) {
     kernel::CallGuest(ctx, kTellWidget, {player, id, kSelect, g_radar, 0});
 }
 
+void ShowEditRow(X86Context& ctx, uint32_t player, uint32_t page) {
+    using namespace game::widgets;
+    Post(ctx, Child(page, kEditWidget, kLabel), kSetFlags, kStill);
+    Post(ctx, Child(page, kEditWidget, ::kSelector), kSetFlags, kSelectable);
+    kernel::CallGuest(ctx, kTell, {Child(page, kEditWidget, kLabel), kSetText, Text("Edit Weapons"), 0});
+    kernel::CallGuest(ctx, kTellWidget, {player, kEditWidget, kClearRows, 0, 0});
+    for (uint32_t yes : {0u, 1u})
+        kernel::CallGuest(ctx, kTellWidget, {player, kEditWidget, kAddRow, Text(yes ? "Yes" : "No"), yes});
+    kernel::CallGuest(ctx, kTellWidget, {player, kEditWidget, kSelect, 0, 0});
+}
+
 void ShowPicks(X86Context& ctx, uint32_t player, uint32_t page) {
     ShowSixthRow(ctx, page);
+    for (uint8_t kind : {kLabel, kSelector})
+        game::widgets::Post(ctx, Child(page, kEditWidget, kind), game::widgets::kSetFlags, game::widgets::kAway);
     for (uint32_t place = 0; place < kPlaces; place++) {
         uint32_t widget = kRows[place].widget;
         kernel::CallGuest(ctx, kTellWidget, {player, widget, kClearRows, 0, 0});
+        if (g_editing && place == kGamePlaces)  // the game's sets have five
+            kernel::CallGuest(ctx, kTellWidget, {player, widget, kAddRow, Text("None"), 0});
         for (uint32_t weapon : kChoices)
             if (IsOffered(weapon, place))
                 kernel::CallGuest(ctx, kTellWidget, {player, widget, kAddRow, NameOf(ctx, weapon), weapon});
-        kernel::CallGuest(ctx, kTellWidget, {player, widget, kSelect, Choice(place), 0});
+        kernel::CallGuest(ctx, kTellWidget, {player, widget, kSelect, g_editing ? ChoiceLike(g_editing->from[place]) : Choice(place), 0});
     }
     Relabel(ctx, page, true);
 }
 
 void KeepPicks(X86Context& ctx, uint32_t player) {
-    auto& picks = game::Opt().custom_weapons;
+    game::MatchWeapons picks{};
     for (uint32_t place = 0; place < kPlaces; place++)
         picks[place] = kernel::CallGuest(ctx, kTellWidget, {player, kRows[place].widget, kSelected, 0, 0});
-    app::Save();
+    if (!g_editing) {
+        std::ranges::copy(picks, std::begin(game::Opt().custom_weapons));
+        return app::Save();
+    }
+    for (uint32_t place = 0; place < kPlaces; place++)
+        if (picks[place] == ChoiceLike(g_editing->from[place])) picks[place] = g_editing->from[place];
+    if (picks == g_editing->from) return;  // only looked at
+    g_edited = picks;
+    g_edited_name = g_editing->name;
+    g_set = kEdited;
+    W32(kWeaponSet, kRandomSet);
 }
 
 // of a set of ours
 game::MatchWeapons OwnWeapons() {
     game::MatchWeapons weapons = {kP99, game::kPcGun, game::kPcGun + 1, game::kPcGun + 2, kTacticalSniper, 0};
+    if (g_set == kEdited && g_edited) return *g_edited;
     if (g_set == kCustom)
         for (uint32_t place = 0; place < kPlaces; place++) weapons[place] = Choice(place);
     return weapons;
@@ -316,6 +363,7 @@ void game::AddSixthRow(X86Context& ctx, uint32_t record, uint32_t finished) {
     constexpr Place kLabelAt = {54, 303, 227, 16, 26}, kChoiceAt = {321, 303, 246, 16, 25};  // the rows are 32 apart
     constexpr uint32_t kMoves = 3;  // left and right change it
     const Row& sixth = kRows[kGamePlaces];
+    constexpr int kRowStep = 32;
     if (R32(finished + kId) != kRows[kGamePlaces - 1].widget || G<uint8_t>(finished + kClass) != ::kSelector) return;
     uint32_t page = R32(record + kRecordPage);
     if (!page || R32(page + kId) != kModsPage || Child(page, sixth.widget, ::kSelector)) return;
@@ -325,8 +373,11 @@ void game::AddSixthRow(X86Context& ctx, uint32_t record, uint32_t finished) {
         std::memcpy(&G<char>(at + sizeof kRowStyle), kChoiceStyle, sizeof kChoiceStyle);
         return at;
     }();
-    for (bool choice : {false, true}) {
-        uint32_t widget = Make(ctx, record, sixth.widget, choice ? Type::kSelector : Type::kText, choice ? kChoiceAt : kLabelAt, choice ? kMoves : 0);
+    for (int part = 0; part < 4; part++) {
+        bool choice = part % 2;
+        Place at = choice ? kChoiceAt : kLabelAt;
+        at.y += part / 2 * kRowStep;
+        uint32_t widget = Make(ctx, record, part < 2 ? sixth.widget : kEditWidget, choice ? Type::kSelector : Type::kText, at, choice ? kMoves : 0);
         Post(ctx, widget, kSetStyle, choice ? styles + uint32_t(sizeof kRowStyle) : styles);
         Post(ctx, widget, kTextColour, kSand);
         Post(ctx, widget, kSelectedColour, kChosen);
@@ -360,6 +411,28 @@ void game::ShareWeaponPlaces(uint32_t list, uint32_t size) {
 void game::PutBackWeaponPlaces() {
     for (const Spot& s : g_changed) W32(s.what, s.was);
     g_changed.clear();
+}
+
+// In a match the game draws what lies about at full brightness, whatever the light there, so a gun shone beside the one
+// in hand. Guns and their rounds take the light of their room and have a lit and a dark side, as the gun in hand does. In
+// a dark room they are raised to be found by: the darker, the more, and not at all where it is light.
+void game::LightPickup(uint32_t pickup, uint32_t own) {
+    constexpr uint32_t kWhatItIs = 0x1A, kRounds = 1;  // 0 for a weapon
+    constexpr uint32_t kDrawing = 0xCC, kRoomLight = 0x800, kColour = 0xDC;
+    constexpr uint32_t kShading = 0xDA;  // a byte of flags
+    constexpr uint8_t kFromAside = 4;    // the light has a direction, from half of it on the dark side
+    constexpr uint32_t kMost = 120, kDark = 60, kLight = 110, kLeast = 48;  // percent more, then of 255
+    uint32_t drawing = R32(pickup + kDrawing);
+    if (!R32(kMultiplayer) || (drawing & kRoomLight) || G<uint16_t>(own + kWhatItIs) > kRounds) return;
+    W32(pickup + kDrawing, drawing | kRoomLight);
+    G<uint8_t>(pickup + kShading) |= kFromAside;
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < 3; i++) sum += G<uint8_t>(pickup + kColour + i);
+    uint32_t percent = 100 + kMost * (kLight - std::clamp(sum / 3, kDark, kLight)) / (kLight - kDark);
+    for (uint32_t i = 0; i < 3; i++) {
+        uint8_t& light = G<uint8_t>(pickup + kColour + i);
+        light = uint8_t(std::clamp(light * percent / 100, kLeast, 255u));
+    }
 }
 
 // lays a pickup, cdecl (where, turned, 0, mesh, what, weapon, rounds, ...): the sixth goes the way of the others
@@ -399,16 +472,20 @@ X86_FUNC(sub_000A0EC0) {
 void game::TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, uint8_t*)) {
     uint32_t page = R32(ctx.esp + 4), message = R32(ctx.esp + 12), value = R32(ctx.esp + 20);
     if (R32(ctx.esp + 8) != kSetWidget || g_picking) return tell(ctx, base);
+    if (message == kAddRow && value <= kRandomSet)
+        if (uint32_t name = R32(ctx.esp + 16)) g_set_names[value] = &G<char>(name);
     if (message == kAddRow && value == kRandomSet) {
         const X86Context before = ctx;
         if (PcGunsOffered()) kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, Text("PC Weapons"), kPc});
         kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, Text("Custom"), kCustom});
+        if (g_edited)
+            kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, Text(Edited(g_edited_name)), kEdited});
         ctx = before;
     }
     if (message == kSelect && R32(ctx.esp + 16) == kRandomSet) W32(ctx.esp + 16, g_set);
     tell(ctx, base);
     if (message != kSelected) return;
-    g_set = std::clamp<uint32_t>(ctx.eax, kRandom, kCustom);
+    g_set = std::clamp<uint32_t>(ctx.eax, kRandom, kEdited);
     if (ctx.eax > kRandomSet) ctx.eax = kRandomSet;
 }
 
@@ -428,9 +505,11 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
     } else if (id == kSetWidget) {
         uint32_t chosen = kernel::CallGuest(ctx, kTell, {widget, kSelected, 0, 0});
         if (chosen == kPc) text = Text("Fight with guns from the PC version.");
+        if (chosen == kEdited) text = Text("The set you changed, kept until you close the game.");
         if (chosen == kCustom) text = Text("Six weapons of your choice. Confirm to pick them.");
     }
     if (id == kRows[kGamePlaces].widget && !g_picking) text = Text("Choose whether the players have a radar in the match.");
+    if (id == kEditWidget && !g_picking) text = Text("Choose Yes and confirm to see the set's weapons and change them.");
     if (text) kernel::CallGuest(ctx, kTell, {line, kSetText, text, 0});
     ctx = before;
     return text != 0;
@@ -439,6 +518,7 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
 uint32_t game::WeaponSetText(uint32_t id, uint32_t from) {
     constexpr uint32_t kRandomText = 0x1B2, kMatchPage = 0x89587;
     if (id != kRandomText || from != kMatchPage || g_set == kRandom) return 0;
+    if (g_set == kEdited) return Text(Edited(g_edited_name));
     return Text(g_set == kPc ? "PC Weapons" : "Custom");
 }
 
@@ -446,8 +526,12 @@ bool game::MatchRadar() { return g_radar; }
 void game::SetMatchRadar(std::optional<bool> on) { g_given_radar = on; }
 bool game::RadarShown() { return g_given_radar.value_or(g_radar); }
 
-uint32_t game::MatchWeaponSet() { return g_set; }
+uint32_t game::MatchWeaponSet() { return g_set == kEdited ? kCustom : g_set; }  // to others, whose weapons come with it
 void game::SetMatchWeaponSet(uint32_t set) { g_set = std::clamp<uint32_t>(set, kRandom, kCustom); }
+
+void game::DropPcWeaponSet() {
+    if (g_set == kPc) g_set = kRandom;
+}
 
 game::MatchWeapons game::PickMatchWeapons(X86Context& ctx) {
     constexpr uint32_t kFillRandom = 0xA8030;
@@ -459,7 +543,7 @@ game::MatchWeapons game::PickMatchWeapons(X86Context& ctx) {
     W32(kMultiplayer, multiplayer);
     ctx = before;
     // the PC guns by their own numbers, not the records lent to them
-    if (g_set == kCustom || (g_set == kPc && game::PcGunsOffered())) return OwnWeapons();
+    if (g_set == kCustom || g_set == kEdited || (g_set == kPc && game::PcGunsOffered())) return OwnWeapons();
     MatchWeapons weapons{};
     for (uint32_t place = 0; place < kGamePlaces; place++) weapons[place] = G<uint16_t>(kRandomWeapons + place * 2);
     return weapons;
@@ -469,6 +553,23 @@ void game::GiveMatchWeapons(const MatchWeapons* weapons) {
     g_given.reset();
     if (weapons) g_given = *weapons;
 }
+
+namespace {
+
+// the weapons of the set the page has chosen, to change
+Editing EditingOf(X86Context& ctx, uint32_t set) {
+    if (set == kRandomSet) {
+        std::string name = g_set == kEdited ? g_edited_name : g_set == kPc ? "PC Weapons" : g_set_names[kRandom];
+        if (g_set == kPc) name = &G<char>(Text(name));
+        return {game::PickMatchWeapons(ctx), name};
+    }
+    Editing editing{{}, g_set_names[set]};
+    for (uint32_t place = 0; place < kGamePlaces; place++)
+        editing.from[place] = G<uint16_t>(kSetWeapons + (set * kGamePlaces + place) * 2);
+    return editing;
+}
+
+}  // namespace
 
 // the Player Mods page's handler, cdecl (player, page, page id, message, a, b)
 X86_EXTERN_FUNC(__imp__sub_0008A3F0);
@@ -486,6 +587,7 @@ X86_FUNC(sub_0008A3F0) {
         }
         Relabel(ctx, page, false);
         ShowRadarRow(ctx, player, page);
+        ShowEditRow(ctx, player, page);
         ctx = before;
     } else if (message == kConfirmed && g_picking) {
         KeepPicks(ctx, player);
@@ -495,7 +597,11 @@ X86_FUNC(sub_0008A3F0) {
     } else if (message == kConfirmed) {
         g_radar = kernel::CallGuest(ctx, kTellWidget, {player, kRows[kGamePlaces].widget, kSelected, 0, 0}) != 0;
         uint32_t set = kernel::CallGuest(ctx, kTellWidget, {player, kSetWidget, kSelected, 0, 0});
-        if (set == kRandomSet && g_set == kCustom) {
+        bool custom = set == kRandomSet && g_set == kCustom;
+        g_editing.reset();
+        if (!custom && kernel::CallGuest(ctx, kTellWidget, {player, kEditWidget, kSelected, 0, 0}) == 1)
+            g_editing = EditingOf(ctx, set);
+        if (custom || g_editing) {
             for (const Row& row : kRows)
                 if (row.value) W32(row.value, kernel::CallGuest(ctx, kTellWidget, {player, row.widget, kSelected, 0, 0}));
             g_pick_next = true;
@@ -520,7 +626,7 @@ X86_FUNC(sub_000A8030) {
     if (g_set == kPc && !g_given && !game::PcGunsOffered()) return;
     game::MatchWeapons weapons = g_given ? *g_given : OwnWeapons();
     for (uint32_t& weapon : weapons)
-        if (weapon >= game::kPcGun && !game::PcGunsOffered()) weapon = kP99;
+        if (weapon >= game::kPcGun && !game::PcGunOffered(weapon - game::kPcGun)) weapon = kP99;
     game::LendPcGuns(weapons);
     for (uint32_t place = 0; place < kPlaces; place++) G<uint16_t>(kRandomWeapons + place * 2) = uint16_t(weapons[place]);
 }

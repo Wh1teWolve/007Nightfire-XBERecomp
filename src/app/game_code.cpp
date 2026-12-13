@@ -23,6 +23,7 @@
 #include <SDL3/SDL.h>
 
 #include "app/app.h"
+#include "common/code_patches.h"
 #include "common/options.h"
 #include "core/input.h"
 #include "core/log.h"
@@ -114,6 +115,8 @@ std::vector<Image> Images() {
 }
 
 fs::path WorkDir(const Image& image) { return CompilerDir() / "work" / image.exe; }
+// where the C++ goes first when it is changed before it is compiled
+fs::path TranslatedDir(const Image& image) { return WorkDir(image) / "translated"; }
 fs::path CodeDll(const Image& image) { return ExeDir() / (image.exe + L".dll"); }
 // the image's runtime, which nightfire.exe loads, and the import library of its exports
 fs::path RuntimeDll(const Image& image) { return ExeDir() / (image.exe + L"Runtime.dll"); }
@@ -308,7 +311,10 @@ bool Translate(std::vector<Target>& targets, Processes& run) {
         fs::path xbe = work / target.image->xbe;
         std::ofstream(xbe, std::ios::binary).write(reinterpret_cast<const char*>(target.xbe.data()), target.xbe.size());
         std::wstring command = Quote(CompilerDir() / "xbe_recomp.exe") + L" " + Quote(target.image->config);
-        command += L" " + Quote(xbe) + L" " + Quote(work) + L" --xdk " + Quote(CompilerDir() / "xdk");
+        fs::path out = code_patches::Has(target.image->xbe) ? TranslatedDir(*target.image) : work;
+        std::error_code ec;
+        fs::create_directories(out, ec);
+        command += L" " + Quote(xbe) + L" " + Quote(out) + L" --xdk " + Quote(CompilerDir() / "xdk");
         HANDLE process = run.Start(command, work);
         if (!process) return RecordFailure(L"xbe_recomp.exe could not be started.");
         processes.push_back(process);
@@ -324,6 +330,21 @@ bool Translate(std::vector<Target>& targets, Processes& run) {
         else if (code) ok = RecordFailure(L"Translating " + std::wstring(xbe.begin(), xbe.end()) + L" failed.");
     }
     return ok;
+}
+
+bool ChangeCode(const std::vector<Target>& targets) {
+    for (const Target& target : targets) {
+        const Image& image = *target.image;
+        if (!code_patches::Has(image.xbe)) continue;
+        std::string why;
+        if (!code_patches::Apply(image.xbe, TranslatedDir(image), WorkDir(image), why)) {
+            LOGE("Game code: %s", why.c_str());
+            return RecordFailure(L"Changing the translated code failed, " + std::wstring(why.begin(), why.end()) + L".");
+        }
+        std::error_code ec;
+        fs::remove_all(TranslatedDir(image), ec);
+    }
+    return true;
 }
 
 std::wstring CompileCommand(const Job& job) {
@@ -408,7 +429,7 @@ bool Link(const Target& target, Processes& run) {
 
 bool Build(std::vector<Target>& targets) {
     Processes run;
-    if (!Translate(targets, run)) return false;
+    if (!Translate(targets, run) || !ChangeCode(targets)) return false;
     std::vector<Job> jobs;
     for (const Target& target : targets) AddJobs(*target.image, jobs);
     if (!Compile(jobs, run)) return false;

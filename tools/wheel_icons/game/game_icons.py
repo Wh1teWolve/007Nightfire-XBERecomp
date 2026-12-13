@@ -64,8 +64,10 @@ MODELS = {
 BOLD = {"Crossbow"}  # its bow is too thin to see at the wheel's size
 THIN_UP = {"Hat"}  # seen with the thinnest side up, not toward the viewer
 # the PC version's guns, from the build's xray folder where it has them: the file, and the parts of the first-person
-# model that are the gun (the rest are its sight's glass, the sleeves and the hands)
-PC_GUNS = {"P90": ("p90.pcg", (0,)), "Mp9Silenced": ("mp9s.pcg", (0, 1)), "Minigun": ("minigun.pcg", (0,))}
+# model that are the gun (the rest are its sight's glass, the sleeves and the hands), or None for all of the model in
+# others' hands; tools/famas makes the FAMAS's
+PC_GUNS = {"P90": ("p90.pcg", (0,)), "Mp9Silenced": ("mp9s.pcg", (0, 1)), "Minigun": ("minigun.pcg", (0,)),
+           "Famas": ("famas.pcg", None)}
 
 # --- the game's unpacking code, from default.xbe ------------------------------------------------------------------
 
@@ -238,9 +240,10 @@ def model(path, offset, count, skip):
 
 
 def pc_gun(path, parts):
-    """The gun of a .pcg: its first model, as the console's but with 28 bytes a vertex, then the indices one byte past."""
+    """The gun of a .pcg: its first model (the last for all of it), as the console's but with 28 bytes a vertex, then the
+    indices one byte past."""
     b = open(path, "rb").read()
-    o = 8  # its name and the model's size
+    o = b.rfind(b"KXE\x06") if parts is None else 8  # past its name and the model's size
     nv, ni, groups = struct.unpack_from("<3I", b, o + 8)
     v = np.frombuffer(b, dtype="<f4", count=nv * 7, offset=o + 0x60).reshape(nv, 7)[:, :3]
     at = o + 0x60 + nv * 28 + 1
@@ -248,7 +251,7 @@ def pc_gun(path, parts):
     tris, p = [], 0
     for g in range(groups):
         count = struct.unpack_from("<I", b, at + ni * 2 + 3 + 12 * g + 4)[0]
-        if g in parts:
+        if parts is None or g in parts:
             tris += [idx[p + k:p + k + 3] for k in range(count) if len(set(idx[p + k:p + k + 3])) == 3]
         p += count + 2
     used, t = np.unique(np.array(tris), return_inverse=True)
@@ -345,7 +348,7 @@ def icon(v, t, turn, thin_up=False, size=256, other_side=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--assets", default=os.path.join(REPO, "assets"))
-    ap.add_argument("--pc-guns", default=os.path.join(REPO, "out", "build", "release", "xray"),
+    ap.add_argument("--pc-guns", default=os.path.join(REPO, "resources", "xray"),
                     help="where the PC version's guns are (p90.pcg and so on)")
     ap.add_argument("--sheet", help="also save a contact sheet of the icons here")
     args = ap.parse_args()
@@ -361,10 +364,16 @@ def main():
             im.putalpha(im.getchannel("A").filter(ImageFilter.MaxFilter(5)))
         im.save(os.path.join(PNG_OUT, name + ".png"))
         print("drew", name)
+    if "Glock" in found:  # the Glock 18 Auto: the same with what src/game/glock18.cpp gives it
+        sys.path.insert(0, os.path.join(REPO, "tools", "dossier"))
+        import glock18
+        v, t = model(*found["Glock"][:2], 1, ())
+        icon(*glock18.given(v, t), 0).save(os.path.join(PNG_OUT, "Glock18.png"))
+        print("drew Glock18")
     for name, (file, parts) in PC_GUNS.items():
         path = os.path.join(args.pc_guns, file)
         if os.path.exists(path):
-            icon(*pc_gun(path, parts), 0, other_side=True).save(os.path.join(PNG_OUT, name + ".png"))
+            icon(*pc_gun(path, parts), 0, other_side=parts is not None).save(os.path.join(PNG_OUT, name + ".png"))
             print("drew", name)
     sys.path.insert(0, ICONS_DIR)
     import make_icons

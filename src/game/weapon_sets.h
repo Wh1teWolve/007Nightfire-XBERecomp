@@ -25,6 +25,9 @@ void AddSixthRow(X86Context& ctx, uint32_t record, uint32_t finished);
 void ShareWeaponPlaces(uint32_t list, uint32_t size);
 void PutBackWeaponPlaces();
 
+// a pickup in a match and what it has of its own, each frame
+void LightPickup(uint32_t pickup, uint32_t own);
+
 // the radar, on or off for everyone in a match: chosen on the Player Mods page, or by a LAN match's host
 bool MatchRadar();                           // as chosen here
 void SetMatchRadar(std::optional<bool> on);  // the host's, none without
@@ -34,6 +37,7 @@ bool RadarShown();
 using MatchWeapons = std::array<uint32_t, 6>;  // the last 0 but for Custom
 uint32_t MatchWeaponSet();  // which of those the game keeps as Random
 void SetMatchWeaponSet(uint32_t set);
+void DropPcWeaponSet();  // PC Weapons chosen where a match can't have them: Random again
 MatchWeapons PickMatchWeapons(X86Context& ctx);      // what Random would have for the next match
 void GiveMatchWeapons(const MatchWeapons* weapons);  // in place of what it would have, null no more
 

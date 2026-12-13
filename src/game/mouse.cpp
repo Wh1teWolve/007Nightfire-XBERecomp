@@ -5,6 +5,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "game/scope_recoil.h"
 #include "game/weapon_wheel.h"
 #include "xdk/hle.h"
 
@@ -219,6 +220,7 @@ X86_EXTERN_FUNC(__imp__sub_000B7610);
 X86_FUNC(sub_000B7610) {
     uint32_t player = kernel::R32(ctx.esp + 4);
     uint32_t controller = kernel::R32(player + kPlayerController);
+    game::LiftScopeKick(controller);
     float pitch = G<float>(controller + kControllerPitch);
     // the flag is only the look's here: the weapon's other rules for it stay
     bool hold = HoldsSight(player);
@@ -231,6 +233,7 @@ X86_FUNC(sub_000B7610) {
     // the weapon wheel takes the mouse while it is open
     if (keyboard && !game::WeaponWheel(ctx, player, controller)) MouseLook(player, controller, aim);
     if (G<int8_t>(controller + kControllerPlayer) == kPlayer1) GyroLook(player, controller);
+    game::AddScopeKick(controller);
 }
 
 // the sight's pull onto targets each frame (player): the mouse aims for itself, so on the keyboard and mouse it runs

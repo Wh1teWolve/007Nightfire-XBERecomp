@@ -1,3 +1,4 @@
+#include "game/scope_pictures.h"
 #include "game/sharp_hud.h"
 #include "xdk/hle.h"
 
@@ -9,7 +10,8 @@ namespace {
 using kernel::G;
 using kernel::R32;
 
-constexpr uint32_t kScope = 0x17FF4C;  // the panel's descriptor
+constexpr uint32_t kScope = 0x17FF4C;      // the panel's descriptor
+constexpr uint32_t kAimsSight = 0x180A74;  // the AIMS-20's, red over the view and a sight on it
 constexpr uint32_t kViews = 0x1F661C;
 constexpr uint32_t kPlayerView = 0x8DE;  // byte
 // view: its size, floats
@@ -40,11 +42,22 @@ X86_FUNC(sub_000B5E80) {
     uint32_t slot = R32(ctx.esp + 8);
     uint32_t descriptor = R32(ctx.esp + 12);
     __imp__sub_000B5E80(ctx, base);
-    if (descriptor != kScope) return;
     uint32_t items = R32(slot + kSlotItems);
+    if (descriptor == kAimsSight) {
+        if (uint32_t tint = R32(items)) {
+            game::MarkSharp(tint, game::Sharp::Sight);
+            game::OwnSight(tint, uint32_t(G<int8_t>(player + kPlayerView)));
+        }
+        if (uint32_t sight = R32(items + 4)) game::MarkSharp(sight, game::Sharp::Hidden);
+    }
+    if (descriptor != kScope) return;
     uint32_t circle = R32(items + kCircle * 4);
-    if (circle) game::MarkSharp(circle, game::Sharp::Scope);
+    if (circle) {
+        game::MarkSharp(circle, game::Sharp::Scope);
+        game::OwnScope(circle, uint32_t(G<int8_t>(player + kPlayerView)));
+    }
     game::PrepareScope();
+    game::GiveScopes();
     if (!HalvedHeightOnly(player)) return;
     uint32_t left = R32(items + kLeftBar * 4);
     uint32_t right = R32(items + kRightBar * 4);

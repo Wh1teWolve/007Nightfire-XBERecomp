@@ -1,0 +1,237 @@
+#include "common/ui_atlas.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cfloat>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+#include <mutex>
+#include <utility>
+
+#include <imgui.h>
+
+#include "app/app.h"
+#include "common/captions.h"
+#include "common/resources.h"
+#include "common/weapon_wheel.h"
+#include "core/log.h"
+
+namespace ui {
+namespace {
+
+constexpr float kLines = 1080;  // the sizes are for a display this high
+constexpr std::array<float, 4> kSizes = {20, 26, 54, 0};  // the last is an option
+constexpr float kFaceSide = 44;
+constexpr uint32_t kLeastHeight = 360;
+constexpr ImWchar kLatin[] = {0x20, 0xFF, 0x2026, 0x2026, 0};
+constexpr ImWchar kPlain[] = {0x20, 0x7E, 0};
+
+std::atomic<bool> g_wanted{false}, g_new_faces{false};
+std::mutex g_lock;
+std::vector<Face> g_faces;  // as the game has them
+
+// the renderer's
+uint32_t g_height = 0;  // the atlas is made for, 0 while it has only ImGui's letters
+uint32_t g_asked = 0;   // a height that has just come: the window may still be dragged
+int g_asked_for = 0;
+float g_subtitles = 0;  // the size of theirs
+std::array<ImFont*, kSizes.size()> g_fonts{};
+std::map<uint32_t, int> g_rects;  // by character
+int g_face_side = 0;
+
+// the menus' own typeface where it is, else one of Windows'
+std::filesystem::path Typeface() {
+    const wchar_t* windows = _wgetenv(L"WINDIR");
+    const std::filesystem::path fonts = std::filesystem::path(windows ? windows : L"C:\\Windows") / "Fonts";
+    std::error_code none;
+    for (const std::filesystem::path& path :
+         {game::Resource("fonts/conduit-itc-regular.otf"), fonts / "bahnschrift.ttf", fonts / "segoeui.ttf"})
+        if (std::filesystem::is_regular_file(path, none)) return path;
+    return {};
+}
+
+void AddLetters(ImFontAtlas* atlas, float unit) {
+    std::filesystem::path path = Typeface();
+    g_subtitles = captions::SubtitleSize();
+    for (size_t i = 0; i < kSizes.size(); i++) {
+        float size = std::round((kSizes[i] ? kSizes[i] : g_subtitles) * unit);
+        const ImWchar* range = i == size_t(Letters::Large) ? kPlain : kLatin;
+        g_fonts[i] = path.empty() ? nullptr : atlas->AddFontFromFileTTF(path.string().c_str(), size, nullptr, range);
+        if (g_fonts[i]) continue;
+        ImFontConfig plain;
+        plain.SizePixels = size;
+        g_fonts[i] = atlas->AddFontDefault(&plain);
+    }
+}
+
+// the mean of what a pixel covers, or between the nearest where it is enlarged; weighed by alpha
+uint32_t Sample(const Face& face, float x, float y, float step) {
+    float sum[4] = {};
+    float all = 0;
+    float reach = std::max(step, 1.0f) / 2;
+    auto part = [&](float middle, int at) {
+        float from = std::max(middle - reach, float(at)), to = std::min(middle + reach, float(at) + 1);
+        return std::max(0.0f, to - from);
+    };
+    for (int v = int(std::floor(y - reach)); float(v) < y + reach; v++)
+        for (int u = int(std::floor(x - reach)); float(u) < x + reach; u++) {
+            float weight = part(x, u) * part(y, v);
+            int last = int(face.side) - 1;
+            uint32_t c = face.bgra[size_t(std::clamp(v, 0, last)) * face.side + size_t(std::clamp(u, 0, last))];
+            float alpha = float(c >> 24) / 255 * weight;
+            all += weight;
+            sum[3] += alpha;
+            for (int k = 0; k < 3; k++) sum[k] += float(c >> (16 - 8 * k) & 0xFF) * alpha;  // red first
+        }
+    if (sum[3] <= 0 || all <= 0) return 0;
+    auto byte = [](float value) { return uint32_t(std::lround(std::clamp(value, 0.0f, 255.0f))); };
+    return IM_COL32(byte(sum[0] / sum[3]), byte(sum[1] / sum[3]), byte(sum[2] / sum[3]), byte(sum[3] / all * 255));
+}
+
+void FillFaces(ImFontAtlas* atlas) {
+    unsigned char* bytes = nullptr;
+    int width = 0, height = 0;
+    atlas->GetTexDataAsRGBA32(&bytes, &width, &height);
+    auto* pixels = reinterpret_cast<uint32_t*>(bytes);
+    std::lock_guard lock(g_lock);
+    for (const Face& face : g_faces) {
+        auto found = g_rects.find(face.character);
+        const ImFontAtlasCustomRect* rect = found == g_rects.end() ? nullptr : atlas->GetCustomRectByIndex(found->second);
+        if (!rect || !rect->IsPacked()) continue;
+        float step = float(face.side) / float(rect->Width);
+        for (int y = 0; y < rect->Height; y++)
+            for (int x = 0; x < rect->Width; x++)
+                pixels[(rect->Y + y) * width + rect->X + x] =
+                    Sample(face, (float(x) + 0.5f) * step, (float(y) + 0.5f) * step, step);
+    }
+}
+
+}  // namespace
+
+void Want() { g_wanted = true; }
+
+void SetFaces(std::vector<Face> faces) {
+    std::erase_if(faces, [](const Face& f) { return !f.side || f.bgra.size() != size_t(f.side) * f.side; });
+    std::lock_guard lock(g_lock);
+    g_faces = std::move(faces);
+    g_new_faces = true;
+    g_wanted = true;
+}
+
+bool HasFaces() {
+    std::lock_guard lock(g_lock);
+    return !g_faces.empty();
+}
+
+void Prepare() {
+    g_asked = g_height;
+    if (g_height) return Remake(g_height);  // another renderer takes the window
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    atlas->Clear();
+    atlas->AddFontDefault();
+    wheel::ReserveIcons(atlas);
+    if (atlas->Build()) wheel::FillIcons(atlas);
+}
+
+bool Stale(uint32_t height) {
+    constexpr int kSteady = 20;  // frames
+    if (!g_wanted || height < kLeastHeight) return false;
+    if (!g_height || g_new_faces || g_subtitles != captions::SubtitleSize()) return true;
+    if (height != std::exchange(g_asked, height)) g_asked_for = 0;
+    return height != g_height && ++g_asked_for > kSteady;
+}
+
+void Remake(uint32_t height) {
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    atlas->Clear();
+    float unit = float(height) / kLines;
+    atlas->AddFontDefault();  // first: the settings panel's
+    AddLetters(atlas, unit);
+    wheel::ReserveIcons(atlas);
+    g_rects.clear();
+    g_new_faces = false;
+    g_face_side = int(std::lround(kFaceSide * unit));
+    {
+        std::lock_guard lock(g_lock);
+        for (const Face& face : g_faces) {
+            int side = int(std::lround(face.shown * unit));
+            g_rects[face.character] = atlas->AddCustomRectRegular(side, side);
+        }
+    }
+    g_height = g_asked = height;
+    if (!atlas->Build()) return LOGE("interface: the letters could not be made");
+    wheel::FillIcons(atlas);
+    FillFaces(atlas);
+    LOGR("interface: letters for %u lines, %zu faces, %d x %d", height, g_rects.size(), atlas->TexWidth, atlas->TexHeight);
+}
+
+bool Ready() { return g_height && g_fonts[0]; }
+float Unit() { return ImGui::GetIO().DisplaySize.y / kLines; }
+ImFont* Font(Letters letters) { return g_fonts[size_t(letters)]; }
+
+// while the window is dragged the letters are stretched to it
+float Size(Letters letters) {
+    float made = Font(letters)->FontSize;
+    return uint32_t(ImGui::GetIO().DisplaySize.y) == g_height ? made : made * ImGui::GetIO().DisplaySize.y / float(g_height);
+}
+
+float Width(Letters letters, std::string_view text) {
+    return Font(letters)->CalcTextSizeA(Size(letters), FLT_MAX, 0, text.data(), text.data() + text.size()).x;
+}
+
+void Text(ImDrawList* list, Letters letters, float x, float y, uint32_t colour, std::string_view text, Side side, float shadow) {
+    if (text.empty()) return;
+    float size = Size(letters);
+    if (side != Side::Left) x -= Width(letters, text) / (side == Side::Middle ? 2.0f : 1.0f);
+    ImVec2 at{std::round(x), std::round(y - size / 2)};
+    const char* end = text.data() + text.size();
+    if (shadow > 0) {
+        uint32_t dark = IM_COL32(0, 0, 0, (colour >> IM_COL32_A_SHIFT & 0xFF) * 3 / 4);
+        list->AddText(Font(letters), size, {at.x + shadow, at.y + shadow}, dark, text.data(), end);
+    }
+    list->AddText(Font(letters), size, at, colour, text.data(), end);
+}
+
+std::string Cut(Letters letters, const std::string& text, float width) {
+    if (Width(letters, text) <= width) return text;
+    std::string cut = text;
+    while (!cut.empty()) {
+        do cut.pop_back();
+        while (!cut.empty() && (uint8_t(cut.back()) & 0x80) && (uint8_t(text[cut.size()]) & 0xC0) == 0x80);
+        if (Width(letters, cut + "...") <= width) return cut + "...";
+    }
+    return cut;
+}
+
+float FaceSide() { return float(g_face_side); }
+
+bool DrawFace(ImDrawList* list, uint32_t character, float x, float y, uint32_t tint, float side) {
+    auto found = g_rects.find(character);
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    const ImFontAtlasCustomRect* rect = found == g_rects.end() ? nullptr : atlas->GetCustomRectByIndex(found->second);
+    if (!rect || !rect->IsPacked()) return false;
+    ImVec2 from, to;
+    atlas->CalcCustomRectUV(rect, &from, &to);
+    ImVec2 at{std::round(x), std::round(y)};
+    list->AddImage(atlas->TexID, at, {at.x + std::round(side), at.y + std::round(side)}, from, to, tint);
+    return true;
+}
+
+std::string Utf8(std::string_view latin1) {
+    std::string out;
+    for (char ch : latin1) {
+        auto c = uint8_t(ch);
+        if (c < 0x80) {
+            out += ch;
+        } else {
+            out += char(0xC0 | c >> 6);
+            out += char(0x80 | (c & 0x3F));
+        }
+    }
+    return out;
+}
+
+}  // namespace ui

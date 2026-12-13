@@ -10,6 +10,7 @@
 #include "core/log.h"
 #include "game/achievements_screen.h"
 #include "game/cheats_screen.h"
+#include "game/code_page.h"
 #include "game/lan_screen.h"
 #include "game/main_menu.h"
 #include "game/name_entry.h"
@@ -359,6 +360,7 @@ X86_FUNC(sub_00095A80) {
     }
     __imp__sub_00095A80(ctx, base);
     if (current) game::UpdateCheatsScreen(ctx, record, input);
+    if (current) game::UpdateCodePage(ctx, record);
     if (!input || !current) return;
     game::UpdateLanScreen(ctx, record);
     game::UpdateParisDrive(ctx, record);

@@ -4,6 +4,7 @@
 // and traits up, and a match makes each from a console character whose skeleton their body was fitted to: the number is
 // the host's while the game picks what to load and makes the character, and ours again after. Who wears the PC's body
 // is told by the number in the character's record.
+#include "common/match_slots.h"
 #include "common/save_keep.h"
 #include "game/pc_fighters.h"
 #include "game/lan_lobby.h"
@@ -13,6 +14,8 @@
 #include <string>
 #include <unordered_map>
 
+#include "game/pc_content.h"
+#include "game/dossier.h"
 #include "game/pc_maps.h"
 #include "game/prompts.h"
 #include "game/weapon_sets.h"
@@ -56,13 +59,13 @@ constexpr uint32_t kFirstText = 0x10007F0;  // past the game's texts: a name and
 constexpr uint32_t kFirstPicture = 0x3000FF0;  // past the game's pictures too; the round ones after the others
 constexpr uint32_t kPictures = kCount * 2;
 
-constexpr uint32_t kRecords = 0x25FE5C;  // everyone's number, players 0 to 3 and bots from 4
-constexpr uint32_t kObjects = 0x262754;  // and their object
-constexpr uint32_t kRecordSize = 0x30;
-constexpr uint32_t kEveryone = 10;
-constexpr uint32_t kBots = 0x245292;  // the bots' numbers as chosen, a byte each
-constexpr uint32_t kBotSize = 0x12;
-constexpr uint32_t kMostBots = 6;
+constexpr uint32_t kRecords = match_slots::kCharacters;  // everyone's number, players 0 to 3 and bots from 4
+constexpr uint32_t kObjects = match_slots::kObjects;  // and their object
+constexpr uint32_t kRecordSize = match_slots::kSize;
+constexpr uint32_t kEveryone = match_slots::kAll;
+constexpr uint32_t kBots = match_slots::kSetup + match_slots::kSetupCharacter;  // the bots' numbers as chosen, a byte each
+constexpr uint32_t kBotSize = match_slots::kSetupSize;
+constexpr uint32_t kMostBots = match_slots::kComputers;
 constexpr uint32_t kMultiplayer = 0x260018;
 
 constexpr uint32_t kAddRow = 0x10;  // a list's messages: (text, value), then the last
@@ -90,7 +93,7 @@ const Tables& Ready() {
     if (!at) return t;
     t.rows = at;
     t.slots = t.rows + 2 * kCount * kRowSize;
-    t.traits = t.slots + (kPictures + 1) * 8;  // the last for the maps'
+    t.traits = t.slots + (kPictures + 1) * 8;  // the last for the maps' and the dossier's
     t.texts = t.traits + kCount * kTraitsSize;
     for (uint32_t i = 0; i < kCount; i++) {
         uint32_t row = t.rows + i * kRowSize, host = kBotRows + kFighters[i].host * kRowSize;
@@ -111,14 +114,7 @@ const Tables& Ready() {
 }
 
 // the menus offer them only with their bodies there: without, they would be their hosts
-bool Offered() {
-    static const bool bodies = [] {
-        for (const Fighter& f : kFighters)
-            if (!game::HasXrayFile(f.body)) return false;
-        return true;
-    }();
-    return bodies && Ready().rows;
-}
+bool Offered() { return (game::PcContent() & game::kPcFighters) && Ready().rows; }
 
 // the hosts' numbers in place of ours while it lives
 class AsHosts {
@@ -166,6 +162,20 @@ bool game::IsPcFighter(uint32_t object) {
 }
 
 void game::CopyPcFighter(uint32_t from, uint32_t to) { g_wears[to] = IsPcFighter(from); }
+
+bool game::PcFightersHere() {
+    for (const Fighter& f : kFighters)
+        if (!HasXrayFile(f.body)) return false;
+    return true;
+}
+
+uint32_t game::PcFighterStandIn(uint32_t number) { return Ours(number) ? Host(number) : number; }
+
+const char* game::PcFighterFace(uint32_t number) { return Ours(number) ? kFighters[number - kFirst].round : nullptr; }
+
+uint32_t game::PcFighterName(uint32_t number) {
+    return Ours(number) ? PcFighterText(kFirstText + (number - kFirst) * 2) : 0;
+}
 
 uint32_t game::PcFighterText(uint32_t id) {
     if (id < kFirstText || id >= kFirstText + kCount * 2) return 0;
@@ -275,23 +285,37 @@ X86_FUNC(sub_0001B170) {
     W32(kRecords + who * kRecordSize, number);
 }
 
+namespace {
+
+// a picture of the maps' menu or the dossier by its id: its file, "" for any other, and the game's without it
+struct OwnPicture {
+    std::string file;
+    uint32_t host = 0;
+};
+OwnPicture PictureOf(uint32_t id) {
+    if (const char* weapon = game::DossierPicture(id)) return {weapon, game::DossierHostPicture(id)};
+    return {game::PcMapPicture(id), game::PcMapHostPicture()};
+}
+
+}  // namespace
+
 // a loaded picture by its id, cdecl (id): its slot, width and height, 0 for one not loaded
 X86_EXTERN_FUNC(__imp__sub_0006B500);
 X86_FUNC(sub_0006B500) {
     if (uint32_t key = game::KeyTexture(R32(ctx.esp + 4))) return kernel::Return(ctx, key, 0);
     uint32_t i = R32(ctx.esp + 4) - kFirstPicture;
-    std::string map = game::PcMapPicture(R32(ctx.esp + 4));
-    if (i >= kPictures && map.empty()) {
+    const auto [own, own_host] = PictureOf(R32(ctx.esp + 4));
+    if (i >= kPictures && own.empty()) {
         __imp__sub_0006B500(ctx, base);
         return;
     }
     const X86Context before = ctx;
-    uint32_t host = kernel::CallGuest(ctx, 0x6B500, {map.empty() ? HostPicture(i) : game::PcMapHostPicture()});
+    uint32_t host = kernel::CallGuest(ctx, 0x6B500, {own.empty() ? HostPicture(i) : own_host});
     const Fighter& fighter = kFighters[i % kCount];
-    const char* file = !map.empty() ? map.c_str() : i < kCount ? fighter.picture : fighter.round;
+    const char* file = !own.empty() ? own.c_str() : i < kCount ? fighter.picture : fighter.round;
     uint32_t slot = host ? game::PictureFromFile(ctx, file, R32(host)) : 0;
     ctx = before;
-    uint32_t ours = Ready().slots + (map.empty() ? i : kPictures) * 8;
+    uint32_t ours = Ready().slots + (own.empty() ? i : kPictures) * 8;
     if (slot) {
         W32(ours, slot);
         W32(ours + 4, R32(host + 4));  // made in the host's size
@@ -313,8 +337,8 @@ X86_FUNC(sub_0006B670) {
         ShowPicture(sprite, found);
         return kernel::Return(ctx, 1, 0);
     }
-    bool map = !game::PcMapPicture(id).empty();
-    if (i >= kPictures && !map) {
+    const auto [own, own_host] = PictureOf(id);
+    if (i >= kPictures && own.empty()) {
         __imp__sub_0006B670(ctx, base);
         return;
     }
@@ -322,7 +346,7 @@ X86_FUNC(sub_0006B670) {
     uint32_t picture = kernel::CallGuest(ctx, 0x6B500, {id});
     uint32_t slot = picture ? R32(picture) : 0;
     ctx = before;
-    W32(ctx.esp + 8, map ? game::PcMapHostPicture() : HostPicture(i));
+    W32(ctx.esp + 8, own.empty() ? HostPicture(i) : own_host);
     __imp__sub_0006B670(ctx, base);
     if (slot) W32(sprite + 0x0C, slot);
 }

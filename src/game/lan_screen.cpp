@@ -8,16 +8,20 @@
 #include <algorithm>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "app/app.h"
 #include "common/lan.h"
 #include "common/menu.h"
 #include "common/online.h"
+#include "common/options.h"
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/lan_lobby.h"
 #include "game/menu_images.h"
 #include "game/menu_widgets.h"
+#include "game/pc_content.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -60,8 +64,10 @@ constexpr uint32_t kCorner = 0x0300014C;
 
 // layout, 640x480
 constexpr int kRowTall = 24;
-enum Action : uint32_t { kHostHere, kHostOnline, kJoinByCode, kActions };  // the first rows
-constexpr size_t kMostGames = 6;
+enum Action : uint32_t { kHostHere, kHostOnline, kJoinByCode, kHideAddress, kPcContent, kActions };  // the first rows
+constexpr size_t kMostGames = 4;
+constexpr char kLessLag[] = "If you trust who you play with, turn it off to play much better.";
+constexpr char kAbout[] = "Arena and Team Arena are the modes made for this.";
 constexpr Place kListAt = {50, 84, 540, 232, 25};
 
 // on the multiplayer screen, under the four places
@@ -80,12 +86,13 @@ enum Slot { kKeyboard, kOption, kTitle, kSubtitle, kLegend, kStatus, kHow, kCell
 struct Screen {
     uint32_t page = 0;
     uint32_t list = 0;
-    uint32_t status = 0;
+    uint32_t status = 0, how = 0;  // the lines under the list
     std::vector<lan::Game> games;  // by row, after the actions
 };
 Screen g_screen;
 bool g_joining = false;     // an online match is being opened or joined, the page waits for it
 DWORD g_joining_since = 0;  // ms
+uint32_t g_row = 0;         // the one selected
 bool g_failed = false;      // the page says why it did not work, until something else is picked
 bool g_code_shown = false;  // on the page where players join
 enum class Typing { No, Opening, Yes };
@@ -146,7 +153,7 @@ bool Build(X86Context& ctx, uint32_t record) {
     Post(ctx, s.list, kSetFlags, kSelectable);
     Finish(ctx, record, s.list);
     s.status = text(kStatus, {50, 328, 540, 17, 26}, " ", true);
-    text(kHow, {50, 352, 540, 34, 26}, game::GameText("Arena and Team Arena are the modes made for this."), true);
+    s.how = text(kHow, {50, 352, 540, 34, 26}, game::GameText(kAbout), true);
     kernel::W32(page + kPageNav, 2);
     kernel::W32(page + kPageFocus, s.list);
     g_screen = std::move(s);
@@ -165,6 +172,15 @@ void Row(X86Context& ctx, uint32_t row, const std::string& name, const std::stri
     for (const std::string& cell : {name, map, players}) Post(ctx, list, kSetCell, row << 16 | column++, Put(kCell, cell));
 }
 
+void ShowHiding(X86Context& ctx) {
+    Row(ctx, kHideAddress, game::GameText("Hide my IP address"), game::GameText(game::Opt().hide_address ? "ON" : "OFF"), " ");
+}
+
+void ShowPcContent(X86Context& ctx) {
+    const char* state = !(game::PcContentHere() & ~game::kFamasToo) ? "Not installed" : game::Opt().host_pc_content ? "ON" : "OFF";
+    Row(ctx, kPcContent, game::GameText("PC content when I host"), game::GameText(state), " ");
+}
+
 void MakeRows(X86Context& ctx) {
     Screen& s = g_screen;
     G<uint8_t>(s.list + kListWraps) = 0;
@@ -178,10 +194,18 @@ void MakeRows(X86Context& ctx) {
     Row(ctx, kHostHere, game::GameText("Host on this network"), " ", " ");
     Row(ctx, kHostOnline, game::GameText("Host online"), " ", " ");
     Row(ctx, kJoinByCode, game::GameText("Join with a code"), " ", " ");
+    ShowHiding(ctx);
+    ShowPcContent(ctx);
 }
 
-void Say(X86Context& ctx, const char* english) {
+void Say(X86Context& ctx, const char* english, const char* more = kAbout) {
     Post(ctx, g_screen.status, kSetLabel, Put(kStatus, game::GameText(english)));
+    Post(ctx, g_screen.how, kSetLabel, Put(kHow, game::GameText(more)));
+}
+
+void SayHiding(X86Context& ctx) {
+    if (game::Opt().hide_address) return Say(ctx, "Other players do not see your IP address, but this can add lag.", kLessLag);
+    Say(ctx, "Players with the same setting see your IP address.", "Less lag if they have it off too. Play with people you trust.");
 }
 
 // the rows stay as they are made: a list on screen that is cleared leaves its selected row behind
@@ -197,7 +221,7 @@ void Fill(X86Context& ctx) {
         Row(ctx, row, game::GameText("Join") + " " + game.host, game.map,
             std::to_string(game.players) + " " + game::GameText(game.players == 1 ? "player" : "players"));
     }
-    if (!g_failed) Say(ctx, s.games.empty() ? "Looking for games on this network..." : "Choose a game to join it.");
+    if (!g_failed && g_row != kHideAddress) Say(ctx, s.games.empty() ? "Looking for games on this network..." : "Choose a game to join it.");
 }
 
 void Open(X86Context& ctx, uint32_t record) {
@@ -209,6 +233,7 @@ void Open(X86Context& ctx, uint32_t record) {
     }
     g_screen.games.clear();
     g_failed = false;
+    g_row = 0;
     Fill(ctx);
     Post(ctx, g_screen.list, kSelectRow, 0);
     kernel::CallGuest(ctx, kRecordMessage, {record, kShowPage, game::kLanPage, 0});
@@ -294,9 +319,19 @@ const char* WhyNot() {
 
 void UpdateJoining(X86Context& ctx, uint32_t record) {
     constexpr DWORD kAnswersWithin = 20000;  // ms
-    if (online::Now() == online::State::Ready && lan::Connected()) {
-        if (lan::Hosting()) CopyCode(online::Code());
+    bool there = (!lan::Online() || online::Now() == online::State::Ready) && lan::Connected();
+    if (there && lan::Hosting()) {
+        CopyCode(online::Code());
         return GoOn(ctx, record);
+    }
+    if (lan::Rules rules; there && lan::HostRules(rules)) {
+        if (!(rules.pc_content & ~game::PcContentHere())) return GoOn(ctx, record);
+        LOGR("lan: the host's PC content is not here: %X of %X", game::PcContentHere(), rules.pc_content);
+        g_joining = false;
+        g_failed = true;
+        lan::Leave();
+        return Say(ctx, "This game uses content from the PC version that is not installed here.",
+                   "To join, install it, or ask the host to turn PC content off.");
     }
     bool failed = online::Now() == online::State::Failed;
     if (!failed && GetTickCount() - g_joining_since < kAnswersWithin) return;
@@ -387,6 +422,11 @@ void game::UpdateLanScreen(X86Context& ctx, uint32_t record) {
     lan::Search(up);
     if (id == kJoinPage) UpdateOption(ctx, record, page);
     if (!up) return;
+    if (uint32_t row = Post(ctx, g_screen.list, kSelectedRow); row != g_row) {
+        bool hiding = std::exchange(g_row, row) == kHideAddress;
+        if (row == kHideAddress) SayHiding(ctx);
+        else if (hiding) Fill(ctx);
+    }
     std::vector<lan::Game> games = lan::Games();
     if (games.size() > kMostGames) games.resize(kMostGames);
     if (Same(games, g_screen.games)) return;
@@ -402,14 +442,34 @@ void game::PickLanGame(X86Context& ctx, uint32_t page, uint32_t widget) {
     constexpr uint32_t kParent = 0x0C;
     uint32_t record = R32(page + kParent);
     g_failed = false;
+    if (row == kHideAddress) {
+        bool& hide = game::Opt().hide_address;
+        hide = !hide;
+        app::Save();
+        ShowHiding(ctx);
+        return SayHiding(ctx);
+    }
+    if (row == kPcContent) {
+        bool& on = game::Opt().host_pc_content;
+        g_failed = true;
+        if (!game::PcContentHere()) return Say(ctx, "There is no content from the PC version on this PC.");
+        on = !on;
+        app::Save();
+        ShowPcContent(ctx);
+        return on ? Say(ctx, "Your games have the PC version's maps, characters and guns.", "Only players who have them too can join.")
+                  : Say(ctx, "Your games leave out the PC version's maps, characters and guns.", "Everyone can join.");
+    }
     lan::Search(false);
     if (row == kJoinByCode) return TypeCode(ctx, record);
     if (row == kHostOnline) {
         lan::HostOnline();
         return WaitFor(ctx, "Opening an online game...");
     }
-    if (row == kHostHere) lan::Host();
-    else lan::Join(s.games[row - kActions].ip, s.games[row - kActions].port);
+    if (row != kHostHere) {
+        lan::Join(s.games[row - kActions].ip, s.games[row - kActions].port);
+        return WaitFor(ctx, "Joining...");
+    }
+    lan::Host();
     if (!lan::On()) return Say(ctx, "The network could not be opened.");
     GoOn(ctx, record);
 }

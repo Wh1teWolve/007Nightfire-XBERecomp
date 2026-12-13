@@ -28,6 +28,7 @@
 #include <thread>
 #include <vector>
 
+#include "common/options.h"
 #include "common/save_keep.h"
 #include "common/save_state.h"
 #include "core/log.h"
@@ -236,5 +237,7 @@ void game::StateFrame(X86Context& ctx, bool can_save, bool can_load) {
              g_state->stack.count, late ? ", too late" : "");
         return Done("CAN'T LOAD NOW");
     }
-    if (Load(ctx)) Done("GAME LOADED");
+    if (!Load(ctx)) return;
+    StopRumble();
+    Done("GAME LOADED");
 }

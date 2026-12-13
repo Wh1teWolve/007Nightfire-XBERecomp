@@ -5,6 +5,7 @@
 // so nothing but the draw ever meets it: it is put among its room's objects while those are gathered (0xDA490).
 //
 // A body and its blood stay until the same one dies again, and then fade.
+#include "common/match_slots.h"
 #include "common/save_keep.h"
 #include "game/mp_bodies.h"
 
@@ -27,9 +28,9 @@ using kernel::R32;
 using kernel::W32;
 
 constexpr uint32_t kMultiplayer = 0x260018;
-constexpr uint32_t kRecords = 0x262754;  // in each one's record, 0x30 apart: their object
-constexpr uint32_t kRecordSize = 0x30;
-constexpr int kMost = 10;
+constexpr uint32_t kRecords = match_slots::kObjects;  // in each one's record, 0x30 apart: their object
+constexpr uint32_t kRecordSize = match_slots::kSize;
+constexpr int kMost = match_slots::kAll;
 constexpr int kMostPlayers = 4;
 
 constexpr uint32_t kNextInRoom = 0x08;  // in the object, and in the room its first

@@ -23,9 +23,10 @@ SIZE = 64  # a mask's height; it is twice as wide, so that a long gun need not b
 WIDE = SIZE * 2
 DRAWN = 256  # the guns' size before they are fitted
 # fitted by area, so a rifle looks as big as a pistol; the rest keep to the square in the middle
-GUNS = {"Pistol", "PistolSilenced", "P99", "P99Silenced", "Glock", "Magnum", "GoldenGun", "Dart", "Smg", "SmgSilenced",
+GUNS = {"Pistol", "PistolSilenced", "P99", "P99Silenced", "Glock", "Glock18", "Magnum", "GoldenGun", "Dart", "Smg", "SmgSilenced",
         "Uzi", "Rifle", "Bullpup", "Aims", "Samurai", "Crossbow", "Sniper", "CovertSniper", "Shotgun", "Mgl", "Launcher",
-        "Torpedo", "Tripbomb", "Hat", "P90", "Mp9Silenced", "Minigun"}
+        "Torpedo", "Tripbomb", "Hat", "P90", "Mp9Silenced", "Minigun",
+        "Famas"}
 SS = 4  # samples a pixel, each way
 CURVE_STEPS = 12
 
@@ -34,6 +35,7 @@ ICONS = [
     ("Melee", "skoll/fist"),
     ("Pistol", "skoll/walther-ppk"),
     ("Glock", "skoll/glock"),
+    ("Glock18", "skoll/glock"),
     ("Magnum", "skoll/desert-eagle"),
     ("Smg", "skoll/mp5", 45),
     ("Uzi", "delapouite/uzi"),
@@ -71,6 +73,7 @@ ICONS = [
     ("P90", "skoll/steyr-aug", 45),  # the PC version's three
     ("Mp9Silenced", "skoll/mp5", 45),
     ("Minigun", "delapouite/missile-launcher", 40),
+    ("Famas", "skoll/steyr-aug", 45),
     ("Hat", "lorc/cog"),
     ("Mine", "lorc/cog"),  # drawn: png/Mine.png
     ("Suitcase", "lorc/cog"),  # drawn: png/Suitcase.png

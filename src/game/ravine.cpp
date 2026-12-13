@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "common/match_slots.h"
 #include "core/log.h"
 #include "game/pc_maps.h"
 #include "kernel/memory.h"
@@ -30,7 +31,7 @@ constexpr uint32_t kMatch = 0x260018;
 constexpr uint32_t kEntries = 0x20, kEntrySize = 14;  // a package's: u32 size, u8 type, the id as text
 constexpr uint32_t kFirstChunk = 4, kRoutes = 0x05, kRoutesBefore = 0x1C;
 
-constexpr uint32_t kBots = 0x262814, kBotSize = 48, kBotCount = 0x260048;
+constexpr uint32_t kBots = match_slots::kComputerObjects, kBotSize = match_slots::kSize, kBotCount = match_slots::kComputerCount;
 constexpr uint32_t kPlace = 0x24, kRoom = 0x20, kOwn = 0xBC, kRemoved = 0xCC, kHealth = 0x90;
 constexpr uint32_t kRay = 0x2C4E0, kFreeContacts = 0x294D0, kSolid = 0x725;
 constexpr uint32_t kFindRooms = 0x20C30, kWorld = 0x1F6674, kFound = 0x1DC570, kFoundCount = 0x1DC670;
@@ -82,8 +83,8 @@ const std::vector<Point>& Points() {
 }
 
 bool g_routes = false;  // the level that is there has them
-std::array<Point, 6> g_kept;
-std::array<uint32_t, 6> g_who;
+std::array<Point, match_slots::kComputers> g_kept;
+std::array<uint32_t, match_slots::kComputers> g_who;
 
 bool There() { return g_routes && R32(kLevel) == kRavine && R32(kMatch); }
 
@@ -120,7 +121,7 @@ bool Floor(X86Context& ctx, uint32_t who, const Point& p) {
 }
 
 bool IsBot(uint32_t who) {
-    for (uint32_t i = 0; who && i < R32(kBotCount) && i < 6; i++)
+    for (uint32_t i = 0; who && i < R32(kBotCount) && i < match_slots::kComputers; i++)
         if (R32(kBots + i * kBotSize) == who) return true;
     return false;
 }

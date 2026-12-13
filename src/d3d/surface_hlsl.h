@@ -5,13 +5,12 @@
 // third_party/nightfire_remastered).
 // more[0..2]: the view to the world, rows; [3]: seconds, then water, reflections and bumps on or off; [4]: none
 // without snow, else 1 and how far off the flakes start, then flakes, wetness, prints; [5]: how far the flakes have come (metres), their brightness; [6] on: kSurfaceLights
-// lights, two each (place in the view and reach, colour); [18] on: the prints (place, whole hundredths of how fresh
-// and the turn in the fraction)
+// lights, two each (place in the view and reach, colour). prints: the footprints as occlusion.h has them
 namespace gpu {
 
 inline constexpr const char* kSurfaceHlsl = R"(
 static const int kWater = 1, kIce = 2, kPolished = 3, kSnow = 4, kGround = 5, kStone = 6, kMetal = 7;
-static const int kLightsAt = 6, kLights = 6, kPrintsAt = 18;
+static const int kLightsAt = 6, kLights = 6, kPrintCells = 32;
 float Luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 int2 Within(float2 px) { return clamp(int2(px), int2(vp.xy), int2(vp.xy + vp.zw) - 1); }
 float3 SceneAt(float2 px) { return scene.Load(int3(Within(px), 0)).rgb; }
@@ -198,21 +197,37 @@ float3 Lit(float3 c, float3 flat_n, float3 n, int kind, float3 col) {
     return col * clamp(now / was, 0.45, 1.8) + col * max(shine - flat_shine * 0.6, 0) * kGloss[kind];
 }
 
-// the deepest print at a place on the snow: how pressed, and its lit rim
-float2 Prints(float3 w) {
+// from a print's place to w along one side, both in 1/256 m, the print's in 18 bits
+float Along(float w, uint at) {
+    float whole = floor(w * 256);
+    return (float(int((uint(int(whole)) - at) << 14) >> 14) + w * 256 - whole) / 256;
+}
+
+// the deepest print at a place on the snow: how pressed, and its lit rim. pixel is how much ground a pixel covers: the
+// edges are no sharper than that, so that far prints don't flicker
+float2 Prints(float3 w, float pixel) {
+    static const float kReach = 0.17;  // of a print
     float2 best = 0;
-    for (int i = 0; i < int(more[4].w); i++) {
-        float4 f = more[kPrintsAt + i];
-        float3 d = w - f.xyz;
-        if (abs(d.x) > 0.25 || abs(d.z) > 0.25 || abs(d.y) > 0.35) continue;
-        float fresh = floor(f.w) / 100, turn = frac(f.w) * 6.2831853;
-        float2 l = float2(cos(turn) * d.x - sin(turn) * d.z, sin(turn) * d.x + cos(turn) * d.z);
-        float ball = length(float2(l.x / 0.052, (l.y - 0.05) / 0.08));
-        float heel = length(float2(l.x / 0.044, (l.y + 0.085) / 0.05));
-        float waist = length(float2(l.x / 0.034, (l.y + 0.02) / 0.07));
-        float e = min(min(ball, heel), waist);
-        float pressed = saturate((1 - e) * 5) * (0.8 + 0.2 * sin(l.y * 190)) * fresh;
-        best = max(best, float2(pressed, saturate(1 - abs(e - 1.12) * 5) * fresh * (1 - pressed)));
+    if (more[4].w <= 0) return best;
+    float sharp = min(5, 0.2 / max(pixel, 0.001));
+    int2 from = int2(floor(w.xz - kReach)), to = int2(floor(w.xz + kReach));
+    for (int cz = from.y; cz <= to.y; cz++) for (int cx = from.x; cx <= to.x; cx++) {
+        uint cell = uint(cz & (kPrintCells - 1)) * kPrintCells + uint(cx & (kPrintCells - 1));
+        uint listed = prints[cell >> 2][cell & 3], first = listed & 0xFFFF, end = first + (listed >> 16);
+        for (uint i = first; i < end; i++) {
+            uint4 two = prints[kPrintCells * kPrintCells / 4 + (i >> 1)];
+            uint2 f = i & 1 ? two.zw : two.xy;
+            float3 d = float3(Along(w.x, f.x & 0x3FFFF), w.y - float(int(f.x) >> 18) / 32, Along(w.z, f.y & 0x3FFFF));
+            if (abs(d.x) > kReach || abs(d.z) > kReach || abs(d.y) > 0.35) continue;
+            float fresh = float(f.y >> 25) / 127, turn = float((f.y >> 18) & 127) / 128 * 6.2831853;
+            float2 l = float2(cos(turn) * d.x - sin(turn) * d.z, sin(turn) * d.x + cos(turn) * d.z);
+            float ball = length(float2(l.x / 0.052, (l.y - 0.05) / 0.08));
+            float heel = length(float2(l.x / 0.044, (l.y + 0.085) / 0.05));
+            float waist = length(float2(l.x / 0.034, (l.y + 0.02) / 0.07));
+            float e = min(min(ball, heel), waist), near = sharp / 5;
+            float pressed = saturate((1 - e) * sharp) * (0.8 + 0.2 * near * sin(l.y * 190)) * fresh;
+            best = max(best, float2(pressed, saturate(1 - abs(e - 1.12) * 5) * near * fresh * (1 - pressed)));
+        }
     }
     return best;
 }
@@ -305,7 +320,8 @@ float4 surface(float4 pos : SV_Position) : SV_Target {
         float wet = more[4].z * smoothstep(0.4, 0.65, Noise(w.xz * 0.7) * 0.7 + Noise(w.xz * 2.3) * 0.3);
         if (more[3].z > 0) col = Reflected(pos.xy, c, normalize(lerp(n, bump, 0.4)), up, kind, wet, col);
         if (more[4].x > 0 && kind == kSnow && dot(n, up) > 0.6) {
-            float2 print = Prints(w);
+            float across = 2 * proj.y * c.z / vp.w;  // a pixel's width there, longer on ground seen from the side
+            float2 print = Prints(w, across / sqrt(max(dot(n, normalize(-c)), 0.02)));
             col = lerp(col, col * float3(0.62, 0.69, 0.84), print.x * 0.85) + print.y * 0.12 * col;
             float3 eye = float3(more[0].w, more[1].w, more[2].w);
             col += Sparkle(w, normalize(eye - w), c.z, length(c)) * (1 + 4 * Luma(was.rgb)) * Luma(was.rgb) * float3(0.9, 0.95, 1);

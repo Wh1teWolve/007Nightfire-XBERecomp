@@ -1,11 +1,13 @@
 #pragma once
 #include <cstdint>
+#include <vector>
 
+#include "d3d/d3d8.h"
 #include "xdk/hle.h"
 
 namespace game {
 
-bool XrayFiltered(uint32_t view);  // x-ray vision is on in it, with X-RAY FILTER
+gpu::VisionKind VisionOf(uint32_t view);  // how the renderer shows it through the glasses, 0 as it is
 
 // the character whose mesh draws, 0 after: from the draw of a character's mesh (0xE0960, stains.cpp)
 void SetDrawnCharacter(uint32_t object);
@@ -18,6 +20,12 @@ uint32_t AlphaReference(uint32_t asked);
 // are gone
 void DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint32_t matrix);
 
+// the picture in xray\<name>.xrp as the file has it, DXT1
+struct XrayPicture {
+    uint32_t width = 0, height = 0;
+    std::vector<uint8_t> dxt;  // empty when there is none
+};
+XrayPicture ReadXrayPicture(const char* name);
 // the slot in the engine's table of textures of a picture in xray\<name>.xrp, like the loaded picture in another slot;
 // 0 without the file or the room
 uint32_t PictureFromFile(X86Context& ctx, const char* name, uint32_t like);

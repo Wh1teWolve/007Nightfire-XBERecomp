@@ -379,6 +379,16 @@ void MarkCharacters(bool on) {
     if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearCharacters, 0, 0, on ? 1 : 0);
 }
 
+void SteelShare(uint32_t percent, Detail detail) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearSteel, 0, 0, percent | uint32_t(detail) << 8);
+}
+
+void OwnGun(bool on) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearOwnGun, 0, 0, on ? 1 : 0);
+}
+
 void BoxToWide(bool on, float side) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t colour = std::bit_cast<uint32_t>(side);
@@ -396,23 +406,41 @@ void SceneEnd() {
     if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearSceneEnd, 0, 0, 0);
 }
 
-static std::vector<std::array<float, 4>> g_xray_views;
-
-void XrayView() {
+void ClearPicture() {
+    constexpr uint32_t kClearColour = 0xF0;
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    const auto& v = g_state.viewport;
-    std::array<float, 4> view{float(v.x), float(v.y), float(v.w), float(v.h)};
-    // each of a view's passes sets it again
-    if (std::find(g_xray_views.begin(), g_xray_views.end(), view) == g_xray_views.end()) g_xray_views.push_back(view);
+    if (!g_backend) return;
+    auto viewport = g_state.viewport;
+    auto scissors = g_state.scissor_count;
+    g_state.viewport = {0, 0, 4096, 4096, 0, 1};  // a clear keeps to it, and it to the target
+    g_state.scissor_count = 0;
+    g_backend->Clear(g_state, 0, nullptr, kClearColour, 0xFF000000, 1.0f, 0);
+    g_state.viewport = viewport;
+    g_state.scissor_count = scissors;
 }
 
-void XrayApply() {
+static std::vector<gpu::Vision> g_visions;
+
+void VisionView(gpu::VisionKind kind, float turn, float pitch) {
+    constexpr uint64_t kClockMs = 600000;  // the grain repeats after
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    for (const auto& v : g_xray_views) {
-        const auto* rects = reinterpret_cast<const uint8_t*>(v.data());
-        if (g_backend) g_backend->Clear(g_state, 1, rects, gpu::kClearXray, 0, 0, 0);
+    const auto& v = g_state.viewport;
+    gpu::Vision view{float(v.x), float(v.y), float(v.w), float(v.h), turn, pitch,
+                     float(GetTickCount64() % kClockMs) / 1000, float(kind)};
+    // each of a view's passes sets it again
+    for (const gpu::Vision& had : g_visions) {
+        if (had.x == view.x && had.y == view.y && had.w == view.w && had.h == view.h) return;
     }
-    g_xray_views.clear();
+    g_visions.push_back(view);
+}
+
+void VisionApply() {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    for (const gpu::Vision& v : g_visions) {
+        const auto* rects = reinterpret_cast<const uint8_t*>(&v);
+        if (g_backend) g_backend->Clear(g_state, gpu::kVisionRects, rects, gpu::kClearVision, 0, 0, 0);
+    }
+    g_visions.clear();
 }
 
 }  // namespace d3d

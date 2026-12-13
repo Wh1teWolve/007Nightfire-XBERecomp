@@ -30,6 +30,8 @@ bool KeyboardActive();         // keyboard or mouse used last, not a controller
 
 // typing into the game's codename keyboard (src/game/name_entry.cpp)
 void OnChar(uint32_t c);  // window thread, WM_CHAR
+void UndoCapsLock();  // window thread, the key let go: one bound to play leaves capitals as they were
+bool NamingUp();          // that keyboard is up
 void SetTyping();         // game thread, each frame the keyboard takes input: the keys type, not play
 std::string TakeTyped();  // the characters typed since the last call, Backspace and Enter among them
 
@@ -75,5 +77,7 @@ bool PhotoKey(int vk);       // the photo mode key
 bool QuickSaveKey(int vk);
 bool QuickLoadKey(int vk);
 bool TexturesKey(int vk);  // and the toggle HD textures key
+bool ChatAllKey(int vk);   // and those that open the chat (src/common/chat.cpp)
+bool ChatTeamKey(int vk);
 
 }  // namespace input

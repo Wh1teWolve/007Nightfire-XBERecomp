@@ -35,10 +35,12 @@ constexpr uint32_t kAskedPlace = 8;
 constexpr uint32_t kAskedId = 0x24;
 constexpr uint32_t kAskedState = 0x40;  // byte, 2: to stop
 constexpr uint32_t kLevel = 0x42C80000;  // 100.0f
+constexpr uint32_t kAimsShot = 0x40D;     // in the player's hands, where the FAMAS is held as the AIMS-20
+constexpr uint32_t kFamasShot = 0x422;    // of the one on a stand
 
 constexpr uint32_t kRaise = 0x282, kLower = 0x283;  // any gun's
 constexpr uint32_t kPlayers = 4;
-constexpr size_t kGuns = 3;
+constexpr size_t kGuns = 3;  // the FAMAS has the console's
 
 // the console sounds the PC's stand in for
 struct Ids {
@@ -161,6 +163,7 @@ const Sample* InPlaceOf(uint32_t id) {
         return reload ? Silence() : nullptr;
     }
     for (size_t i = 0; i < kGuns; i++) {
+        if (!game::PcGunInPlay(i)) continue;
         if (std::find(std::begin(kIds[i].shots), std::end(kIds[i].shots), id) != std::end(kIds[i].shots))
             return Pick(i, kShot);
         if (std::find(std::begin(kIds[i].reload), std::end(kIds[i].reload), id) != std::end(kIds[i].reload))
@@ -201,9 +204,10 @@ void game::StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound 
     ctx = before;
 }
 
-// a sound is asked for by number: a shot of the mission's P90 is its lender's, with our sample
+// a sound is asked for by number: a shot of the mission's P90 is its lender's, with our sample, and the FAMAS's its own
 X86_EXTERN_FUNC(__imp__sub_000CB8C0);
 X86_FUNC(sub_000CB8C0) {
+    if (R32(ctx.esp + 4) == kAimsShot && game::FamasAt(R32(ctx.esp + 8))) W32(ctx.esp + 4, kFamasShot);
     if (R32(ctx.esp + 4) == game::kMissionShot && game::MissionGunLender()) {
         Read();
         uint32_t id = MissionShotLike();

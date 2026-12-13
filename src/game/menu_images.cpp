@@ -140,3 +140,16 @@ const game::KeyPicture* game::MenuImage(uint32_t hash, bool dark) {
     if (!shown.texture) shown = MakePicture(int(image.w), int(image.h), dark ? Darkened(image.bgra) : image.bgra);
     return shown.texture ? &shown : nullptr;
 }
+
+std::optional<game::MenuPixels> game::MenuImagePixels(uint32_t hash) {
+    auto it = g_images.find(hash);
+    if (it == g_images.end() || !it->second.w) return std::nullopt;
+    return MenuPixels{it->second.w, it->second.h, it->second.bgra};
+}
+
+std::vector<uint32_t> game::RoundPixels(const std::vector<uint8_t>& dxt, uint32_t side) {
+    if (!side || side % 4 || side > kMostSide || dxt.size() < size_t(side) * side / 2) return {};
+    std::vector<uint32_t> bgra = Unpack(dxt.data(), side, side);
+    CutRound(bgra, side);
+    return bgra;
+}

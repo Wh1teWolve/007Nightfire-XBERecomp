@@ -1,5 +1,6 @@
 #include "d3d/surfaces.h"
 
+#include <atomic>
 #include <unordered_map>
 #include <utility>
 
@@ -12,13 +13,19 @@ namespace gpu::surfaces {
 
 namespace {
 
-constexpr uint32_t kSmallest = 32;
+constexpr uint32_t kSmallest = 16;
 constexpr uint32_t kLargest = 1024;
 
 // by the texture pack's name of the texture; tools/surfaces/make_list.py makes the list
 const std::unordered_map<uint64_t, Kind> kListed = {
 #include "d3d/surface_list.inc"
 };
+
+// what Add brought
+struct Added {
+    Kind kind;
+    std::atomic<uint64_t> key{0};
+} g_added[] = {{Kind::Gold}, {Kind::Steel}, {Kind::SteelPcP99}, {Kind::LensP90}};
 
 Kind Look(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette) {
     auto fits = [](uint32_t side) { return side >= kSmallest && side <= kLargest; };
@@ -30,10 +37,20 @@ Kind Look(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette) {
     uint64_t key = Hash(guest, LevelSize(d, 0), Hash(shape, sizeof(shape)));
     if (palette) key = Hash(palette, 256 * sizeof(uint32_t), key);
     if (auto it = kListed.find(key); it != kListed.end()) return it->second;
+    for (const Added& added : g_added)
+        if (added.key == key) return added.kind;
     return Kind::None;
 }
 
 }  // namespace
+
+void Add(Kind kind, uint32_t width, uint32_t height, const uint8_t* dxt) {
+    constexpr uint32_t kDxt1 = 0x0C;
+    uint32_t shape[] = {kDxt1, width, height};
+    uint64_t key = Hash(dxt, width * height / 2, Hash(shape, sizeof(shape)));
+    for (Added& added : g_added)
+        if (added.kind == kind) added.key = key;
+}
 
 Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette) {
     if (!found.known) {
@@ -43,15 +60,15 @@ Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette) {
 }
 
 void Seen::Saw(Kind kind, uint64_t present) {
-    kinds_ |= 1u << uint32_t(kind);
+    kinds_ |= 1ull << uint32_t(kind);
     if (kind == Kind::Flake) seen_[0] = present;
     if (kind == Kind::Ripple) seen_[1] = present;
 }
 
 bool Seen::Work(float* more, uint64_t present) {
     constexpr float kNoWeather = 0.01f;  // the eased share never quite gets to none
-    constexpr auto bit = [](Kind kind) { return 1u << uint32_t(kind); };
-    constexpr uint32_t kSolid = bit(Kind::Ice) | bit(Kind::Polished) | bit(Kind::Snow) | bit(Kind::Ground) |
+    constexpr auto bit = [](Kind kind) { return 1ull << uint32_t(kind); };
+    constexpr uint64_t kSolid = bit(Kind::Ice) | bit(Kind::Polished) | bit(Kind::Snow) | bit(Kind::Ground) |
                                 bit(Kind::Stone) | bit(Kind::Metal);
     const float* on = more + (kSurfaceWeatherAt - 1) * 4;
     float* weather = more + kSurfaceWeatherAt * 4;
@@ -59,7 +76,7 @@ bool Seen::Work(float* more, uint64_t present) {
         float share = Share(i, present);
         weather[1 + i] *= share < kNoWeather ? 0 : share;
     }
-    uint32_t wanted = 0;
+    uint64_t wanted = 0;
     if (on[1] > 0) wanted |= bit(Kind::Water);
     if (on[2] > 0) wanted |= bit(Kind::Ice) | bit(Kind::Polished) | bit(Kind::Metal);
     if (weather[2] > 0) wanted |= bit(Kind::Ground) | bit(Kind::Stone);

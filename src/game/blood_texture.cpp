@@ -144,6 +144,11 @@ uint32_t game::MakeDxt5Texture(uint32_t width, uint32_t height, uint32_t levels,
     return texture;
 }
 
+uint32_t game::MakeColourTexture(uint32_t width, uint32_t height) {
+    constexpr uint32_t kA8R8G8B8 = 0x06;
+    return Make(kA8R8G8B8, width, height, 1, width * height * 4);
+}
+
 uint32_t game::MakeBloodTexture(uint32_t width, uint32_t height) { return Make(kA4R4G4B4, width, height); }
 
 void game::FillBloodTexture(uint32_t texture, std::vector<Picture>& levels, const Rect& changed) {

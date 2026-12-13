@@ -5,8 +5,9 @@
 #include <vector>
 
 // Achievements: the missions' and medals' are the set of 007 Nightfire Remastered
-// (third_party/nightfire_remastered/LICENSE), the rest this fork's. Every mission is scored by default.xbe, the driving ones too, so it alone awards them; Driving.xbe shows the same list. Unlocks are kept in
-// achievements.toml beside the exe.
+// (third_party/nightfire_remastered/LICENSE), the rest this fork's. Every mission is scored by default.xbe, the driving
+// ones too, so it alone awards those; Driving.xbe shows the same list and awards what is won at the wheel
+// (driving/bond_moves.cpp, driving/vehicle_hud.cpp). Unlocks are kept in achievements.toml beside the exe.
 namespace game {
 
 struct Achievement {
@@ -39,11 +40,13 @@ struct AchievementTotals {
 
 void AchievementsFrame();  // default.xbe's game thread, once a frame
 bool MissionResultsUp();   // a mission completed shows its results
-// the feats default.xbe watches for itself (game/feats.cpp), by id: won, or one step on towards their goal; CountOnce
-// takes each thing once
+// the feats each image watches for itself, by id: won, or one step on towards their goal; CountOnce takes each thing
+// once
+constexpr uint32_t kEveryWeapon = 22;  // how many weapons that achievement takes
 void Achieve(std::string_view id);
 void CountTowards(std::string_view id);
 void CountOnce(std::string_view id, uint32_t thing);
+void WatchForDeath(uint32_t player, float health);  // player 1's, once a frame; no player between levels
 std::vector<Achievement> Achievements();
 AchievementTotals CountAchievements(const std::vector<Achievement>& list);
 std::string AchievementsSummary(const std::vector<Achievement>& list);  // "3 of 19 unlocked, 45 of 480 points"

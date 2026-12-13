@@ -1,8 +1,11 @@
 #include <array>
+#include <cstring>
 #include <iterator>
 
+#include "common/captions.h"
 #include "common/game_options.h"
 #include "common/menu.h"
+#include "common/options.h"
 #include "kernel/kernel.h"
 #include "xdk/hle.h"
 
@@ -68,6 +71,8 @@ bool CanSave() {
 constexpr uint32_t kSubtitles = 0x1F6614;
 constexpr uint32_t kSubtitleItems[] = {0x29AE24, 0x29AE28, 0x29AE2C};
 constexpr uint32_t kItemShown = 0x38;
+constexpr uint32_t kSubtitleLine = 0x29AE20, kLineText = 0x08;  // the line on show, 0 for none
+constexpr size_t kMostText = 400;
 constexpr uint8_t kHidden = 0xFF;
 
 std::array<uint8_t, std::size(kSubtitleItems)> g_shown{};  // as the game left them, while hidden
@@ -95,11 +100,13 @@ void RestoreSubtitles() {
 
 // the lines show and time out as the game runs them, and stay hidden while subtitles are off
 void ShowSubtitles(X86Context& ctx, uint8_t* base, void (*show)(X86Context&, uint8_t*)) {
-    bool on = kernel::R32(kSubtitles) != 0;
-    if (on && g_subtitles_hidden) RestoreSubtitles();
+    bool on = kernel::R32(kSubtitles) != 0, ours = on && game::Opt().sharp_subtitles;
+    if (on && !ours && g_subtitles_hidden) RestoreSubtitles();
     show(ctx, base);
-    if (!on) HideSubtitles();
-    g_subtitles_hidden = !on;
+    if (!on || ours) HideSubtitles();
+    g_subtitles_hidden = !on || ours;
+    uint32_t line = kernel::R32(kSubtitleLine), text = ours && line ? kernel::R32(line + kLineText) : 0;
+    if (text) captions::Subtitle({&kernel::G<char>(text), strnlen(&kernel::G<char>(text), kMostText)});
 }
 
 }  // namespace

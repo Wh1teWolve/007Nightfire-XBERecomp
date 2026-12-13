@@ -62,7 +62,7 @@ rem game
 :game
 echo [3/3] Game code
 echo       first build recompiles %GAME_XBE% and %DRIVING_XBE%, expect 30 to 90 minutes each ...
-cmake --build "%OUT%" || goto :fail
+cmake --build "%OUT%" %BUILD_ARGS% || goto :fail
 
 echo.
 echo   %GAME_TITLE% built.

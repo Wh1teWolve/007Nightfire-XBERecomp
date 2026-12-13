@@ -1,8 +1,14 @@
+#include <cstring>
+
 #include "common/aspect.h"
+#include "common/captions.h"
 #include "common/game_options.h"
 #include "common/guest_call.h"
+#include "common/options.h"
 #include "common/save_keep.h"
 #include "d3d/wide_box.h"
+#include "driving/loading_screen.h"
+#include "driving/vehicle_hud.h"
 #include "xdk/hle.h"
 
 // The display (0x7CFB0) is widescreen when the launch data's AV Options row or the console's video flags were set;
@@ -146,17 +152,58 @@ X86_FUNC(sub_000DC590) { DrawUnboxed(ctx, base, __imp__sub_000DC590); }
 X86_EXTERN_FUNC(__imp__sub_000D9E30);
 X86_FUNC(sub_000D9E30) { DrawUnboxed(ctx, base, __imp__sub_000D9E30); }
 
-// the health ring, bottom left
+// the health ring, bottom left, with the speed beside it; then the radar, top right
 X86_EXTERN_FUNC(__imp__sub_000D81D0);
-X86_FUNC(sub_000D81D0) { DrawAtSide(ctx, base, __imp__sub_000D81D0, kLeftSide); }
+X86_FUNC(sub_000D81D0) {
+    uint32_t hud = ctx.ecx;
+    auto left = [](X86Context& c, uint8_t* b) {
+        __imp__sub_000D81D0(c, b);
+        driving::DrawSpeed(c);
+    };
+    DrawAtSide(ctx, base, left, kLeftSide);
+    ctx.ecx = hud;
+    DrawAtSide(ctx, base, [](X86Context& c, uint8_t*) {
+        driving::DrawRadar(c);
+        driving::WatchCrashes(c);
+        driving::DrawUnlockNotice(c);
+    }, kRightSide);
+}
+
+// the locks and the aiming ring
+X86_EXTERN_FUNC(__imp__sub_000E0440);
+X86_FUNC(sub_000E0440) {
+    __imp__sub_000E0440(ctx, base);
+    driving::DrawDepth(ctx);
+    driving::DrawJeepCompass(ctx);
+}
+
+// the remote torpedo's camera
+X86_EXTERN_FUNC(__imp__sub_000D8AE0);
+X86_FUNC(sub_000D8AE0) {
+    driving::DrawTorpedo(ctx, ctx.ecx, __imp__sub_000D8AE0, base);
+}
 
 // the weapon's ammo and name, bottom right
 X86_EXTERN_FUNC(__imp__sub_000DC990);
-X86_FUNC(sub_000DC990) { DrawAtSide(ctx, base, __imp__sub_000DC990, kRightSide); }
+X86_FUNC(sub_000DC990) {
+    auto right = [](X86Context& c, uint8_t* b) {
+        __imp__sub_000DC990(c, b);
+        driving::DrawWeaponIcon(c);
+        driving::DrawVehicleAmmo(c);
+    };
+    DrawAtSide(ctx, base, right, kRightSide);
+}
 
 // the subtitle box's draw (0xE3670) skips that squeeze, so its text would stretch in the HUD's 16:9 frame
 X86_EXTERN_FUNC(__imp__sub_000E3670);
 X86_FUNC(sub_000E3670) {
+    constexpr uint32_t kText = 4, kArguments = 5;  // thiscall (text, x, y, size, colour)
+    constexpr size_t kMostText = 400;
+    if (game::Opt().sharp_subtitles) {
+        if (uint32_t text = R32(ctx.esp + kText))
+            captions::Subtitle({&G<char>(text), strnlen(&G<char>(text), kMostText)});
+        return kernel::Return(ctx, 0, kArguments);
+    }
     g_subtitle = true;
     __imp__sub_000E3670(ctx, base);
     g_subtitle = false;
@@ -164,6 +211,17 @@ X86_FUNC(sub_000E3670) {
 
 X86_EXTERN_FUNC(__imp__sub_001073A0);
 X86_FUNC(sub_001073A0) {
+    if (driving::LoadingScreen() && game::Wide()) {  // LOADING, in the middle with the picture
+        float share = game::NarrowShare();
+        float& x = G<float>(ctx.esp + kDrawX);
+        uint32_t font = R32(ctx.esp + kDrawFont);
+        float scale = G<float>(font + kFontScaleX);
+        x = kMiddle + (x - kMiddle) * share;
+        G<float>(font + kFontScaleX) = scale * share;
+        __imp__sub_001073A0(ctx, base);
+        G<float>(font + kFontScaleX) = scale;
+        return;
+    }
     if (g_subtitle && game::Wide()) {
         float& x = G<float>(ctx.esp + kDrawX);
         G<float>(R32(ctx.esp + kDrawFont) + kFontScaleX) *= kNarrow;

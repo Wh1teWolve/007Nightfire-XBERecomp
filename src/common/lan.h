@@ -2,14 +2,17 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
+
+#include "common/match_slots.h"
 
 // A match over the local network. One copy of the game hosts and the others join it, each playing its own players: the
 // host passes everyone's places, hits and deaths on to all. From 007 Nightfire Remastered's LAN play (MIT,
 // third_party/nightfire_remastered). Any thread may call these; what they mean in the game is src/game/lan_match.cpp's.
 namespace lan {
 
-constexpr int kMostPlayers = 10;  // of a match, the computer's too
+constexpr int kMostPlayers = match_slots::kAll;  // of a match, the computer's too
 constexpr uint32_t kOptionsSize = 0x40;
 
 struct Body {
@@ -38,6 +41,7 @@ struct Rules {
     std::array<uint32_t, 6> weapons;  // for the sets the game keeps as Random, the last 0 but for Custom
     uint32_t tight_movement;
     uint32_t radar;
+    uint32_t pc_content;  // what everyone must have of it, by game::PcContent's bits
 };
 
 // a match the host has started: who plays stays as it was then
@@ -45,6 +49,12 @@ struct Match {
     uint32_t number = 0;  // from 1, 0 none yet
     Rules rules{};
     std::vector<Player> players;
+};
+
+// the points as the host counts them, the players' in the match's order
+struct Scores {
+    float team[2];
+    float player[kMostPlayers];
 };
 
 enum class Kind : uint8_t { Hit = 1, Death, Shot };
@@ -93,12 +103,14 @@ void SetBodies(const std::vector<std::pair<uint8_t, Body>>& bodies);  // by thei
 void SetRules(const Rules& rules, const std::string& map);
 void StartMatch(const Rules& rules);
 void SetMatchTime(float played, float limit);
+void SetScores(const Scores& scores);
 
 // what the others told
 std::vector<Player> Players();  // everyone's, in the host's order
 bool HostRules(Rules& rules);   // a guest's, false until they came
 Match LastMatch();
 bool MatchTime(float& played, float& limit);
+bool HostScores(Scores& scores);  // false unless they came lately
 bool HasLeft(uint8_t peer);
 // where a player is drawn now: a little in the past, so that there is a later place to move towards; ago is in ms
 bool Where(uint16_t key, int64_t ago, Body& body);
@@ -106,5 +118,22 @@ void Forget(uint16_t key);
 
 void Send(Event event);
 std::vector<Event> TakeEvents();
+
+// Text chat. What is said goes to the host, who passes it on: a team's to the copies that play for it alone, by the
+// teams as they were when the match began. Copies from before chat was there take no notice of it.
+constexpr size_t kMostChat = 120;  // letters
+struct Said {
+    Player who;
+    bool team;         // to the team only
+    std::string text;  // Latin-1, only letters that can be shown
+};
+// the letters of it that may be shown, as many as may be sent
+std::string CleanChat(std::string_view text);
+bool TeamsPlay();  // there are teams, in the match or the one set up
+bool Say(uint8_t local, bool team, const std::string& text);  // false when it can't be, or too much was said at once
+std::vector<Said> TakeSaid();  // our own too
+bool TakeChatLost();           // something we said did not arrive
+
+void TellApart(std::vector<Player>& players);  // those of one name: "Bond", then "Bond 2"
 
 }  // namespace lan

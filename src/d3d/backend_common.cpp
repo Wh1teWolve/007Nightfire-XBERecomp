@@ -19,9 +19,14 @@
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/cas_shader.h"
+#include "d3d/glass.h"
 #include "d3d/gold.h"
+#include "d3d/haze_hlsl.h"
+#include "d3d/paint.h"
+#include "d3d/sky.h"
 #include "d3d/surface_hlsl.h"
 #include "d3d/surfaces.h"
+#include "d3d/visor_hlsl.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -51,6 +56,10 @@ constexpr uint64_t kSpriteSalt = 0x3C3C0000;      // the SpriteSizeHlsl variant
 constexpr uint64_t kMotionSalt = 0x3C3C00000000;  // the MotionVertexHlsl variant
 constexpr uint64_t kFilmSalt = 0xF11A0000F11Aull;
 constexpr uint64_t kGoldSalt = 0x601D0000601Dull;
+constexpr uint64_t kGlassSalt = 0x61A5500061A55ull;
+constexpr uint64_t kLensSalt = 0x1E45000001E45ull;
+constexpr uint64_t kSkySalt = 0x5C1E0005C1E1ull;
+constexpr uint64_t kPaintSalt = 0x9A1270000009A127ull;
 constexpr uint32_t kFormatYuy2 = 0x24;
 constexpr uint64_t kSceneOutputSalt = 0xA5A50000;  // pixel shaders by SceneOutput
 
@@ -447,15 +456,23 @@ RECT ScaledViewportRect(const Viewport& v, const TargetBase& rt) {
     return {x0, y0, x1, y1};
 }
 
-RECT XrayRect(const uint8_t* rect, const TargetBase& rt) {
-    float p[4];
-    std::memcpy(p, rect, sizeof(p));
+RECT VisionRect(const uint8_t* vision, const TargetBase& rt) {
+    Vision p;
+    std::memcpy(&p, vision, sizeof(p));
     Viewport v{};
-    v.x = decltype(v.x)(p[0]);
-    v.y = decltype(v.y)(p[1]);
-    v.w = decltype(v.w)(p[2]);
-    v.h = decltype(v.h)(p[3]);
+    v.x = decltype(v.x)(p.x);
+    v.y = decltype(v.y)(p.y);
+    v.w = decltype(v.w)(p.w);
+    v.h = decltype(v.h)(p.h);
     return ScaledViewportRect(v, rt);
+}
+
+std::array<float, 12> VisionRows(const uint8_t* vision, const RECT& r, const TargetBase& rt) {
+    Vision p;
+    std::memcpy(&p, vision, sizeof(p));
+    float w = float(r.right - r.left), h = float(r.bottom - r.top);
+    return {p.seconds, p.turn, p.pitch, p.kind, float(r.left) / float(rt.w), float(r.top) / float(rt.h),
+            w / float(rt.w), h / float(rt.h), w / h, h};
 }
 
 ViewRect ViewportScissorRect(const State& s, uint32_t gw, uint32_t gh, float w, float h, bool wide, float side) {
@@ -516,7 +533,8 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
     if (sh.quad) vkey ^= kQuadSalt;
     if (sh.sprite) vkey ^= kSpriteSalt;
     if (sh.output == SceneOutput::Motion) vkey ^= kMotionSalt;
-    if (sh.gold) vkey ^= kGoldSalt;
+    if (sh.metal || sh.lens) vkey ^= kGoldSalt;
+    if (sh.sky) vkey ^= kSkySalt;
     if (!sh.prog) vkey = Hash(&sh.fk, sizeof(sh.fk), vkey);
     return vkey;
 }
@@ -524,7 +542,8 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
 std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh) {
     if (sh.prog) {
         std::string src = VertexProgramHlsl(s.vs->program, a.regs, a.decode);
-        if (sh.gold) src = gold::VertexHlsl(std::move(src));
+        if (sh.metal || sh.lens) src = gold::VertexHlsl(std::move(src));
+        if (sh.sky) src = sky::VertexHlsl(std::move(src));
         if (sh.output == SceneOutput::Motion) return MotionVertexHlsl(std::move(src));
         return sh.sprite ? SpriteSizeHlsl(std::move(src)) : src;
     }
@@ -612,13 +631,18 @@ static std::string WideTargetShift(std::string s) {
 std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
     std::string src = WideTargetShift(PixelHlsl(pk));
     if (sh.film) src = FilmHlsl(std::move(src));
-    if (sh.gold) src = gold::PixelHlsl(std::move(src));
+    if (sh.metal) src = gold::PixelHlsl(std::move(src), sh.metal);
+    if (sh.glass) src = glass::PixelHlsl(std::move(src));
+    if (sh.paint) src = paint::PixelHlsl(std::move(src), paint::Look(sh.paint));
+    if (sh.lens) src = glass::LensPixelHlsl(std::move(src), sh.lens);
+    if (sh.sky) src = sky::PixelHlsl(std::move(src), sh.sky);
     return ScenePixelHlsl(std::move(src), sh.output);
 }
 
 uint64_t PixelShaderKey(const PixelKey& pk, const DrawShaders& sh) {
     return Hash(&pk, sizeof(pk)) ^ kSceneOutputSalt * uint64_t(sh.output) ^ (sh.film ? kFilmSalt : 0) ^
-           (sh.gold ? kGoldSalt : 0);
+           kGoldSalt * sh.metal ^ (sh.glass ? kGlassSalt : 0) ^ sh.lens * kLensSalt ^
+           sh.paint * kPaintSalt ^ sh.sky * kSkySalt;
 }
 
 std::string InsertReversedClip(std::string s) {
@@ -709,7 +733,7 @@ uint32_t MarkRef(bool character, uint32_t surface) {
 }
 
 const std::string& AoHlsl(bool ms) {
-    static const std::string one = std::string(kAoHlsl) + kSurfaceHlsl;
+    static const std::string one = std::string(kAoHlsl) + kSurfaceHlsl + kHazeHlsl + kVisorHlsl;
     static const std::string many = "#define MS 1\n" + one;
     return ms ? many : one;
 }

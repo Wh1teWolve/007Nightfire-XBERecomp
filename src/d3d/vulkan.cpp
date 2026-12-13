@@ -25,10 +25,10 @@
 #include <backends/imgui_impl_win32.h>
 
 #include "app/app.h"
-#include "common/weapon_wheel.h"
 #include "common/aspect.h"
 #include "common/options.h"
 #include "common/screenshot.h"
+#include "common/ui_atlas.h"
 #include "core/diag.h"
 #include "core/log.h"
 #include "gpu/fsr.h"
@@ -40,7 +40,10 @@
 #include "d3d/pack_budget.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
+#include "d3d/glass.h"
+#include "d3d/sky.h"
 #include "d3d/gold.h"
+#include "d3d/paint.h"
 #include "d3d/surfaces.h"
 #include "d3d/wide_box.h"
 #include "kernel/kernel.h"
@@ -694,7 +697,7 @@ private:
     bool BindTargets(const State& s);
     void EnsureVertexShader(const State& s, const Assembled& a, DrawShaders& sh);
     bool BindStageTexturesAndTargets(const State& s, DrawTextures& stages);
-    bool BindGoldRoom(const State& s, DrawTextures& stages);
+    bool BindRoom(const State& s, DrawTextures& stages);
     VkImageView BindTexture(const State& s, int stage, DrawTextures& stages);
     VkImageView BindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, DrawTextures& stages);
     VkImageView BindGuestTexture(const State& s, int stage, const TextureDesc& d, const FormatInfo& fi,
@@ -735,13 +738,14 @@ private:
     };
     // what the passes share: kAoHlsl's constants, the scene rectangle, the depth's sample count
     struct AoFrame {
-        float c[kAoConstants];
+        float c[kAoConstants];  // the first of them
+        uint32_t constants = kAoFewConstants;
         RECT rect;
         uint32_t depth_samples;
         int kind;  // AoKind
     };
     // Occlusion, in order, each callee right after its caller
-    void Occlusion(const State& s, const float p[kOcclusionMostParams]);
+    void Occlusion(const State& s, const float p[kOcclusionMostParams], uint32_t count, const uint8_t* rects);
     bool EnsureAoTargets(uint32_t w, uint32_t h);
     void DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f);
     void DrawLights(Target& rt, Target& ds, const AoFrame& f);
@@ -757,7 +761,7 @@ private:
     void SmaaScene(const State& s);
     bool EnsureBloomTargets(uint32_t w, uint32_t h);
     void BloomScene(const State& s);
-    void XrayScene(const State& s, const uint8_t* rect);  // a view of the scene as x-ray film
+    void VisionScene(const State& s, const uint8_t* vision);  // a view of the scene through the glasses
     bool SceneTarget(const Target& t) const;
     SceneOutput SceneDrawOutput(const State& s, const DrawShaders& sh, const Assembled& a, const DrawRange& r);
     bool EnsureTaaTargets(const Target& rt);
@@ -1451,7 +1455,7 @@ bool VulkanBackend::InitUi() {
     ii.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
     ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &kSwapFormat;
     std::lock_guard lock(app::UiLock());
-    wheel::AddIcons();  // before the backend takes the font atlas
+    ui::Prepare();  // before the backend takes the font atlas
     if (!ImGui_ImplVulkan_LoadFunctions(UiFunction, this) || !ImGui_ImplVulkan_Init(&ii)) {
         LOGE("vulkan: the overlay could not be set up");
         return false;
@@ -1951,12 +1955,13 @@ VkPipeline VulkanBackend::EnsurePassPipeline(const PassKey& k) {
 // the full screen triangle into the open target: constants at b0 and b1, views at t0 to t3, the clamp samplers
 void VulkanBackend::DrawFullScreen(VkPipeline p, const void* constants, size_t bytes,
                                    const VkImageView views[kStages]) {
-    Alloc cb = Upload(kPassConstantBytes, ubo_align_);
+    VkDeviceSize held = std::max<VkDeviceSize>(bytes, kPassConstantBytes);
+    Alloc cb = Upload(held, ubo_align_);
     if (!cb.cpu) return;
     std::memcpy(cb.cpu, constants, bytes);
     vkCmdBindPipeline(Cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p);
     Bindings b{};
-    b.cb[0] = b.cb[1] = {cb.buffer, cb.offset, kPassConstantBytes};
+    b.cb[0] = b.cb[1] = {cb.buffer, cb.offset, held};
     for (uint32_t i = 0; i < kStages; i++) b.views[i] = views[i];
     b.samplers[0] = linear_;
     PushBindings(b);
@@ -1973,7 +1978,7 @@ void VulkanBackend::Blit(VkImageView src, const float uvrect[4], const BlitOptio
         for (int row = 0; row < 3; row++) std::memcpy(c + 8 + row * 4, o.colour + row * 3, 3 * sizeof(float));
         c[11] = 1.0f;
     }
-    if (o.xray) c[11] = 2.0f;
+    if (o.vision) std::memcpy(c + 8, o.vision, 12 * sizeof(float));
     const VkImageView views[kStages] = {src, lut_.view};
     DrawFullScreen(p, c, sizeof(c), views);
 }
@@ -2320,8 +2325,8 @@ bool VulkanBackend::BindStageTexturesAndTargets(const State& s, DrawTextures& st
     return true;
 }
 
-// the scene so far, which a gold gun mirrors, beside its own texture
-bool VulkanBackend::BindGoldRoom(const State& s, DrawTextures& stages) {
+// the scene so far, which a gold gun or a scope's glass mirrors, beside its own texture
+bool VulkanBackend::BindRoom(const State& s, DrawTextures& stages) {
     Target& t = *bound_rt_;
     if (gold_.NeedsRoom(s, presents_) || !t.fb.view) {
         if (!Feedback(t)) return true;
@@ -2420,6 +2425,8 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
     if (!tx.swap && !tx.pack_key && sharp::Wanted(s, d, fi, tx.sharp, presents_)) LatchSharpCopy(tx, d, colours);
     if (stage == 0 && game::KnowsSurfaces()) {
         surfaces::Kind kind = surfaces::Of(tx.surface, d, colours);
+        // the laser rifle's lights have the water's pictures
+        if (characters_ && kind == surfaces::Kind::Water) kind = surfaces::Kind::None;
         seen_surfaces_.Saw(kind, presents_);
         stages.surface = uint32_t(kind);
     }
@@ -2732,6 +2739,8 @@ bool VulkanBackend::UploadConstants(const State& s, const DrawShaders& sh, const
     FillSurfaceConstants(s, size, c);
     // points: host pixels per console pixel, also keeps them off the far edge pull out of screen passes
     if (k.topo == uint32_t(Topology::Points)) c.surf[3] = TargetScale();
+    if (sh.sky) c.surf[3] = sky::Seconds();
+    if (sh.lens) c.surf[3] = glass::Lamp();
     FillFogConstants(s, sh.prog, c);
     FillCombinerConstants(s, c);
     FillDepthConstants(s, sh, k, c);
@@ -2962,9 +2971,14 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     // stage textures, then the pixel shader made for them
     DrawTextures stages;
     if (!BindStageTexturesAndTargets(s, stages)) return;
-    sh.gold = bound_rt_ && gold_.Metal(s, a, stages.surface, count, presents_);
-    if (sh.gold) {
-        if (!BindGoldRoom(s, stages)) return;
+    if (DrawTextures before; bound_rt_ && gold_.StartsGun(s, presents_) && !BindRoom(s, before)) return;
+    sh.metal = bound_rt_ ? gold_.Metal(s, a, stages.surface, count, presents_) : 0;
+    sh.glass = bound_rt_ && glass::Glass(s, stages.surface);
+    sh.paint = bound_rt_ ? paint::Mirrors(s, stages) : paint::kNone;
+    sh.lens = bound_rt_ ? glass::Lens(s, a, stages.surface) : 0;
+    if ((sh.metal || sh.glass || sh.lens) && !BindRoom(s, stages)) return;
+    sh.sky = bound_rt_ ? sky::Part(s, a, stages.surface) : 0;
+    if (sh.metal || sh.lens || sh.sky) {
         sh.vkey = VertexKey(s, a, sh);
         EnsureVertexShader(s, a, sh);
     }
@@ -3109,10 +3123,18 @@ void VulkanBackend::Clear(const State& s, uint32_t count, const uint8_t* rects, 
     if (flags == kClearOcclusion && count >= kOcclusionRects && rects) {
         float p[kOcclusionMostParams] = {};
         std::memcpy(p, rects, std::min<size_t>(sizeof(p), size_t(count) * 16));
-        return Occlusion(s, p);
+        return Occlusion(s, p, count, rects);
     }
     if (flags == kClearCharacters) {
         characters_ = stencil != 0;
+        return;
+    }
+    if (flags == kClearSteel) {
+        gold_.SteelShare(stencil);
+        return;
+    }
+    if (flags == kClearOwnGun) {
+        gold_.OwnGun(stencil != 0);
         return;
     }
     if (flags == kClearWideBox) {
@@ -3123,10 +3145,11 @@ void VulkanBackend::Clear(const State& s, uint32_t count, const uint8_t* rects, 
     if (flags == kClearSceneView && count == kSceneViewRects && rects) {
         SceneView v;
         std::memcpy(&v, rects, sizeof(v));
+        glass::See(v);
         return OpenScene(s, v);
     }
     if (flags == kClearSceneEnd) return SceneEnd(s);
-    if (flags == kClearXray && count == 1 && rects) return XrayScene(s, rects);
+    if (flags == kClearVision && count == kVisionRects && rects) return VisionScene(s, rects);
     PerfScope perf_clear{g_perf.clear};
     if (cap_.file) {
         CapStep(s.rt);
@@ -3187,11 +3210,12 @@ bool VulkanBackend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
     SetViewport(0, 0, float(pass.out->w), float(pass.out->h));
     SetScissor(f.rect);
     float c[kAoConstants];
-    std::memcpy(c, f.c, sizeof(c));
+    size_t bytes = f.constants * sizeof(float);
+    std::memcpy(c, f.c, bytes);
     // kAoHlsl's opt.zw: this pass's blur step
     c[14] = pass.step_x;
     c[15] = pass.step_y;
-    DrawFullScreen(p, c, sizeof(c), views);
+    DrawFullScreen(p, c, bytes, views);
     return true;
 }
 
@@ -3228,7 +3252,7 @@ void VulkanBackend::DrawLights(Target& rt, Target& ds, const AoFrame& f) {
 void VulkanBackend::DrawSurfaces(Target& rt, Target& ds, const AoFrame& f) {
     VkImageView scene = Feedback(rt);
     if (!scene) return;
-    AoPass surfaces{.entry = kAoEntries[kAoSurface], .out = &rt.img, .depth = &ds,
+    AoPass surfaces{.entry = kAoEntries[f.kind], .out = &rt.img, .depth = &ds,
                     .src = beneath_kept_ ? &beneath_ : nullptr, .scene = scene};
     DrawAoPass(f, surfaces);
     beneath_kept_ = false;
@@ -3251,7 +3275,7 @@ void VulkanBackend::KeepBeneath() {
     beneath_kept_ = DrawAoPass(f, copy);
 }
 
-void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionMostParams]) {
+void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionMostParams], uint32_t count, const uint8_t* rects) {
     Target* rt = FindTarget(s.rt, false);
     Target* ds = FindTarget(s.zs, true);
     // the frame's own scene only, views drawn to smaller targets are left
@@ -3286,6 +3310,11 @@ void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionMostParams
               .depth_samples = ds->samples,
               .kind = int(p[9])};
     std::memcpy(f.c + 20, p + kOcclusionParams, kOcclusionMoreRects * 4 * sizeof(float));
+    if (constexpr uint32_t kFew = kOcclusionRects + kOcclusionMoreRects; count > kFew) {
+        uint32_t prints = std::min(count - kFew, kPrintRects) * 4;
+        std::memcpy(f.c + kAoFewConstants, rects + size_t(kFew) * 16, prints * sizeof(float));
+        f.constants += prints;
+    }
     if (f.kind == kAoLights) return DrawLights(*rt, *ds, f);
     if (f.kind == kAoSurface) {
         bool late = p[11] != 0;
@@ -3293,6 +3322,7 @@ void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionMostParams
         if (late ? !beneath_kept_ : !work) return;
         return DrawSurfaces(*rt, *ds, f);
     }
+    if (f.kind == kAoHaze || f.kind == kAoVisor) return DrawSurfaces(*rt, *ds, f);
     DrawOcclusionPasses(*rt, *ds, f);
 }
 
@@ -3655,17 +3685,18 @@ void VulkanBackend::BloomScene(const State& s) {
     t->resolved = false;
 }
 
-void VulkanBackend::XrayScene(const State& s, const uint8_t* rect) {
+void VulkanBackend::VisionScene(const State& s, const uint8_t* vision) {
     Target* t = FindTarget(s.rt, false);
     if (!t || t->gw != guest_w_ || t->gh != guest_h_) return;
-    RECT r = XrayRect(rect, *t);
+    RECT r = VisionRect(vision, *t);
     if (r.right <= r.left || r.bottom <= r.top) return;
     VkImageView scene = Feedback(*t);
     if (!scene) return;
     SetBlitTarget(t->img);
     SetScissor(r);
     const float all[4] = {0, 0, 1, 1};
-    Blit(scene, all, {.alpha = true, .rtv = t->fmt, .samples = t->samples, .xray = true});
+    auto rows = VisionRows(vision, r, *t);
+    Blit(scene, all, {.alpha = true, .rtv = t->fmt, .samples = t->samples, .vision = rows.data()});
     t->drawn = true;
     t->resolved = false;
 }
@@ -3812,6 +3843,10 @@ void VulkanBackend::BlitFrame(VkImageView shown, DXGI_FORMAT rtv) {
 
 void VulkanBackend::RenderUi() {
     std::lock_guard lock(app::UiLock());
+    if (ui::Stale(bb_h_)) {
+        ui::Remake(bb_h_);
+        ImGui_ImplVulkan_CreateFontsTexture();  // waits for the GPU
+    }
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();

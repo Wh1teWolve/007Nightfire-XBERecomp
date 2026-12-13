@@ -23,6 +23,10 @@ include(${SDK}/cmake/XbeRecomp.cmake)
 
 include(cmake/image_module.cmake)
 
+# changes the recompiled code where a hook would not do (src/common/code_patches.h)
+add_executable(patch_code tools/patch_code/main.cpp src/common/code_patches.cpp)
+target_include_directories(patch_code PRIVATE src)
+
 # what the hooks allocate in guest memory stays allocated when a saved state is put back (common/save_keep.h)
 file(GLOB HOOK_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/game/*.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/game/fpsfixes/*.cpp ${CMAKE_CURRENT_SOURCE_DIR}/src/common/*.cpp

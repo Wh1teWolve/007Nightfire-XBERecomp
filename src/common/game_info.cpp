@@ -10,13 +10,17 @@
 #include <array>
 #include <atomic>
 #include <string>
+#include <string_view>
 
 #include <toml++/toml.hpp>
 
 #include "app/app.h"
+#include "common/chat.h"
+#include "common/match_slots.h"
 #include "common/menu.h"
 #include "common/monitor.h"
 #include "common/mouse_keyboard.h"
+#include "common/option_groups.h"
 #include "common/options.h"
 #include "common/pad_binds.h"
 #include "common/photo_mode.h"
@@ -24,10 +28,17 @@
 #include "common/save_state.h"
 #include "common/screenshot.h"
 #include "core/input.h"
+#include "image_symbols.h"
+#include "kernel/memory.h"
 
 namespace game {
 
 namespace {
+
+// before the game takes any memory of its own, which would go there
+void ReserveSlots() {
+    if (std::string_view(IMAGE_XBE) == "default.xbe") mem::ReserveImage(match_slots::kMemory, match_slots::kMemorySize);
+}
 
 constexpr intptr_t kKeyWasDown = 1 << 30;  // bit 30 of a key message's lparam: a repeat
 constexpr intptr_t kAltHeld = 1 << 29;
@@ -42,6 +53,8 @@ bool Take(intptr_t* result) {
 // the settings panel key opens and closes the panel, Escape closes it unless a key binding waits for it
 bool PanelKeyDown(uint32_t msg, uintptr_t key, intptr_t lp, intptr_t* result) {
     bool first_press = !(lp & kKeyWasDown);
+    // while a line is typed the keys are its own, but for those with Alt
+    if ((msg == WM_KEYDOWN || key == VK_F10) && chat::KeyDown(int(key), first_press)) return Take(result);
     if (first_press && input::PanelKey(int(key))) {
         app::ToggleMenu();
         return Take(result);
@@ -115,6 +128,9 @@ bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
             return PanelKeyDown(msg, wp, lp, result);
+        case WM_KEYUP:
+            if (wp == VK_CAPITAL && !chat::Typing() && !app::MenuOpen()) input::UndoCapsLock();
+            return false;
         case WM_SYSCOMMAND:
             return SwallowKeyMenu(wp, result);
         case WM_INPUT:
@@ -122,6 +138,7 @@ bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
             return false;
         case WM_CHAR:
             input::OnChar(uint32_t(wp));
+            chat::OnChar(uint32_t(wp));
             return false;
         case WM_ACTIVATE:
             if (LOWORD(wp) == WA_INACTIVE) input::Settle();
@@ -210,7 +227,7 @@ void Pad(int port, input::Pad& pad) {
 void Rumble(int port, uint16_t& left, uint16_t& right) {
     if (g_raw || port < 0 || port >= kPlayers) return;
     PlayerPort player = Opt().players[size_t(port)];
-    if (player.keyboard && input::KeyboardActive()) {
+    if ((player.keyboard && input::KeyboardActive()) || FocusPaused()) {
         left = 0;
         right = 0;
     }
@@ -222,6 +239,18 @@ void Rumble(int port, uint16_t& left, uint16_t& right) {
     left = uint16_t(motors >> 16);
     right = uint16_t(motors);
 }
+
+}  // namespace
+
+// motors run until set again, and the game does not while it is held or a state is put back
+void StopRumble() {
+    for (int slot = 0; slot < kPlayers; slot++) {
+        g_motors[size_t(slot)] = 0;
+        RawRumble(slot, 0, 0);
+    }
+}
+
+namespace {
 
 std::string PortName(const PlayerPort& p) {
     std::string name = p.keyboard ? "keyboard" : "";
@@ -290,6 +319,8 @@ void Load(const void* table) {
     o.monitor = t["monitor"].value_or(o.monitor);
     o.lan_address = t["lan_address"].value_or(o.lan_address);
     o.online_server = t["online_server"].value_or(o.online_server);
+    o.hide_address = t["hide_address"].value_or(o.hide_address);
+    o.host_pc_content = t["host_pc_content"].value_or(o.host_pc_content);
     if (const toml::table* keys = t["keys"].as_table())
         for (auto&& [id, value] : *keys)
             if (auto v = value.value<std::string>()) o.keys[std::string(id.str())] = *v;
@@ -302,6 +333,7 @@ void Load(const void* table) {
     LoadPlayers(t, o.players);
     g_fps_cap_saved = t.contains("fps_cap");
     g_aniso_saved = t.contains("anisotropic_filtering");
+    EvenGroups();
 }
 
 // after the settings load, which leaves the runtime's own when there is no settings file
@@ -320,6 +352,8 @@ void Save(void* table) {
     t.insert("monitor", Opt().monitor);
     t.insert("lan_address", Opt().lan_address);
     t.insert("online_server", Opt().online_server);
+    t.insert("hide_address", Opt().hide_address);
+    t.insert("host_pc_content", Opt().host_pc_content);
     toml::table keys;
     for (const auto& [id, value] : Opt().keys) keys.insert(id, value);
     t.insert("keys", keys);
@@ -393,6 +427,8 @@ const app::GameInfo app::kGame = {
                 {"crosshair_type", nullptr, &game::Opt().crosshair_type},
                 {"tight_movement", &game::Opt().tight_movement, nullptr},
                 {"sharp_movies", &game::Opt().sharp_movies, nullptr},
+                {"sharp_loading_screens", &game::Opt().sharp_loading, nullptr},
+                {"sharp_muzzle_flashes", &game::Opt().sharp_flashes, nullptr},
                 {"hd_textures", &game::Opt().hd_textures, nullptr},
                 {"sharp_text_and_hud", &game::Opt().sharp_art, nullptr},
                 {"xbox_button_pictures", &game::Opt().xbox_buttons, nullptr},
@@ -402,11 +438,22 @@ const app::GameInfo app::kGame = {
                 {"crosshair_stroke", &game::Opt().crosshair_stroke, nullptr},
                 {"crosshair_stroke_colour", nullptr, &game::Opt().crosshair_stroke_colour},
                 {"health_bar", nullptr, &game::Opt().health_bar},
+                {"health_bar_multiplayer", nullptr, &game::Opt().health_bar_multiplayer},
                 {"name_colours", nullptr, &game::Opt().name_colours},
                 {"radar", nullptr, &game::Opt().radar},
                 {"radar_colour", nullptr, &game::Opt().radar_colour},
                 {"radar_size", nullptr, &game::Opt().radar_size},
                 {"radar_dots", nullptr, &game::Opt().radar_dots},
+                {"text_chat", nullptr, &game::Opt().text_chat},
+                {"sharp_pickups", &game::Opt().sharp_pickups, nullptr},
+                {"sharp_subtitles", &game::Opt().sharp_subtitles, nullptr},
+                {"subtitle_size", nullptr, &game::Opt().subtitle_size},
+                {"speedometer", &game::Opt().speedometer, nullptr},
+                {"vehicle_radar", &game::Opt().vehicle_radar, nullptr},
+                {"dive_readouts", &game::Opt().dive_readouts, nullptr},
+                {"vehicle_weapon_icons", &game::Opt().vehicle_weapon_icons, nullptr},
+                {"vehicle_ammo", &game::Opt().vehicle_ammo, nullptr},
+                {"jeep_readouts", &game::Opt().jeep_readouts, nullptr},
                 {"score_edge", nullptr, &game::Opt().score_edge},
                 {"fmv_scale", nullptr, &game::Opt().fmv_scale},
                 {"hdr_output", &game::Opt().hdr_output, nullptr},
@@ -430,8 +477,26 @@ const app::GameInfo app::kGame = {
                 {"water", &game::Opt().water, nullptr},
                 {"reflections", &game::Opt().reflections, nullptr},
                 {"snow", &game::Opt().snow, nullptr},
+                {"footprint_seconds", nullptr, &game::Opt().footprint_seconds},
                 {"bumps", &game::Opt().bumps, nullptr},
                 {"gold_shine", &game::Opt().gold_shine, nullptr},
+                {"steel_shine", &game::Opt().steel_shine, nullptr},
+                {"glass_shine", &game::Opt().glass_shine, nullptr},
+                {"shiny_cars", &game::Opt().shiny_cars, nullptr},
+                {"heat_haze", &game::Opt().heat_haze, nullptr},
+                {"better_goggles", &game::Opt().better_goggles, nullptr},
+                {"scope_glass", &game::Opt().scope_glass, nullptr},
+                {"gadget_screens", &game::Opt().gadget_screens, nullptr},
+                {"modern_terminals", &game::Opt().modern_terminals, nullptr},
+                {"pc_pistol", &game::Opt().pc_pistol, nullptr},
+                {"pc_camera_frame", &game::Opt().pc_camera_frame, nullptr},
+                {"laser_blinds", &game::Opt().laser_blinds, nullptr},
+                {"space_sky", &game::Opt().space_sky, nullptr},
+                {"space_flares", &game::Opt().space_flares, nullptr},
+                {"space_visor", &game::Opt().space_visor, nullptr},
+                {"space_suit_hud", &game::Opt().space_suit_hud, nullptr},
+                {"damage_marker", &game::Opt().damage_marker, nullptr},
+                {"sharp_results", &game::Opt().sharp_results, nullptr},
                 {"invincibility", &game::Opt().invincibility, nullptr},
                 {"infinite_ammo", &game::Opt().infinite_ammo, nullptr},
                 {"noclip", &game::Opt().noclip, nullptr},
@@ -444,7 +509,7 @@ const app::GameInfo app::kGame = {
     .load = game::Load,                     // reads more from the settings file's toml::table
     .save = game::Save,                     // writes more into it
     .init = game::Init,                     // after the settings load, before the window and boot
-    .loaded = nullptr,                      // image in memory, before its entry point runs
+    .loaded = game::ReserveSlots,           // image in memory, before its entry point runs
     .window = game::WindowOpened,           // the game window is up
     .message = game::Message,               // window messages first; true takes one
     .ui = app::DrawUi,                      // ImGui drawing each frame

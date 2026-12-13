@@ -20,6 +20,26 @@ OUT = os.path.join(REPO, "src", "d3d", "surface_list.inc")
 
 # found by what the levels draw with them: their names do not tell, or they are not solid
 SEEN = {
+    "Glass": ["6c72beb54bd6777a"],  # sharp_hud.cpp's marker for a scope's glass
+    # guns with the glass of their scope: lens, M202_lens; HKOICW_Lens; L96A1_All; SG5_Metal; RL_New; MGL_Grip
+    "Lens": ["ca6ea9a26a797689", "da8c63b1cdc4fdde"],
+    "LensAims": ["b3f233bcae75b929"],
+    "LensSniper": ["ff4001c5c9e44b71", "17118efc5f14341d", "23a38a2db00d07ae"],
+    "LensRifle": ["28bd4fd981ddb362", "6d87a53e51d2277a"],
+    "LensRocket": ["2ef8ccfb73611729"],
+    "LensGrenade": ["4b8c67407e9b9784", "ffeba7db7112e4b2"],
+    "Steel": ["83095bcb52d95985", "ffa1c88e0e538d89", "d84c4686e9978d10"],  # the PC's MP9's silencer, its minigun
+    "SteelPc": ["0eedf5ed8079d7b3"],  # its MP9; its P90 is plastic
+    # clear glass, of meshes named for it and drawn see-through; the last four are the PC maps'
+    "Pane": ["bc8dd7abea064d95", "da4a1e1ffa63bf3e", "67acda855c89695c", "afb783ca51e8c931", "f8dced66772505c7",
+             "840f437db669333a", "d89181733db51fd2", "c4a68a68512df391", "8c9cb23c443096d5", "4104144087be6f43",
+             "d96c5ace29d4f750", "223911228cff4f27", "b0b04a359c5380de", "f155c16a816a5902", "3808958720bd1b86",
+             "85b4c108d9198eed", "745ea1cdab38ded9", "652e5ec311ed1665", "aa4bdafb9cef7cd6", "d3e3422ccf28ace3",
+             "dbdcd1c3c9c43625", "dce6a33ffb1d188c"],
+    # the space mission's sky: Starfield, Sun and the Earth's quarters
+    "SkyStars": ["ed7523e75285478b"],
+    "SkySun": ["7835558b64513d08"],
+    "SkyEarth": ["d6f6fffc006de896", "8a3883156ce27215", "895514c103cc431f", "d452f47fd17f517a"],
     "Flake": ["208fcfac771226ee"],
     "Ripple": ["12854673e9ae28b0"],
     "Water": ["824fd8ca75d37652", "fb34094321cecdea", "e94f4b70be101793", "54cb548072182992", "51ae978aa9e5a8fa",
@@ -31,6 +51,18 @@ SEEN = {
 # the gold PPK, the gold P99 and the Golden Gun, in the hand and on others
 GOLD = re.compile(r"^(ppk_all|plastic_p99side|p99_\w+|plastic_dark_diamond|metal_dark_scuffed)_gold$|"
                   r"^gold(smooth|barrel|stipple|enbullet)$|^gg_(grip|barrel|case|trigger)_\d$", re.I)
+# steel and aluminium on the other guns; what is painted, rubber or plastic is left out
+STEEL = re.compile(r"^Metal_(Barrel(holes|_Sil)?|Case_Rear|Dark\w*|Light_sheen|Panel|RidgedTile|Silver|Stripes|"
+                   r"Suppressor_Holel|Thread2|Tile3?|TileGroove|Tile_(light|Sil[12]?|Slide|Stud|Dark(_16)?))$|"
+                   r"^METAL_(Tubes|Barrel128|Hexagon_Z|Dark_panel)$|^(Short_All|SG5_Metal|RL_New|PPK_Clip|Barrelend|"
+                   r"Frame_Solid|Frame_Screws|MetalPlate|Square_frame2?|Mag_Solid2|MGL_(Barrel2?|Sight)|Pivot|Disc|"
+                   r"Xbow_Side2?|Sightmountpivot|Sightclip|Clip|Bolt|Silverhole|L96A1_LOD1_Metal_Tile|"
+                   r"Briefcasegun_LOD1_(Barrel|Mag_Solid))$", re.I)
+# whole guns in one texture, whose plastic parts gold.cpp knows the places of
+GUNS = {"PPK_All": "SteelPpk", "Plastic_P99Side": "SteelP99", "GLOCK_ALL": "SteelGlock", "RugerMP9_All": "SteelMac",
+        "MP5K_All": "SteelMp5", "FAMAS_All": "SteelFamas", "SPAS12_All": "SteelSpas", "Deagle_SILV": "SteelEagle",
+        "Deagle_DARK": "SteelEagle", "MGL_Grip": "SteelMgl", "L96A1_All": "SteelSniper",
+        "Metal_RidgedTile": "SteelBomb"}  # the laser tripbomb
 # people, guns, pictures, lamps and what lies over other things
 NONE = re.compile(r"_bmp|shadow|light|lite|lamp|sign|glass|text|logo|arrow|lines?\b|marking|overlay|smudge|stain|streak|"
                   r"screen|monitor|painting|pictureff|poster|label|button|guage|gauge|troop|head|hat\d|trouser|face|arms|"
@@ -49,11 +81,20 @@ MOST_CLEAR = 1 / 50
 SMALLEST = 32
 
 
+def steel(name):
+    name = re.sub(r"_bmp$", "", name)
+    if name in GUNS:
+        return GUNS[name]
+    return "Steel" if STEEL.search(name) else None
+
+
 def kind_of(t):
     if t.flat or min(t.width, t.height) < SMALLEST:
         return None
     if GOLD.search(t.name) and "lens" not in t.name.lower():
         return "Gold"
+    if steel(t.name):
+        return steel(t.name)
     if SNOW.search(t.name):  # it lies over other ground too, with soft edges
         return "Snow"
     if NONE.search(t.name):

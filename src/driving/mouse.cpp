@@ -9,6 +9,7 @@
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "driving/fpsfixes/frame_rate.h"
+#include "driving/vehicle_hud.h"
 #include "xdk/hle.h"
 
 // A turret's look (0xB7AE0) sets its camera's turn rates from the sticks, turns a frame (+0x700 across, right
@@ -257,8 +258,7 @@ save::Keep g_keep{g_sub};
 
 bool InPlayerSub() {
     uint32_t player = R32(kPlayer);
-    bool recent = g_sub.seen && driving::UpdateCount() - g_sub.seen_update <= kSubUpdates;
-    return recent && player && !R32(player + kPlayerCamera) && !app::MenuOpen();
+    return driving::PlayerInSub() && player && !R32(player + kPlayerCamera) && !app::MenuOpen();
 }
 
 int16_t PushStick(int16_t keys, float mouse) {
@@ -266,6 +266,8 @@ int16_t PushStick(int16_t keys, float mouse) {
 }
 
 }  // namespace
+
+bool driving::PlayerInSub() { return g_sub.seen && driving::UpdateCount() - g_sub.seen_update <= kSubUpdates; }
 
 // a sub's physics, thiscall
 X86_EXTERN_FUNC(__imp__sub_000644C0);

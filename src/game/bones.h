@@ -98,6 +98,7 @@ bool BodyFalls(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t par
 void ShoveBody(uint32_t object, const float at[3], const float way[3]);
 // an explosion, for the bodies lying in its reach and those who die of it
 void BlastBodies(X86Context& ctx, const float at[3], float radius);
+void ForgetRagdoll(uint32_t object);  // the game frees it
 // at becomes where a body laid here is; left alone for any other
 void BodyPlace(uint32_t object, float at[3]);
 

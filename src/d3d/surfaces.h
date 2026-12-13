@@ -19,6 +19,33 @@ enum class Kind : uint8_t {
     Flake,  // the game draws one of these two while it snows or rains
     Ripple,
     Gold,  // of a gun: its shader mirrors the scene (gold_hlsl.h)
+    Glass,  // of a sniper scope: the marker its reflection is drawn with (glass_hlsl.h)
+    // a gun's texture with the glass of its scope painted on it, in a place of its own each (glass::kLenses)
+    Lens,
+    LensAims,
+    LensSniper,
+    LensRifle,
+    LensRocket,
+    LensGrenade,
+    LensP90,  // the PC version's P90, whose red sight shines by itself (Add)
+    Steel,  // of a gun: its shader adds a faint mirror of the scene (gold_hlsl.h)
+    SteelBomb,  // of the laser tripbomb: all of the mirror, whatever the guns' share
+    SteelPpk,  // from here on whole guns in one texture, with plastic parts (gold.cpp)
+    SteelP99,
+    SteelGlock,
+    SteelMac,
+    SteelMp5,
+    SteelFamas,
+    SteelSpas,
+    SteelEagle,
+    SteelMgl,
+    SteelSniper,
+    SteelPc,
+    SteelPcP99,  // one of our own files' (Add)
+    Pane,  // clear glass of a level, where it is see-through: its shader mirrors the scene faintly (gold_hlsl.h)
+    SkyStars,  // of the space mission (sky.h)
+    SkySun,
+    SkyEarth,
 };
 
 // a texture's, kept beside it and emptied with its new bytes
@@ -26,6 +53,10 @@ struct Found {
     bool known = false;
     Kind kind = Kind::None;
 };
+
+// a gun's texture that one of our own files brings (game/pc_pistol.cpp), one of a kind: Gold, Steel, SteelPcP99 or LensP90. DXT1,
+// the largest level first
+void Add(Kind kind, uint32_t width, uint32_t height, const uint8_t* dxt);
 
 Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette);
 
@@ -39,7 +70,7 @@ public:
 
 private:
     float Share(int which, uint64_t present);
-    uint32_t kinds_ = 0;  // a bit each
+    uint64_t kinds_ = 0;  // a bit each
     uint64_t seen_[2] = {};
     uint64_t eased_[2] = {};
     float share_[2] = {};

@@ -60,7 +60,8 @@ constexpr uint32_t kPostMessage = 0x72630;
 constexpr uint32_t kPageMessage = 0x95820;
 constexpr uint32_t kSetLabel = 0x18;  // (text, string id): the text when given, else the string
 constexpr uint32_t kPressed = 0x4B;   // page message (button, 0), as 0x70FE0 posts it
-constexpr uint32_t kUpdate = 0x50;    // page handler message, each frame
+constexpr uint32_t kOpened = 0x4C;    // page handler messages: the page is made
+constexpr uint32_t kUpdate = 0x50;    // and each frame
 // widgets and pages
 constexpr uint32_t kId = 0x18;
 constexpr uint32_t kParent = 0x0C;
@@ -284,13 +285,14 @@ X86_FUNC(sub_000959E0) {
     }
 }
 
-// the main menu's handler, cdecl (player, page, page id, message, a, b): the popup's answer
+// the main menu's handler, cdecl (player, page, page id, message, a, b): the popup's answer. The idle film closes every
+// page: after it B on the popup gives no answer and makes the menu anew, so a menu just made has no question up.
 X86_EXTERN_FUNC(__imp__sub_00085780);
 X86_FUNC(sub_00085780) {
     uint32_t message = R32(ctx.esp + 16);
     __imp__sub_00085780(ctx, base);
-    if (message != kUpdate || !g_asking) return;
+    if (!g_asking || (message != kUpdate && message != kOpened)) return;
     uint32_t answer = kernel::CallGuest(ctx, kTakeAnswer, {0});
     if (answer == kAnswerYes) Quit();
-    if (answer) g_asking = false;
+    if (answer || message == kOpened) g_asking = false;
 }

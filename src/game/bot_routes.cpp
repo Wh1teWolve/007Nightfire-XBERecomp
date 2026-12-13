@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 
+#include "common/match_slots.h"
 #include "core/log.h"
 #include "game/pc_maps.h"
 #include "game/ravine.h"
@@ -15,7 +16,7 @@ using kernel::G;
 using kernel::R32;
 
 constexpr uint32_t kMatch = 0x260018, kPaused = 0x1F65A8;
-constexpr uint32_t kBots = 0x262814, kBotSize = 48, kBotCount = 0x260048;
+constexpr uint32_t kBots = match_slots::kComputerObjects, kBotSize = match_slots::kSize, kBotCount = match_slots::kComputerCount;
 constexpr uint32_t kPlace = 0x24, kOwn = 0xBC, kRemoved = 0xCC, kHealth = 0x90, kEnemy = 0x148;
 constexpr uint32_t kRate = 0x17C0F4;  // frames a second
 // a player's way: the point it heads to, its number and how many there are, and whose it is
@@ -32,7 +33,7 @@ struct Way {
     uint32_t who = 0, path = 0, frames = 0;
     float x = 0, z = 0;
 };
-std::array<Way, 6> g_ways;
+std::array<Way, match_slots::kComputers> g_ways;
 
 Way* WayOf(uint32_t who) {
     for (uint32_t i = 0; who && i < (std::min)(R32(kBotCount), uint32_t(g_ways.size())); i++)

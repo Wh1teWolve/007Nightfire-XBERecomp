@@ -1128,6 +1128,23 @@ at = 0xB0912  # its damage
 call = "DrivingHitAgainEsi"
 on_true = 0xB093F
 
+# the motors' strength set steadily, not switched on and off 60 times a second (src/driving/rumble.cpp)
+[[hook]]
+at = 0x4FC8A
+call = "DrivingRumbleEdx"
+
+[[hook]]
+at = 0x4FCBF
+call = "DrivingRumbleEax"
+
+[[hook]]
+at = 0x4FCE4
+call = "DrivingRumbleEdi"
+
+[[hook]]
+at = 0x4FD0F
+call = "DrivingRumbleSteady"
+
 # people, rumble, rules and props: steps per tick scale to the update (src/driving/fpsfixes/world_steps.cpp)
 [[hook]]
 at = 0x19721  # animation time step

@@ -10,6 +10,7 @@
 #include <string>
 
 #include "common/guest_call.h"
+#include "common/match_slots.h"
 #include "common/save_keep.h"
 #include "common/translations.h"
 #include "core/log.h"
@@ -31,8 +32,8 @@ constexpr uint32_t kGameState = 0x6AA70;
 constexpr uint32_t kPlaying = 2;
 
 // the players' objects, as the game's last step goes through them
-constexpr uint32_t kPlayers = 0x262754;
-constexpr uint32_t kPlayerSize = 0x30;
+constexpr uint32_t kPlayers = match_slots::kObjects;
+constexpr uint32_t kPlayerSize = match_slots::kSize;
 constexpr uint32_t kPlayerCount = 4;
 constexpr uint32_t kController = 0xBC;
 constexpr uint32_t kSetCamera = 0xABEF0;  // cdecl (controller, camera)

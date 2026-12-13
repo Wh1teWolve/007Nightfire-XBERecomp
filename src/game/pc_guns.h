@@ -19,7 +19,11 @@ void PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uint32_t 
 
 bool HidesPart(uint32_t object);  // a part of the console gun one of them stands in for
 
-bool DrawHeldGun(X86Context& ctx, uint32_t item);  // a mesh about to draw (0xDDE50, xray.cpp); true if it must not
+// round the draw of a part of a figure (0xDA750, 0x68930): the gun whose parts stand in for the console's
+void BeginHeldPart(X86Context& ctx, uint32_t object);
+
+// a mesh about to draw with its matrix (0xDDE50, xray.cpp); true if it must not
+bool DrawHeldGun(X86Context& ctx, uint32_t item, uint32_t matrix);
 
 // the mesh to draw for a console gun's in others' hands or on the ground while a PC gun stands in for it, else 0
 uint32_t WorldGun(X86Context& ctx, uint32_t mesh);
@@ -27,9 +31,14 @@ uint32_t WorldGun(X86Context& ctx, uint32_t mesh);
 uint32_t PcGunText(uint32_t id);  // the text by one of our ids, 0 for the game's own
 
 // in a match's weapon set (weapon_sets.cpp) a gun is kPcGun and its number, until a console weapon's record is lent to it
-constexpr size_t kPcGuns = 3;  // the P90, the silenced MP9, the minigun
+constexpr size_t kPcGuns = 4;  // the P90, the silenced MP9, the minigun; and the FAMAS, which is the console's own
+constexpr size_t kFamas = 3;
 constexpr uint32_t kPcGun = 0x100;
-bool PcGunsOffered();  // their files are there
+bool PcGunsHere();     // their files are there
+bool PcGunsOffered();  // and a match may have them (pc_content.h)
+bool FamasHere();      // the same for the FAMAS alone
+bool FamasOffered();
+bool PcGunOffered(size_t gun);
 uint32_t PcGunName(size_t gun);
 void LendPcGuns(std::span<uint32_t> weapons);  // theirs become the records lent, none a weapon among the rest
 void TakeBackPcGuns();
@@ -46,9 +55,11 @@ void MoveGunSound(uint32_t player, uint32_t place);
 void StopGunSound(uint32_t player);
 bool PcGunsInPlay();
 int PcGunAt(uint32_t record);  // the PC gun a weapon record is now, in a match or a mission; -1 if none
+bool PcGunInPlay(size_t gun);
 // the first-person weapon was updated (0xBCAA0, reload_cancel.cpp): a reload that takes longer than the lender's is
 // played slower, and its rounds come as it ends
 void SlowPcGunReload(uint32_t player);
+bool FamasAt(uint32_t place);  // of the first-person weapons the one nearest there is the FAMAS
 int PcGunChanging(bool up);  // the PC gun a player is raising, or putting away; -1 if none
 
 // the P90 in a mission, beside the console's weapons (pc_gun_places.cpp puts it there)

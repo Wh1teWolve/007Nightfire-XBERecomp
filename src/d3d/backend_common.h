@@ -147,7 +147,7 @@ struct BlitOptions {
     bool over = false;        // premultiplied over the target, which keeps its alpha
     uint32_t samples = 1;     // the target's
     const float* colour = nullptr;  // 3x3 colour matrix by rows, nullptr leaves colours alone
-    bool xray = false;              // as x-ray film, in place of colour
+    const float* vision = nullptr;  // VisionRows', as the glasses show it, in place of colour
 };
 
 // the last targets EnsureTarget and FindTarget marked used, so target_used_ is written once a frame each
@@ -170,7 +170,11 @@ struct DrawShaders {
     bool quad = false;
     bool fixed_transform = false;  // fixed function on untransformed vertices: the shader reads matrices and lights
     bool sprite = false;           // a program's points drawn as point sprites (SpriteHlsl)
-    bool gold = false;             // a gold gun, drawn as metal (gold.h)
+    uint32_t metal = 0;            // a gun's gold or steel: gold::Guns::Metal's
+    uint32_t paint = 0;            // a car's paint or window: its paint::Look (paint.h)
+    bool glass = false;            // what a scope's glass reflects (glass.h)
+    uint32_t lens = 0;             // a gun with the glass of its scope, the kind of its texture (glass.h)
+    uint32_t sky = 0;              // a part of the space mission's sky: sky::Part's (sky.h)
     bool film = false;             // reads a film's picture, enlarged by FilmHlsl
     SceneOutput output = SceneOutput::None;
     const float* last = nullptr;  // SceneOutput::Motion: last frame's vertex constants of the draw it matched
@@ -297,9 +301,12 @@ constexpr DXGI_FORMAT kAoViewFormats[3] = {kDepthRead, kAoFormat, DXGI_FORMAT_X3
 constexpr int kAoStencilView = 2;
 constexpr float kAoMaxSpan = 0.15f;  // most pixels the radius may span, as a share of the viewport height
 constexpr float kAoRadius = 0.8f;    // world units, the engine's are metres
-constexpr const char* kAoEntries[] = {"occlusion", "gtao", "contact", "lights", "surface"};  // by AoKind
+constexpr const char* kAoEntries[] = {"occlusion", "gtao", "contact", "lights", "surface", "haze", "visor"};  // by AoKind
 constexpr DXGI_FORMAT kBeneathFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;  // the scene under the water and its depth
-constexpr uint32_t kAoConstants = 20 + kOcclusionMoreRects * 4;                   // kAoHlsl's, floats
+// kAoHlsl's, floats: what every pass has, and with the footprints
+constexpr uint32_t kAoFewConstants = 20 + kOcclusionMoreRects * 4;
+constexpr uint32_t kAoConstants = kAoFewConstants + kPrintRects * 4;
+static_assert(kAoConstants * 4 <= 65536);
 
 // a full screen pass's target: replaced, multiplied, or added to without passing white; these two keep its alpha
 enum class Onto { Replace, Multiply, Screen };
@@ -336,8 +343,9 @@ std::vector<uint8_t> LatchCpuChanges(TargetBase& t);
 uint64_t TargetMapKey(uint32_t data, bool depth);
 RECT ScaledRect(const TargetBase& t, int x0, int y0, int x1, int y1);
 RECT ScaledViewportRect(const Viewport& v, const TargetBase& rt);
-// kClearXray's rect in the target
-RECT XrayRect(const uint8_t* rect, const TargetBase& rt);
+// kClearVision's view in the target, and what kBlitHlsl's colour rows hold for it
+RECT VisionRect(const uint8_t* vision, const TargetBase& rt);
+std::array<float, 12> VisionRows(const uint8_t* vision, const RECT& r, const TargetBase& rt);
 // a w x h target's viewport over it all, the guest viewport being in the shader, and the scissor clipping to it;
 // wide: the draw sits in the largest 16:9 box of the target, at side of its spare width
 ViewRect ViewportScissorRect(const State& s, uint32_t gw, uint32_t gh, float w, float h, bool wide, float side);
@@ -364,7 +372,7 @@ void KeyDepthStencil(const State& s, const Assembled& a, const TargetBase* ds, P
 void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_h, uint32_t surface);
 // what a marked draw writes: a character's mark, or else its surface
 uint32_t MarkRef(bool character, uint32_t surface);
-// kAoHlsl and kSurfaceHlsl, for a multisampled depth or not
+// kAoHlsl, kSurfaceHlsl, kHazeHlsl and kVisorHlsl, for a multisampled depth or not
 const std::string& AoHlsl(bool ms);
 void KeyRasterizer(const State& s, const Assembled& a, PsoKey& k);
 bool UnitTexcoords(const Assembled& a);

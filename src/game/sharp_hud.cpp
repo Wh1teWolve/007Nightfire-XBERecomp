@@ -9,6 +9,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <future>
 #include <map>
 #include <mutex>
@@ -23,7 +24,15 @@
 #include "common/save_keep.h"
 #include "game/bar_art.h"
 #include "game/blood_texture.h"
+#include "game/camera_frame.h"
+#include "game/flight_view.h"
+#include "game/hud_marks.h"
 #include "game/name_colours.h"
+#include "game/scope_light.h"
+#include "game/scope_pictures.h"
+#include "game/scope_recoil.h"
+#include "game/silo_panel.h"
+#include "game/space_suit.h"
 #include "gpu/fsr.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -37,6 +46,7 @@ using kernel::R32;
 constexpr uint32_t kDeviceSetTexture = 0x103EB0;  // D3DDevice_SetTexture (stage, texture)
 constexpr uint32_t kSprite = 0xE6790;   // cdecl (x, y, w, h, u, v, uw, vh, colour)
 constexpr uint32_t kBlend = 0xE5060;    // cdecl (mode): 0 over what is there, 1 added to it; each flush sets its own
+constexpr uint32_t kFlush = 0xE6030, kBlendNow = 0x2C6F90;  // draws the queue; how it blends
 constexpr uint32_t kTextureSet = 0x2C6F84;  // the number of the texture last set
 constexpr uint32_t kTextures = 0x2CC400;    // by number, 0x24 each: its D3DTexture
 constexpr uint32_t kTextureSize = 0x24;
@@ -61,12 +71,14 @@ constexpr uint32_t kStrokeColours[] = {0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0
 
 std::mutex g_lock;
 std::unordered_map<uint32_t, game::Sharp> g_items;
+std::unordered_map<uint32_t, game::BarLevels> g_bars;  // by item
 std::array<uint32_t, 4> g_crosshairs{};  // each view's item
+std::array<uint32_t, 4> g_scope_items{}, g_sights{};
+uint32_t g_glass = 0;  // the marker's texture
+uint32_t g_black = 0;  // a black one
+std::map<std::pair<float, float>, uint32_t> g_surrounds;  // what goes round the scopes, by how dark and lit it is
 
-// the pixels of the target the HUD draws on
-struct Screen {
-    float w, h;
-};
+using game::Screen;
 Screen TheScreen() {
     float scale = app::RenderScale(uint32_t(kFrameHeight));
     // with FSR the scene alone is smaller
@@ -167,6 +179,7 @@ Picture DrawScope(uint32_t side) {
     constexpr int kRimSteps = int(std::size(kRim)) - 1;
     auto whole = [](float v) { return std::max(1.0f, std::round(v)); };
     float line = whole(0.6f * k);  // half a line's width: the other quarters have the other halves
+    float fine = 0.3f * k, fine_to = 80 * k;  // and round the middle, where one aims
     float bar = whole(9.6f * k);   // and a bar's
     float point = 151 * k, slope = (158.4f - 9.6f) * k;
     float tick0 = std::round(89.5f * k - whole(k) / 2), tick1 = tick0 + whole(k), tick = whole(16 * k);
@@ -183,7 +196,7 @@ Picture DrawScope(uint32_t side) {
             }
             v = std::max(v, In(1.06f * k - std::fabs(r - 124 * k)));
             float along = std::max(dx, dy), across = std::min(dx, dy);
-            if (across < line) v = 1;
+            if (across < line) v = std::max(v, along > fine_to ? 1.0f : std::min(In(fine - across), 0.9f));
             if (across < bar && along > point) v = std::max(v, In((along - slope - across) * 0.7071f));
             if (dy < tick && dx > tick0 && dx < tick1) v = 1;
             p.grey[size_t(y) * p.width + x] = Byte(v);
@@ -307,6 +320,58 @@ Picture DrawRadarDot(uint32_t side) {
             float r = std::hypot(float(x) + 0.5f - middle, float(y) + 0.5f - middle);
             p.alpha[size_t(y) * p.width + x] = Byte(In(dot - r));
             p.alpha[size_t(y) * p.width + side + x] = Byte(std::max(0.6f * In(middle - r), In(dot - r)));
+        }
+    }
+    return p;
+}
+
+// The modern health bar, the armour's over the health's, each in four pieces. Lengths are pixels, all from the left and
+// the top.
+struct BarShape {
+    int w, h;       // of the whole
+    int edge;       // round the pieces, soft and dark
+    int piece, gap;
+    int armour_h, health_y, health_h;
+    float corner;
+};
+
+BarShape ShapeBar(float k) {  // pixels per unit of the 640x480 frame
+    constexpr int kPieces = 4;
+    auto px = [k](float units) { return std::max(1, int(std::lround(units * k))); };
+    BarShape s{};
+    s.edge = px(0.6f), s.corner = 0.6f * k;
+    s.gap = px(1.6f);
+    s.piece = std::max(1, (px(float(game::kBarArtWidth)) - 2 * s.edge - (kPieces - 1) * s.gap) / kPieces);
+    s.w = 2 * s.edge + kPieces * s.piece + (kPieces - 1) * s.gap;
+    s.armour_h = px(4.2f);
+    s.health_y = s.edge + s.armour_h + s.gap, s.health_h = px(7.2f);
+    s.h = s.health_y + s.health_h + s.edge;
+    return s;
+}
+
+// how far in a box with round corners a pixel's middle is
+float InBox(float x, float y, float x0, float y0, float x1, float y1, float round) {
+    float dx = std::fabs(x - (x0 + x1) / 2) - (x1 - x0) / 2 + round;
+    float dy = std::fabs(y - (y0 + y1) / 2) - (y1 - y0) / 2 + round;
+    return round - std::hypot(std::max(dx, 0.0f), std::max(dy, 0.0f)) - std::min(std::max(dx, dy), 0.0f);
+}
+
+// two parts under each other, each with a colour of its own: the dark behind and the full pieces
+Picture DrawBar(const BarShape& s) {
+    constexpr float kDark = 0.45f, kSoft = 0.16f, kFull = 0.95f;
+    Picture p = Blank(uint32_t(std::max(s.w, 2 * s.h)));
+    int step = s.piece + s.gap;
+    for (int y = 0; y < s.h; y++) {
+        // the gap between the bars is halved between them
+        bool in_health = 2 * y >= s.edge + s.armour_h + s.health_y;
+        int top = in_health ? s.health_y : s.edge, tall = in_health ? s.health_h : s.armour_h;
+        for (int x = 0; x < s.w; x++) {
+            int left = s.edge + std::clamp((2 * (x - s.edge) + s.gap) / (2 * step), 0, 3) * step;
+            float in = InBox(float(x) + 0.5f, float(y) + 0.5f, float(left), float(top), float(left + s.piece),
+                             float(top + tall), s.corner);
+            uint8_t* at = p.alpha.data() + size_t(y) * p.width + x;
+            at[0] = Byte(std::max(kDark * In(in), kSoft * In(in + float(s.edge))));
+            at[size_t(s.h) * p.width] = Byte(kFull * In(in));
         }
     }
     return p;
@@ -444,17 +509,21 @@ Made* Find(const Key& key, Draw draw) {
 // the scope's picture being made, or made
 struct ScopeToCome {
     uint32_t side = 0;
+    game::ScopeStyle style{};
     std::shared_future<uint32_t> texture;
 };
 std::vector<ScopeToCome> g_scopes;  // by size: two players' are half as high
-save::Keep g_keep{g_items, g_crosshairs, g_made, g_uses, g_scopes};
+save::Keep g_keep{g_items, g_bars, g_crosshairs, g_scope_items, g_sights, g_glass, g_black, g_surrounds, g_made, g_uses, g_scopes};
 
-const std::shared_future<uint32_t>& ScopeTexture(uint32_t side) {
+const std::shared_future<uint32_t>& ScopeTexture(uint32_t side, game::ScopeStyle style) {
     for (const ScopeToCome& s : g_scopes) {
-        if (s.side == side) return s.texture;
+        if (s.side == side && s.style == style) return s.texture;
     }
-    auto make = [side] { return game::MakeGreyTexture(DrawScope(side)); };
-    g_scopes.push_back({side, std::async(std::launch::async, make).share()});
+    auto make = [side, style] {
+        bool own = style != game::ScopeStyle::Sniper;
+        return game::MakeGreyTexture(own ? game::DrawStyledScope(style, side) : DrawScope(side));
+    };
+    g_scopes.push_back({side, style, std::async(std::launch::async, make).share()});
     return g_scopes.back().texture;
 }
 
@@ -494,22 +563,262 @@ void Queue(X86Context& ctx, const Pixels& p, const Screen& screen, float texture
     kernel::CallGuest(ctx, kSprite, args, 9);
 }
 
+// the number of the player whose scope it is, or kNobody
+constexpr uint32_t kNobody = 4;
+uint32_t ScopeOwner(uint32_t item) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    for (uint32_t i = 0; i < g_scope_items.size(); i++) {
+        if (g_scope_items[i] == item || g_sights[i] == item) return i;
+    }
+    return kNobody;
+}
+
+uint32_t ScopePlayer(uint32_t item) {
+    constexpr uint32_t kPlayers = 0x1F6654, kObjectType = 0xDB, kLivingPlayer = 3;
+    uint32_t i = ScopeOwner(item), player = i < kNobody ? R32(kPlayers + i * 4) : 0;
+    // a level that goes frees the character some frames before its pointer is cleared: the freed one has no type
+    return player && G<uint8_t>(player + kObjectType) == kLivingPlayer ? player : 0;
+}
+
+// What the glass reflects, under the marks and the dark round it: four quarters of a texture the renderer knows and
+// gives a shader of its own (src/d3d/glass.h). Its grey is the glass's radius in the quarter.
+void DrawGlass(X86Context& ctx, float middle_x, float middle_y, float q, const Screen& screen, uint32_t item) {
+    constexpr uint32_t kSide = 32, kRadius = 212;
+    if (!g_glass) {
+        Picture marker = Blank(kSide);
+        std::fill(marker.grey.begin(), marker.grey.end(), uint8_t(kRadius));
+        for (size_t i = 0; i < marker.alpha.size(); i++) marker.alpha[i] = i % 3 ? 255 : 254;
+        g_glass = game::MakeGreyTexture(std::move(marker));
+        if (!g_glass) return;
+    }
+    uint32_t blend = R32(kBlendNow);
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {1});
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, g_glass});
+    uint32_t colour = 0xFF000000 | game::ScopeLight(ScopeOwner(item));
+    for (int i = 0; i < 4; i++) {
+        bool right = i & 1, low = i & 2;
+        Pixels p{right ? middle_x : middle_x - q, low ? middle_y : middle_y - q, q, q, right, low};
+        Queue(ctx, p, screen, q, item, colour);
+    }
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {blend});
+}
+
+game::ScopeStyle StyleInHand(uint32_t item) {
+    constexpr uint32_t kWeapon = 0xB8, kRecord = 0x52;
+    uint32_t player = ScopePlayer(item), weapon = player ? R32(player + kWeapon) : 0;
+    return weapon ? game::StyleOfScope(G<uint8_t>(weapon + kRecord)) : game::ScopeStyle::Sniper;
+}
+
+uint32_t BlackTexture() {
+    if (!g_black) {
+        Picture black = Blank(4);
+        std::fill(black.alpha.begin(), black.alpha.end(), uint8_t(255));
+        g_black = game::MakeGreyTexture(std::move(black));
+    }
+    return g_black;
+}
+
+// what goes round a scope's glass: black, or as dark as the AIMS-20's, which the scene shows through
+uint32_t SurroundTexture(game::ScopeStyle style) {
+    auto [dark, glow] = game::ScopeSurround(style);
+    auto [it, fresh] = g_surrounds.try_emplace({dark, glow}, 0);
+    if (fresh) {
+        Picture picture = Blank(4);
+        std::fill(picture.alpha.begin(), picture.alpha.end(), uint8_t(std::lround(dark * 255)));
+        std::fill(picture.grey.begin(), picture.grey.end(), uint8_t(std::lround(glow * 255)));
+        it->second = game::MakeGreyTexture(std::move(picture));
+    }
+    return it->second;
+}
+
+// one of our own, laid over the scene, with black round it to the edges of the game's; up: how far a shot has kicked it
+void DrawOwnScope(X86Context& ctx, float middle_x, float middle_y, float up, uint32_t side, const Screen& screen, uint32_t item,
+                  game::ScopeStyle style, uint32_t texture) {
+    constexpr uint32_t kSide = 4, kOver = 0;
+    uint32_t blend = R32(kBlendNow), extent = game::ScopeExtent(style, side);
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {kOver});
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, texture});
+    float q = float(side), e = float(extent), rest = q - e / 2;
+    Pixels glass{middle_x - e / 2, middle_y - up - e / 2, e, e};
+    Queue(ctx, glass, screen, float(std::bit_ceil(extent)), item, game::ScopeColour(style));
+    if (uint32_t surround = SurroundTexture(style)) {
+        kernel::CallGuest(ctx, kFlush, {});
+        kernel::CallGuest(ctx, kDeviceSetTexture, {0, surround});
+        for (const Pixels& p : {Pixels{middle_x - q, middle_y - q, 2 * q, rest - up},
+                                Pixels{middle_x - q, middle_y - up + e / 2, 2 * q, rest + up},
+                                Pixels{middle_x - q, middle_y - up - e / 2, rest, e},
+                                Pixels{middle_x + e / 2, middle_y - up - e / 2, rest, e}}) {
+            if (p.h > 0) Queue(ctx, p, screen, float(kSide), item, game::ScopeColour(style));
+        }
+    }
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {blend});
+}
+
+// How far in the scope is zoomed, between not at all and as far as the gun goes: dots on an arc round the glass's lower
+// right, lit up to where it is, with the zoom beside the last of them. Each turn of the wheel multiplies the zoom, so
+// the dots do too. They are on the black outside the glass, where bright snow cannot hide them.
+// x, y: the sight's middle on the frame, half: half the view's height there; radius: the arc's, in those halves;
+// upright: beside a square screen, a column as far to the right
+void DrawZoom(X86Context& ctx, uint32_t item, float x, float y, float half, float radius, uint32_t colour,
+              bool upright = false) {
+    constexpr uint32_t kControl = 0xBC, kZoom = 0x860, kMostZoom = 0x868, kPlayerViews = 0x1F661C, kIndex = 0x8DE;
+    constexpr int kDots = 25;
+    constexpr float kLeast = 64, kMost = 24;  // degrees below level, at no zoom and at all of it
+    constexpr float kRadians = 1 / 57.29578f;
+    constexpr float kAtEnd = 0.985f, kColumn = 0.4f;  // the column's reach, up and down
+    uint32_t player = ScopePlayer(item), control = player ? R32(player + kControl) : 0;
+    uint32_t view = control ? R32(kPlayerViews + uint32_t(G<int8_t>(control + kIndex)) * 4) : 0;
+    float zoom = control ? G<float>(control + kZoom) : 0, most = control ? G<float>(control + kMostZoom) : 0;
+    if (!view || !(zoom >= 1) || !(most > 1.05f)) return;
+    game::hud::Painter p(ctx, item, view, colour);
+    if (!p.Ready()) return;
+    float share = std::clamp(std::log(zoom) / std::log(most), 0.0f, 1.0f);
+    float size = p.Units(half);
+    x = p.X(x), y = p.Y(y);
+    auto at = [&](float part, float r) {
+        if (upright) return std::pair{x + r * size, y + kColumn * (1 - 2 * part) * size};
+        float a = (kLeast + (kMost - kLeast) * part) * kRadians;
+        return std::pair{x + std::cos(a) * r * size, y + std::sin(a) * r * size};
+    };
+    p.UseMarks();
+    for (int i = 0; i < kDots; i++) {
+        float part = float(i) / (kDots - 1);
+        auto [dot_x, dot_y] = at(part, radius);
+        p.Draw(i % 6 ? game::hud::kPoint : game::hud::kLamp, dot_x, dot_y, part <= share + 0.001f ? 1.0f : 0.3f);
+    }
+    auto [mark_x, mark_y] = at(share, radius);
+    p.Draw(game::hud::kRing, mark_x, mark_y);
+    char text[16];
+    std::snprintf(text, sizeof text, share > kAtEnd ? "%.1fX MAX" : "%.1fX", double(zoom));
+    auto [text_x, text_y] = at(share, radius + 0.045f);
+    p.Text(text, text_x, text_y - p.Small() / 2, -1);
+}
+
+// Where the grenade comes down to at each distance, as the launcher is held now: the farther, the lower. x, y and half
+// as DrawZoom's.
+void DrawGrenadeFall(X86Context& ctx, uint32_t item, float x, float y, float half) {
+    constexpr uint32_t kControl = 0xBC, kZoom = 0x860, kPlayerViews = 0x1F661C, kIndex = 0x8DE;
+    constexpr uint32_t kViewAngle = 0x104, kViewMatrix = 0x144;  // radians; the world's axes to the view's
+    constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C, kLauncher = 0x2A, kSpeed = 0x20;  // meters a step
+    constexpr uint32_t kGravity = 0x1F664C;
+    constexpr float kSteps = 60;  // a second
+    constexpr int kMeters[] = {5, 10, 15, 20, 25, 30, 40, 50, 60, 80};
+    constexpr float kFirst = 0.15f, kLast = 0.8f, kApart = 0.055f;
+    constexpr uint32_t kDark = 0, kLit = 0x7F4F0A;
+    uint32_t player = ScopePlayer(item), control = player ? R32(player + kControl) : 0;
+    uint32_t view = control ? R32(kPlayerViews + uint32_t(G<int8_t>(control + kIndex)) * 4) : 0;
+    float speed = G<float>(kRecords + kLauncher * kRecordSize + kSpeed) * kSteps, fall = -G<float>(kGravity);
+    if (!view || !(speed > 1) || !(fall > 0)) return;
+    game::hud::Painter p(ctx, item, view, kLit);
+    if (!p.Ready()) return;
+    p.UseMarks();
+    float size = p.Units(half), slope = std::tan(G<float>(view + kViewAngle) / 2 / std::max(G<float>(control + kZoom), 1.0f));
+    float up = std::clamp(G<float>(view + kViewMatrix + 16 + 8), -1.0f, 1.0f), level = std::sqrt(1 - up * up);
+    x = p.X(x), y = p.Y(y);
+    float line = std::max(1.0f, std::round(p.Unit() / 540)) / p.Unit(), last = 0;
+    auto mark = [&](float left, float right, float at, float high) {
+        p.Colour(kDark);
+        p.Bar(x + left * size - line, x + right * size + line, y + at * size - line, high * size + 2 * line, 0.35f);
+        p.Colour(kLit);
+        p.Bar(x + left * size, x + right * size, y + at * size, high * size, 1);
+    };
+    for (int meters : kMeters) {
+        // along the aim, and down from it
+        float time = float(meters) / speed, drop = fall * time * time / 2;
+        float along = float(meters) - drop * up, off = drop * level;
+        float at = along > 0 ? off / along / slope : kLast + 1;
+        if (at > kLast) break;
+        if (at < std::max(kFirst, last + kApart)) continue;
+        float wide = std::max(0.02f, 0.085f - 0.0012f * float(meters));
+        mark(-wide, wide, at, line / size);
+        char text[8];
+        std::snprintf(text, sizeof text, last == 0 ? "%dM" : "%d", meters);
+        p.Text(text, x + (wide + 0.025f) * size, y + at * size - p.Small() / 2, -1);
+        last = at;
+    }
+    if (last > 0) mark(-line / size / 2, line / size / 2, kFirst - 0.03f, last - kFirst + 0.03f);
+}
+
+void DrawScopeZoom(X86Context& ctx, const game::SharpSprite& s, game::ScopeStyle style) {
+    bool lit = style == game::ScopeStyle::Grenade || style == game::ScopeStyle::Crossbow;
+    uint32_t colour = lit ? 0x7F5A1C : 0x7F7F7F;
+    bool screen = style == game::ScopeStyle::Rocket || style == game::ScopeStyle::Sentinel;
+    if (screen) colour = style == game::ScopeStyle::Rocket ? 0x2C7F39 : 0x7F2A28;
+    float middle = s.y + s.h * (1 - game::ScopeKick(ScopeOwner(s.item)));
+    DrawZoom(ctx, s.item, s.x + s.w, middle, s.h, game::ScopeZoomRadius(style), colour, screen);
+    if (style == game::ScopeStyle::Grenade) DrawGrenadeFall(ctx, s.item, s.x + s.w, middle, s.h);
+}
+
+// The AIMS-20's: the console lays red over the whole view, with a small sight in the middle. The red stays, and tints
+// what the glass reflects too; the sight is our own scope, with the scene
+// showing darkly through what is round it, to the sides of the view.
+bool DrawAimsScope(X86Context& ctx, const game::SharpSprite& s) {
+    using game::Bits;
+    constexpr game::ScopeStyle kStyle = game::ScopeStyle::Aims;
+    Screen screen = TheScreen();
+    float half = s.h / 2, x = s.x + s.w / 2, y = s.y + half;
+    uint32_t side = ScopeSide(half, screen), texture = side < 64 ? 0 : ScopeTexture(side, kStyle).get();
+    float middle_x = std::round(x * screen.w / kFrameWidth), middle_y = std::round(y * screen.h / kFrameHeight);
+    float kick = game::ScopeKick(ScopeOwner(s.item)), up = std::round(kick * float(side));
+    uint32_t blend = R32(kBlendNow);
+    if (texture && game::Opt().scope_glass) {
+        float glass = std::round(float(side) * game::ScopeGlassSize(kStyle));
+        DrawGlass(ctx, middle_x, middle_y - up, glass, screen, s.item);
+        kernel::CallGuest(ctx, kDeviceSetTexture, {0, BlackTexture()});
+    }
+    uint32_t one = Bits(1.0f);
+    // it takes away all green and blue, which leaves little of a night: with ours some of them stays, full being at half
+    constexpr uint32_t kTaken = 0xFF005560;
+    uint32_t taken = texture ? kTaken : s.colour;
+    kernel::CallGuest(ctx, kSprite, {Bits(s.x), Bits(s.y), Bits(s.w), Bits(s.h), 0, 0, one, one, taken});
+    if (!texture) return true;
+    DrawOwnScope(ctx, middle_x, middle_y, up, side, screen, s.item, kStyle, texture);
+    float from = s.x * screen.w / kFrameWidth, to = (s.x + s.w) * screen.w / kFrameWidth, q = float(side);
+    kernel::CallGuest(ctx, kBlend, {0});
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, SurroundTexture(kStyle)});
+    for (const Pixels& p : {Pixels{from, middle_y - q, middle_x - q - from, 2 * q},
+                            Pixels{middle_x + q, middle_y - q, to - middle_x - q, 2 * q}}) {
+        if (p.w > 0) Queue(ctx, p, screen, 4, s.item, game::ScopeColour(kStyle));
+    }
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {blend});
+    DrawZoom(ctx, s.item, x, y - kick * half, half, game::ScopeZoomRadius(kStyle), 0x7F4A40);
+    return true;
+}
+
 // the 2D layer draws a mirrored item in quarters, the top left one first: all four go here
 bool DrawScopeSprite(X86Context& ctx, const game::SharpSprite& s) {
     Screen screen = TheScreen();
     uint32_t side = ScopeSide(s.h, screen);
     if (side < 64) return false;
-    uint32_t texture = ScopeTexture(side).get();
+    game::ScopeStyle style = StyleInHand(s.item);
+    uint32_t texture = ScopeTexture(side, style).get();
     if (!texture) return false;
-    kernel::CallGuest(ctx, kDeviceSetTexture, {0, texture});
     float middle_x = std::round((s.x + s.w) * screen.w / kFrameWidth);
     float middle_y = std::round((s.y + s.h) * screen.h / kFrameHeight);
     float q = float(side);
+    float up = std::round(q * game::ScopeKick(ScopeOwner(s.item)));
+    float glass = std::round(q * game::ScopeGlassSize(style));
+    if (game::Opt().scope_glass && glass > 0) DrawGlass(ctx, middle_x, middle_y - up, glass, screen, s.item);
+    if (style != game::ScopeStyle::Sniper) {
+        DrawOwnScope(ctx, middle_x, middle_y, up, side, screen, s.item, style, texture);
+        DrawScopeZoom(ctx, s, style);
+        return true;
+    }
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, texture});
     for (int i = 0; i < 4; i++) {
         bool right = i & 1, low = i & 2;
-        Pixels p{right ? middle_x : middle_x - q, low ? middle_y : middle_y - q, q, q, right, low};
+        Pixels p{right ? middle_x : middle_x - q, low ? middle_y - up : middle_y - q, q, low ? q : q - up, right, low};
+        if (!low) p.from_y = up;
         Queue(ctx, p, screen, float(std::bit_ceil(side)), s.item, s.colour);
+        // what the kick leaves open below: the texture's outermost row, all dark
+        if (low && up > 0) Queue(ctx, {p.x, middle_y + q - up, q, up, right, true, 0, -up + 1}, screen, float(std::bit_ceil(side)), s.item, s.colour);
     }
+    DrawScopeZoom(ctx, s, style);
     return true;
 }
 
@@ -611,6 +920,29 @@ bool DrawGrappleSprite(X86Context& ctx, const game::SharpSprite& s) {
     return true;
 }
 
+// a piece of Equinox's panel of missiles
+bool DrawSiloSprite(X86Context& ctx, const game::SharpSprite& s) {
+    Screen screen = TheScreen();
+    game::SiloPiece piece = game::SiloPieceOf(s.item);
+    float texels = game::SiloTexels(piece), scale = screen.h / kFrameHeight;
+    Made* made = Find({5, int(std::lround(scale * 100)), int(piece), 0, false},
+                      [&] { return game::DrawSiloPiece(piece, scale); });
+    if (!made) return false;
+    // the game adds its panel's light to the scene, which shows nothing before white: ours lies over it
+    uint32_t blend = R32(kBlendNow);
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {0});
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    float side = std::ceil((texels + 2 * game::kSiloMargin) * scale), margin = game::kSiloMargin * scale;
+    Pixels p{std::round(s.x * screen.w / kFrameWidth - margin), std::round(s.y * screen.h / kFrameHeight - margin), side,
+             side};
+    bool plate = piece == game::SiloPiece::Station || piece == game::SiloPiece::Door;
+    Queue(ctx, p, screen, float(made->side), s.item, plate ? s.colour | 0xFF000000 : s.colour);
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {blend});
+    return true;
+}
+
 // by game::Options::radar_colour: the modern radar's lines and the mark in the middle, full at half; and how the
 // game's red one is coloured, what is red in it and what is white, full at 255
 struct RadarColour {
@@ -699,6 +1031,47 @@ bool DrawRadarDotSprite(X86Context& ctx, const game::SharpSprite& s) {
     return true;
 }
 
+bool DrawModernBar(X86Context& ctx, const game::SharpSprite& s) {
+    constexpr uint32_t kDark = 0xFF060606, kArmour = 0xFF53381D;  // full at half
+    constexpr uint32_t kGood = 0xFF385D50, kHalf = 0xFF6F5830, kLow = 0xFF671D17;
+    constexpr float kHalfBelow = 0.5f, kLowBelow = 0.2f;  // as the game's line changes colour
+    game::BarLevels levels;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        auto it = g_bars.find(s.item);
+        if (it == g_bars.end()) return false;
+        levels = it->second;
+    }
+    Screen screen = TheScreen();
+    float down = screen.h / kFrameHeight;
+    float k = s.h * down / float(game::kBarArtHeight);
+    BarShape shape = ShapeBar(k);
+    Made* made = Find({8, int(std::lround(k * 100)), 0, 0, false}, [&] { return DrawBar(shape); });
+    if (!made) return false;
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    // the bottom left where the game's has it
+    float left = std::round(s.x * screen.w / kFrameWidth), top = std::round((s.y + s.h) * down) - float(shape.h);
+    auto part = [&](int which, int y, int w, int h, uint32_t colour) {
+        Pixels p{left, top + float(y), float(w), float(h)};
+        p.from_y = float(which * shape.h + y);
+        Queue(ctx, p, screen, float(made->side), s.item, colour);
+    };
+    auto bar = [&](float level, int y, int h, uint32_t colour) {
+        if (!(level > 0)) return;
+        float pieces = std::min(level, 1.0f) * 4;
+        int whole = std::min(int(pieces), 3);
+        int reach = int(std::lround((pieces - float(whole)) * float(shape.piece)));
+        if (!reach && whole) whole--, reach = shape.piece;  // full up to the gap
+        reach = std::max(reach, 1);
+        part(1, y, shape.edge + whole * (shape.piece + shape.gap) + reach, h, colour);
+    };
+    part(0, 0, shape.w, shape.h, kDark);
+    bar(levels.armour, shape.edge, shape.armour_h, kArmour);
+    uint32_t health = levels.health < kLowBelow ? kLow : levels.health < kHalfBelow ? kHalf : kGood;
+    bar(levels.health, shape.health_y, shape.health_h, health);
+    return true;
+}
+
 }  // namespace
 
 void game::MarkSharp(uint32_t item, Sharp what) {
@@ -706,14 +1079,31 @@ void game::MarkSharp(uint32_t item, Sharp what) {
     g_items[item] = what;
 }
 
+void game::MarkModernBar(uint32_t item, const BarLevels& levels) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    g_items[item] = Sharp::ModernBar;
+    g_bars[item] = levels;
+}
+
 void game::OwnCrosshair(uint32_t item, uint32_t player) {
     std::lock_guard<std::mutex> lock(g_lock);
     if (player < g_crosshairs.size()) g_crosshairs[player] = item;
 }
 
+void game::OwnScope(uint32_t item, uint32_t player) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    if (player < g_scope_items.size()) g_scope_items[player] = item;
+}
+
+void game::OwnSight(uint32_t item, uint32_t player) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    if (player < g_sights.size()) g_sights[player] = item;
+}
+
 void game::ForgetSharp(uint32_t item) {
     std::lock_guard<std::mutex> lock(g_lock);
     g_items.erase(item);
+    g_bars.erase(item);
 }
 
 game::Sharp game::SharpItem(uint32_t item) {
@@ -730,10 +1120,27 @@ bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
         case Sharp::Radar: return DrawRadarSprite(ctx, sprite);
         case Sharp::RadarTinted: return DrawRadarTinted(ctx, sprite);
         case Sharp::RadarDot: return DrawRadarDotSprite(ctx, sprite);
+        case Sharp::ModernBar: return DrawModernBar(ctx, sprite);
+        case Sharp::Flight: return DrawFlightView(ctx, sprite);
+        case Sharp::FlightTarget: return DrawFlightTarget(ctx, sprite);
+        case Sharp::Samurai: return DrawSamuraiSight(ctx, sprite);
+        case Sharp::Sight: return DrawAimsScope(ctx, sprite);
+        case Sharp::CameraFrame: return DrawCameraFrame(ctx, sprite);
+        case Sharp::Silo: return DrawSiloSprite(ctx, sprite);
+        case Sharp::SuitHud: return DrawSuitHud(ctx, sprite);
+        case Sharp::Hidden: return true;
         default: return DrawBarSprite(ctx, what, sprite);
     }
 }
 
+game::Screen game::HudScreen() { return TheScreen(); }
+
 void game::EndSharp() { kernel::W32(kTextureSet, kNone); }
 
-void game::PrepareScope() { ScopeTexture(ScopeSide(kFrameHeight / 2, TheScreen())); }
+void game::PrepareScope() {
+    uint32_t side = ScopeSide(kFrameHeight / 2, TheScreen());
+    for (ScopeStyle style : {ScopeStyle::Sniper, ScopeStyle::Winter, ScopeStyle::Crossbow, ScopeStyle::Rifle,
+                             ScopeStyle::Grenade, ScopeStyle::Rocket, ScopeStyle::Sentinel, ScopeStyle::Aims}) {
+        ScopeTexture(side, style);
+    }
+}

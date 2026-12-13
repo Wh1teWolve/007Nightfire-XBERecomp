@@ -2,6 +2,8 @@
 #include <string>
 #include <vector>
 
+struct ImFontAtlas;
+
 // The weapon wheel: while its key is held the mouse points at a weapon on the outer ring or a gadget on the inner
 // one, and letting go takes it. The game side (src/game/weapon_wheel.cpp) lists what the player carries and makes the
 // switch; this side keeps the pointer and draws the wheel over the frame.
@@ -26,8 +28,9 @@ bool IsOpen();
 // game thread: the record picked when the key was let go, -1 for none
 int TakePick();
 
-// the icons into ImGui's font atlas: once, after its context is made and before a renderer takes the atlas
-void AddIcons();
+// the icons' places in ImGui's font atlas before it is built, and their pixels after (common/ui_atlas.cpp)
+void ReserveIcons(ImFontAtlas* atlas);
+void FillIcons(ImFontAtlas* atlas);
 
 // the host's interface frame (app::DrawUi)
 void Draw(const std::string& key);

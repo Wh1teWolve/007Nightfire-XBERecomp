@@ -12,6 +12,7 @@
 // the wound (the game's own, 0x2C4E0) meet the floor and walls. The splats are particles too, lying on the surface;
 // the oldest fade as new ones come, sooner where many land together.
 #include "game/blood.h"
+#include "game/drawn_texture.h"
 #include "game/pc_maps.h"
 
 #include <algorithm>
@@ -538,6 +539,7 @@ bool game::DrawBloodParticle(X86Context& ctx, uint32_t object, uint32_t view) {
 
 X86_EXTERN_FUNC(__imp__sub_000E4950);
 X86_FUNC(sub_000E4950) {
+    game::SeeTexture(R32(ctx.esp + 4));
     __imp__sub_000E4950(ctx, base);
     if (g_drawing.texture) kernel::CallGuest(ctx, kDeviceSetTexture, {0, g_drawing.texture});
 }

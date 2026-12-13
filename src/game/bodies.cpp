@@ -10,6 +10,7 @@
 
 #include "common/save_keep.h"
 #include "game/blood.h"
+#include "game/bones.h"
 #include "game/impacts.h"
 #include "game/level_start.h"
 #include "game/mp_bodies.h"
@@ -135,6 +136,7 @@ X86_FUNC(sub_0002D080) {
         std::erase(g_released, object);
         game::ForgetMatchBody(object);
         game::ForgetStains(object);
+        game::ForgetRagdoll(object);
     }
     __imp__sub_0002D080(ctx, base);
 }

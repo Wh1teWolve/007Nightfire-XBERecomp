@@ -32,12 +32,19 @@ constexpr Swap kSwaps[] = {
 // as the whole text, since words like "Storm" turn up in the story too. The dossier, the hints and the weapons' own
 // records each spell some of them their own way, and so does each language (the texts are in Latin-1).
 constexpr Swap kGunNames[] = {
-    {"Raptor Magnum", "Desert Eagle"},       {"Magnum Raptor", "Desert Eagle"},
+    // two guns: the silver one takes the .357 rounds
+    {"Raptor Magnum .50", "Desert Eagle .50"},
+    {"Magnum Raptor .50", "Desert Eagle .50"},
+    {"Raptor Magnum", "Desert Eagle .357"},  {"Magnum Raptor", "Desert Eagle .357"},
     {".50 Raptor", ".50 Desert Eagle"},      {"Wolfram PP7", "Walther PPK"},
     {"Wolfram P2K", "Walther P99"},          {"PP7", "PPK"},
     {"P2K", "P99"},                          {"Kowloon Type 40", "Glock 17"},
     {"Kowloon type 40", "Glock 17"},         {"Kowloon Typ 40", "Glock 17"},
     {"Kowloon Tipo 40", "Glock 17"},         {"Kowloon tipo 40", "Glock 17"},
+    // fully automatic, as the Glock 18 is
+    {"Kowloon Type 80", "Glock 18 Auto"},    {"Kowloon type 80", "Glock 18 Auto"},
+    {"Kowloon Typ 80", "Glock 18 Auto"},     {"Kowloon Tipo 80", "Glock 18 Auto"},
+    {"Kowloon tipo 80", "Glock 18 Auto"},
     {"Deutsche M9K", "MP5K"},                {"M9K Alemana", "MP5K"},
     {"Storm M32", "MAC-11"},                 {"Sturm M32", "MAC-11"},
     {"SG5 Commando", "SG 552"},              {"FA1 Clarion", "FAMAS"},
@@ -48,7 +55,8 @@ constexpr Swap kGunNames[] = {
     {"Frinesi automatico 12", "SPAS-12"},    {"Frinesi Autom\xE1tica 12", "SPAS-12"},
 };
 constexpr Swap kShortGunNames[] = {
-    {"Raptor", "Desert Eagle"}, {"Raptor .50", "Desert Eagle .50"}, {"K-40", "Glock 17"},    {"M9K", "MP5K"},
+    {"Raptor", "Desert Eagle .357"}, {"Raptor .50", "Desert Eagle .50"}, {"K-40", "Glock 17"},
+    {"K-80", "Glock 18 Auto"},  {"M9K", "MP5K"},
     {"Storm", "MAC-11"},        {"SG5", "SG 552"},                  {"Auto 12", "SPAS-12"},
     {"Frinesi ", "SPAS-12"},  // the Dutch dossier's
 };

@@ -20,11 +20,11 @@ function open(path, headers) {
 }
 
 const key = randomBytes(16).toString("hex");
-const mine = { "X-Key": key, "X-Version": "1" }, theirs = { "X-Version": "1" };
+const mine = { "X-Key": key, "X-Version": "1", "X-Long-Code": "1" }, theirs = { "X-Version": "1" };
 
 let host = open("/host", mine);
 const code = (await host.next()).split(" ")[1];
-assert.match(code, /^[A-Z]{6}$/);
+assert.match(code, /^[A-Z]{8}$/);
 
 const a = open(`/join/${code}`, theirs), b = open(`/join/${code}`, theirs);
 assert.equal(await a.next(), "joined");
@@ -39,20 +39,31 @@ assert.deepEqual(await host.next(), [Number(number), 1, 2, 3]);
 host.send([Number(number), 9, 8]);
 assert.deepEqual(await a.next(), [9, 8]);
 
+// several at once, for several guests; what does not fit its size is left out
+b.send("here token-b");
+const [, other] = (await host.next()).match(/^here (\d+) token-b$/);
+host.send([0, Number(number), 2, 0, 7, 7, Number(other), 1, 0, 6, Number(number), 1, 0, 5, Number(other), 200, 0, 1]);
+assert.deepEqual(await a.next(), [2, 0, 7, 7, 1, 0, 5]);
+assert.deepEqual(await b.next(), [1, 0, 6]);
+
 assert.deepEqual(await open(`/join/${code}`, { "X-Version": "2" }).next(), { closed: 4002 });
-assert.deepEqual(await open("/join/BBBBBB", theirs).next(), { closed: 4000 });
+assert.deepEqual(await open("/join/BBBBBBBB", theirs).next(), { closed: 4000 });
 assert.deepEqual(await open(`/host/${code}`, { ...mine, "X-Key": "f".repeat(32) }).next(), { closed: 4003 });
 
 // the host loses its connection and comes back to the same room
 host.close();
 host = open(`/host/${code}`, mine);
 assert.equal(await host.next(), `code ${code}`);
-assert.equal(await host.next(), `here ${number} token-a 1.2.3.4:5`);
+assert.deepEqual([await host.next(), await host.next()].sort(), [`here ${number} token-a 1.2.3.4:5`, `here ${other} token-b`].sort());
 a.send([4, 5]);
 assert.deepEqual(await host.next(), [Number(number), 4, 5]);
 
+const old = open("/host", { "X-Key": key, "X-Version": "0" });
+assert.match((await old.next()).split(" ")[1], /^[A-Z]{6}$/);
+old.close();
+
 const more = [];
-for (let i = 0; i < 4; i++) more.push(open(`/join/${code}`, theirs));
+for (let i = 0; i < 5; i++) more.push(open(`/join/${code}`, theirs));
 for (const guest of more) assert.equal(await guest.next(), "joined");
 assert.deepEqual(await open(`/join/${code}`, theirs).next(), { closed: 4001 });
 
@@ -60,5 +71,17 @@ a.close();
 assert.equal(await host.next(), `gone ${number}`);
 for (let i = 0; i < 3000; i++) b.send([1, 1]);
 for (let m; (m = await b.next()); ) if (m.closed) { assert.equal(m.closed, 4004); break; }
+
+if (process.argv[3] === "limit") { // Cloudflare counts loosely: it lets some forty through before it refuses most
+  let refused = 0;
+  for (let i = 0; i < 120; i++) {
+    const socket = new WebSocket(base + "/join/CCCCCCCC", { headers: theirs });
+    await new Promise((done) => {
+      socket.onerror = () => done(refused++);
+      socket.onclose = () => done();
+    });
+  }
+  assert.ok(refused > 5, `${refused} refused`);
+}
 console.log("all passed");
 process.exit(0);

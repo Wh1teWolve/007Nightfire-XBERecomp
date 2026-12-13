@@ -50,6 +50,7 @@ void WaitWhileUnfocused() {
     if (!Opt().pause_on_focus_loss || lan::On() || !Unfocused()) return;
     LOGR("focus lost: paused");
     HoldClock(true);
+    StopRumble();
     audio::SetPaused(true);
     while (Opt().pause_on_focus_loss && Unfocused()) Sleep(kPollMs);
     audio::SetPaused(false);

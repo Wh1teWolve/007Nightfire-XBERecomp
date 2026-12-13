@@ -4,6 +4,7 @@
 // radar has for the teams, lighter than the names' own. A name's item points at the text in its player's record, which says whose it is.
 #include "game/name_colours.h"
 
+#include "common/match_slots.h"
 #include "common/options.h"
 #include "xdk/hle.h"
 
@@ -13,9 +14,9 @@ using kernel::G;
 using kernel::R32;
 
 // the match's players, bots after the four players
-constexpr uint32_t kRecords = 0x25FE38;  // starts with the name
-constexpr uint32_t kRecordSize = 0x30;
-constexpr uint32_t kRecordCount = 10;
+constexpr uint32_t kRecords = match_slots::kRecords;  // starts with the name
+constexpr uint32_t kRecordSize = match_slots::kSize;
+constexpr uint32_t kRecordCount = match_slots::kAll;
 constexpr uint32_t kRecordTeam = 0x20;
 constexpr uint32_t kNoTeam = 2;
 // two players are on one side as 0x9DF20 has it

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 
+#include "common/heat_haze.h"
 #include "common/options.h"
 #include "d3d/occlusion.h"
 #include "xdk/hle.h"
@@ -79,12 +80,49 @@ void ApplyContactShadows(uint32_t camera) {
     d3d::Occlusion(p.data(), gpu::kOcclusionRects + 1);
 }
 
+uint32_t g_camera = 0;  // the view's being drawn
+
+// the game's own camera looks down -z: its clip w is the negative of view z
+bool LooksBack(uint32_t camera) {
+    return Projection(camera, kWFromZ) == -1.0f && Projection(camera, kWConst) == 0.0f && Projection(camera, kScaleX) != 0 &&
+        Projection(camera, kScaleY) != 0;
+}
+
+// ahead is +z, as the passes have it
+void ToView(const float (&world)[3], float* out) {
+    auto row = [](uint32_t r, uint32_t c) { return G<float>(g_camera + kCameraView + (r * 4 + c) * 4); };
+    for (uint32_t c = 0; c < 3; c++) out[c] = world[0] * row(0, c) + world[1] * row(1, c) + world[2] * row(2, c) + row(3, c);
+    if (LooksBack(g_camera)) out[2] = -out[2];
+}
+
+void ApplyHeat(uint32_t camera) {
+    bool back = LooksBack(camera);
+    if (!back && !Perspective(camera)) return;
+    Params p = BaseParams(camera);
+    if (back) {
+        for (uint32_t i : {2, 3, 5}) p[i] = -p[i];  // the centre and the depth scale go with view z
+    }
+    g_camera = camera;
+    game::ApplyHaze(p, -1, ToView);
+}
+
 }  // namespace
+
+// an explosion goes off, thiscall with seven arguments: its kind first, its place's address fourth
+X86_EXTERN_FUNC(__imp__sub_000B5D50);
+X86_FUNC(sub_000B5D50) {
+    constexpr uint32_t kPlace = 0x10;
+    constexpr float kRadius = 4;
+    if (uint32_t at = R32(ctx.esp + kPlace)) game::AddHeat({G<float>(at), G<float>(at + 4), G<float>(at + 8)}, kRadius);
+    __imp__sub_000B5D50(ctx, base);
+}
 
 // at 0x8D04A, after the cars and people and before the world's alpha list; the view in esi
 void DrivingAmbientOcclusion(X86Context& ctx, uint8_t*) {
     uint32_t camera = R32(ctx.esi + kViewCamera);
-    if (!camera || !Perspective(camera)) return;
+    if (!camera) return;
+    if (game::Opt().heat_haze) ApplyHeat(camera);
+    if (!Perspective(camera)) return;
     if (game::Opt().ambient_occlusion) ApplyOcclusion(camera);
     if (game::Opt().contact_shadows) ApplyContactShadows(camera);
 }

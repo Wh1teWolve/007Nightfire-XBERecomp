@@ -23,6 +23,7 @@
 
 #include "app/app.h"
 #include "common/aspect.h"
+#include "common/chat.h"
 #include "common/menu.h"
 #include "common/options.h"
 #include "common/pad_binds.h"
@@ -125,6 +126,9 @@ constexpr Target kActions[] = {
     {{"next_gadget", "NEXT GADGET", "3"}, kNextGadget, 1},
     {{"prev_gadget", "PREVIOUS GADGET", "4"}, kPrevGadget, 1},
     {{"weapon_wheel", "WEAPON WHEEL", "Tab"}, kImageKey, 0},  // default.xbe's, src/game/weapon_wheel.cpp
+    {{"scoreboard", "SCOREBOARD", "CapsLock"}, kImageKey, 0},  // default.xbe's, src/game/scoreboard.cpp
+    {{"chat_all", "CHAT TO ALL", "Y"}, kHostKey, 0},    // in a match over the network, src/common/chat.cpp
+    {{"chat_team", "CHAT TO TEAM", "T"}, kHostKey, 0},
     {{"pause", "PAUSE MENU", "Escape"}, kStart, 1},
     {{"menu_x", "MENU BUTTON X", "X"}, kMenuX, 1},
     {{"menu_y", "MENU BUTTON Y", "Y"}, kMenuY, 1},
@@ -169,6 +173,8 @@ constexpr size_t kPhotoAction = HostAction("photo_mode");
 constexpr size_t kQuickSaveAction = HostAction("quick_save");
 constexpr size_t kQuickLoadAction = HostAction("quick_load");
 constexpr size_t kTexturesAction = HostAction("toggle_textures");
+constexpr size_t kChatAllAction = HostAction("chat_all");
+constexpr size_t kChatTeamAction = HostAction("chat_team");
 constexpr size_t kWalkAction = HostAction("walk");
 // in the game's menus the move keys are the directions too, in kMenuUp's order
 constexpr size_t kMenuMoves[] = {HostAction("move_forward"), HostAction("move_back"), HostAction("strafe_left"),
@@ -300,7 +306,7 @@ std::string Join(const std::vector<int>& vks, bool labels = false) {
 }
 
 bool Foreground() { return g_hwnd && GetForegroundWindow() == g_hwnd; }
-bool Active() { return Foreground() && !app::MenuOpen(); }
+bool Active() { return Foreground() && !app::MenuOpen() && !chat::Typing(); }
 bool Wheel(int vk) { return vk == kWheelUp || vk == kWheelDown; }
 bool Down(int vk) {
     if (Wheel(vk)) return NowMs() - g_wheel_ms[vk == kWheelDown] < kTapMs;
@@ -544,6 +550,8 @@ void OnChar(uint32_t c) {
     if (g_typed.size() < kMaxTyped) g_typed += char(c);
 }
 
+bool NamingUp() { return Typing(); }
+
 void SetTyping() {
     if (!Typing()) {
         std::lock_guard lock(g_typed_lock);
@@ -741,6 +749,23 @@ bool NewPress() {
     return pressed;
 }
 
+void UndoCapsLock() {
+    constexpr ULONG_PTR kOurs = 0x4E464350;
+    if (ULONG_PTR(GetMessageExtraInfo()) == kOurs || NamingUp()) return;
+    {
+        std::lock_guard lock(g_bind_lock);
+        if (std::ranges::none_of(g_binds, [](const auto& b) { return std::ranges::find(b, VK_CAPITAL) != b.end(); })) return;
+    }
+    INPUT keys[2] = {};
+    for (INPUT& key : keys) {
+        key.type = INPUT_KEYBOARD;
+        key.ki.wVk = VK_CAPITAL;
+        key.ki.dwExtraInfo = kOurs;
+    }
+    keys[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, keys, sizeof(INPUT));
+}
+
 bool PanelKey(int vk) { return HostKeyBound(kPanelAction, vk); }
 
 bool HudKey(int vk) { return HostKeyBound(kHudAction, vk); }
@@ -754,5 +779,9 @@ bool QuickSaveKey(int vk) { return HostKeyBound(kQuickSaveAction, vk); }
 bool QuickLoadKey(int vk) { return HostKeyBound(kQuickLoadAction, vk); }
 
 bool TexturesKey(int vk) { return HostKeyBound(kTexturesAction, vk); }
+
+bool ChatAllKey(int vk) { return HostKeyBound(kChatAllAction, vk); }
+
+bool ChatTeamKey(int vk) { return HostKeyBound(kChatTeamAction, vk); }
 
 }  // namespace input

@@ -26,6 +26,7 @@
 #include "core/log.h"
 #include "game/blood_texture.h"
 #include "game/character_hit.h"
+#include "game/feats.h"
 #include "game/level_start.h"
 #include "game/xray.h"
 #include "kernel/memory.h"
@@ -497,6 +498,7 @@ void game::ForgetStains(uint32_t object) {
 X86_EXTERN_FUNC(__imp__sub_000E0960);
 X86_FUNC(sub_000E0960) {
     uint32_t from = R32(ctx.esp), mesh = R32(ctx.esp + 4), object = R32(ctx.esp + 12);
+    if (from == kFromCharacterDraw) game::SawDrawn(mesh, object);
     game::SetDrawnCharacter(object);
     __imp__sub_000E0960(ctx, base);
     game::SetDrawnCharacter(0);

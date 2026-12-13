@@ -7,7 +7,9 @@
 #include "game/tight_movement.h"
 
 #include "common/options.h"
+#include "game/feats.h"
 #include "game/lan_match.h"
+#include "game/scope_recoil.h"
 #include "common/save_keep.h"
 #include "xdk/hle.h"
 
@@ -100,8 +102,10 @@ X86_FUNC(sub_000211F0) {
     if (!game::LanMayShoot(shot.shooter)) return kernel::Return(ctx, 0, 0);
     __imp__sub_000211F0(ctx, base);
     game::LanShot(shot);
+    game::ScopeShot(shot.shooter, record);
     uint32_t object = ctx.eax;
     if (!object) return;
+    game::SawRoundMade(object);
     // the object may be a spent grenade's, made again
     for (uint32_t& g : g_grenades)
         if (g == object) g = 0;

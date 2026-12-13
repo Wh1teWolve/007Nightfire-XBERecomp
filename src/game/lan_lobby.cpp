@@ -8,8 +8,10 @@
 #include <vector>
 
 #include "common/lan.h"
+#include "common/match_slots.h"
 #include "common/online.h"
 #include "common/translations.h"
+#include "common/ui_atlas.h"
 #include "core/log.h"
 #include "game/lan_match.h"
 #include "game/lan_screen.h"
@@ -41,17 +43,7 @@ constexpr uint32_t kOptions = 0x26003C, kTeams = 0x20000000;
 constexpr uint32_t kHumans = 0x260044;
 constexpr uint32_t kJoined = 0x245240, kJoinSize = 0x10;
 constexpr uint32_t kPorts = 4;
-constexpr uint32_t kNames = 0x25FE38, kSlotSize = 0x30, kNameSize = 16;
-
-// the page's two lists of people, the first team's and the other's: their columns, four rows each, and the rows in use
-struct List {
-    uint32_t name, face, score, used;
-};
-constexpr List kLists[2] = {{0x10000237, 0x10000235, 0x10000238, 0x25E95B}, {0x10000239, 0x10000236, 0x1000023A, 0x25E95A}};
-constexpr uint32_t kListRows = 4;
-constexpr uint32_t kTellRow = 0x728F0;  // (player, id, row, message, a, b)
-constexpr uint32_t kSetText = 0x18, kSetPicture = 0x24, kSetState = 0x2B;
-constexpr uint32_t kShown = 2;
+constexpr uint32_t kNames = match_slots::kRecords, kSlotSize = match_slots::kSize, kNameSize = 16;
 
 constexpr DWORD kLostFor = 5000, kAwayFor = 500;  // ms
 
@@ -107,46 +99,20 @@ void NameOwn(const std::vector<lan::Player>& players) {
     }
 }
 
-void AddRow(X86Context& ctx, const lan::Player& p) {
-    constexpr uint32_t kRow = 0x7CF70, kCharacters = 0x17CB98, kCharacterCount = 0x1D, kSecondHeader = 0x1000023E;
-    constexpr uint32_t kTellWidget = 0x72820;  // (player, id, message, a, b)
-    static const uint32_t names = mem::AllocSystem(lan::kMostPlayers * kNameSize);
-    static uint32_t next = 0;
-    size_t list = Teams() ? p.team != 1 : G<uint8_t>(kLists[0].used) >= kListRows;
-    uint32_t row = G<uint8_t>(kLists[list].used);
-    if (row >= kListRows) return;
-    G<uint8_t>(kLists[list].used) = uint8_t(row + 1);
-    uint32_t name = names + next++ % lan::kMostPlayers * kNameSize;
-    std::memcpy(&G<char>(name), p.name, kNameSize);
-    auto tell = [&](uint32_t id, uint32_t message, uint32_t a) {
-        kernel::CallGuest(ctx, kTellRow, {g_player, id, row, message, a, 0});
-    };
-    uint32_t character = kernel::CallGuest(ctx, kRow, {kCharacters, p.character, kCharacterCount});
-    for (uint32_t id : {kLists[list].name, kLists[list].score, kLists[list].face}) tell(id, kSetState, kShown);
-    tell(kLists[list].name, kSetText, name);
-    tell(kLists[list].score, kSetText, Text("+0"));
-    if (character) tell(kLists[list].face, kSetPicture, R32(character));
-    if (list && !Teams()) kernel::CallGuest(ctx, kTellWidget, {g_player, kSecondHeader, kSetState, kShown, 0});
-}
-
-// the page says who plays here; the others' people go under them, the host's computer players where its bots go
+// the page is the game's for who plays here; everyone is listed over it (LanLobbyBoard)
 void Fill(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, uint8_t*)) {
     std::vector<lan::Player> players = lan::Players();
     const X86Context before = ctx;
     lan::Rules rules;
     if (lan::Guest() && lan::HostRules(rules)) {
-        if (!game::TakeLanRules(rules) && !g_told) Tell(ctx, "The host's map is not installed on this PC.");
+        bool taken = game::TakeLanRules(rules);  // nor is it before the host has chosen a map
+        if (!taken && rules.pc_map && !g_told) Tell(ctx, "You are missing the PC maps. Add the PC version's files to play them.");
         game::ShowLanBots(players);
     }
     ctx = before;
     g_shown = Shown();
     NameOwn(players);
     page(ctx, base);
-    const X86Context after = ctx;
-    constexpr uint8_t kFirstComputer = 4;
-    for (const lan::Player& p : players)
-        if (p.peer != lan::Me() && p.local < kFirstComputer) AddRow(ctx, p);
-    ctx = after;
 }
 
 const char* WhyNot() {
@@ -225,6 +191,26 @@ void game::PutLanNote(X86Context& ctx, uint32_t record, uint32_t page) {
     } else {
         MakeText(ctx, record, kNoteId, kNoteAt, note, false);
     }
+}
+
+std::optional<scoreboard::Board> game::LanLobbyBoard() {
+    if (!lan::On() || g_told || !InLobby()) return {};
+    scoreboard::Board board;
+    board.lobby = true;
+    board.teams = Teams();
+    for (bool bots : {false, true}) {
+        for (const lan::Player& p : lan::Players()) {
+            if ((p.local >= match_slots::kPeople) != bots) continue;
+            scoreboard::Row row;
+            row.name = ui::Utf8({p.name, strnlen(p.name, sizeof p.name)});
+            row.character = p.character;
+            row.team = p.team == 1;
+            row.bot = bots;
+            row.own = !bots && p.peer == lan::Me();
+            board.rows.push_back(std::move(row));
+        }
+    }
+    return board;
 }
 
 void game::LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, uint8_t*)) {

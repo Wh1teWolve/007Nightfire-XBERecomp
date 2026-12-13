@@ -79,6 +79,18 @@ constexpr Icon kIcons[] = {
     {0x459D5B79BFDEDE2Aull, Star},
 };
 
+float Cover(float out, float scale) { return std::clamp(0.5f - out * scale, 0.0f, 1.0f); }
+
+std::vector<uint32_t> Cut(float (*distance)(float x, float y), uint32_t side) {
+    std::vector<uint32_t> picture(size_t(side) * side);
+    float scale = float(side) / kSide;
+    for (size_t i = 0; i < picture.size(); i++) {
+        float out = distance((float(i % side) + 0.5f) / scale, (float(i / side) + 0.5f) / scale);
+        picture[i] = uint32_t(Cover(out, scale) * 255 + 0.5f) << 24 | 0xFFFFFF;
+    }
+    return picture;
+}
+
 }  // namespace
 
 bool DrawIcon(const TextureDesc& d, const std::vector<uint8_t>& guest, const std::vector<uint32_t>& texels,
@@ -95,7 +107,7 @@ bool DrawIcon(const TextureDesc& d, const std::vector<uint8_t>& guest, const std
     for (size_t y = 0; y < side; y++) {
         for (size_t x = 0; x < side; x++) {
             float out = icon->distance((float(x) + 0.5f) / float(scale), (float(y) + 0.5f) / float(scale));
-            float cover = std::clamp(0.5f - out * float(scale), 0.0f, 1.0f);
+            float cover = Cover(out, float(scale));
             uint32_t colour = 0xFF000000;
             for (int c = 0; c < 24; c += 8) colour |= uint32_t(float(grey >> c & 0xFF) * cover + 0.5f) << c;
             picture[y * side + x] = colour;
@@ -103,5 +115,8 @@ bool DrawIcon(const TextureDesc& d, const std::vector<uint8_t>& guest, const std
     }
     return true;
 }
+
+std::vector<uint32_t> KillsIcon(uint32_t side) { return Cut(Pistol, side); }
+std::vector<uint32_t> DeathsIcon(uint32_t side) { return Cut(Skull, side); }
 
 }  // namespace gpu::sharp

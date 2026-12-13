@@ -25,14 +25,18 @@
 #include "app/app.h"
 #include "audio/output.h"
 #include "common/achievements.h"
+#include "common/captions.h"
+#include "common/chat.h"
 #include "common/game_options.h"
 #include "common/menu.h"
 #include "common/monitor.h"
 #include "common/mouse_keyboard.h"
+#include "common/option_groups.h"
 #include "common/options.h"
 #include "common/pad_binds.h"
 #include "common/photo_mode.h"
 #include "common/save_state.h"
+#include "common/scoreboard.h"
 #include "common/screenshot.h"
 #include "common/translations.h"
 #include "common/weapon_wheel.h"
@@ -130,7 +134,6 @@ constexpr DWORD kMinModeBits = 32;
 
 constexpr float kValueEms = 12.0f;  // width of the value between the arrows
 constexpr float kButtonEms = 8.0f;
-constexpr int kFooterButtons = 3;
 constexpr int kArrowCount = 2;
 constexpr float kHeadingGapEms = 0.5f;
 constexpr float kHeadingAfterEms = 0.2f;
@@ -624,27 +627,37 @@ std::string StepCrosshairWidth(Settings&, int step) {
     return width ? std::to_string(width) + " PX" : "AUTOMATIC";
 }
 
+// off, then in game::Options::crosshair_stroke_colour's order
+constexpr const char* kStrokeColours[] = {"OFF",  "BLACK", "WHITE",  "RED",    "GREEN",
+                                          "CYAN", "BLUE",  "YELLOW", "ORANGE", "PINK"};
+
 std::string StepCrosshairStroke(Settings&, int step) {
     bool& stroke = game::Opt().crosshair_stroke;
-    if (step) stroke = !stroke;
-    return OnOff(stroke);
-}
-
-// in game::Options::crosshair_stroke_colour's order
-constexpr const char* kStrokeColours[] = {"BLACK", "WHITE", "RED", "GREEN", "CYAN", "BLUE", "YELLOW", "ORANGE", "PINK"};
-
-std::string StepStrokeColour(Settings&, int step) {
     uint32_t& colour = game::Opt().crosshair_stroke_colour;
     constexpr int count = int(std::size(kStrokeColours));
-    if (colour >= uint32_t(count)) colour = 0;
-    if (step) colour = uint32_t(StepIndex(int(colour), step, count));
-    return kStrokeColours[colour];
+    if (colour >= uint32_t(count - 1)) colour = 0;
+    int now = stroke ? int(colour) + 1 : 0;
+    if (step) {
+        now = StepIndex(now, step, count);
+        stroke = now > 0;
+        colour = stroke ? uint32_t(now - 1) : 0;
+    }
+    return kStrokeColours[now];
 }
 
-std::string StepHealthBar(Settings&, int step) {
-    uint32_t& bar = game::Opt().health_bar;
-    if (step) bar = bar ? 0 : 1;
-    return bar ? "LINE" : "WHEEL";
+// a multiplayer match has no wheel
+constexpr const char* kHealthBars[] = {"WHEEL", "LINE", "MODERN"};
+
+std::string StepHealthBarOf(uint32_t& bar, int first, int step) {
+    int count = int(std::size(kHealthBars)) - first;
+    bar = std::min(bar, uint32_t(count - 1));
+    if (step) bar = uint32_t(StepIndex(int(bar), step, count));
+    return kHealthBars[first + int(bar)];
+}
+
+std::string StepHealthBar(Settings&, int step) { return StepHealthBarOf(game::Opt().health_bar, 0, step); }
+std::string StepMultiplayerHealthBar(Settings&, int step) {
+    return StepHealthBarOf(game::Opt().health_bar_multiplayer, 1, step);
 }
 
 std::string StepNameColours(Settings&, int step) {
@@ -694,6 +707,22 @@ std::string StepScoreEdge(Settings&, int step) {
     return edge ? "SHADOW" : "TEAM OUTLINE (DEFAULT)";
 }
 
+std::string StepTextChat(Settings&, int step) {
+    constexpr const char* kNames[] = {"ON", "TEAM ONLY", "OFF"};
+    constexpr uint32_t kCount = uint32_t(std::size(kNames));
+    uint32_t& chat = game::Opt().text_chat;
+    chat = (std::min(chat, kCount - 1) + kCount + uint32_t(step)) % kCount;
+    return kNames[chat];
+}
+
+std::string StepSubtitleSize(Settings&, int step) {
+    constexpr const char* kNames[] = {"SMALL", "MEDIUM", "LARGE"};
+    static_assert(std::size(kNames) == captions::kSubtitleSizes);
+    uint32_t& size = game::Opt().subtitle_size;
+    size = (std::min(size, captions::kSubtitleSizes - 1) + captions::kSubtitleSizes + uint32_t(step)) % captions::kSubtitleSizes;
+    return kNames[size];
+}
+
 constexpr int kImpactSizeStep = 25;
 
 // the dust and smoke at a shot's hit, in percent; it stops at either end
@@ -710,6 +739,12 @@ std::string StepToggle(Settings&, int step) {
     bool& on = game::Opt().*Value;
     if (step) on = !on;
     return OnOff(on);
+}
+
+template <const auto& Group>
+std::string StepGroup(Settings&, int step) {
+    if (step) game::SetGroup(Group, !game::GroupOn(Group));
+    return OnOff(game::GroupOn(Group));
 }
 
 // by how many upgrades give each
@@ -732,6 +767,18 @@ std::string StepRagdolls(Settings&, int step) {
 
 std::string StepCharacterModels(Settings&, int step) {
     bool& pc = game::Opt().pc_characters;
+    if (step) pc = !pc;
+    return pc ? "PC" : "XBOX";
+}
+
+std::string StepPistolModel(Settings&, int step) {
+    bool& pc = game::Opt().pc_pistol;
+    if (step) pc = !pc;
+    return pc ? "PC" : "XBOX";
+}
+
+std::string StepCameraFrame(Settings&, int step) {
+    bool& pc = game::Opt().pc_camera_frame;
     if (step) pc = !pc;
     return pc ? "PC" : "XBOX";
 }
@@ -833,8 +880,8 @@ enum RowId {
     kCrosshairSizeRow,
     kCrosshairWidthRow,
     kCrosshairStrokeRow,
-    kStrokeColourRow,
     kHealthBarRow,
+    kMultiplayerHealthBarRow,
     kNameColoursRow,
     kRadarRow,
     kRadarColourRow,
@@ -848,10 +895,6 @@ enum RowId {
     kContactShadowsRow,
     kShotLightsRow,
     kBloomRow,
-    kWaterRow,
-    kReflectionsRow,
-    kSnowRow,
-    kBumpsRow,
     kHdrOutputRow,
     kColourBlindRow,
     kAudioOutputRow,
@@ -883,6 +926,8 @@ enum RowId {
     kRagdollsRow,
     kFeetRow,
     kSharpMoviesRow,
+    kSharpLoadingRow,
+    kSharpFlashesRow,
     kTightMovementRow,
     kSharpArtRow,
     kXboxButtonsRow,
@@ -891,7 +936,17 @@ enum RowId {
     kXrayFilterRow,
     kMissionPistolRow,
     kGoldGunsRow,
-    kGoldShineRow,
+    kPistolModelRow,
+    kCameraFrameRow,
+    kLaserBlindsRow,
+    kDamageMarkerRow,
+    kTextChatRow,
+    kSubtitleSizeRow,
+    kReflectionsGroupRow,
+    kSurfacesRow,
+    kHazeGogglesSpaceRow,
+    kModernScreensRow,
+    kVehicleHudRow,
 };
 
 // in RowId order
@@ -928,8 +983,8 @@ constexpr StepFn kSteps[] = {
     StepCrosshairSize,
     StepCrosshairWidth,
     StepCrosshairStroke,
-    StepStrokeColour,
     StepHealthBar,
+    StepMultiplayerHealthBar,
     StepNameColours,
     StepRadar,
     StepRadarColour,
@@ -943,10 +998,6 @@ constexpr StepFn kSteps[] = {
     StepToggle<&game::Options::contact_shadows>,
     StepToggle<&game::Options::shot_lights>,
     StepToggle<&game::Options::bloom>,
-    StepToggle<&game::Options::water>,
-    StepToggle<&game::Options::reflections>,
-    StepToggle<&game::Options::snow>,
-    StepToggle<&game::Options::bumps>,
     StepHdrOutput,
     StepColourBlind,
     StepAudioOutput,
@@ -978,6 +1029,8 @@ constexpr StepFn kSteps[] = {
     StepRagdolls,
     StepToggle<&game::Options::feet_on_ground>,
     StepToggle<&game::Options::sharp_movies>,
+    StepToggle<&game::Options::sharp_loading>,
+    StepToggle<&game::Options::sharp_flashes>,
     StepToggle<&game::Options::tight_movement>,
     StepToggle<&game::Options::sharp_art>,
     StepToggle<&game::Options::xbox_buttons>,
@@ -986,7 +1039,17 @@ constexpr StepFn kSteps[] = {
     StepToggle<&game::Options::xray_filter>,
     StepMissionPistol,
     StepToggle<&game::Options::gold_guns>,
-    StepToggle<&game::Options::gold_shine>,
+    StepPistolModel,
+    StepCameraFrame,
+    StepToggle<&game::Options::laser_blinds>,
+    StepToggle<&game::Options::damage_marker>,
+    StepTextChat,
+    StepSubtitleSize,
+    StepGroup<game::kReflections>,
+    StepGroup<game::kSurfaces>,
+    StepGroup<game::kHazeGogglesSpace>,
+    StepGroup<game::kModernScreens>,
+    StepGroup<game::kVehicleHud>,
 };
 
 bool Held(int id) { return id == kMonitorRow || id == kDisplayModeRow || id == kResolutionRow; }
@@ -1034,15 +1097,15 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kSharpArtRow, "SHARP TEXT AND HUD"},
     {Kind::Value, kXboxButtonsRow, "MODERN BUTTON PICTURES"},
     {Kind::Value, kSharpMoviesRow, "SHARP MOVIES"},
+    {Kind::Value, kSharpLoadingRow, "SHARP LOADING SCREENS"},
     {Kind::Value, kAoRow, "AMBIENT OCCLUSION"},
     {Kind::Value, kContactShadowsRow, "CONTACT SHADOWS"},
     {Kind::Value, kShotLightsRow, "SHOT AND EXPLOSION LIGHTS"},
     {Kind::Value, kBloomRow, "BLOOM"},
-    {Kind::Value, kWaterRow, "WATER EFFECTS"},
-    {Kind::Value, kReflectionsRow, "FLOOR REFLECTIONS"},
-    {Kind::Value, kSnowRow, "SNOW EFFECTS"},
-    {Kind::Value, kBumpsRow, "BUMPY SURFACES"},
-    {Kind::Value, kGoldShineRow, "REFLECTIVE GOLD GUNS"},
+    {Kind::Value, kSurfacesRow, "SURFACE EFFECTS"},
+    {Kind::Value, kReflectionsGroupRow, "REFLECTIONS"},
+    {Kind::Value, kHazeGogglesSpaceRow, "HEAT HAZE, GOGGLES AND SPACE"},
+    {Kind::Value, kModernScreensRow, "MODERN SCREENS AND NOTICES"},
     {Kind::Value, kAntiAliasingRow, "ANTI ALIASING"},
     {Kind::Value, kSmaaRow, "SMAA"},
     {Kind::Value, kAnisoRow, "ANISOTROPIC FILTERING"},
@@ -1051,16 +1114,22 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kCrosshairColourRow, "CROSSHAIR COLOUR"},
     {Kind::Value, kCrosshairSizeRow, "CROSSHAIR SIZE"},
     {Kind::Value, kCrosshairWidthRow, "CROSSHAIR WIDTH"},
-    {Kind::Value, kCrosshairStrokeRow, "CROSSHAIR STROKE"},
-    {Kind::Value, kStrokeColourRow, "CROSSHAIR STROKE COLOUR"},
+    {Kind::Value, kCrosshairStrokeRow, "CROSSHAIR OUTLINE"},
+    {Kind::Value, kDamageMarkerRow, "DAMAGE DIRECTION MARKER"},
     {Kind::Value, kHealthBarRow, "SINGLE PLAYER HEALTH BAR"},
+    {Kind::Value, kMultiplayerHealthBarRow, "MULTIPLAYER HEALTH BAR"},
     {Kind::Value, kNameColoursRow, "MULTIPLAYER NAME COLOURS"},
     {Kind::Value, kRadarRow, "MULTIPLAYER RADAR STYLE"},
     {Kind::Value, kRadarColourRow, "MULTIPLAYER RADAR COLOUR"},
     {Kind::Value, kRadarSizeRow, "MULTIPLAYER RADAR SIZE"},
     {Kind::Value, kRadarDotsRow, "MULTIPLAYER RADAR DOTS"},
     {Kind::Value, kScoreEdgeRow, "MULTIPLAYER SCORE STYLE"},
+    {Kind::Value, kTextChatRow, "TEXT CHAT"},
+    {Kind::Value, kCameraFrameRow, "MICRO-CAMERA FRAME"},
+    {Kind::Value, kSubtitleSizeRow, "SUBTITLE SIZE"},
+    {Kind::Value, kVehicleHudRow, "VEHICLE HUD"},
     {Kind::Heading, -1, "EFFECTS"},
+    {Kind::Value, kSharpFlashesRow, "SHARP MUZZLE FLASHES"},
     {Kind::Value, kImpactEffectsRow, "IMPACT EFFECTS"},
     {Kind::Value, kImpactSizeRow, "IMPACT SIZE"},
     {Kind::Value, kBloodRow, "BLOOD"},
@@ -1230,7 +1299,9 @@ const std::vector<Row>& SettingsRows() {
         // default.xbe's alone, as nobody walks in Driving.xbe
         if (game::ScoresMissions()) {
             constexpr Row kOnFoot[] = {{Kind::Value, kTightMovementRow, "TIGHTER MOVEMENT"},
+                                       {Kind::Value, kLaserBlindsRow, "LASER WATCH BLINDS ENEMIES"},
                                        {Kind::Value, kMissionPistolRow, "MISSION PISTOL"},
+                                       {Kind::Value, kPistolModelRow, "P99 MODEL"},
                                        {Kind::Value, kGoldGunsRow, "GOLD PISTOLS IN MULTIPLAYER"}};
             out.insert(out.begin() + std::ptrdiff_t(general), std::begin(kOnFoot), std::end(kOnFoot));
         }
@@ -1352,15 +1423,24 @@ void RestoreDefaults(int page) {
     game::Opt().crosshair_stroke = game::Options{}.crosshair_stroke;
     game::Opt().crosshair_stroke_colour = game::Options{}.crosshair_stroke_colour;
     game::Opt().health_bar = game::Options{}.health_bar;
+    game::Opt().health_bar_multiplayer = game::Options{}.health_bar_multiplayer;
     game::Opt().name_colours = game::Options{}.name_colours;
     game::Opt().radar = game::Options{}.radar;
     game::Opt().radar_colour = game::Options{}.radar_colour;
     game::Opt().radar_size = game::Options{}.radar_size;
     game::Opt().radar_dots = game::Options{}.radar_dots;
+    game::Opt().speedometer = game::Options{}.speedometer;
+    game::Opt().vehicle_radar = game::Options{}.vehicle_radar;
+    game::Opt().dive_readouts = game::Options{}.dive_readouts;
+    game::Opt().jeep_readouts = game::Options{}.jeep_readouts;
+    game::Opt().vehicle_weapon_icons = game::Options{}.vehicle_weapon_icons;
+    game::Opt().vehicle_ammo = game::Options{}.vehicle_ammo;
     game::Opt().score_edge = game::Options{}.score_edge;
     game::Opt().fps_counter = game::Options{}.fps_counter;
     game::Opt().fmv_scale = game::Options{}.fmv_scale;
     game::Opt().sharp_movies = game::Options{}.sharp_movies;
+    game::Opt().sharp_loading = game::Options{}.sharp_loading;
+    game::Opt().sharp_flashes = game::Options{}.sharp_flashes;
     game::Opt().sharp_art = game::Options{}.sharp_art;
     game::Opt().xbox_buttons = game::Options{}.xbox_buttons;
     game::Opt().tight_movement = game::Options{}.tight_movement;
@@ -1379,6 +1459,27 @@ void RestoreDefaults(int page) {
     game::Opt().snow = game::Options{}.snow;
     game::Opt().bumps = game::Options{}.bumps;
     game::Opt().gold_shine = game::Options{}.gold_shine;
+    game::Opt().scope_glass = game::Options{}.scope_glass;
+    game::Opt().steel_shine = game::Options{}.steel_shine;
+    game::Opt().glass_shine = game::Options{}.glass_shine;
+    game::Opt().shiny_cars = game::Options{}.shiny_cars;
+    game::Opt().heat_haze = game::Options{}.heat_haze;
+    game::Opt().better_goggles = game::Options{}.better_goggles;
+    game::Opt().gadget_screens = game::Options{}.gadget_screens;
+    game::Opt().modern_terminals = game::Options{}.modern_terminals;
+    game::Opt().pc_pistol = game::Options{}.pc_pistol;
+    game::Opt().pc_camera_frame = game::Options{}.pc_camera_frame;
+    game::Opt().laser_blinds = game::Options{}.laser_blinds;
+    game::Opt().space_sky = game::Options{}.space_sky;
+    game::Opt().space_flares = game::Options{}.space_flares;
+    game::Opt().space_visor = game::Options{}.space_visor;
+    game::Opt().space_suit_hud = game::Options{}.space_suit_hud;
+    game::Opt().damage_marker = game::Options{}.damage_marker;
+    game::Opt().text_chat = game::Options{}.text_chat;
+    game::Opt().sharp_pickups = game::Options{}.sharp_pickups;
+    game::Opt().sharp_subtitles = game::Options{}.sharp_subtitles;
+    game::Opt().subtitle_size = game::Options{}.subtitle_size;
+    game::Opt().sharp_results = game::Options{}.sharp_results;
     game::Opt().pause_on_focus_loss = game::Options{}.pause_on_focus_loss;
     game::Opt().impact_effects = game::Options{}.impact_effects;
     game::Opt().impact_size = game::Options{}.impact_size;
@@ -1756,15 +1857,17 @@ void DrawFooter() {
     float em = ImGui::GetFontSize();
     float button_width = em * kButtonEms;
     float spacing = ImGui::GetStyle().ItemSpacing.x;
-    float spare = ImGui::GetContentRegionAvail().x - button_width * kFooterButtons - spacing * (kFooterButtons - 1);
+    // everything else takes effect at once, so it shows only while one of the held rows waits
+    int buttons = g_display_held ? 3 : 2;
+    float spare = ImGui::GetContentRegionAvail().x - button_width * float(buttons) - spacing * float(buttons - 1);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(spare, 0.0f));
+    if (g_display_held) {
+        if (ImGui::Button(game::PanelText("Apply").c_str(), ImVec2(button_width, 0))) Apply();
+        ImGui::SameLine();
+    }
     if (ImGui::Button(game::PanelText("Back").c_str(), ImVec2(button_width, 0))) ToggleMenu();
     ImGui::SameLine();
     if (ImGui::Button(game::PanelText("Defaults").c_str(), ImVec2(button_width, 0))) RestoreDefaults(g_page);
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!g_display_held);
-    if (ImGui::Button(game::PanelText("Apply").c_str(), ImVec2(button_width, 0))) Apply();
-    ImGui::EndDisabled();
 }
 
 // colours and square corners for the panel's window, undone when it goes out of scope
@@ -1948,6 +2051,9 @@ void DrawUi(double fps) {
     if (MenuOpen()) {
         DrawPanel();
     } else {
+        captions::Draw();
+        scoreboard::Draw();
+        chat::Draw();
         wheel::Draw(input::FirstKey("weapon_wheel"));
     }
     DrawPhotoPanel();

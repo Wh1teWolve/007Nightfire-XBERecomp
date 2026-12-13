@@ -13,9 +13,15 @@
 #include "common/resources.h"
 #include "common/save_keep.h"
 #include "core/log.h"
+#include "game/gun_look.h"
 #include "game/pc_fighters.h"
+#include "game/covert_silencer.h"
+#include "game/glock18.h"
+#include "game/ground_guns.h"
 #include "game/pc_guns.h"
+#include "game/pc_pistol.h"
 #include "game/scene_pass.h"
+#include "game/space_suit.h"
 #include "game/xray.h"
 #include "gpu/texture.h"
 #include "kernel/memory.h"
@@ -60,6 +66,7 @@ constexpr uint32_t kActionStates = 0x1FE7D4;  // player 1's action state bytes, 
 constexpr uint32_t kPlayerStates = 0x158;
 constexpr uint32_t kVisionAction = 13;
 constexpr uint8_t kPressed = 4;
+constexpr uint16_t kNight = 1;
 constexpr uint16_t kInfrared = 2;
 constexpr uint16_t kXray = 3;
 
@@ -535,6 +542,7 @@ void SetLayer(uint32_t panel, int i, float alpha) {
 
 // the noise: its alpha is drawn anew each frame the game isn't paused
 void SoftenNoise(uint32_t panel) {
+    if (game::Opt().better_goggles) return SetLayer(panel, 0, 0);  // the renderer's grain stands in for it
     uint32_t items = R32(panel + 8), item = items ? R32(items) : 0;
     if (item && !G<uint8_t>(R32(0x1F662C) + 0x29)) SetLayer(panel, 0, float(R32(item + 0x10) & 0xFF) * kFilter);
 }
@@ -546,14 +554,14 @@ X86_FUNC(sub_000B3DA0) {
     __imp__sub_000B3DA0(ctx, base);
     if (!G<uint8_t>(panel + kPanelShown)) return;
     SoftenNoise(panel);
-    SetLayer(panel, 1, 0x7F * kFilter);
+    SetLayer(panel, 1, game::Opt().better_goggles ? 0 : 0x7F * kFilter);
     // this blend pays no heed to alpha, and 0x7F is already all of a colour
     uint32_t taken = uint32_t(0x7F * kFilter), item = R32(R32(panel + 8) + 8);
     W32(item + 0x10, taken << 24 | taken << 8 | 0xFF);
 }
 
 // the infrared panel each frame (player, panel), cdecl: noise and a blue layer added. X-ray borrows it for the charge
-// bar, with neither: its filter is the renderer's, over the scene alone (d3d::XrayApply)
+// bar, with neither: its filter is the renderer's, over the scene alone (d3d::VisionApply)
 X86_EXTERN_FUNC(__imp__sub_000B3EE0);
 X86_FUNC(sub_000B3EE0) {
     uint32_t player = R32(ctx.esp + 4);
@@ -568,7 +576,7 @@ X86_FUNC(sub_000B3EE0) {
         SetLayer(panel, 0, 0);
     else
         SoftenNoise(panel);
-    SetLayer(panel, 1, xray ? 0 : 0xFF * kFilter);
+    SetLayer(panel, 1, xray || game::Opt().better_goggles ? 0 : 0xFF * kFilter);
 }
 
 // a mesh record loaded (cdecl, a load item whose +4 holds the record, and on return the mesh's number)
@@ -609,21 +617,25 @@ bool game::HasXrayFile(const char* name) {
 }
 
 // xray\<name>.xrp: "XRP1", width, height, size, then DXT1 levels down to 4 pixels
+game::XrayPicture game::ReadXrayPicture(const char* name) {
+    std::ifstream in(Folder() + std::wstring(name, name + std::strlen(name)) + L".xrp", std::ios::binary);
+    uint32_t head[4] = {};
+    in.read(reinterpret_cast<char*>(head), sizeof head);
+    if (!in || head[0] != 0x31505258 || head[3] > 0x100000) return {};
+    XrayPicture picture{head[1], head[2], std::vector<uint8_t>(head[3])};
+    in.read(reinterpret_cast<char*>(picture.dxt.data()), head[3]);
+    return in ? picture : XrayPicture{};
+}
+
 uint32_t game::PictureFromFile(X86Context& ctx, const char* name, uint32_t like) {
     static std::unordered_map<std::string, Body::Texture> files;
     auto [it, fresh] = files.try_emplace(name);
     Body::Texture& t = it->second;
     if (fresh) {
-        std::ifstream in(Folder() + std::wstring(name, name + std::strlen(name)) + L".xrp", std::ios::binary);
-        uint32_t head[4] = {};
-        in.read(reinterpret_cast<char*>(head), sizeof head);
-        if (in && head[0] == 0x31505258 && head[3] <= 0x100000) {
-            t.width = head[1];
-            t.height = head[2];
-            t.dxt.resize(head[3]);
-            in.read(reinterpret_cast<char*>(t.dxt.data()), head[3]);
-            if (!in) t.dxt.clear();
-        }
+        XrayPicture read = ReadXrayPicture(name);
+        t.width = read.width;
+        t.height = read.height;
+        t.dxt = std::move(read.dxt);
     }
     uint32_t record = like && like < kTableSize ? R32(kTextures + like * 4) : 0;
     uint32_t slot = t.dxt.empty() || !record ? 0 : PictureSlot(ctx, t, record);
@@ -636,7 +648,14 @@ uint32_t game::AlphaReference(uint32_t asked) {
     return g_see_through ? uint32_t(float(asked) * g_body_alpha) + kLowAlphaRef : asked;
 }
 
-bool game::XrayFiltered(uint32_t view) { return Opt().xray_filter && G<uint16_t>(view + kVisionMode) == kXray; }
+gpu::VisionKind game::VisionOf(uint32_t view) {
+    switch (G<uint16_t>(view + kVisionMode)) {
+        case kXray: return Opt().xray_filter ? gpu::kXrayFilm : gpu::VisionKind{};
+        case kNight: return Opt().better_goggles ? gpu::kNightVision : gpu::VisionKind{};
+        case kInfrared: return Opt().better_goggles ? gpu::kInfraredVision : gpu::VisionKind{};
+        default: return {};
+    }
+}
 
 void game::SetDrawnCharacter(uint32_t object) { g_drawn = object; }
 
@@ -691,15 +710,40 @@ void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint
 
 // a mesh drawn (cdecl: an item with the mesh's number at +4, its matrix): what the settings and x-ray make of it
 X86_FUNC(sub_000DDE50) {
+    game::SawModel(kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8));
     uint32_t item = R32(ctx.esp + 4), mesh = item ? R32(item + 4) : 0;
-    if (game::DrawHeldGun(ctx, item)) {
+    W32(ctx.esp + 8, game::GunLightMatrix(item, R32(ctx.esp + 8)));
+    if (game::DrawHeldGun(ctx, item, R32(ctx.esp + 8))) {
         kernel::Return(ctx, ctx.eax, 0);
         return;
     }
     const Loaded* l = g_as_loaded ? nullptr : Find(mesh);
+    game::MatchGroundGun(mesh);
     if (uint32_t gun = game::WorldGun(ctx, mesh)) {
         uint32_t own = R32(kMeshes + mesh * 4);
         W32(kMeshes + mesh * 4, gun);
+        __imp__sub_000DDE50(ctx, base);
+        W32(kMeshes + mesh * 4, own);
+        return;
+    }
+    if (uint32_t rifle = game::CovertRifle(ctx, mesh)) {
+        uint32_t own = R32(kMeshes + mesh * 4);
+        W32(kMeshes + mesh * 4, rifle);
+        __imp__sub_000DDE50(ctx, base);
+        W32(kMeshes + mesh * 4, own);
+        return;
+    }
+    if (uint32_t glock = game::Glock18Part(ctx, mesh)) {
+        uint32_t own = R32(kMeshes + mesh * 4);
+        W32(kMeshes + mesh * 4, glock);
+        __imp__sub_000DDE50(ctx, base);
+        W32(kMeshes + mesh * 4, own);
+        return;
+    }
+    if (game::PistolPart part = game::PcPistolPart(ctx, mesh); part.changes) {
+        if (!part.mesh) return kernel::Return(ctx, ctx.eax, 0);
+        uint32_t own = R32(kMeshes + mesh * 4);
+        W32(kMeshes + mesh * 4, part.mesh);
         __imp__sub_000DDE50(ctx, base);
         W32(kMeshes + mesh * 4, own);
         return;
@@ -775,12 +819,18 @@ X86_FUNC(sub_000E7370) {
         for (Built& b : l.built) b.vertex_buffer = b.index_buffer = 0;
     for (Picture& p : g_pictures) p.number = 0;
     game::ForgetPcGunBuffers();
+    game::ForgetPcPistolBuffers();
+    game::ForgetCovertRifleBuffers();
+    game::ForgetGlock18Buffers();
 }
 
 // the mesh and texture tables emptied for a level
 X86_EXTERN_FUNC(__imp__sub_000E02E0);
 X86_FUNC(sub_000E02E0) {
     game::FreePcGuns(ctx);
+    game::FreePcPistol(ctx);
+    game::FreeCovertRifle(ctx);
+    game::StartGlock18(ctx);
     game::ForgetFootprints();
     FreeBodies(ctx);
     __imp__sub_000E02E0(ctx, base);

@@ -8,7 +8,18 @@ namespace gpu {
 
 constexpr uint32_t kClearSceneView = 0x10000000;  // no D3DCLEAR flag: the rects hold a SceneView
 constexpr uint32_t kClearSceneEnd = 0x08000000;   // no rects
-constexpr uint32_t kClearXray = 0x04000000;       // a rect of floats: the viewport that becomes x-ray film
+constexpr uint32_t kClearVision = 0x04000000;     // the rects hold a Vision
+
+// A view seen through the glasses: its viewport, the way it looks (radians) and which of kBlitHlsl's looks it gets
+enum VisionKind : int { kXrayFilm = 2, kNightVision = 3, kInfraredVision = 4 };
+struct Vision {
+    float x, y, w, h;
+    float turn, pitch;
+    float seconds;
+    float kind;
+};
+constexpr uint32_t kVisionRects = sizeof(Vision) / 16;
+static_assert(sizeof(Vision) % 16 == 0);
 
 // A view the scene is drawn through, under the viewport just set. Rows of 4: a world point's clip position is
 // projection * camera * point, and the draws' clip coordinates are clip_scale times it.
@@ -17,7 +28,8 @@ struct SceneView {
     float camera[16];
     float clip_scale;
     uint32_t id;  // the same view each frame
-    uint32_t unused[2];
+    uint32_t lamp;  // where the light on a gun's scope comes from, as game::ScopeLight packs it
+    uint32_t unused;
 };
 constexpr uint32_t kSceneViewRects = sizeof(SceneView) / 16;
 static_assert(sizeof(SceneView) % 16 == 0);
@@ -30,9 +42,11 @@ namespace d3d {
 void SceneBegin(const gpu::SceneView& v);
 // the scene is drawn: TAA resolves it before the 2D goes over it
 void SceneEnd();
-// the viewport just set is seen as x-ray film once XrayApply says the scene is drawn
-void XrayView();
-void XrayApply();
+// the bound target all black: the game leaves the last picture where its world has nothing to draw
+void ClearPicture();
+// the viewport just set is seen through the glasses once VisionApply says the scene is drawn
+void VisionView(gpu::VisionKind kind, float turn, float pitch);
+void VisionApply();
 // every draw sent so far is done and has read what it needs of the guest's memory
 void Settle();
 std::recursive_mutex& Lock();

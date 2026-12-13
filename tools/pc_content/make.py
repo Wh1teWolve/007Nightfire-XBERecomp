@@ -1,7 +1,7 @@
 """Makes the PC version's maps, guns and characters for the game, from your own copies of both versions.
 
     python tools/pc_content/make.py "<the PC disc: its .iso, drive or folder>" [--assets assets]
-                                    [--out resources] [--only maps characters guns]
+                                    [--out resources] [--only maps characters guns] [--esrgan DIR]
 
 All of it is optional: the game leaves out what it does not find. The Xbox version's files are read from assets/, where
 the build has them; those and the PC's are unpacked into .local/pc_content, which a second run reads again and which can
@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import characters
 import guns
 import pictures
+import pistol
 import sounds
 from sources import CACHE, REPO, PcDisc, Xbox
 
@@ -65,6 +66,7 @@ def main():
     ap.add_argument("--assets", default=os.path.join(REPO, "assets"), help="the Xbox version's files")
     ap.add_argument("--out", default=os.path.join(REPO, "resources"), help="the resources folder")
     ap.add_argument("--only", nargs="+", choices=PARTS, default=PARTS)
+    ap.add_argument("--esrgan", help="the folder with realesrgan-ncnn-vulkan.exe, for a sharper P99")
     args = ap.parse_args()
     disc, xbox = PcDisc(args.pc), Xbox(args.assets)
     xray, maps = (os.path.join(args.out, f) for f in ("xray", "maps"))
@@ -73,6 +75,7 @@ def main():
     if "guns" in args.only:
         guns.make(disc, xbox, xray)
         sounds.make(disc, xray)
+        pistol.make(disc, pistol.with_laser(xbox), xray, args.esrgan)
     if "characters" in args.only:
         characters.make_textures(disc, xray)
         characters.make_fighters(disc, xbox, xray)

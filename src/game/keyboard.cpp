@@ -1,6 +1,7 @@
 #include <atomic>
 #include <chrono>
 
+#include "common/captions.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "game/custom_layout.h"
@@ -9,6 +10,7 @@
 #include "game/options_menu.h"
 #include "game/pc_guns.h"
 #include "game/photo_mode.h"
+#include "game/scoreboard.h"
 #include "game/weapon_wheel.h"
 #include "xdk/hle.h"
 
@@ -91,6 +93,8 @@ X86_FUNC(sub_000DE720) {
     game::LanLobbyFrame(ctx);
     g_press_taken = false;
     input::SetMenu(MenuUp() && !game::PhotoActive());
+    game::ScoreboardFrame(ctx, MenuUp());
+    captions::Cover(MenuUp() || game::PhotoActive());
     float keys[input::kActionValues] = {};
     input::Keyboard(keys, NowMs() - g_menu_ms < kMenuMs && !StartCloses());
     int player = input::KeyboardPlayer();

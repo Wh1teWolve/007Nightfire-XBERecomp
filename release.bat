@@ -1,38 +1,8 @@
 @echo off
-set "LAUNCHER=nightfire"
-set "GAME_RUNTIME=nightfireRuntime"
-set "DRIVING_RUNTIME=drivingRuntime"
+rem Builds the game and packs it into 007Nightfire-XBERecomp.zip for a release. Run it in a fresh clone.
 cd /d "%~dp0"
-set "OUT=out\build\release"
-set "D3DCOMPILER=%ProgramFiles(x86)%\Windows Kits\10\Redist\D3D\x64\d3dcompiler_47.dll"
-if not exist "%D3DCOMPILER%" (echo d3dcompiler_47.dll not found: install the Windows SDK from the Visual Studio Installer & exit /b 1)
-rem the Visual C++ runtime beside the executable, so a fresh Windows install needs nothing more
-set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-for /f "usebackq tokens=*" %%i in (`"%VSWHERE%" -latest -products * -property installationPath`) do set "VSDIR=%%i"
-for /d %%v in ("%VSDIR%\VC\Redist\MSVC\1*") do for /d %%c in ("%%v\x64\Microsoft.VC*.CRT") do set "VCRUNTIME=%%c"
-if not exist "%VCRUNTIME%\vcruntime140.dll" (echo Visual C++ runtime not found: install Visual Studio with the C++ workload & exit /b 1)
-if not exist "%OUT%\%LAUNCHER%.exe" call build.bat || exit /b 1
-rem the configure step writes where the SDK is
-if not exist "%OUT%\sdk_dir.txt" cmake --preset release >nul || exit /b 1
-if not exist "%OUT%\sdk_dir.txt" echo %OUT%\sdk_dir.txt was not written, update the SDK. && exit /b 1
-set /p SDK=<out\build\release\sdk_dir.txt
-rem One name for every release, so releases/latest/download/007Nightfire-XBERecomp.zip stays a working link
-set "ZIP=007Nightfire-XBERecomp.zip"
-del /q "%ZIP%" 2>nul
-rem an empty assets folder beside the exe, where the game (files or .iso) goes
-rd /s /q "%OUT%\release" 2>nul
-mkdir "%OUT%\release\assets"
-rem and one for what the player adds
-mkdir "%OUT%\release\resources"
-copy /y resources\README.md "%OUT%\release\resources\" >nul
-rem the licences of others' work in the exe
-mkdir "%OUT%\release\licenses"
-copy /y third_party\nightfire_remastered\LICENSE "%OUT%\release\licenses\nightfire_remastered.txt" >nul
-copy /y third_party\fidelityfx\license.txt "%OUT%\release\licenses\fidelityfx.txt" >nul
-copy /y tools\wheel_icons\license.txt "%OUT%\release\licenses\game_icons.txt" >nul
-rem only the runtime DLLs the game imports; xbe_recomp.exe needs its own copy, Windows only looks beside the exe it
-rem starts
-del /q "%OUT%\compiler\*.dll" 2>nul
-for %%f in (msvcp140 vcruntime140) do copy /y "%VCRUNTIME%\%%f.dll" "%OUT%\compiler\" >nul
-rem the compiler folder without its work folder: no game code goes in the zip, the first start builds it
-7z a "%ZIP%" ".\%OUT%\%LAUNCHER%.exe" ".\%OUT%\%GAME_RUNTIME%.dll" ".\%OUT%\%DRIVING_RUNTIME%.dll" ".\%OUT%\dxcompiler.dll" ".\%OUT%\dxil.dll" ".\%OUT%\release\assets" ".\%OUT%\compiler" ".\%OUT%\FSR" .\README.md .\LICENSE .\THIRD_PARTY.md "%OUT%\release\licenses" ".\%OUT%\release\resources" "%SDK%\THIRD_PARTY.txt" "%D3DCOMPILER%" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll" -xr!work
+set CI=1
+rem not the game's code: it is not in the release, the first start builds it
+set "BUILD_ARGS=--target launcher"
+call build.bat || exit /b 1
+python tools\make_release.py
