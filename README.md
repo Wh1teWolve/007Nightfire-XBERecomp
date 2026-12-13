@@ -49,12 +49,8 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 | Footprints in the snow | Snowfall |
 |---|---|
 | ![A trail of footprints in the snow](docs/screenshots/snow-footprints.jpg) | ![Guards outside the castle as it snows](docs/screenshots/snow.jpg) |
-| **The castle's marble floor** | **The options in the pause menu** |
-| ![A painting mirrored in a marble floor](docs/screenshots/castle-marble.jpg) | ![The options page with sharp text](docs/screenshots/options.jpg) |
-
-| Reflective gold PPK, gold P99 and Golden Gun |
-|---|
-| ![The three golden guns in the Casino](docs/screenshots/gold-guns.jpg) |
+| **The castle's marble floor** | **Gold PPK, gold P99 and Golden Gun** |
+| ![A painting mirrored in a marble floor](docs/screenshots/castle-marble.jpg) | ![The three golden guns in the Casino](docs/screenshots/gold-guns.jpg) |
 
 ### Multiplayer
 - **Split screen** with computer players, as on the Xbox, with more to set up: your own six weapons for a match, radar style, colour and size, name colours for friends and enemies, and score style.
@@ -68,7 +64,7 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 | ![Two players in split screen on Fort Knox Grounds](docs/screenshots/split-screen.jpg) | ![The LAN and online page](docs/screenshots/lan-and-online.jpg) |
 
 ### From the PC version
-Everything here is **`Needs PC files`**. [A script](#pc-content-optional) converts it from your own copy of the PC version; none of it is included.
+**`Needs PC files`** for everything in this section. [A script](#pc-content-optional) converts it from your own copy of the PC version; none of it is included.
 - **Twelve new multiplayer maps**, with working doors, lifts and computer players.
 - **New weapons**: the P90, the silenced MP9 and the minigun, in their own weapon set and in your custom one.
 - **The PC version's characters**, Q and Zoe among them.
