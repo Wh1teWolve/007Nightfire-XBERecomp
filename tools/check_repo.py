@@ -10,6 +10,7 @@ ENDINGS = (".xbe", ".iso", ".007", ".bin", ".nav", ".vis", ".otf", ".ttf", ".ico
 STARTS = (b"XBEH", b"KXC\x04", b"KXE\x06", b"KXT\x06", b"XRM2", b"XRY1", b"XRP1", b"PCG3", b"PCS1", b"NFPM", b"NFRV", b"RIFF",
           b"DDS ", b"OTTO", b"\0\1\0\0\0", b"MZ")
 LARGEST = 2 << 20
+OWN = {"src/common/placeholder.ico"}  # drawn by tools/exe_icon/make_placeholder.py
 LOGIN_FILES = re.compile(r"(^|/)(\.env(\..*)?|\.dev\.vars.*|\.npmrc|\.netrc|credentials[^/]*|[^/]*\.(pem|key|pfx|p12))$", re.I)
 LOGINS = re.compile(rb"\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{40,}|-----BEGIN [A-Z ]*PRIVATE KEY|\b(AKIA|ASIA)[A-Z0-9]{16}\b"
                     rb"|\bAIza[0-9A-Za-z_-]{35}|\bsk-[A-Za-z0-9_-]{24,}|\bnpm_[A-Za-z0-9]{36}\b|[a-z]{2,8}://[^\s/:@\"'<>]+:[^\s/@\"'<>]{3,}@[A-Za-z0-9]"
@@ -23,7 +24,7 @@ for name in subprocess.run(["git", "ls-files", "-z"], cwd=REPO, capture_output=T
     with open(path, "rb") as f:
         data = f.read()
     start = data[:8]
-    if name.lower().endswith(ENDINGS) or start.startswith(STARTS) or len(data) > LARGEST or LOGIN_FILES.search(name) or LOGINS.search(data):
+    if (name.lower().endswith(ENDINGS) and name not in OWN) or start.startswith(STARTS) or len(data) > LARGEST or LOGIN_FILES.search(name) or LOGINS.search(data):
         bad.append(name)
 for name in bad:
     print("should not be in git:", name)

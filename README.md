@@ -268,7 +268,7 @@ It goes into `resources\textures\hd`. `--maps resources/maps` adds the PC maps' 
 The game's letters are small pictures of the ITC Conduit typeface, and enlarging them only goes so far. With a font file in `resources\fonts`, Sharp Text And HUD draws them from it. ITC Conduit is sold by its foundry and can't be included; its regular weight, as `conduit-itc-regular.otf`, gives the game's own look. Any other `.otf` or `.ttf` works too, each letter fitted to the space of the game's. Without a font the game's letters are enlarged.
 
 ### Icon (optional)
-The project comes without an icon. Put one of your own in `resources` as `icon.ico`: the game's window shows it, and if it is there as you build, `nightfire.exe` gets it too. `python tools/exe_icon/make_icon.py picture.png resources/icon.ico` makes one from a picture on a white background.
+The game has a plain NF icon. To use one of your own instead, put it in `resources` as `icon.ico`: the game's window shows it, and if it is there as you build, `nightfire.exe` gets it too. `python tools/exe_icon/make_icon.py picture.png resources/icon.ico` makes one from a picture on a white background.
 
 ## Credits
 - **[TGP482](https://github.com/TGP482)** made the [original port](https://github.com/TGP482/007Nightfire-XBERecomp) this is a fork of, and the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool under it, with **[Joshhhuaaa](https://github.com/Joshhhuaaa)**. The renderers, the settings overlay, widescreen, mouse and keyboard, controller support, MSAA, SMAA, HDR and much else are theirs. The Sponsor button on this page goes to them.

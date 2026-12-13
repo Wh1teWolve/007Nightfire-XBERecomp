@@ -6,7 +6,7 @@ The game looks for a folder named `resources` beside `nightfire.exe`, or in any 
 
 | Put here | What it does | Where to get it |
 | --- | --- | --- |
-| `icon.ico` | The icon of the window and the taskbar. If it is here when you build, `nightfire.exe` gets it too. | Any Windows icon. To make one from a picture on a white background: `python tools/exe_icon/make_icon.py picture.png resources/icon.ico` |
+| `icon.ico` | The icon of the window and the taskbar. If it is here when you build, `nightfire.exe` gets it too. Without it the game shows a plain NF icon. | Any Windows icon. To make one from a picture on a white background: `python tools/exe_icon/make_icon.py picture.png resources/icon.ico` |
 | `fonts\conduit-itc-regular.otf` | Crisp menu and HUD letters, with Sharp Text And HUD on. Without it the game's small letters are enlarged. | ITC Conduit is the game's typeface and is sold by its foundry. Without that file the first other `.otf` or `.ttf` in `fonts` is used. |
 | `xray\` and `maps\` | The PC version's characters, guns and twelve multiplayer maps. | `python tools/pc_content/make.py "PC disc.iso"` makes both from your own PC disc. |
 | `textures\hd\` | Sharper textures, with HD Textures on. | `python tools/hd_textures/make_pack.py --esrgan FOLDER` makes them from your own game files. |
