@@ -43,7 +43,7 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 - **A sharp UI**: menus, text, HUD, crosshair and sniper scopes are drawn at your screen's resolution instead of being stretched from the Xbox's 640x480.
 - **Snow**: more flakes, footprints that stay behind you, and snow that sparkles.
 - **Reflections**: the castle's marble floors, polished wood, metal and wet ground mirror the room.
-- **Golden guns**: the gold PPK, the gold P99 and the Golden Gun are polished metal that mirrors what is around them.
+- **Golden guns**: the gold PPK, the gold P99 and the Golden Gun are polished metal that mirrors what is around them, with their ridges and engraving.
 - **Water, bloom, contact shadows and bumpy surfaces**. Every effect has its own switch.
 - **[HD textures](#hd-textures-optional)**: an optional pack you make from your own game files.
 
