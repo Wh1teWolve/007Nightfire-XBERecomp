@@ -34,9 +34,24 @@ float3 GoldRoom(float3 r, float4 view, float rough) {
     }
     return sum / 8;
 }
+// The texture's light and dark as ridges and grooves: the normal leans with them. at: the place in the view.
+float3 GoldRidges(float3 n, float3 at, float2 uv) {
+    const float kDeep = 1.6 / 256;  // of the texture's width, from black to white
+    float2 uvx = ddx(uv), uvy = ddy(uv);
+    float3 atx = ddx(at), aty = ddy(at);
+    float deep = kDeep * sqrt((dot(atx, atx) + dot(aty, aty)) / max(dot(uvx, uvx) + dot(uvy, uvy), 1e-12));
+    float hx = (tex0.SampleGrad(smp0, uv + uvx, uvx, uvy).g - tex0.SampleGrad(smp0, uv, uvx, uvy).g) * deep;
+    float hy = (tex0.SampleGrad(smp0, uv + uvy, uvx, uvy).g - tex0.SampleGrad(smp0, uv, uvx, uvy).g) * deep;
+    float3 rx = cross(aty, n), ry = cross(n, atx);
+    float det = dot(atx, rx);
+    float3 lean = (rx * hx + ry * hy) / (abs(det) > 1e-12 ? det : 1e-12);
+    return normalize(n - lean * min(1, 0.9 / max(length(lean), 1e-6)));
+}
 // own: the texture; lit: the game's light on the gun, half its scale
 float3 Gold(VOut i, float3 own, float3 lit) {
     float3 n = normalize(i.gold_n), v = normalize(i.gold_at);
+    float2 uv = i.tc0.xy / i.tc0.w;
+    n = GoldRidges(n, i.gold_at, uv);
     if (dot(n, v) > 0) n = normalize(n - v * dot(n, v) * 1.02);
     float3 r = reflect(v, n);
     float edge = pow(1 - saturate(dot(-v, n)), 5);
@@ -51,7 +66,11 @@ float3 Gold(VOut i, float3 own, float3 lit) {
     float3 studio = light * (0.1 + 0.35 * up + 0.2 * down + 2.2 * lamp);
     // the texture's dark lines and wear; its own painted gleams count for little
     float worn = smoothstep(0.02, 0.45, GoldLuma(own));
-    float3 power = (room + studio) * lerp(0.25, 1, worn);
+    // and how much lighter or darker it is there than round about: ridges, grips and engraving
+    float about = 0;
+    for (int k = 0; k < 4; k++) about += GoldLuma(tex0.SampleLevel(smp0, uv + float2(k & 1 ? 0.03 : -0.03, k & 2 ? 0.03 : -0.03), 0).rgb);
+    float detail = clamp(GoldLuma(own) / max(about / 4, 0.05), 0.3, 1.7);
+    float3 power = (room + studio) * lerp(0.25, 1, worn) * detail * detail;
     // bright gold goes to pale yellow, dark gold to brown
     return 1 - exp(-power * lerp(float3(2.6, 1.55, 0.42), 2.2, edge * 0.6));
 }
