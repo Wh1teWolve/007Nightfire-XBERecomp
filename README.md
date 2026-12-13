@@ -11,19 +11,50 @@ This is a fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP4
 ## What This Fork Adds
 Running the Xbox game on a PC at all, with its renderers, widescreen, mouse and keyboard and controller support, is [TGP482's work](#credits). On top of it, this fork adds the following. Everything is described under [Features](#features).
 
+> [!IMPORTANT]
+> What is marked **`Needs PC files`** uses content from the PC version of the game, which you convert from your own copy: see [PC Content](#pc-content-optional). Everything else needs only the Xbox version, and without the PC files the game runs the same, just without those extras.
+
 ### Single player
 - **[Checkpoints](#general)**: go back to the last one, or start from any part of a mission, from the pause menu.
-- **Quick save and quick load** anywhere in a mission, on foot and driving.
+- **Quick saves**: <kbd>F4</kbd> saves and <kbd>F5</kbd> loads, anywhere in a mission, on foot and driving.
 - **36 achievements**, a photo mode, a list of every cheat, and a choice of the assisted or the manual Paris drive.
 
 | Checkpoints | Achievements |
 |---|---|
 | ![The list of a mission's parts in the pause menu](docs/screenshots/checkpoints.jpg) | ![The achievements page](docs/screenshots/achievements.jpg) |
 
+### Combat
+- **Sniper shots that hit**: in the original port, a scoped shot could pass straight through its target at some frame rates. This fork fixes it.
+- **Better bullet hits**: dust and smoke in the colour of the surface, a hit sound, and lights from shots and explosions.
+- **Ragdolls**: bodies go limp, settle on steps and against walls, and move when shot or walked into.
+- **Blood**: spray, splashes on floors and walls, and stains on characters. It is off until you turn on BLOOD in the EFFECTS settings.
+
+| Blood on a hit | Blood and a ragdoll |
+|---|---|
+| ![A guard hit by a shot, with blood on the ground](docs/screenshots/blood.jpg) | ![A body against a wall, with blood on the floor and wall](docs/screenshots/blood-ragdoll.jpg) |
+
 ### Weapon wheel
 Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner one. It was inspired by the weapon wheel in [Dokken1337's NightFire Xbox - PC Version](https://github.com/Dokken1337/NightfireXboxPCVersion), another project built on TGP482's port.
 
 ![The weapon wheel with ten weapons](docs/screenshots/weapon-wheel.jpg)
+
+### Visuals
+- **A sharp UI**: menus, text, HUD, crosshair and sniper scopes are drawn at your screen's resolution instead of being stretched from the Xbox's 640x480, with crosshair type, colour, size and width to choose.
+- **Snow**: more flakes, footprints that stay behind you, and snow that sparkles.
+- **Reflections**: the castle's marble floors, polished wood, metal and wet ground mirror the room.
+- **Golden guns**: the gold PPK, the gold P99 and the Golden Gun are polished metal that mirrors what is around them.
+- **Water, bloom, contact shadows and bumpy surfaces**. Every effect has its own switch.
+- **[HD textures](#hd-textures-optional)**: an optional pack you make from your own game files.
+
+| Footprints in the snow | Snowfall |
+|---|---|
+| ![A trail of footprints in the snow](docs/screenshots/snow-footprints.jpg) | ![Guards outside the castle as it snows](docs/screenshots/snow.jpg) |
+| **The castle's marble floor** | **The options in the pause menu** |
+| ![A painting mirrored in a marble floor](docs/screenshots/castle-marble.jpg) | ![The options page with sharp text](docs/screenshots/options.jpg) |
+
+| Reflective gold PPK, gold P99 and Golden Gun |
+|---|
+| ![The three golden guns in the Casino](docs/screenshots/gold-guns.jpg) |
 
 ### Multiplayer
 - **Split screen** with computer players, as on the Xbox, with more to set up: your own six weapons for a match, radar style, colour and size, name colours for friends and enemies, and score style.
@@ -36,28 +67,20 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 |---|---|
 | ![Two players in split screen on Fort Knox Grounds](docs/screenshots/split-screen.jpg) | ![The LAN and online page](docs/screenshots/lan-and-online.jpg) |
 
-### Visuals
-- **Bloom, contact shadows, light from shots and explosions, floor reflections, water, snow and bumpy surfaces**, each with its own switch.
-- **Ragdolls, bullet impacts and feet that stand on slopes and steps**, and blood if you turn it on.
-- **Sharp text, HUD, crosshair and scopes** at your screen's resolution, with crosshair type, colour, size and width to choose.
-- **X-ray glasses** that show guards as skeletons, and an optional [HD texture pack](#hd-textures-optional) you make from your own game files.
-
-| Snow | X-ray glasses |
-|---|---|
-| ![Guards outside the castle in the snow](docs/screenshots/snow.jpg) | ![Guards seen through the x-ray glasses](docs/screenshots/x-ray.jpg) |
-
-### From the PC version (optional)
-If you also own the PC version, [a script](#pc-content-optional) converts its content for this port: **twelve multiplayer maps** with working doors, lifts and computer players, the **P90, silenced MP9 and minigun**, and its **characters**, Q and Zoe among them. None of it is included here.
+### From the PC version
+Everything here is **`Needs PC files`**. [A script](#pc-content-optional) converts it from your own copy of the PC version; none of it is included.
+- **Twelve new multiplayer maps**, with working doors, lifts and computer players.
+- **New weapons**: the P90, the silenced MP9 and the minigun, in their own weapon set and in your custom one.
+- **The PC version's characters**, Q and Zoe among them.
+- **The x-ray view**, a feature of the PC version that the Xbox version left out, brought back as a third mode of the glasses.
 
 | Casino | Fort Knox Grounds |
 |---|---|
 | ![The Casino map](docs/screenshots/pc-map-casino.jpg) | ![The Fort Knox Grounds map](docs/screenshots/pc-map-fort-knox.jpg) |
 | **Japanese Estate** | **Romania** |
 | ![The Japanese Estate map](docs/screenshots/pc-map-japanese-estate.jpg) | ![The Romania map](docs/screenshots/pc-map-romania.jpg) |
-
-| A custom weapon set, with a PC gun in it |
-|---|
-| ![The Custom Weapons page](docs/screenshots/custom-weapons.jpg) |
+| **The x-ray view** | **A custom weapon set with the P90** |
+| ![Guards seen through the x-ray glasses](docs/screenshots/x-ray.jpg) | ![The Custom Weapons page](docs/screenshots/custom-weapons.jpg) |
 
 ## Installation
 The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBERecomp/releases) can be found in the Releases page. The original port has [releases of its own](https://github.com/TGP482/007Nightfire-XBERecomp/releases), without this fork's features.
@@ -65,7 +88,8 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - Place your game files in the `assets` folder. This can be an ISO, or the extracted data files. The USA and Europe releases are supported.
 - Run `nightfire.exe`. The first start compiles the game's code for your PC, this only happens once.
 - Game Settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with <kbd>F10</kbd> by default.
-<img width="1920" height="1080" alt="{2E9B3714-033E-4572-A951-EBC7EEA5EE87}" src="https://github.com/user-attachments/assets/820f864a-ac8d-4ab6-a5d6-f497eeb799a5" />
+
+![The options in the pause menu](docs/screenshots/options.jpg)
 
 ## Features
 ### Display
@@ -98,6 +122,7 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - **Floor Reflections** - Marble, polished floors and metal mirror the room, and so does wet ground in the rain, on foot.
 - **Snow Effects** - More flakes where it snows, footprints, and snow that sparkles, on foot.
 - **Bumpy Surfaces** - Stone, metal, ground and snow are lit as if their textures were raised, on foot. This and the six effects above it are on by default; turn them off first on a slow graphics card.
+- **Reflective Gold Guns** - The gold PPK, the gold P99 and the Golden Gun are polished metal that mirrors the scene, in your hand and on others. On by default.
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 
@@ -126,14 +151,14 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` in `resources` to replace it.
 
 ### Characters
-- **Character Models** - Xbox or PC. PC draws the PC version's characters, with their heads and clothes, where `resources\xray` has them.
+- **Character Models** - **`Needs PC files`** Xbox or PC. PC draws the PC version's characters, with their heads and clothes, where `resources\xray` has them.
 - **Feet On Slopes And Steps** - Characters bend their legs so that both feet rest on the ground under them.
-- **PC Maps** - twelve multiplayer maps of the PC version, with working doors, lifts and ladders and routes for the computer players, after the Xbox's own in the map list, where `resources\maps` has them.
-- **Q and Zoe** - two of the PC version's multiplayer characters, after the Xbox's own in the player and bot lists, where `resources\xray` has them.
-- **PC Weapons** - one more weapon set for multiplayer: the PC version's P90, silenced MP9 and minigun, with their own sounds, beside the P99 and the sniper rifle, where `resources\xray` has them. The P90 also lies in The Nightshift, Chain Reaction, Phoenix Fire and Countdown, where some of Drake's guards carry it.
-- **Custom weapon set** - pick a multiplayer match's six weapons yourself, from all of the console's and the PC guns: choose Custom under Player Mods and confirm. The choice is kept.
-- **X-Ray Skeletons** - The x-ray glasses show guards see-through with a skeleton inside. Off, guards stay as they are and only their hidden guns show.
-- **X-Ray Filter** - X-ray vision looks like x-ray film: black and white with hard contrast. Off, the scene keeps its own colours.
+- **PC Maps** - **`Needs PC files`** twelve multiplayer maps of the PC version, with working doors, lifts and ladders and routes for the computer players, after the Xbox's own in the map list, where `resources\maps` has them.
+- **Q and Zoe** - **`Needs PC files`** two of the PC version's multiplayer characters, after the Xbox's own in the player and bot lists, where `resources\xray` has them.
+- **PC Weapons** - **`Needs PC files`** one more weapon set for multiplayer: the PC version's P90, silenced MP9 and minigun, with their own sounds, beside the P99 and the sniper rifle, where `resources\xray` has them. The P90 also lies in The Nightshift, Chain Reaction, Phoenix Fire and Countdown, where some of Drake's guards carry it.
+- **Custom weapon set** - pick a multiplayer match's six weapons yourself, from all of the console's and, with the PC files, the PC guns: choose Custom under Player Mods and confirm. The choice is kept.
+- **X-Ray Skeletons** - **`Needs PC files`** The PC version's x-ray view, missing from the Xbox version, is back after night vision and infrared as the glasses' third mode. Without the files the glasses keep the Xbox's two. It shows guards see-through with a skeleton inside. Off, guards stay as they are and only their hidden guns show.
+- **X-Ray Filter** - **`Needs PC files`** X-ray vision looks like x-ray film: black and white with hard contrast. Off, the scene keeps its own colours.
 
 ### Weapon Wheel
 - Hold **Tab** (rebindable as WEAPON WHEEL) and point the mouse at a weapon on the outer ring or a gadget on the inner ring, then let go to take it out. The game's own switching rules apply, so the wheel doesn't open where the game wouldn't let you switch. Inspired by the wheel in [Dokken1337's NightFire Xbox - PC Version](https://github.com/Dokken1337/NightfireXboxPCVersion). Icons from [game-icons.net](https://game-icons.net) (CC BY 3.0) by Skoll, Delapouite and Lorc; see [tools/wheel_icons](tools/wheel_icons).
@@ -216,12 +241,12 @@ Install [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) and 
 None of these are needed to build or play. Everything you add goes in one folder, `resources`; [its README](resources/README.md) lists what goes where. They are your own files or made from them, and are not to be passed on.
 
 ### PC Content (optional)
-The PC version's twelve multiplayer maps, its P90, silenced MP9 and minigun, and its characters, Q and Zoe among them, are converted from your own PC disc. It needs [Python 3](https://www.python.org/downloads/) with two packages, the build tools above, and the extracted Xbox files in `assets`:
+The PC version's twelve multiplayer maps, its P90, silenced MP9 and minigun, its characters, Q and Zoe among them, and the x-ray view are converted from your own PC disc. It needs [Python 3](https://www.python.org/downloads/) with two packages, the build tools above, and the extracted Xbox files in `assets`:
 ```
 pip install numpy pillow
 python tools/pc_content/make.py "D:\path\to\the PC disc.iso"
 ```
-The disc's drive or a folder with its files will do in place of the `.iso`. The guns and characters take a few minutes, the maps about an hour; `--only characters guns` leaves the maps out. They go into `resources\maps` and `resources\xray`. Without them the game shows only what the Xbox version has.
+The disc's drive or a folder with its files will do in place of the `.iso`. The guns and characters take a few minutes, the maps about an hour; `--only characters guns` leaves the maps out. They go into `resources\maps` and `resources\xray`. Without them the game runs as normal and shows only what the Xbox version has.
 
 ### HD Textures (optional)
 A pack of sharper textures, made out of your own game files with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases) (the `ncnn-vulkan` download for Windows, unpacked to a folder). It needs a graphics card with Vulkan, about 2 GB of space and some patience:

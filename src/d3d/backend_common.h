@@ -170,6 +170,7 @@ struct DrawShaders {
     bool quad = false;
     bool fixed_transform = false;  // fixed function on untransformed vertices: the shader reads matrices and lights
     bool sprite = false;           // a program's points drawn as point sprites (SpriteHlsl)
+    bool gold = false;             // a gold gun, drawn as metal (gold.h)
     bool film = false;             // reads a film's picture, enlarged by FilmHlsl
     SceneOutput output = SceneOutput::None;
     const float* last = nullptr;  // SceneOutput::Motion: last frame's vertex constants of the draw it matched

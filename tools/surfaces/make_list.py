@@ -28,6 +28,9 @@ SEEN = {
               "babda090319029d3"],
 }
 
+# the gold PPK, the gold P99 and the Golden Gun, in the hand and on others
+GOLD = re.compile(r"^(ppk_all|plastic_p99side|p99_\w+|plastic_dark_diamond|metal_dark_scuffed)_gold$|"
+                  r"^gold(smooth|barrel|stipple|enbullet)$|^gg_(grip|barrel|case|trigger)_\d$", re.I)
 # people, guns, pictures, lamps and what lies over other things
 NONE = re.compile(r"_bmp|shadow|light|lite|lamp|sign|glass|text|logo|arrow|lines?\b|marking|overlay|smudge|stain|streak|"
                   r"screen|monitor|painting|pictureff|poster|label|button|guage|gauge|troop|head|hat\d|trouser|face|arms|"
@@ -49,6 +52,8 @@ SMALLEST = 32
 def kind_of(t):
     if t.flat or min(t.width, t.height) < SMALLEST:
         return None
+    if GOLD.search(t.name) and "lens" not in t.name.lower():
+        return "Gold"
     if SNOW.search(t.name):  # it lies over other ground too, with soft edges
         return "Snow"
     if NONE.search(t.name):

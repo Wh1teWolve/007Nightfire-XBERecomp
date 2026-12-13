@@ -40,6 +40,7 @@
 #include "d3d/pack_budget.h"
 #include "d3d/smaa_shader.h"
 #include "d3d/smaa_textures.h"
+#include "d3d/gold.h"
 #include "d3d/surfaces.h"
 #include "d3d/wide_box.h"
 #include "kernel/kernel.h"
@@ -693,6 +694,7 @@ private:
     bool BindTargets(const State& s);
     void EnsureVertexShader(const State& s, const Assembled& a, DrawShaders& sh);
     bool BindStageTexturesAndTargets(const State& s, DrawTextures& stages);
+    bool BindGoldRoom(const State& s, DrawTextures& stages);
     VkImageView BindTexture(const State& s, int stage, DrawTextures& stages);
     VkImageView BindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, DrawTextures& stages);
     VkImageView BindGuestTexture(const State& s, int stage, const TextureDesc& d, const FormatInfo& fi,
@@ -961,6 +963,7 @@ private:
     Image beneath_;            // the scene and its depth before the view's first water
     bool beneath_kept_ = false;
     surfaces::Seen seen_surfaces_;
+    gold::Guns gold_;
     // TAA: the frame's scene, and its targets at its size
     TaaFrame taa_frame_;
     struct TaaTargets {
@@ -2317,6 +2320,17 @@ bool VulkanBackend::BindStageTexturesAndTargets(const State& s, DrawTextures& st
     return true;
 }
 
+// the scene so far, which a gold gun mirrors, beside its own texture
+bool VulkanBackend::BindGoldRoom(const State& s, DrawTextures& stages) {
+    Target& t = *bound_rt_;
+    if (gold_.NeedsRoom(s, presents_) || !t.fb.view) {
+        if (!Feedback(t)) return true;
+    }
+    Transition(t.fb, kReadOnly);
+    stages.view[gold::kRoomStage] = t.fb.view;
+    return true;
+}
+
 VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures& stages) {
     TexInfo& info = stages.info[stage];
     info = {};
@@ -2404,7 +2418,7 @@ VkImageView VulkanBackend::BindGuestTexture(const State& s, int stage, const Tex
     }
     if (tx.pack_key) LatchPackImage(tx);
     if (!tx.swap && !tx.pack_key && sharp::Wanted(s, d, fi, tx.sharp, presents_)) LatchSharpCopy(tx, d, colours);
-    if (stage == 0 && game::MarksSurfaces()) {
+    if (stage == 0 && game::KnowsSurfaces()) {
         surfaces::Kind kind = surfaces::Of(tx.surface, d, colours);
         seen_surfaces_.Saw(kind, presents_);
         stages.surface = uint32_t(kind);
@@ -2932,6 +2946,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     g_perf.raw += a.vertices.empty();
     // a level's first frame may draw everything once: past the ring every upload would be a buffer of its own
     if (CurrentFrame().used > kUploadSize - kUploadReserve) Submit(true);
+    if (gold_.OwnShine(s, count, presents_)) return;
     DrawShaders sh = ClassifyShaders(s, a, count);
     DrawRange range{prim, start, count, indices};
     draw_output_ = SceneDrawOutput(s, sh, a, range);
@@ -2947,6 +2962,12 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     // stage textures, then the pixel shader made for them
     DrawTextures stages;
     if (!BindStageTexturesAndTargets(s, stages)) return;
+    sh.gold = bound_rt_ && gold_.Metal(s, a, stages.surface, count, presents_);
+    if (sh.gold) {
+        if (!BindGoldRoom(s, stages)) return;
+        sh.vkey = VertexKey(s, a, sh);
+        EnsureVertexShader(s, a, sh);
+    }
     PixelKey pk = MakePixelKey(s, stages.info);
     pk.quad = sh.quad;
     sh.pkey = PixelShaderKey(pk, sh);

@@ -431,6 +431,7 @@ const app::GameInfo app::kGame = {
                 {"reflections", &game::Opt().reflections, nullptr},
                 {"snow", &game::Opt().snow, nullptr},
                 {"bumps", &game::Opt().bumps, nullptr},
+                {"gold_shine", &game::Opt().gold_shine, nullptr},
                 {"invincibility", &game::Opt().invincibility, nullptr},
                 {"infinite_ammo", &game::Opt().infinite_ammo, nullptr},
                 {"noclip", &game::Opt().noclip, nullptr},

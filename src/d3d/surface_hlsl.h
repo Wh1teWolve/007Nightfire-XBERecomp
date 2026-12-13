@@ -218,13 +218,13 @@ float2 Prints(float3 w) {
 }
 
 // a glint in some cells of 1.5 cm, each facing its own way, so they come and go as the view moves
-// fewer and fainter further off, down to none
+// all of them to 28 metres off, then fading out
 float Sparkle(float3 w, float3 view_way, float z, float far) {
     static const float kCell = 0.015;
     float2 cell = floor(w.xz / kCell);
     float3 h = Hash3(float3(cell.x, 7919, cell.y));
-    float there = saturate((0.5 * (1 - smoothstep(3, 45, far)) - h.x) * 20) * (1 - smoothstep(6, 40, far));
-    if (there <= 0) return 0;
+    float there = 1 - smoothstep(28, 45, far);
+    if (h.x > 0.5 || there <= 0) return 0;
     float3 facet = normalize(float3(0, 3, 0) + Hash3(float3(cell.x * 5 + 31, 3, cell.y * 5 + 31)) * 2 - 1);
     float glint = pow(saturate(dot(facet, normalize(view_way + float3(0, 1, 0)))), 200);
     float2 at = (cell + 0.2 + 0.6 * h.yz) * kCell;
