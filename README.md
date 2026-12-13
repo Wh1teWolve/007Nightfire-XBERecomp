@@ -38,7 +38,7 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 
 ### Visuals
 - **Bloom, contact shadows, light from shots and explosions, floor reflections, water, snow and bumpy surfaces**, each with its own switch.
-- **Blood, ragdolls, bullet impacts and feet that stand on slopes and steps.**
+- **Ragdolls, bullet impacts and feet that stand on slopes and steps**, and blood if you turn it on.
 - **Sharp text, HUD, crosshair and scopes** at your screen's resolution, with crosshair type, colour, size and width to choose.
 - **X-ray glasses** that show guards as skeletons, and an optional [HD texture pack](#hd-textures-optional) you make from your own game files.
 
@@ -122,7 +122,7 @@ The latest version of [this fork](https://github.com/Wh1teWolve/007Nightfire-XBE
 - **Impact Effects** - Bullets kick up dust and smoke in the surface's colour on every solid material, where most of them only flashed.
 - **Impact Size** - Sizes the dust and smoke at a bullet's hit, from 100% (the original) to 400%.
 - **Ragdolls** - A character who dies goes limp once the death animation has played, and settles on steps, railings and against walls. Bodies move when they are shot or walked into. The bodies of multiplayer players keep the animations.
-- **Blood** - A bullet's hit on a character sprays blood, splashes the floor and walls and stains the character where it went in and out. The oldest splashes fade as new ones land. In multiplayer players bleed too, and a body and its blood stay until the same player or bot dies again. Turning it off also removes the blood already there.
+- **Blood** - A bullet's hit on a character sprays blood, splashes the floor and walls and stains the character where it went in and out. The oldest splashes fade as new ones land. In multiplayer players bleed too, and a body and its blood stay until the same player or bot dies again. Turning it off also removes the blood already there. Off by default.
 - **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` in `resources` to replace it.
 
 ### Characters

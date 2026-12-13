@@ -88,7 +88,7 @@ struct Options {
     // a shot's hit (src/game/impacts.cpp): dust and smoke on every surface, at this percent of the stock size
     bool impact_effects = true;
     uint32_t impact_size = 200;
-    bool blood = true;  // a bullet's hit on a character sprays blood (src/game/blood.cpp)
+    bool blood = false;  // a bullet's hit on a character sprays blood (src/game/blood.cpp)
     uint32_t ragdolls = 1;  // not 0: the dead go limp after their death animation (src/game/ragdoll.cpp). Older settings have 2 too
     bool feet_on_ground = true;  // characters' feet follow slopes and steps (src/game/feet.cpp)
     bool hit_sound = true;  // a tick when player 1's shot hits a character, resources\hitmarker.wav if there
