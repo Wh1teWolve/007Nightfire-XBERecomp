@@ -202,18 +202,6 @@ bool HasFiles() {
     return has;
 }
 
-// without the PC version's files the glasses have the console's two modes alone
-bool HasFiles() {
-    static const bool has = [] {
-        WIN32_FIND_DATAW f;
-        HANDLE h = FindFirstFileW((Folder() + L"*.xr?").c_str(), &f);
-        if (h == INVALID_HANDLE_VALUE) return false;
-        FindClose(h);
-        return true;
-    }();
-    return has;
-}
-
 // xray\<texture>.xry: "XRY1", width, height, then DXT1 levels down to 1x1
 void LoadMeshes();
 
