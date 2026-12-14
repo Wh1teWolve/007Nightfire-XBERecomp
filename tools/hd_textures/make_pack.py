@@ -3,9 +3,8 @@
     python tools/hd_textures/make_pack.py --esrgan DIR [--out resources/textures/hd]
 
 It reads the textures of the world and all in it from the game's files (assets/ by default), on foot and driving, and
-from the PC maps when --maps names their folder, and the pictures of the menus: missions, difficulties, the dossier, the
-results with their medals and rewards, codenames, options, match modes and characters, and the loading screens. It leaves
-out text, HUD, blood and effects, and writes the words of some small signs again (signs.py). It enlarges each four times with Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the
+from the PC maps when --maps names their folder. It leaves out the pictures of the menus
+and the loading screens, text, HUD, blood and effects, and writes the words of some small signs again (signs.py). It enlarges each four times with Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the
 ncnn-vulkan download for Windows, unpacked into DIR), and saves it compressed under the name the game's HD Textures
 setting looks for. Run again it makes only what is missing, and takes out what it no longer makes. The pack is the
 game's art: it stays on your PC and out of git. Needs numpy and Pillow, and Visual Studio's C++ tools for the unpacker.
@@ -45,18 +44,15 @@ EFFECTS = re.compile(r"(Blood|Ruger_Muzz|Laser_muz|muz_quad|n2muz|flash_1|Flash1
                      r"lightglow|windowglow|Bpitlight)")
 DRIVING_EFFECTS = re.compile(r"(btrc|otrc|wtrc|ytrc|emp\w|fd0\d|fl[23]d|fl[GPT]\w|fla\w|flb\d|fuz\d|glo\w|glw\d|sprk|sunf|"
                              r"trai|ult\d|las\d|beam|spot)$")
-# the pictures of the menus: missions, codenames and profiles, options, match modes and their characters
-MENUS = re.compile(r"(prev_|dt_|medal_|reward_|gadget_|weapon_|icon_\w+$|mp_(?!join)\w+$|bot_\w+$|title$|cont_xbox$|pause_bg$|__final_controls_complete$|(wheel|bars_sweep_alpha)$)")
-LOADING = re.compile(r"(Castle|Evil|General|Henderson|Power|Space|Tower2?|load_MP)$")  # on foot
 # the driving game's HUD, font, menus and sheets of effects
 DRIVING_2D = re.compile(r"chop|MAIN|NFLG")
 HUD = re.compile(r"HUD$|Bond_icon")  # on foot
 
 
 def wanted(t):
-    """The world, the people and the things in it, and the mission menus. Text and HUD are SHARP TEXT AND HUD's."""
-    if t.flat:
-        return bool(MENUS.match(t.name) or LOADING.match(t.name))
+    """The world, the people and the things in it. Text and HUD are SHARP TEXT AND HUD's."""
+    if t.flat:  # the menus and the loading screens stay the game's own, always: the game leaves these out too
+        return False
     if min(t.width, t.height) < SMALLEST:
         return False
     if any(names.match(t.name) for names in ((DRIVING_2D, DRIVING_EFFECTS) if t.driving else (HUD, EFFECTS))):
@@ -204,17 +200,12 @@ def main():
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 4), help="processes; fewer need less memory")
     args = ap.parse_args()
     out = os.path.abspath(args.out)
-    loading = os.path.join(os.path.dirname(out), "loading")  # they have their own setting
     os.makedirs(out, exist_ok=True)
-    os.makedirs(loading, exist_ok=True)
     assets, maps = os.path.abspath(args.assets), args.maps and os.path.abspath(args.maps)
     found = [t for which in (textures.on_foot(assets, maps), textures.driving(assets)) for t in textures.once(which)]
     keep = {t.stem: t for t in found if wanted(t)}
-    path = {t.stem: os.path.join(loading if t.flat and LOADING.match(t.name) else out, t.stem + ".dds") for t in found}
+    path = {t.stem: os.path.join(out, t.stem + ".dds") for t in found}
     dropped = [p for stem, p in path.items() if stem not in keep and os.path.exists(p)]
-    # the loading screens used to be among the rest
-    dropped += [p for stem, q in path.items() if os.path.dirname(q) == loading
-                and os.path.exists(p := os.path.join(out, stem + ".dds"))]
     for p in dropped:
         os.remove(p)
     todo = [t for stem, t in keep.items() if not os.path.exists(path[stem])]

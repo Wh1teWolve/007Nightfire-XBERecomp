@@ -2,6 +2,7 @@
 
 #include "common/save_keep.h"
 #include "game/fpsfixes/step.h"
+#include "game/pc_guns.h"
 #include "xdk/hle.h"
 
 // A shot sets its owner's muzzle glow count (+0x8C8, 0xB9FC0) and the player's update steps it down once a frame
@@ -36,4 +37,18 @@ bool GlowCount(X86Context& ctx, uint8_t*) {
     }
     glow.last = count;
     return true;
+}
+
+// The flash a player sees at their own gun, smaller for the guns it is too large on. At 0xB80A5, its scale just set
+// (character data in esi, the weapon's record in edi).
+void FlashSize(X86Context& ctx, uint8_t*) {
+    constexpr uint32_t kFlash = 0x804, kScale = 0xC4, kRecords = 0x18CFA0, kRecordSize = 0x10C;
+    constexpr uint32_t kSg552 = 0x16, kAimsGrenade = 0x1B;  // with the modes of both between them
+    constexpr int kMinigun = 2, kFamas = int(game::kFamas);  // of the PC's guns, which may have one of those records
+    uint32_t flash = kernel::R32(ctx.esi + kFlash), weapon = (ctx.edi - kRecords) / kRecordSize;
+    if (!flash) return;
+    int pc_gun = game::PcGunAt(weapon);
+    bool rifle = pc_gun == kFamas || (pc_gun < 0 && weapon >= kSg552 && weapon <= kAimsGrenade);
+    if (rifle) G<float>(flash + kScale) *= 0.88f;
+    if (pc_gun == kMinigun) G<float>(flash + kScale) *= 0.85f;
 }

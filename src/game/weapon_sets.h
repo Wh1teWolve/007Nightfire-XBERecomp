@@ -2,12 +2,13 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 #include "xdk/hle.h"
 
 namespace game {
 
-// Two more weapon sets for matches, PC Weapons and Custom, which the game keeps as Random
+// Two more weapon sets for matches, PC Weapons and Custom, which the game keeps as Random, and any of them edited
 
 // a menu's widget takes a message (0x72820 as tell: page, widget, message, value, value; pc_fighters.cpp): the rows of
 // the weapon sets have ours before Random
@@ -15,6 +16,11 @@ void TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, ui
 
 // the line that explains a menu's chosen value (0x959E0, exit_menu.cpp), from a table that knows the console's sets only
 bool ExplainWeaponSet(X86Context& ctx, uint32_t page);
+
+// each frame on the menus' page: with the sets' row selected, the action key opens the set's weapons to change and the
+// reload key undoes that (X and Y on a controller), and a line below the rows names both
+void UpdateWeaponSetKeys(X86Context& ctx, uint32_t record, uint32_t page, bool input);
+bool IsWeaponSetKeys(std::string_view text);  // that line: its ~X and ~Y stand for those keys
 
 // the set's name where the page before a match asks for Random's, 0 for the game's own
 uint32_t WeaponSetText(uint32_t id, uint32_t from);
@@ -24,9 +30,13 @@ uint32_t WeaponSetText(uint32_t id, uint32_t from);
 void AddSixthRow(X86Context& ctx, uint32_t record, uint32_t finished);
 void ShareWeaponPlaces(uint32_t list, uint32_t size);
 void PutBackWeaponPlaces();
+void LayMoreWeapons(X86Context& ctx);  // on spots the level does not have, after it
 
 // a pickup in a match and what it has of its own, each frame
 void LightPickup(uint32_t pickup, uint32_t own);
+
+// a weapon's name as the rows have it, a PC gun by its own number
+uint32_t MatchWeaponName(X86Context& ctx, uint32_t weapon);
 
 // the radar, on or off for everyone in a match: chosen on the Player Mods page, or by a LAN match's host
 bool MatchRadar();                           // as chosen here

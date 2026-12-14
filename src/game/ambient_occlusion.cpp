@@ -11,6 +11,8 @@
 #include "d3d/occlusion.h"
 #include "game/bones.h"
 #include "game/feats.h"
+#include "game/match_stats.h"
+#include "game/pc_maps.h"
 #include "game/scene_pass.h"
 #include "game/space_suit.h"
 #include "kernel/memory.h"
@@ -166,6 +168,7 @@ void ApplyContactShadows() {
     Params p = game::BasePassParams();
     p[9] = gpu::kAoContact;
     ToView({0, 1, 0}, 0, &p[gpu::kOcclusionParams]);
+    p[gpu::kOcclusionParams + 3] = 1;  // the level casts none: along every wall they were a dark line
     d3d::Occlusion(p.data(), gpu::kOcclusionRects + 1);
 }
 
@@ -196,6 +199,21 @@ int PlayerOfView() {
     return -1;
 }
 
+// whether the player whose view it is holds a gun: the stunner and the laser watch light the air too, with no barrel
+bool HoldsGun(int player) {
+    constexpr uint32_t kPlayerObjects = 0x1F6654, kCharacter = 0xB8, kController = 0xBC;
+    constexpr uint32_t kWeaponInHand = 0x52, kPlayerIndex = 0x8DE;  // signed bytes
+    constexpr int kBareHands = 0x01, kFirstGadget = 0x4A;           // the stunner; all past it are gadgets
+    for (int i = 0; i < kPlayerViews; i++) {
+        uint32_t object = R32(kPlayerObjects + uint32_t(i) * 4);
+        uint32_t character = object ? R32(object + kCharacter) : 0, controller = object ? R32(object + kController) : 0;
+        if (!character || !controller || G<int8_t>(controller + kPlayerIndex) != player) continue;
+        int weapon = G<int8_t>(character + kWeaponInHand);
+        return weapon > kBareHands && weapon < kFirstGadget;
+    }
+    return false;
+}
+
 // the player's own shots light the air right before the eye
 void FindBarrel(int player) {
     constexpr float kNearest = 0.15f;
@@ -216,6 +234,7 @@ void FindBarrel(int player) {
 
 void ApplyHeat() {
     int player = PlayerOfView();
+    if (player >= 0 && !HoldsGun(player)) player = -1;  // nor does the last gun's barrel shimmer on with it away
     FindBarrel(player);
     game::ApplyHaze(game::BasePassParams(), player, [](const float (&world)[3], float* out) { ToView(world, 1, out); });
 }
@@ -244,6 +263,7 @@ X86_EXTERN_FUNC(__imp__sub_000690A0);
 X86_FUNC(sub_000690A0) {
     uint32_t at = R32(ctx.esp + kExplosionAt);
     game::SawBurst(R32(ctx.esp + 4), at);
+    game::StatsBurst(R32(ctx.esp + 4));
     float radius = G<float>(ctx.esp + kExplosionRadius);
     if (at && radius > 0) {
         AddExplosion(at, radius);
@@ -258,7 +278,9 @@ X86_FUNC(sub_000690A0) {
 X86_EXTERN_FUNC(__imp__sub_000DA890);
 X86_FUNC(sub_000DA890) {
     uint16_t list = kernel::R16(ctx.esp + 8);
+    uint32_t view = R32(ctx.esp + 4);
     __imp__sub_000DA890(ctx, base);
+    if (list == kOpaqueList) game::DrawPcMapMarks(ctx, view);
     if (list == kAdditiveList && game::Opt().water && Perspective()) game::ApplySurfaces(ctx, true);
     if (list == kAdditiveList && game::Opt().heat_haze && Perspective()) ApplyHeat();
     if (list != kOpaqueList || !Perspective()) return;

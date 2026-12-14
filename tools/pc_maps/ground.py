@@ -26,27 +26,34 @@ def samples(tris, spacing):
 
 
 class Ground:
-    def __init__(self, tris, normals, seeds):
+    def __init__(self, tris, normals, seeds, everywhere=False):
+        """It looks 20 metres round the places it is given, or at the whole level."""
         seeds = np.array(seeds)
         lo, hi = seeds.min(0) - [20, 4, 20], seeds.max(0) + [20, 8, 20]
+        if everywhere:
+            lo, hi = tris.min((0, 1)) - 1, np.minimum(tris.max((0, 1)), seeds.max(0) + 40) + 1
         keep = ((tris.min(1) <= hi) & (tris.max(1) >= lo)).all(1)
         tris, normals = tris[keep], normals[keep]
         self.lo = np.maximum(tris.reshape(-1, 3).min(0), lo) - [CELL, 1, CELL]
         nx, ny, nz = ((np.minimum(tris.reshape(-1, 3).max(0), hi) - self.lo) / [CELL, HIGH, CELL]).astype(int) + [2, 25, 2]
         full = np.zeros((nx, nz, ny), bool)
-        c, y = np.empty((0, 3), np.int32), np.empty(0, np.float32)  # where a floor is, and how high
+
+        def highest(c, y):
+            """Of each cell's layer."""
+            order = np.lexsort((-y, c[:, 1], c[:, 2], c[:, 0]))
+            c, y = c[order], y[order]
+            first = np.r_[True, (c[1:] != c[:-1]).any(1)]
+            return c[first], y[first]
+        floors = [(np.empty((0, 3), np.int32), np.empty(0, np.float32))]  # where a floor is, and how high
         for pts, owner in samples(tris, CELL / 2):
             keep = ((pts <= hi) & (pts >= lo)).all(1)
             pts, owner = pts[keep], owner[keep]
             cell = ((pts - self.lo) / [CELL, HIGH, CELL]).astype(np.int32)
             full[cell[:, 0], cell[:, 2], cell[:, 1]] = True
             up = normals[owner, 1] > FLOOR
-            c, y = np.concatenate([c, cell[up]]), np.concatenate([y, pts[up, 1]])
-            if len(c):  # the highest of each cell's layer
-                order = np.lexsort((-y, c[:, 1], c[:, 2], c[:, 0]))
-                c, y = c[order], y[order]
-                first = np.r_[True, (c[1:] != c[:-1]).any(1)]
-                c, y = c[first], y[first]
+            if up.any():
+                floors.append(highest(cell[up], pts[up, 1]))
+        c, y = highest(*(np.concatenate(x) for x in zip(*floors)))
         # a cell's width from a wall is too near
         near = full.copy()
         near[1:] |= full[:-1]

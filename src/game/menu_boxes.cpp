@@ -4,10 +4,12 @@
 #include <cstdint>
 
 #include "game/achievements_screen.h"
+#include "game/bots_screen.h"
 #include "game/cheats_screen.h"
 #include "game/code_page.h"
+#include "game/driving_start.h"
+#include "game/lan_screen.h"
 #include "game/panel_art.h"
-#include "game/paris_drive.h"
 #include "game/prompts.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -82,13 +84,14 @@ void ShowPanel(X86Context& ctx, uint32_t widget) {
 
 }  // namespace
 
-// a widget's box in its style, cdecl (widget, pictures, x, y, width, height). The achievements' list and the cheats' do
-// without, and the choice of Paris Prelude's version too, with the scrollbar's, and a lock's page; no pictures hides them
+// a widget's box in its style, cdecl (widget, pictures, x, y, width, height). The lists of the achievements, the cheats,
+// the games to join, the bots and a driving mission's start do without, the last three with their scrollbars', and a lock's
+// page too; no pictures hides them
 X86_EXTERN_FUNC(__imp__sub_00071E00);
 X86_FUNC(sub_00071E00) {
     uint32_t widget = R32(ctx.esp + 4);
-    if (game::AchievementsList(widget) || game::CheatsList(widget)) return kernel::Return(ctx, 0, 0);
-    if (game::ParisDriveBox(widget) || game::CodePageBox(widget)) kernel::W32(ctx.esp + 8, 0);
+    if (game::AchievementsList(widget) || game::CheatsList(widget) || game::BotsList(widget) || game::LanList(widget)) return kernel::Return(ctx, 0, 0);
+    if (game::DrivingStartBox(widget) || game::CodePageBox(widget) || game::BotsListBar(widget) || game::LanListBar(widget)) kernel::W32(ctx.esp + 8, 0);
     __imp__sub_00071E00(ctx, base);
     if (widget && IsGrey(widget)) ShowPanel(ctx, widget);
 }

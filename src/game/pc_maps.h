@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <string>
 
+struct X86Context;
+
 namespace game {
 
 // the converted PC level that takes the place of the next level's own map, "" for none: a file name in maps\, no folder
@@ -10,9 +12,18 @@ bool SetPcMapNumber(uint32_t number);  // as PcMapNumber has them; false when it
 uint32_t PcMapsHere();   // whose files are there, a bit each from the first
 uint32_t PcMapNumber();  // the one chosen, from 1, 0 for none: all are played as one level of the game
 
+bool OnCustomMap();      // the one chosen is the player's own, from custom_maps
+void PrepareCustomMaps();  // once, at the start
+
 // the map menu's texts and rows for them: 0 for any other text, rows or level
 uint32_t PcMapText(uint32_t id);
 uint32_t PcMapRow(uint32_t rows, uint32_t level);
+
+// a map's texts and picture by its number, whether its file is here or not: 0 for no such map
+struct PcMapIds {
+    uint32_t name = 0, picture = 0;
+};
+PcMapIds PcMapOf(uint32_t number);
 
 // a map's picture for the menu's dial, "" for any other id: a file from xray\, and the game's picture without it
 std::string PcMapPicture(uint32_t id);
@@ -20,5 +31,10 @@ uint32_t PcMapHostPicture();
 
 // the room that keeps the marks on a wall of a converted map which the game has as a thing in it, 0 for any other contact
 uint32_t PcMapWallRoom(uint32_t contact);
+
+// a converted map's bullet holes and prints: a room that may have got one, and all of them drawn into a view (the
+// game's 0xDA890 list) once the solid things are
+void PcMapMarked(uint32_t room);
+void DrawPcMapMarks(X86Context& ctx, uint32_t view);
 
 }  // namespace game

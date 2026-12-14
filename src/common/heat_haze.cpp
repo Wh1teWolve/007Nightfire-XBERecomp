@@ -36,6 +36,18 @@ struct Barrel {
 };
 std::array<Barrel, kPlayers> g_barrels;
 
+struct Mark {
+    float at[3] = {};
+    float heat = 0;
+    float when = 0;
+};
+constexpr float kMark = 0.12f;        // metres
+constexpr float kMarkStrength = 1;
+constexpr float kMarkHeats = 2.0f;    // a second
+constexpr float kMarkCools = 2.5f;
+constexpr float kMarkHolds = 0.1f;    // seconds from one frame of the beam to its next
+std::array<Mark, kPlayers> g_marks;
+
 float Seconds() {
     using Clock = std::chrono::steady_clock;
     static const Clock::time_point start = Clock::now();
@@ -64,6 +76,16 @@ void game::HeatBarrel(int player, const float (&at)[3], bool firing) {
     b.heat = std::min(b.heat + kHeats, 1.0f);
 }
 
+void game::HeatMark(int player, const float (&at)[3]) {
+    if (player < 0 || player >= kPlayers) return;
+    Mark& m = g_marks[size_t(player)];
+    float now = Seconds(), since = now - m.when;
+    if (since < kMarkHolds) m.heat = std::min(m.heat + since * kMarkHeats, 1.0f);
+    else m.heat = std::max(m.heat - (since - kMarkHolds) * kMarkCools, 0.0f);
+    m.when = now;
+    std::copy_n(at, 3, m.at);
+}
+
 void game::ApplyHaze(HazeParams p, int player, void (*to_view)(const float (&world)[3], float* out)) {
     float now = Seconds();
     uint32_t count = 0;
@@ -90,6 +112,15 @@ void game::ApplyHaze(HazeParams p, int player, void (*to_view)(const float (&wor
         std::copy_n(b.at, 3, spot);
         spot[3] = kBarrel;
         add((b.heat - kShows) / (1 - kShows), 50);
+    }
+    for (const Mark& m : g_marks) {
+        float heat = m.heat - std::max(now - m.when - kMarkHolds, 0.0f) * kMarkCools;
+        if (heat <= 0 || count >= gpu::kMostHaze) continue;
+        float* spot = out + 4 + count * 8;
+        to_view(m.at, spot);
+        spot[3] = kMark;
+        spot[6] = 1;  // only on a surface: the beam may end in the air
+        if (spot[2] > 0) add(heat * kMarkStrength, 80);
     }
     if (!count) return;
     p[9] = gpu::kAoHaze;

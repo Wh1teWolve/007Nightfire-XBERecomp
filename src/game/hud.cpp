@@ -10,11 +10,15 @@
 #include "common/match_slots.h"
 #include "common/options.h"
 #include "common/save_keep.h"
+#include "game/ammo_rounds.h"
+#include "game/bones.h"
 #include "game/damage_marker.h"
+#include "game/energy_bar.h"
 #include "game/fpsfixes/animated_textures.h"
 #include "game/gadget_screens.h"
 #include "game/health_bar.h"
 #include "game/lan_match.h"
+#include "game/match_ammo.h"
 #include "game/name_colours.h"
 #include "game/pause_dancer.h"
 #include "game/pc_guns.h"
@@ -339,6 +343,8 @@ X86_FUNC(sub_000B1F90) {
     uint32_t player = kernel::R32(ctx.esp + 12);
     PlaceMarkers(ctx, base, __imp__sub_000B1F90, kRight);
     if (slot && player) game::ShowPcGunRounds(ctx, slot, player);
+    game::MarkEnergyBar(slot);
+    game::MarkAmmoRounds(slot);
     // two players' panels end before it
     bool has = slot && kernel::R16(slot + kSlotItemCount) > kGrappleMarker;
     uint32_t items = has ? kernel::R32(slot + kSlotItems) : 0;
@@ -387,12 +393,35 @@ float Lowered(uint32_t object) {
     return game::LanCrouch(object);
 }
 
+uint64_t NowMs() {
+    using namespace std::chrono;
+    return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+// the head's height without the nods of its walk and shots
+float SteadyHead(uint32_t object, float over) {
+    struct Steady {
+        float over;
+        uint64_t at;
+    };
+    static std::unordered_map<uint32_t, Steady> known;
+    constexpr float kTakes = 150, kLong = 1000;  // ms
+    uint64_t now = NowMs();
+    Steady& s = known.try_emplace(object, Steady{over, now}).first->second;
+    float since = float(now - s.at);
+    s.over = since > kLong ? over : over + (s.over - over) * std::exp(-since / kTakes);
+    s.at = now;
+    return s.over;
+}
+
 // The game puts a name on the middle of its player, always as large. Here it stands over the head, and gets smaller as
 // the player does on the screen.
 void NamesOverHeads(X86Context& ctx) {
     constexpr uint32_t kProject = 0xDB230;  // cdecl (place, out, view): out is x, y from the view's bottom, how far ahead
     constexpr uint32_t kPosition = 0x24, kItemScale = 0x3C;
-    constexpr float kOverMiddle = 0.94f;     // metres
+    constexpr float kOverHead = 0.07f;       // metres
+    constexpr float kHeadOver = 0.62f;       // the head's top over the middle, where it is not known
+    constexpr float kTall = 0.94f;           // over the middle, what the size goes by
     constexpr float kWhole = 60;             // the pixels from the middle to the name at which it has its full size
     constexpr float kLeast = 0.5f, kHigh = 13;  // the least of that size, and the letters' height
     uint32_t view = kernel::R32(kViews + uint32_t(g_names_view) * 4);
@@ -410,9 +439,12 @@ void NamesOverHeads(X86Context& ctx) {
         float at[3], x, y, middle_x, middle_y;
         std::memcpy(at, &kernel::G<float>(n.object + kPosition), sizeof at);
         bool ahead = project(at, middle_x, middle_y);
-        at[1] += kOverMiddle - Lowered(n.object);
+        float middle = at[1];
+        at[1] = middle + kTall;
         if (!ahead || !project(at, x, y)) continue;
         float scale = std::clamp(std::hypot(x - middle_x, y - middle_y) / kWhole, kLeast, 1.0f);
+        at[1] = middle + SteadyHead(n.object, bones::HeadOver(n.object).value_or(kHeadOver - Lowered(n.object))) + kOverHead;
+        if (!project(at, x, y)) continue;
         float high = kernel::G<float>(view + kViewHeight);
         y = std::clamp(y, 4.0f, high - kHigh * scale - 2);
         kernel::G<float>(n.item + kItemScale) = kernel::G<float>(n.item + kItemScale + 4) = scale;
@@ -653,6 +685,21 @@ X86_FUNC(sub_000CEC90) {
     game::ForgetSharp(ctx.eax);
 }
 
+// what goes over a player's view or over the HUD once a layer's own items are drawn
+static void EndLayer(X86Context& ctx, uint32_t index, uint32_t view, uint32_t items, uint32_t first, uint32_t end) {
+    game::DrawDamageMarker(ctx, index);
+    if (index != kHudView) return;
+    for (uint32_t player = 0; player < 4; player++) {
+        uint32_t text = game::MatchAmmoText(player), i = first;
+        if (!text) continue;
+        while (i < end && kernel::R32(items + i * 4) != text) i++;
+        if (i >= end) continue;
+        float x = kernel::G<int16_t>(text + kItemX);
+        if (game::Wide()) x = Placed(x, AnchorOf(text), kernel::G<float>(view + kViewLeft), kernel::G<float>(view + kViewRight));
+        game::DrawMatchAmmo(ctx, player, x);
+    }
+}
+
 X86_EXTERN_FUNC(__imp__sub_000D9410);
 X86_FUNC(sub_000D9410) {
     game::DrawVisor();
@@ -673,7 +720,7 @@ X86_FUNC(sub_000D9410) {
     for (uint32_t i = first; i < end && !runs; i++) runs = sharp(i) != game::Sharp::No;
     if (!narrowed || !runs || first >= end) {
         __imp__sub_000D9410(ctx, base);
-        return game::DrawDamageMarker(ctx, index);
+        return EndLayer(ctx, index, args[kArgView], args[kArgItems], first, end);
     }
     // runs of items with one anchor: each call flushes its sprites before it returns
     uint32_t ret = kernel::R32(ctx.esp);
@@ -707,7 +754,7 @@ X86_FUNC(sub_000D9410) {
     g_view = 0;
     g_marker = false;
     g_sharp = game::Sharp::No;
-    game::DrawDamageMarker(ctx, index);
+    EndLayer(ctx, index, args[kArgView], args[kArgItems], first, end);
 }
 
 // an auto item takes its side from the first sprites it flushes; the sprites' animated textures read their own clock

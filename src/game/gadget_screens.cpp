@@ -8,7 +8,6 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
-#include <ctime>
 #include <iterator>
 #include <mutex>
 #include <thread>
@@ -19,6 +18,7 @@
 #include "common/save_keep.h"
 #include "game/drawn_texture.h"
 #include "game/gadget_art.h"
+#include "game/mission_time.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -270,9 +270,8 @@ Moment Now(uint32_t which, int state, Gadget gadget, Clock::time_point now) {
     } else if (gadget == kPda && Since(g_decrypted, now) < kShowFound) {
         std::memcpy(m.code, g_last_code, sizeof(m.code));
     }
-    std::time_t clock = std::time(nullptr);
-    std::tm local{};
-    if (!localtime_s(&local, &clock)) m.hour = local.tm_hour, m.minute = local.tm_min;
+    game::TimeOfDay shown = game::ShownTime();
+    m.hour = shown.hour, m.minute = shown.minute;
     return m;
 }
 

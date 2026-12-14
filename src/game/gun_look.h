@@ -9,10 +9,10 @@ namespace game {
 // How strong the reflective steel is on each: some look closest to the original with little of it or none.
 // A player's own gun does not mirror itself: the scene it mirrors is the one before it.
 // The AT-600 Scorpion has the AT-420 Sentinel's model: a yellow band tells it apart, in hand, in others' hands and on the
-// ground. The Glock 18 Auto has a shape of its own (glock18.h).
-// The AIMS-20's four red lights are flat pictures that stand half inside the slanted panel they light (health, armour,
-// grenades and rounds; 0xBB7E9 puts them there and takes out those that are not lit): they are drawn a little nearer to
-// the eye, at the same place on the screen.
+// ground. The Glock 17 has a shape of its own (glock.h).
+// The AIMS-20's four red lights are flat pictures that stand half inside the slanted panel they light: they are drawn a
+// little nearer to the eye, at the same place on the screen. The game has them for health, armour, grenades and rounds
+// (0xBB7E9); here each is one of the last four grenades left in the gun.
 
 // while an object draws (object, view; fov.cpp): a first-person model, a part it carries, a character or another
 class GunLook {

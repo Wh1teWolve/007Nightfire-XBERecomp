@@ -24,6 +24,7 @@ void DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint32_t m
 struct XrayPicture {
     uint32_t width = 0, height = 0;
     std::vector<uint8_t> dxt;  // empty when there is none
+    bool plain = false;        // it is A8R8G8B8 as the console keeps it, not DXT1
 };
 XrayPicture ReadXrayPicture(const char* name);
 // the slot in the engine's table of textures of a picture in xray\<name>.xrp, like the loaded picture in another slot;

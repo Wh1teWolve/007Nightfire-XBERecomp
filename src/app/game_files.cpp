@@ -15,6 +15,7 @@
 #include <string_view>
 
 #include "app/app.h"
+#include "app/game_icon.h"
 #include "core/log.h"
 #include "image_symbols.h"
 #include "kernel/crypto.h"
@@ -82,6 +83,14 @@ std::string Sha1(const std::vector<uint8_t>& data) {
     return hex;
 }
 
+// the icon is default.xbe's, whichever xbe runs: Driving.xbe's is of another game
+static void FindIcon(const fs::path& assets, const std::vector<uint8_t>& running, kernel::Disc* disc) {
+    constexpr std::string_view kXbe = "default.xbe";
+    std::vector<uint8_t> xbe;
+    if (kXbe == IMAGE_XBE) KeepGameIcon(running);
+    else if (disc ? disc->Load(std::string(kXbe), xbe) : ReadHostFile(assets / kXbe, xbe)) KeepGameIcon(xbe);
+}
+
 bool FindGame(GameFiles& game) {
     fs::path assets = FindAssets();
     std::vector<fs::path> isos;
@@ -103,11 +112,13 @@ bool FindGame(GameFiles& game) {
         bool match = SameCode(sha);
         LOGR("Game: %s in %s, sha1 %s%s", IMAGE_XBE, name.string().c_str(), sha.c_str(), match ? "" : ", another release");
         if (match) {
+            FindIcon(assets, xbe, disc.get());
             game = {assets, std::move(xbe)};
             kernel::MountDisc(std::move(disc));
             return true;
         }
         if (other_name.empty()) {
+            FindIcon(assets, xbe, disc.get());
             other = {assets, std::move(xbe)};
             other_disc = std::move(disc);
             other_name = name;

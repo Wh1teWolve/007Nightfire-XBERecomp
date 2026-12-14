@@ -1,7 +1,7 @@
 // Scopes for the guns that shared the sniper rifle's: fine dots on the winter one, a ladder for the bolt's drop on the
 // crossbow, a thin lit arch round a dot on the SG552, a small ring for the grenade launcher, whose ranges
 // sharp_hud.cpp draws under it, and a screen for the rocket launchers: the Scorpion's green with a cross, the
-// Sentinel's red with the ring its missile's camera has. The AIMS-20's is red, with a small half filled circle.
+// Sentinel's red with the ring its missile's camera has. The AIMS-20's is red, with the console's small sight.
 // Lines are thinnest round the middle. Lengths are in halves
 // of the view's height, from the middle, down positive.
 #include "game/scope_pictures.h"
@@ -137,12 +137,11 @@ public:
         }
     }
 
-    // the lower half of a disc of faint light, behind the dark marks there are
-    void HalfDisc(float radius, float light) {
+    // a disc of faint light, behind the dark marks there are
+    void Disc(float radius, float light) {
         for (int y = 0; y < extent_; y++) {
             for (int x = 0; x < extent_; x++) {
                 float in = radius * unit_ - std::hypot(float(x) + 0.5f - X(0), float(y) + 0.5f - X(0));
-                in = std::min(in, float(y) + 0.5f - X(0));
                 size_t at = size_t(y) * size_t(extent_) + size_t(x);
                 lit_[at] = std::max(lit_[at], std::clamp(in + 0.5f, 0.0f, 1.0f) * light * (1 - dark_[at]));
             }
@@ -343,21 +342,22 @@ void DrawRocket(Canvas& c, bool ring) {
     }
 }
 
-// a fine cross over a small circle half full of light, and round it what the gun's computer shows: a broken
-// ring with ticks, brackets, and scales to the sides
+// the console's sight in the middle, smaller and fainter: a disc of light with a dark ring in it, a level line across
+// the ring and upright ones out from it. Round it what the gun's computer shows: a broken ring with ticks, brackets,
+// and scales to the sides
 void DrawAims(Canvas& c) {
-    constexpr float kCross = 0.3f, kThickTo = 0.185f, kOuter = 0.5f, kThin = 0.004f, kThick = 0.008f, kDark = 0.006f;
+    constexpr float kCross = 0.3f, kOuter = 0.5f, kThin = 0.004f, kThick = 0.008f, kDark = 0.003f;
     constexpr float kDegree = 1 / 57.29578f;
     c.Rows();
-    c.Line(-kCross, 0, kCross, 0, c.Fine()), c.Line(0, -kCross, 0, kCross, c.Fine());
+    constexpr float kDisc = 0.2f, kRing = 0.124f, kMark = 0.014f;
+    c.Light(false, 0.6f);
+    c.Ring(0, 0, kRing, kDark);
+    c.Line(-kRing, 0, kRing, 0, kDark), c.Line(0, -kMark, 0, kMark, kDark);
     for (float s : {-1.0f, 1.0f}) {
-        c.Line(s * 0.07f, 0, s * kThickTo, 0, kDark);
-        c.Line(0, s * kThickTo, 0, s * kCross, kDark);
+        c.Line(0, s * kRing, 0, s * kDisc, kDark);
+        c.Line(s * kDisc, 0, s * kCross, 0, c.Fine()), c.Line(0, s * kDisc, 0, s * kCross, c.Fine());
     }
-    constexpr float kCircle = 0.117f;
-    c.HalfDisc(kCircle, 0.85f);
-    c.Light(true, 0.75f);
-    c.Ring(0, 0, kCircle, 0.006f);
+    c.Disc(kDisc, 0.16f);
     c.Light(true);
     for (int i = 0; i < 72; i++) {
         float a = float(i) * 5;

@@ -6,6 +6,7 @@
 #include "d3d/sharp_art.h"
 #include "game/bot_routes.h"
 #include "game/feats.h"
+#include "game/pc_maps.h"
 #include "game/photo_mode.h"
 #include "game/ravine.h"
 #include "xdk/hle.h"
@@ -81,6 +82,7 @@ bool game::ScoresMissions() { return true; }
 
 // at 0x6ACA0, the frame's start
 void DebugFrame(X86Context& ctx, uint8_t*) {
+    [[maybe_unused]] static const bool once = (game::PrepareCustomMaps(), true);
     game::AchievementsFrame();
     game::FeatsFrame();
     constexpr uint32_t kLevel = 0x1F658C, kMenusLevel = 0x07000048;

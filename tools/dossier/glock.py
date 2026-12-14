@@ -1,10 +1,10 @@
-"""The shape the Glock 18 Auto has in src/game/glock18.cpp, for its picture in the dossier: read from there."""
+"""The shape the Glock 17 has in src/game/glock.cpp, for its picture in the dossier: read from there."""
 import os
 import re
 
 import numpy as np
 
-SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "game", "glock18.cpp")
+SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "game", "glock.cpp")
 
 
 def numbers(text):

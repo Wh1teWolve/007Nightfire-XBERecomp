@@ -56,24 +56,29 @@ void StopGunSound(uint32_t player);
 bool PcGunsInPlay();
 int PcGunAt(uint32_t record);  // the PC gun a weapon record is now, in a match or a mission; -1 if none
 bool PcGunInPlay(size_t gun);
+bool IsFamas(int record);  // a weapon record is the FAMAS now, in either mode
 // the first-person weapon was updated (0xBCAA0, reload_cancel.cpp): a reload that takes longer than the lender's is
 // played slower, and its rounds come as it ends
 void SlowPcGunReload(uint32_t player);
 bool FamasAt(uint32_t place);  // of the first-person weapons the one nearest there is the FAMAS
 int PcGunChanging(bool up);  // the PC gun a player is raising, or putting away; -1 if none
 
-// the P90 in a mission, beside the console's weapons (pc_gun_places.cpp puts it there)
-constexpr uint32_t kMissionGun = 0x44;     // its record
-constexpr uint32_t kMissionShot = 0x0FF1;  // its shot, a sound of ours
-uint32_t LendMissionGun(X86Context& ctx);  // the level is loaded: its mesh's resource, 0 if the level cannot have it
-uint32_t MissionGunLender();               // the console weapon whose figure and sounds it uses, 0 while it is not there
-bool MissionGunInHand();
+// the PC guns in a mission, beside the console's weapons (pc_gun_places.cpp puts them there). One has a record of its own,
+// and the figure, the animations and the sounds of a console weapon the level has loaded
+constexpr uint32_t kMissionShot = 0x0FF1;  // the first gun's shot, a sound of ours, and the others' after it
+void LendMissionGuns(X86Context& ctx);     // the level is loaded
+bool MissionGuns();                        // it has one
+uint32_t MissionRecord(size_t gun);        // the one it has where it is
+uint32_t MissionGunLender(size_t gun);     // the console weapon, 0 while the gun is not there
+uint32_t MissionGunMesh(size_t gun);       // its mesh's resource
+int MissionGunInHand();                    // the one the player has, -1 if none
 // the ammo panel was updated: its column of rounds is as long as that gun's clip
 void ShowPcGunRounds(X86Context& ctx, uint32_t panel, uint32_t player);
 
 // the figure's bones have just been posed for its draw: its arms go where the PC's hands are
 bool PosesHeldArms(uint32_t object);
 void PoseHeldArms(uint32_t instance);
+void PcGunShot(uint32_t shooter);  // a round left their weapon
 
 void FreePcGuns(X86Context& ctx);  // the level's tables are about to empty
 void ForgetPcGunBuffers();         // the engine let every buffer go

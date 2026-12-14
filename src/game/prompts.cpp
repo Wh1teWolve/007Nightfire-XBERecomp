@@ -15,6 +15,7 @@
 #include "game/main_menu.h"
 #include "game/match_end.h"
 #include "game/options_label.h"
+#include "game/weapon_sets.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -295,6 +296,8 @@ X86_FUNC(sub_00069C50) {
     bool match_end = game::MatchEndWaits() && input::KeyboardActive();
     if (title || match_end || (input::CursorShown() && Legend(text))) keys = MenuKeys(text);
     if (game::IsOptionsLabel(text)) keys = {{'S', input::FirstKey("settings_panel")}};
+    if (input::CursorShown() && game::IsWeaponSetKeys(text))
+        keys = {{'X', input::FirstKey("action")}, {'Y', input::FirstKey("reload")}};
     ShownKeys shown(keys);
     __imp__sub_00069C50(ctx, base);
 }

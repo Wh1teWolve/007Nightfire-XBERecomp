@@ -37,7 +37,7 @@ using ui::Letters;
 enum Setting : uint32_t { kEveryone, kTeamOnly, kOff };
 
 constexpr float kShown = 9, kFades = 1;  // seconds a line stays
-constexpr size_t kKept = 40, kShownAtOnce = 6, kShownTyping = 10;  // lines
+constexpr size_t kKept = 40, kShownAtOnce = 6, kShownTyping = 10, kShownLobby = 4;  // lines
 
 // on a display 1080 high
 constexpr float kBottom = 700, kWidth = 620, kLineHigh = 27, kInputHigh = 40, kPad = 10;
@@ -135,19 +135,21 @@ ImU32 Faded(ImU32 colour, float by) {
 // in line with the health bar, which keeps as far from the side on any screen
 float Left() { return std::round(ImGui::GetIO().DisplaySize.x * 0.0588f); }
 
-void DrawLines(ImDrawList* list, const std::deque<Line>& lines, bool typing, float bottom) {
-    float unit = ui::Unit(), left = Left(), width = kWidth * unit, high = kLineHigh * unit;
-    size_t most = typing ? kShownTyping : kShownAtOnce, shown = 0;
+// with room, as in the lobby, all that fits there stays
+void DrawLines(ImDrawList* list, const std::deque<Line>& lines, bool typing, float bottom, const scoreboard::Area* room) {
+    float unit = ui::Unit(), left = room ? room->left : Left(), width = room ? room->right - left : kWidth * unit, high = kLineHigh * unit;
+    size_t most = room ? kShownLobby : typing ? kShownTyping : kShownAtOnce, shown = 0;
     float y = bottom;
     for (auto line = lines.rbegin(); line != lines.rend() && shown < most; ++line) {
         float age = std::chrono::duration<float>(Clock::now() - line->when).count();
-        float fade = typing ? 1 : std::clamp((kShown + kFades - age) / kFades, 0.0f, 1.0f);
+        float fade = typing || room ? 1 : std::clamp((kShown + kFades - age) / kFades, 0.0f, 1.0f);
         if (fade <= 0) break;
         std::string who = line->who.empty() ? "" : (line->team ? "[" + game::PanelText("TEAM") + "] " : "") + line->who + ": ";
         float indent = who.empty() ? 0 : ui::Width(Letters::Body, who);
         std::vector<std::string> parts = Wrapped(line->text, indent, width - 2 * kPad * unit);
         float top = y - high * float(parts.size());
-        list->AddRectFilled({left, top}, {left + width, y}, Faded(kBack, fade));
+        if (room && top < room->top) break;
+        if (!room) list->AddRectFilled({left, top}, {left + width, y}, Faded(kBack, fade));
         float x = left + kPad * unit, middle = top + high / 2;
         ui::Text(list, Letters::Body, x, middle, Faded(line->colour, fade), who);
         for (size_t i = 0; i < parts.size(); i++)
@@ -157,8 +159,8 @@ void DrawLines(ImDrawList* list, const std::deque<Line>& lines, bool typing, flo
     }
 }
 
-void DrawInput(ImDrawList* list, const std::string& typed, bool team, float top) {
-    float unit = ui::Unit(), left = Left(), right = left + kWidth * unit, bottom = top + kInputHigh * unit;
+void DrawInput(ImDrawList* list, const std::string& typed, bool team, float left, float right, float top) {
+    float unit = ui::Unit(), bottom = top + kInputHigh * unit;
     list->AddRectFilled({left, top}, {right, bottom}, kInputBack);
     list->AddRect({left, top}, {right, bottom}, kEdge);
     float x = left + kPad * unit, y = (top + bottom) / 2;
@@ -180,6 +182,18 @@ void DrawInput(ImDrawList* list, const std::string& typed, bool team, float top)
         float caret = std::round(x + ui::Width(Letters::Body, seen) + 2 * unit), half = 11 * unit;
         list->AddRectFilled({caret, y - half}, {caret + std::max(1.0f, 1.5f * unit), y + half}, kText);
     }
+}
+
+// at the foot of the lobby, which tells how to say something until it is done
+void DrawInLobby(ImDrawList* list, const std::deque<Line>& lines, const std::string& typed, bool typing, bool team, const scoreboard::Area& room) {
+    float unit = ui::Unit(), bottom = room.bottom - kInputHigh * unit;
+    list->AddRectFilled({room.left, room.top}, {room.right, room.bottom}, kInputBack);
+    DrawLines(list, lines, typing, bottom, &room);
+    if (typing) return DrawInput(list, typed, team, room.left, room.right, bottom);
+    std::string key = input::FirstKey("chat_all");
+    if (key.empty()) return;
+    list->AddLine({room.left, bottom}, {room.right, bottom}, kEdge);
+    ui::Text(list, Letters::Small, room.left + kPad * unit, (bottom + room.bottom) / 2, kSoft, key + ": " + game::PanelText("TEXT CHAT"));
 }
 
 }  // namespace
@@ -262,11 +276,13 @@ void Draw() {
         team = g_to_team;
     }
     if (!typing && scoreboard::OverPlay()) lines.clear();  // they would run through its rows
-    if (!ui::Ready() || (lines.empty() && !typing)) return;
+    if (!ui::Ready()) return;
     ImDrawList* list = ImGui::GetForegroundDrawList();
+    if (scoreboard::Area room; lan::On() && scoreboard::ChatRoom(room)) return DrawInLobby(list, lines, typed, typing, team, room);
+    if (lines.empty() && !typing) return;
     float unit = ui::Unit();
-    DrawLines(list, lines, typing, (kBottom - 6) * unit);
-    if (typing) DrawInput(list, typed, team, kBottom * unit);
+    DrawLines(list, lines, typing, (kBottom - 6) * unit, nullptr);
+    if (typing) DrawInput(list, typed, team, Left(), Left() + kWidth * unit, kBottom * unit);
 }
 
 }  // namespace chat

@@ -162,3 +162,41 @@ const game::KeyPicture* game::BarThumb(int wide, int tall) {
     float w = float(wide);
     return Kept(made, wide, tall, w / 2, [w](float x, float, float) { return Mix(kOrange, kOrangeDark, x / w); });
 }
+
+const game::KeyPicture* game::SmallArrow(bool right) {
+    constexpr int kSide = 10;
+    constexpr float kLength = 7, kHalf = 4.5f;
+    static std::map<std::pair<int, int>, KeyPicture> made[2];
+    return Kept(made[right], kSide, kSide, 0, [right](float x, float y, float) {
+        float from_tip = (right ? kSide - x : x) - (kSide - kLength) / 2;
+        float off = from_tip * kHalf / kLength - std::abs(y - kSide / 2.0f);
+        Colour c = kOutline;
+        c.a = from_tip > kLength ? 0.0f : std::clamp(off * 2 + 0.5f, 0.0f, 1.0f);
+        return c;
+    });
+}
+
+const game::KeyPicture* game::PipRow(int wide, int tall, int lit, int of) {
+    constexpr float kGap = 2, kRound = 1.5f;
+    static std::map<std::pair<int, int>, std::map<std::pair<int, int>, KeyPicture>> made;
+    float each = float(wide) / float(of), h = float(tall);
+    return Kept(made[{lit, of}], wide, tall, 0, [=](float x, float y, float) {
+        int pip = int(x / each);
+        Colour c = pip < lit ? kOrange : kTrack;
+        c.a *= std::clamp(Inside(x - float(pip) * each, y, each - kGap, h, kRound) * 2 + 0.5f, 0.0f, 1.0f);
+        return c;
+    });
+}
+
+const game::KeyPicture* game::SmallArrowDown() {
+    constexpr int kSide = 10;
+    constexpr float kLength = 7, kHalf = 4.5f;
+    static std::map<std::pair<int, int>, KeyPicture> made;
+    return Kept(made, kSide, kSide, 0, [](float x, float y, float) {
+        float from_tip = kSide - y - (kSide - kLength) / 2;
+        float off = from_tip * kHalf / kLength - std::abs(x - kSide / 2.0f);
+        Colour c = kOutline;
+        c.a = from_tip > kLength ? 0.0f : std::clamp(off * 2 + 0.5f, 0.0f, 1.0f);
+        return c;
+    });
+}

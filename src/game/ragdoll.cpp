@@ -287,7 +287,8 @@ struct Stood {
 };
 std::vector<Stood> g_stood;
 std::vector<Walker> g_walkers;
-save::Keep g_keep{g_bodies, g_alive, g_dying, g_stood, g_walkers};
+uint32_t g_level = 0;  // the level start these belong to
+save::Keep g_keep{g_bodies, g_alive, g_dying, g_stood, g_walkers, g_level};
 
 // a push where it went in, and some of it on the whole body; way in units a second
 void Push(Body& b, V at, V way) {
@@ -734,15 +735,14 @@ void Follow(uint32_t object, const Body& b) {
 }
 
 void ForgetLastLevel(uint32_t frame) {
-    static uint32_t last = 0;
-    if (game::LevelStarts() != last) {  // a restart too
+    if (game::LevelStarts() != g_level) {  // a restart too
         g_bodies.clear();
         g_alive.clear();
         g_dying.clear();
         g_stood.clear();
         g_walkers.clear();
     }
-    last = game::LevelStarts();
+    g_level = game::LevelStarts();
     constexpr uint32_t kForgotten = 600;
     if (frame % kForgotten) return;
     std::erase_if(g_alive, [&](const auto& a) { return frame - a.second > kForgotten; });

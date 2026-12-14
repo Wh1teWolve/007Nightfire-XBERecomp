@@ -1,7 +1,9 @@
 #pragma once
+#include <cstdint>
 #include <string>
 #include <vector>
 
+struct ImDrawList;
 struct ImFontAtlas;
 
 // The weapon wheel: while its key is held the mouse points at a weapon on the outer ring or a gadget on the inner
@@ -31,6 +33,10 @@ int TakePick();
 // the icons' places in ImGui's font atlas before it is built, and their pixels after (common/ui_atlas.cpp)
 void ReserveIcons(ImFontAtlas* atlas);
 void FillIcons(ImFontAtlas* atlas);
+
+// a weapon's icon elsewhere in the interface (common/scoreboard.cpp), from its left edge and its middle
+float IconWidth(float high);
+void DrawItemIcon(ImDrawList* list, float x, float y, float high, const Item& item, uint32_t colour);
 
 // the host's interface frame (app::DrawUi)
 void Draw(const std::string& key);

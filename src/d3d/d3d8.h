@@ -10,8 +10,9 @@ constexpr uint32_t kClearSceneView = 0x10000000;  // no D3DCLEAR flag: the rects
 constexpr uint32_t kClearSceneEnd = 0x08000000;   // no rects
 constexpr uint32_t kClearVision = 0x04000000;     // the rects hold a Vision
 
-// A view seen through the glasses: its viewport, the way it looks (radians) and which of kBlitHlsl's looks it gets
-enum VisionKind : int { kXrayFilm = 2, kNightVision = 3, kInfraredVision = 4 };
+// A view seen through the glasses: its viewport, the way it looks (radians) and which of kBlitHlsl's looks it gets.
+// While a scope zooms, how many times as large the scene is as a moment ago is in place of the turn.
+enum VisionKind : int { kXrayFilm = 2, kNightVision = 3, kInfraredVision = 4, kZooming = 5 };
 struct Vision {
     float x, y, w, h;
     float turn, pitch;

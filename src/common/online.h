@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "common/lan.h"
+
 struct sockaddr_in;
 
 // The way to the other PCs of a LAN match played over the internet. The room server (server/) knows a match by a code
@@ -17,13 +19,18 @@ namespace online {
 enum class State { Off, Connecting, Ready, Failed };
 enum class Problem { None, Unreachable, NoGame, Full, OtherVersion };
 
-void Host(const std::string& version);
+void Host(const std::string& version, bool listed);  // listed: the others are never told where this PC is
 void Join(const std::string& code, const std::string& version);
 void Leave();
 bool On();
 State Now();
 Problem Why();
 std::string Code();  // the room's, empty until the server gave one
+
+// a listed match, told again when it changed; host is Latin-1
+void Announce(const lan::About& about, const std::string& host);
+void Look(bool on, const std::string& version = "");  // at the list of them, now and then
+std::vector<lan::Game> Listed();
 
 std::optional<std::string> CleanCode(const std::string& typed);  // as the rooms have them, none if it is not one
 

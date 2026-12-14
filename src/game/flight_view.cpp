@@ -11,8 +11,10 @@
 #include <string>
 #include <string_view>
 
+#include "common/options.h"
 #include "common/save_keep.h"
 #include "game/blood_texture.h"
+#include "game/bones.h"
 #include "game/hud_marks.h"
 #include "game/sharp_hud.h"
 #include "kernel/memory.h"
@@ -56,6 +58,8 @@ struct Flight {
     float heat = -1;                         // the laser rifle's
     float whole = 1, aside = 0;              // what it is yet to take, and its turn from its middle, of the most
     Clock::time_point shot;
+    Clock::time_point measured;  // the Micro-Camera's: when it last looked how far it sees
+    float sees = -1;             // and that, in meters
 };
 std::array<Flight, kPlayers> g_flights;
 std::map<uint32_t, uint32_t> g_owners;  // the players of the items
@@ -538,6 +542,164 @@ void game::FlightFrame(uint32_t controller, uint32_t slot, bool missile) {
     for (uint32_t i = 0; models && i < kModels; i++) {
         if (uint32_t model = R32(models + i * 4)) G<uint32_t>(model + kModelFlags) |= kNotDrawn;
     }
+}
+
+namespace {
+
+constexpr uint32_t kRingSide = 256;
+constexpr float kRingReach = 0.1f;  // what the picture spans to either side of its middle
+std::map<int, uint32_t> g_rings;    // by half the view's height in pixels
+save::Keep g_keep_rings{g_rings};
+
+// The console's ring with its lower half faintly lit, at the screen's own pixels. Dark just outside its line, to
+// read on snow.
+Picture MakeRing(float unit, uint32_t side) {
+    constexpr float kRadius = 0.0667f, kLine = 0.0062f, kLit = 0.13f;
+    constexpr float kDark = 0.4f, kDarkWide = 0.007f;
+    Picture p;
+    p.width = p.height = side;
+    p.alpha.assign(size_t(side) * side, 0);
+    p.grey = p.alpha;
+    float middle = float(side) / 2;
+    for (uint32_t row = 0; row < side; row++) {
+        for (uint32_t column = 0; column < side; column++) {
+            float x = float(column) + 0.5f - middle, y = float(row) + 0.5f - middle, r = std::hypot(x, y);
+            auto line = [](float inside) { return std::clamp(inside + 0.5f, 0.0f, 1.0f); };
+            float ring = std::max(kLine * unit, 1.6f) / 2 - std::fabs(r - kRadius * unit);
+            float lower = kLit * line(y) * line(kRadius * unit - r);
+            float light = std::max(line(ring), lower);
+            float shade = std::clamp(1 + ring / (kDarkWide * unit), 0.0f, 1.0f);
+            float dark = kDark * shade * shade, hidden = light + dark * (1 - light);
+            size_t i = size_t(row) * side + column;
+            p.alpha[i] = uint8_t(std::lround(hidden * 255));
+            p.grey[i] = hidden > 0 ? uint8_t(std::lround(light / hidden * 255)) : 255;
+        }
+    }
+    return p;
+}
+
+// how far it is to what the middle of the view shows, none past the longest
+float Sees(X86Context& ctx, uint32_t view, uint32_t player) {
+    constexpr uint32_t kViewAt = 0xB8, kAhead = 0x144 + 8;
+    constexpr float kLongest = 200;
+    bones::V from{G<float>(view + kViewAt), G<float>(view + kViewAt + 4), G<float>(view + kViewAt + 8)};
+    bones::V ahead{G<float>(view + kAhead), G<float>(view + kAhead + 16), G<float>(view + kAhead + 32)};
+    const X86Context before = ctx;
+    bones::Hit hit = bones::Ray(ctx, player, from, from + ahead * kLongest);
+    ctx = before;
+    return hit.met ? Apart({from.x, from.y, from.z}, {hit.at.x, hit.at.y, hit.at.z}) : -1;
+}
+
+}  // namespace
+
+void game::CameraPanelMade(uint32_t controller, uint32_t slot) {
+    constexpr uint32_t kItems = 8, kRing = 8, kPlayerIndex = 0x8DE;
+    uint32_t items = R32(slot + kItems), ring = items ? R32(items + kRing * 4) : 0;
+    if (!ring) return;
+    MarkSharp(ring, Sharp::CameraSight);
+    std::lock_guard<std::mutex> lock(g_lock);
+    g_owners[ring] = uint32_t(G<int8_t>(controller + kPlayerIndex));
+}
+
+bool game::DrawCameraSight(X86Context& ctx, const SharpSprite& s) {
+    constexpr uint32_t kPlayerObjects = 0x1F6654, kController = 0xBC, kZoom = 0x860;
+    constexpr uint32_t kGrey = 0x6C7074, kRed = 0x7F1C18;  // the game's marks beside it are as grey
+    uint32_t index = PlayerOf(s.item), view = index < kPlayers ? R32(kViews + index * 4) : 0;
+    uint32_t player = view ? R32(kPlayerObjects + index * 4) : 0, controller = player ? R32(player + kController) : 0;
+    if (!controller || !Opt().scope_glass) return false;
+    Painter p(ctx, s.item, view, kGrey);
+    if (!p.Ready()) return false;
+    int unit = int(std::lround(p.Unit()));
+    uint32_t side = std::max(kRingSide, std::bit_ceil(uint32_t(std::ceil(float(unit) * kRingReach * 2))));
+    uint32_t& ring = g_rings[unit];
+    if (!ring) ring = MakeGreyTexture(MakeRing(float(unit), side));
+    if (!ring) return false;
+
+    Flight& f = g_flights[index];
+    constexpr float kLongest = 0.25f;  // seconds unseen, after which it is raised anew
+    Track(f, index, view, player, false, kLongest);
+    float now = std::chrono::duration<float>(f.last - f.began).count();
+    constexpr float kLooks = 0.1f;  // seconds
+    if (std::chrono::duration<float>(f.last - f.measured).count() > kLooks) {
+        f.sees = Sees(ctx, view, player), f.measured = f.last;
+    }
+
+    constexpr float kOpens = 0.25f;
+    float open = std::clamp(now / kOpens, 0.0f, 1.0f);
+    p.Use(ring);
+    Piece whole{0, 0, float(side), float(side), float(side) / 2, float(side) / 2};
+    p.DrawFrom(whole, float(side), float(side), 0, 0, kGrey, 0.85f, false);
+    p.UseMarks();
+    p.FadeAll(open);
+
+    DrawCompass(p, f, -0.6f);
+
+    // the game's two columns of short lines become scales: how far it is tilted, and how far it sees
+    constexpr float kColumn = 1.16f, kEnd = 0.405f, kMostTilt = 45;
+    constexpr float kTicks = 1.07f, kNames = -0.48f;
+    p.Text("TILT", -kTicks, kNames, 0, true, 0.75f);
+    p.Text("RANGE", kTicks, kNames, 0, true, 0.75f);
+    float tilt = std::clamp(f.pitch / kMostTilt, -1.0f, 1.0f);
+    p.Draw(kCaretRight, -kColumn, -tilt * kEnd, 0.9f);
+    p.Text(Format("%+03d", Whole(f.pitch)), -kColumn - 0.03f, -tilt * kEnd - p.Small() / 2, 1, true, 0.75f);
+    if (f.sees >= 0) {
+        float far = std::clamp(std::log10(std::max(f.sees, 1.0f)) / 2, 0.0f, 1.0f);  // 1 to 100 meters
+        float y = kEnd - 2 * kEnd * far;
+        p.Draw(kCaretRight, kColumn, y, 0.9f, true);
+        p.Text(Format("%.1fM", double(f.sees)), kColumn + 0.03f, y - p.Small() / 2, -1, true, 0.75f);
+    }
+
+    constexpr float kAside = 1.13f, kRow = -0.58f;
+    int tenths = int(now * 10);
+    p.Colour(kRed);
+    p.Draw(kLamp, -kAside + 0.01f, kRow + p.Small() / 2, std::fmod(now, 1.0f) < 0.6f ? 1.0f : 0.2f);
+    p.Colour(kGrey);
+    p.Text(Format("REC %02d:%02d.%d", tenths / 600, tenths / 10 % 60, tenths % 10), -kAside + 0.035f, kRow, -1);
+    if (float zoom = G<float>(controller + kZoom); zoom >= 1) p.Text(Format("%.1fX", double(zoom)), kAside, kRow, 1);
+    return true;
+}
+
+void game::ShowBattery(uint32_t controller, uint32_t slot, uint32_t first, Battery how) {
+    constexpr uint32_t kItems = 8, kPlayerIndex = 0x8DE, kParts = 3;
+    uint32_t items = R32(slot + kItems);
+    for (uint32_t i = 0; items && i < kParts; i++) {
+        uint32_t item = R32(items + (first + i) * 4);
+        if (!item) continue;
+        Sharp what = how == Battery::Drawn && !i ? Sharp::GlassesBattery : Sharp::Hidden;
+        if (how != Battery::Console) {
+            MarkSharp(item, what);
+        } else if (SharpItem(item) == Sharp::GlassesBattery || SharpItem(item) == Sharp::Hidden) {
+            ForgetSharp(item);
+        }
+        std::lock_guard<std::mutex> lock(g_lock);
+        g_owners[item] = uint32_t(G<int8_t>(controller + kPlayerIndex));
+    }
+}
+
+bool game::DrawGlassesBattery(X86Context& ctx, const SharpSprite& s) {
+    constexpr uint32_t kPlayerObjects = 0x1F6654, kController = 0xBC, kCharge = 0x8B0;
+    constexpr uint32_t kGrey = 0x6C7074, kAmber = 0x7F5010;
+    constexpr float kFull = 1800, kLow = 0.2f;  // the game's
+    uint32_t index = PlayerOf(s.item), view = index < kPlayers ? R32(kViews + index * 4) : 0;
+    uint32_t player = view ? R32(kPlayerObjects + index * 4) : 0, controller = player ? R32(player + kController) : 0;
+    if (!controller) return false;
+    Painter p(ctx, s.item, view, kGrey);
+    if (!p.Ready()) return false;
+    p.UseMarks();
+    float charge = std::clamp(G<float>(controller + kCharge) / kFull, 0.0f, 1.0f);
+    float now = std::chrono::duration<float>(Clock::now().time_since_epoch() % std::chrono::seconds(60)).count();
+    bool low = charge < kLow, dim = low && std::fmod(now, 0.5f) < 0.2f;
+    constexpr int kCells = 24;
+    constexpr float kApart = 0.0135f, kMiddle = -0.755f;  // between the camera's frame and its compass
+    float x = -kApart * float(kCells - 1) / 2, top = kMiddle - p.Small() / 2;
+    if (low) p.Colour(kAmber);
+    for (int i = 0; i < kCells; i++) {
+        float lit = std::clamp(charge * kCells - float(i), 0.0f, 1.0f);
+        p.Draw(kCell, x + float(i) * kApart, kMiddle, 0.2f + (dim ? 0.2f : 0.75f) * lit);
+    }
+    p.Text("BATTERY", x - 0.03f, top, 1, true, 0.9f);
+    p.Text(Format("%d%%", int(std::ceil(charge * 100))), -x + 0.03f, top, -1, true, dim ? 0.4f : 0.9f);
+    return true;
 }
 
 void game::RoninPanelMade(uint32_t controller, uint32_t slot) { MarkPanel(controller, slot, Sharp::Flight); }

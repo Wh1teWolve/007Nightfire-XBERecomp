@@ -9,6 +9,8 @@
 #include "common/options.h"
 #include "game/feats.h"
 #include "game/lan_match.h"
+#include "game/match_stats.h"
+#include "game/pc_guns.h"
 #include "game/scope_recoil.h"
 #include "common/save_keep.h"
 #include "xdk/hle.h"
@@ -103,9 +105,11 @@ X86_FUNC(sub_000211F0) {
     __imp__sub_000211F0(ctx, base);
     game::LanShot(shot);
     game::ScopeShot(shot.shooter, record);
+    game::PcGunShot(shot.shooter);
     uint32_t object = ctx.eax;
     if (!object) return;
     game::SawRoundMade(object);
+    game::StatsRound(object, shot.shooter, record);
     // the object may be a spent grenade's, made again
     for (uint32_t& g : g_grenades)
         if (g == object) g = 0;

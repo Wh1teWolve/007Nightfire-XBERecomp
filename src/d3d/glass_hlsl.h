@@ -4,7 +4,8 @@
 namespace gpu::glass {
 
 inline constexpr const char* kGlassHlsl = R"(// The quarters' texture runs 0 to 1 towards the middle of the scope; radius: the glass's in a quarter. lamp: where
-// the light on it comes from, as game::ScopeLight packs it.
+// the light on it comes from, as game::ScopeLight packs it, and how far over the middle the view goes on, in halves of
+// the glass's radius: in split screen another player's view may be past that.
 float4 Glass(float2 pixel, float2 quarter, float radius, float4 lamp) {
     float2 step_x = ddx(quarter), step_y = ddy(quarter);
     float2 p = (1 - quarter) / radius * float2(step_x.x > 0 ? -1 : 1, step_y.y > 0 ? -1 : 1);
@@ -18,11 +19,13 @@ float4 Glass(float2 pixel, float2 quarter, float radius, float4 lamp) {
     // the room, back to front and shrunk as by a convex lens, and how light it is
     static const float2 kTap[8] = {float2(-0.35, -0.94), float2(0.92, -0.39), float2(-0.81, 0.46), float2(0.3, 0.75),
                                    float2(-0.62, -0.2), float2(0.45, -0.1), float2(0.1, -0.55), float2(0.02, 0.2)};
+    float top = middle.y - lamp.a * 2 * size.y + 1;
     float2 at = float2(-p.x, p.y) * (0.5 + 0.45 * r * r);
     float3 room = 0, all = 0;
     for (int k = 0; k < 8; k++) {
-        room += tex3.SampleLevel(smp0, (middle + (at + kTap[k] * 0.03) * size) / room_size, 0).rgb;
-        all += tex3.SampleLevel(smp0, (middle + kTap[k] * 0.85 * size) / room_size, 0).rgb;
+        float2 from = middle + (at + kTap[k] * 0.03) * size, light_from = middle + kTap[k] * 0.85 * size;
+        room += tex3.SampleLevel(smp0, float2(from.x, max(from.y, top)) / room_size, 0).rgb;
+        all += tex3.SampleLevel(smp0, float2(light_from.x, max(light_from.y, top)) / room_size, 0).rgb;
     }
     room /= 8, all /= 8;
     float light = 0.2 + dot(all, float3(0.3, 0.59, 0.11));

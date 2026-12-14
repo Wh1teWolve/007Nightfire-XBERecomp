@@ -41,10 +41,6 @@ constexpr Swap kGunNames[] = {
     {"P2K", "P99"},                          {"Kowloon Type 40", "Glock 17"},
     {"Kowloon type 40", "Glock 17"},         {"Kowloon Typ 40", "Glock 17"},
     {"Kowloon Tipo 40", "Glock 17"},         {"Kowloon tipo 40", "Glock 17"},
-    // fully automatic, as the Glock 18 is
-    {"Kowloon Type 80", "Glock 18 Auto"},    {"Kowloon type 80", "Glock 18 Auto"},
-    {"Kowloon Typ 80", "Glock 18 Auto"},     {"Kowloon Tipo 80", "Glock 18 Auto"},
-    {"Kowloon tipo 80", "Glock 18 Auto"},
     {"Deutsche M9K", "MP5K"},                {"M9K Alemana", "MP5K"},
     {"Storm M32", "MAC-11"},                 {"Sturm M32", "MAC-11"},
     {"SG5 Commando", "SG 552"},              {"FA1 Clarion", "FAMAS"},
@@ -56,9 +52,15 @@ constexpr Swap kGunNames[] = {
 };
 constexpr Swap kShortGunNames[] = {
     {"Raptor", "Desert Eagle .357"}, {"Raptor .50", "Desert Eagle .50"}, {"K-40", "Glock 17"},
-    {"K-80", "Glock 18 Auto"},  {"M9K", "MP5K"},
+    {"M9K", "MP5K"},
     {"Storm", "MAC-11"},        {"SG5", "SG 552"},                  {"Auto 12", "SPAS-12"},
     {"Frinesi ", "SPAS-12"},  // the Dutch dossier's
+};
+// what Y does on a match's results, the only legend with the word
+constexpr Swap kRematch[] = {
+    {"~Y Replay", "~Y Rematch"},          {"~Y Rejouer", "~Y Revanche"},   {"~Y Wiederholung", "~Y Revanche"},
+    {"~Y Rigioca", "~Y Rivincita"},       {"~Y Repetici\xF3n", "~Y Revancha"}, {"~Y Herhalen", "~Y Revanche"},
+    {"~Y Spela igen", "~Y Returmatch"},
 };
 constexpr size_t kMaxText = 1024;
 
@@ -88,6 +90,12 @@ bool NamesGun(std::string_view text) {
     return false;
 }
 
+const Swap* Rematch(std::string_view text) {
+    for (const Swap& swap : kRematch)
+        if (text.ends_with(swap.from)) return &swap;
+    return nullptr;
+}
+
 bool StartsSentence(const std::string& text, size_t at) {
     if (at == 0) return true;
     size_t before = text.find_last_not_of(' ', at - 1);
@@ -98,6 +106,7 @@ bool StartsSentence(const std::string& text, size_t at) {
 
 std::string Swapped(std::string text) {
     if (const Swap* gun = ShortGunName(text)) return gun->to;
+    if (const Swap* rematch = Rematch(text)) return text.substr(0, text.size() - std::strlen(rematch->from)) + rematch->to;
     for (const Swap& swap : kGunNames) {
         size_t to = std::strlen(swap.to);
         for (size_t at = text.find(swap.from); at != text.npos; at = text.find(swap.from, at + to))
@@ -121,7 +130,7 @@ uint32_t game::PcWording(uint32_t text) {
     if (!text) return text;
     const char* host = static_cast<const char*>(kernel::HostPtr(text));
     std::string_view view(host, strnlen(host, kMaxText));
-    if (!NamesConsole(view) && !NamesGun(view)) return text;
+    if (!NamesConsole(view) && !NamesGun(view) && !Rematch(view)) return text;
     std::lock_guard lock(g_lock);
     auto it = g_copies.find(text);
     if (it != g_copies.end() && it->second.text == view) return it->second.at;

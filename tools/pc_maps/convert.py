@@ -35,9 +35,10 @@ ASIDE, BELOW, ABOVE = 1.4, -0.6, 2.4  # metres a computer's player reaches to a 
 GLOW = 1.5  # the light on players over the floors'
 LIGHT = 1.0  # the PC version's light as corner colour
 
-SNOW, STONE = 12, 10
+SNOW, STONE, SOIL = 12, 10, (8, 9)
 
 CLIP = 0x10000  # a brush that stops players
+WALL = 0x40000000  # ours: a brush that stops everything though nothing of it is drawn; its last 5 bits say what it is made of
 SEE_THROUGH = 0x40  # with a material: stops players, not shots
 
 # What lies about. The weapon comes from the set picked in the menu, which has five, weakest to strongest: 7 to 11. The
@@ -67,6 +68,11 @@ PANE = 110  # how solid glass looks, of 255
 SKY_FAR, SKY_LIGHT = 600.0, 230.0  # metres; the PC version draws it without light, which is 128, and that looks dull
 SKY_ORDER = ["skydome", "skyterrain"]  # its clouds are left out: they drift, and some are flashes of lightning
 
+# the models that stand about in a level: lamp posts, trees, furniture. What breaks in the PC version just stands here
+PROPS = ("item_generic", "item_breakable", "physics_lantern")
+GLOWS = 200.0  # the light on what shines by itself
+DIMMEST = 24.0
+
 turn = lambda v: np.asarray(v, float)[..., [0, 2, 1]] * [1, 1, -1]  # up is y in the Xbox version
 to_xbox = lambda p: turn(p) * pcbsp.UNIT
 
@@ -74,6 +80,27 @@ to_xbox = lambda p: turn(p) * pcbsp.UNIT
 def material(texture):
     folder, name = texture.split("/", 1) if "/" in texture else ("", texture)
     return next((n for n, words in MATERIALS if words.search(name)), 4 if folder == "casino" else 21)
+
+
+def turn_of(e):
+    """The turn of a thing in a PC level: (pitch, yaw, roll), where a pitch above 0 looks down, but a model's goes up."""
+    pitch, yaw, roll = np.radians([float(x) for x in e.get("angles", "0 0 0").split()])
+    return pcmdl.turned(np.array([roll, -pitch, yaw]))
+
+
+def light_near(lv, p, faces):
+    """The light on the walls and floors next to a point that face it."""
+    f, lo, hi, n, d = faces
+    front = n @ p - d
+    far = np.linalg.norm(np.maximum(0, np.maximum(lo - p, p - hi)), axis=1)
+    far[front < 0] = np.inf
+    total, weight = np.zeros(3), 0.0
+    for i in np.argsort(far)[:8]:
+        light = lv.lightmap(lv.faces[f[i]]) if far[i] < 400 else None
+        if light is not None:
+            w = 1 / (far[i] + 16)
+            total, weight = total + sample(light, np.clip(p, lo[i], hi[i])) * w, weight + w
+    return total / weight if weight else np.full(3, 100.0)
 
 
 def spread(points, most):
@@ -196,11 +223,61 @@ def sight(lv, seen_in, meshes, out):
     print(len(lists), "groups of faces seen together,", len(starts), "places to see them from,", len(data), "bytes")
 
 
-def convert(bsp, routes, textures, donor, out):
+# what the game's modes are played with, by the first property of each: a team's flag and the place it stands on, uplinks,
+# what is blown up, where blueprints go, the places they may lie, two more things to find, what is protected, the one gun
+FLAG, STAND, UPLINK, BOMBED, BLUEPRINT_TO, BLUEPRINT, FIND_A, FIND_B, GUARDED, ONE_GUN = range(10)
+
+
+def objectives(things, routed, bases, sites):
+    """Where each goes in a level that has two bases, and places to fight over: the routes' points nearest to where it
+    belongs, each taken once. Those of one mode that only one of is used keep away from each other."""
+    middle = min(routed, key=lambda p: abs(np.linalg.norm(p - bases[0]) - np.linalg.norm(p - bases[1])) + 0.5 * (np.linalg.norm(p - bases[0]) + np.linalg.norm(p - bases[1])))
+    sites = [*sites[:3]] or [routed[int(np.argmin(np.linalg.norm(routed - (bases[0] * 0.7 + middle * 0.3), axis=1)))]]
+    by_defence = sorted(sites, key=lambda s: np.linalg.norm(s - bases[0]) - np.linalg.norm(s - bases[1]))
+    key = [*sites, middle]
+    for _ in range(5):  # and places far from all these
+        away = np.min([np.linalg.norm(routed - k, axis=1) for k in (*key, *bases.values())], 0)
+        if away.max() > 8:
+            key.append(routed[int(away.argmax())])
+    taken, count, stands, out = [], collections.Counter(), {}, []
+
+    def near(p):
+        far = np.linalg.norm(routed - p, axis=1)
+        for t in taken:
+            far[np.linalg.norm(routed - t, axis=1) < 2] += 1000
+        taken.append(routed[int(far.argmin())])
+        return taken[-1]
+    places = [None] * len(things)
+    for i, (_, _, kind, p, _, props, _) in sorted(enumerate(things), key=lambda x: x[1][2] & 0xffff == ITEM and x[1][5][0][1] == FLAG):
+        role, team = (-1, 0) if kind & 0xffff == HILL else (props[0][1], props[1][1])
+        n = count[role]
+        count[role] += 1
+        if role == FLAG and team in stands:
+            places[i] = stands[team][0] + (p - stands[team][1])  # upon its stand
+        elif role in (FLAG, STAND, BLUEPRINT_TO):
+            places[i] = near(bases.get(team, middle))
+            if role == STAND:
+                stands[team] = places[i], p
+        elif role in (BOMBED, GUARDED):
+            places[i] = near(by_defence[0 if role == BOMBED else -1])
+        elif role == ONE_GUN:
+            places[i] = near(middle)
+        elif role in (FIND_A, FIND_B):
+            places[i] = near(key[(n * 2 + role - FIND_A) % len(key)])
+        else:
+            places[i] = near(key[n % len(key)])
+    print("modes are played round", len(sites), "sites, with", dict(count))
+    return places
+
+
+def convert(bsp, routes, textures, donor, out, more=None):
+    """more: folders with pictures besides the PC version's."""
     lv = pcbsp.Level(bsp)
     pics = find_textures(os.path.join(textures, "textures"))
     for k, v in find_textures(os.path.join(textures, "models", "textures")).items():
         pics["models/" + k] = pics["water/" + k] = v
+    for folder in more or ():
+        pics.update(find_textures(folder))
     old = open(donor, "rb").read()
     parts = list(xb.walk(old))
     part = lambda kind: next((old[o + 4:o + z] for o, t, z in parts if t == kind), b"")
@@ -211,7 +288,7 @@ def convert(bsp, routes, textures, donor, out):
     glassy = lambda f: lv.materials[f[7]] in ("wld_glass", "wld_multiglass")
     jobs = [("room", ROOM, np.zeros(3), [i for i in lv.model_faces(0) if not glassy(lv.faces[i])], 255, True),
             ("glass", STILL, np.zeros(3), [i for i in lv.model_faces(0) if glassy(lv.faces[i])], PANE, True)]
-    ladders, deaths, waters, doors, tracks, together, moved = [], [], [], {}, [], {}, {}
+    ladders, deaths, waters, doors, tracks, together, moved, once = [], [], [], {}, [], {}, {}, {}
     moving = movers.find(lv, origin, lambda e, size: door_way(e, size) is not None)
     for e in lv.entities:
         if not e.get("model", "").startswith("*"):
@@ -250,6 +327,8 @@ def convert(bsp, routes, textures, donor, out):
         elif what.startswith("func_door") and size_of[2] > 24 or what == "func_wall_toggle":
             continue  # doors stand open
         elif what == "func_illusionary":
+            if "together" in e:  # one small thing: all of it is seen or none
+                once.update(dict.fromkeys(ids, (np.array(lv.models[m][:3]) + origin(e) - 1, np.array(lv.models[m][3:6]) + origin(e) + 1)))
             jobs.append(("room", ROOM, origin(e), ids, 255, False))
         elif what.startswith("func_"):
             jobs.append(("room", ROOM, origin(e), ids, 255, True))
@@ -263,7 +342,9 @@ def convert(bsp, routes, textures, donor, out):
 
     surfaces = {}
 
-    def surface_of(name, masked=False):
+    def surface_of(name, masked=None):
+        """masked: whether the picture's alpha means holes, None for a model's that does not say."""
+        masked = name in with_holes if masked is None else masked
         key = (name, masked)
         if key not in surfaces:
             surfaces[key] = len(names)
@@ -271,7 +352,7 @@ def convert(bsp, routes, textures, donor, out):
                 im = Image.open(pics[name])
                 size[name] = im.size
                 a = np.asarray(im.convert("RGBA"))
-                hole = a if im.mode == "RGBA" and (masked or name in with_holes) and (a[..., 3] < 128).any() else None
+                hole = a if im.mode == "RGBA" and masked and (a[..., 3] < 128).any() else None
                 c, r = xb.texture(name.split("/")[-1], a[..., :3]) if hole is None else xb.cutout(name.split("/")[-1], a)
             else:
                 print("no picture for", name)
@@ -306,7 +387,13 @@ def convert(bsp, routes, textures, donor, out):
     def edge(p):
         """Fine where players go, coarse far from it."""
         return max(EDGE, np.sqrt(((near_to - p) ** 2).sum(1).min()) * 0.35)
-    level_faces = lv.model_faces(0)
+    level_faces, looked = lv.model_faces(0), {}
+
+    def leaves_round(lo, hi):
+        key = (*lo, *hi)
+        if key not in looked:
+            looked[key] = lv.leaves_in(lo, hi)
+        return looked[key]
     for part_name, kind, place, ids_of_faces, alpha, hard in jobs:
         for fi in ids_of_faces:
             f = lv.faces[fi]
@@ -321,7 +408,7 @@ def convert(bsp, routes, textures, donor, out):
             s_tris, s_n, s_of = solids.setdefault(part_name, ([], [], []))
             if kind in (ROOM, STILL) or part_name.startswith("glass"):
                 at = lv.verts[f[1]:f[1] + f[2]] + place
-                at_face = number_of(leaves_of[fi] if fi in level_faces else lv.leaves_in(at.min(0) - 1, at.max(0) + 1))
+                at_face = number_of(leaves_of[fi] if fi in level_faces else leaves_round(*once.get(fi, (at.min(0) - 1, at.max(0) + 1))))
             else:
                 at_face = 0
             for t in lv.indices[f[3]:f[3] + f[4]].reshape(-1, 3) + f[1]:
@@ -332,7 +419,8 @@ def convert(bsp, routes, textures, donor, out):
                     s_tris.append(to_xbox(p + place))
                     s_n.append(turn(n))
                     made = material(name) if alpha == 255 else 16
-                    s_of.append(STONE if made == SNOW and n[2] < 0.7 else made)  # snow shows no bullet holes
+                    # snow shows no bullet holes, and a steep side of earth or sand is a wall
+                    s_of.append(STONE if (made == SNOW or made in SOIL) and n[2] < 0.7 else made)
                 for q in split(p + place, edge):
                     ids = []
                     for v in q:
@@ -343,6 +431,48 @@ def convert(bsp, routes, textures, donor, out):
                         tris.append((surface, *ids))
                         part_of.append(part_name)
                         whose.append(at_face)
+
+    # what stands about: models at the pose their sequence begins with, put together into a few meshes
+    files = {f.lower(): os.path.join(textures, "models", f) for f in os.listdir(os.path.join(textures, "models")) if f.lower().endswith(".mdl")}
+    walls = [i for i in level_faces if lv.visible(lv.faces[i])]
+    at = [lv.verts[lv.faces[i][1]:lv.faces[i][1] + lv.faces[i][2]] for i in walls]
+    sides_of = lv.planes[lv.faces[walls, 0]]
+    walls = walls, np.array([v.min(0) for v in at]), np.array([v.max(0) for v in at]), sides_of["n"].astype(float), sides_of["d"].astype(float)
+    known, stood, held, props_from = {}, 0, len(tris), len(pos)
+    for e in lv.entities:
+        if e.get("classname") not in PROPS or not e.get("model", "").lower().endswith(".mdl"):
+            continue
+        key = os.path.basename(e["model"]).lower(), e.get("sequencename", ""), int(e.get("body", 0)), max(int(e.get("skin", 0)), 0)
+        if key[0] not in files:
+            print("no model", e["model"])
+            continue
+        if key not in known:
+            known[key] = pcmdl.prop(files[key[0]], *key[1:])
+        if not known[key]:
+            continue
+        r, o = turn_of(e), origin(e)
+        everywhere = np.concatenate([p.reshape(-1, 3) for _, _, p, _, _ in known[key]]) @ r.T + o
+        fixed = np.array([float(x) for x in e.get("fixedlight", "0 0 0").split()])
+        lit = np.maximum(fixed if fixed.any() else light_near(lv, (everywhere.min(0) + everywhere.max(0)) / 2, walls), DIMMEST)
+        seen_at = number_of(lv.leaves_in(everywhere.min(0) - 1, everywhere.max(0) + 1))
+        stood += 1
+        for tex, shader, p, n, uv in known[key]:
+            surface = surface_of("models/" + tex, shader == "mdl_masked")
+            part_name = "propcut" if flags[surface] == CUT else "prop"
+            parts_made[part_name] = STILL
+            p, n = p @ r.T + o, n @ r.T
+            n /= np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-9)
+            c = np.full((*n.shape[:2], 3), GLOWS) if "selfillum" in shader else lit * (0.8 + 0.25 * n[..., 2:])  # brighter from above
+            for k in range(len(p)):
+                if np.linalg.norm(np.cross(p[k, 1] - p[k, 0], p[k, 2] - p[k, 0])) < 1e-4:
+                    continue
+                ids = [corner(to_xbox(p[k, j]), turn(n[k, j]), uv[k, j], np.clip(c[k, j], 0, 255)) for j in range(3)]
+                if len(set(ids)) == 3:
+                    tris.append((surface, *ids))  # in the PC's order, which is the one a mesh has here
+                    part_of.append(part_name)
+                    whose.append(seen_at)
+    props_to = len(pos)
+    print(f"{stood} models stand about, {len(tris) - held} triangles")
 
     # water: its surface is a model, made on its side like all of the PC version's
     upright = lambda v: np.c_[-v[:, 1], v[:, 0], v[:, 2]]
@@ -392,6 +522,7 @@ def convert(bsp, routes, textures, donor, out):
     col, uvs, tris = np.clip(col, 0, 255), np.array(uvs), np.array(tris)
     p = pos[tris[:, 1:4]]
     back = (np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]) * nrm[tris[:, 1]]).sum(1) < 0
+    back &= ~np.char.startswith(np.array(part_of), "prop")
     tris[back] = tris[back][:, [0, 1, 3, 2]]
     part_of, whose = np.array(part_of), np.array(whose)
     tris = np.c_[tris, whose]
@@ -406,17 +537,24 @@ def convert(bsp, routes, textures, donor, out):
     made_of = solids["room"][2]
 
     # the brushes that only stop players: an unseen model of its own
-    clip, clip_n = [], []
+    clip, clip_n, unseen = [], [], ([], [], [])
     for b, (contents, _, _) in enumerate(lv.brushes):
-        if contents & CLIP:
+        if contents & (CLIP | WALL):
             for _, n, p in lv.brush_faces(b):
                 for k in range(1, len(p) - 1):
                     t = to_xbox(p[[0, k, k + 1]])
                     c = np.cross(t[1] - t[0], t[2] - t[0])
                     if np.linalg.norm(c) < 1e-5:
                         continue
-                    clip.append(t if c @ turn(n) > 0 else t[[0, 2, 1]])
-                    clip_n.append(turn(n))
+                    t = t if c @ turn(n) > 0 else t[[0, 2, 1]]
+                    if contents & WALL:
+                        for x, what in zip(unseen, (t, turn(n), contents & 31)):
+                            x.append(what)
+                    else:
+                        clip.append(t)
+                        clip_n.append(turn(n))
+    if unseen[0]:
+        solid, solid_n, made_of = np.concatenate([solid, unseen[0]]), np.concatenate([solid_n, unseen[1]]), [*made_of, *unseen[2]]
     clip, clip_n = np.array(clip).reshape(-1, 3, 3), np.array(clip_n).reshape(-1, 3)
     def piece(name, kind, t):
         through = (col[t[0, 1], 3] < 255)
@@ -471,7 +609,7 @@ def convert(bsp, routes, textures, donor, out):
             continue
         for i, t in enumerate(cut(tris[part_of == name])):
             hard = xb.collision(*wound(*solids[name][:2]), solids[name][2]) if i == 0 and len(solids.get(name, ([],))[0]) else b""
-            flag = 0 if kind == SKY else CUTOUT_FLAG if name == "cutout" else 0x201 if name != "water" else 0x41
+            flag = 0 if kind == SKY else CUTOUT_FLAG if name in ("cutout", "propcut") else 0 if name == "prop" else 0x201 if name != "water" else 0x41
             add(hard + piece(name, kind, t) + xb.bounds(name, flag, pos[np.unique(t[:, 1:4])]), kind,
                 props=(2, 0, 0) if kind == GLASS else (2 * SKY_ORDER.index(name), 0, 0, 0, int(name != "skydome")) if kind == SKY else ())
     for name, (props, slides, wide, lo_hi, hinge) in doors.items():
@@ -694,7 +832,9 @@ def convert(bsp, routes, textures, donor, out):
             continue
         if low == ROOM and model == 0:
             # the light on players and weapons: what the floors have
-            lit = np.average(col[nrm[:, 1] < -0.7, :3], axis=0)[::-1] * GLOW
+            under = nrm[:, 1] < -0.7
+            under[props_from:props_to] = False  # no furniture
+            lit = np.average(col[under, :3], axis=0)[::-1] * GLOW
             print("light", np.rint(lit))
             props = [(k, int(np.clip(lit[k], 30, 160)) if k < 3 else 0 if k == 3 else v) for k, v in props]  # 3: no sky is seen from the room
             inst += xb.instance(model, ident, kind, p, r, props, rest)
@@ -714,6 +854,12 @@ def convert(bsp, routes, textures, donor, out):
                 inst += xb.instance(model, ident, kind, p, r, props, rest)
             done.add(low)
     routed = [p for p in points if p is not None]
+    bases = {int(e["team_no"]): floor(origin(e)) for e in kinds_of("info_custom_base")}
+    sites = [floor(origin(e)) for e in kinds_of("info_custom_site")]
+    if len(bases) == 2:
+        for (model, ident, kind, p, r, props, rest), at_ in zip((t for g in groups for t in g), objectives([t for g in groups for t in g], np.array(routed), bases, sites)):
+            inst += xb.instance(model, ident, kind, at_, r, props, rest)
+        groups = []
     for g, i in zip(groups, spread(routed, len(groups))):
         for model, ident, kind, p, r, props, rest in g:
             inst += xb.instance(model, ident, kind, routed[i] + (p - g[0][3]), r, props, rest)

@@ -16,6 +16,7 @@
 #include "common/mouse_keyboard.h"
 #include "common/recomp_pages.h"
 #include "common/save_keep.h"
+#include "common/save_state.h"
 #include "common/translations.h"
 #include "driving/pause_menu.h"
 #include "kernel/memory.h"
@@ -528,12 +529,24 @@ constexpr uint32_t kMissionLineObjects[] = {kFirstMissionLine, kSecondMissionLin
 constexpr uint32_t kTablessRestartString = 0x2268;
 constexpr uint32_t kTablessRestartNoTabsString = 0x2277;
 constexpr uint32_t kQuitNoTabsString = 0x2201;
+constexpr int kCheckpointLine = 0;  // ours on the tabless page, where the stock lines start at RESTART
 constexpr int kRestartLine = 1;
 constexpr int kQuitLine = 2;
+
+// The failure screen (the tabless page) has RESTART and QUIT alone. With a checkpoint kept, LAST CHECKPOINT is over
+// them, in the place CONTINUE has in the pause.
+constexpr char kLastCheckpoint[] = "LAST CHECKPOINT";
+
+bool OffersCheckpoint(uint32_t menu) {
+    return R32(menu + kMode) == kTablessMode && R32(menu + kTab) == kTablessTab && game::HasCheckpoint();
+}
+
+uint32_t CheckpointText() { return GuestText(kLinesAt, kLastCheckpoint); }  // OPTIONS' lines are not up with it
 
 uint32_t MissionLineText(X86Context& ctx, uint32_t menu, int line) {
     bool no_tabs = G<uint8_t>(menu + kHidesTabs) != 0;
     bool tabless = R32(menu + kTab) == kTablessTab;
+    if (line == kCheckpointLine && tabless) return CheckpointText();
     if (line == kRestartLine && tabless) {
         return StringText(ctx, no_tabs ? kTablessRestartNoTabsString : kTablessRestartString);
     }
@@ -608,7 +621,8 @@ void PointAnswer(X86Context& ctx, uint32_t menu, const Pointer& p) {
 
 // the mission line under the pointer, -1 when none is
 int MissionLineAt(X86Context& ctx, uint32_t menu, const Pointer& p) {
-    int lowest = R32(menu + kMode) == kTablessMode ? 1 : 0;  // the tabless page has no CONTINUE
+    bool first = R32(menu + kMode) != kTablessMode || OffersCheckpoint(menu);  // the tabless page has no CONTINUE
+    int lowest = first ? 0 : 1;
     std::vector<Box> boxes;
     for (int line = lowest; line < kMissionLines; line++) {
         uint32_t object = kMissionLineObjects[line];
@@ -669,6 +683,32 @@ void PointRecompLine(X86Context& ctx, uint32_t menu, const Pointer& p) {
     PlayToggle(ctx);
 }
 
+float CheckpointX(X86Context& ctx, uint32_t menu) {
+    Pen pen = PenFor(menu, kFirstMissionLine);
+    return G<float>(menu + kCentreX) - MeasureBy(ctx, pen, kMeasure, CheckpointText()) * 0.5f;
+}
+
+void DrawCheckpoint(X86Context& ctx, uint32_t menu) {
+    uint32_t colour = R32(menu + kMissionLine) == uint32_t(kCheckpointLine) ? kSelectedColour : kLineColour;
+    Pen pen = PenFor(menu, kFirstMissionLine);
+    Draw(ctx, pen, CheckpointText(), CheckpointX(ctx, menu), ObjectY(menu, kFirstMissionLine), colour);
+}
+
+// true when the message was taken: the failure screen's, while it has LAST CHECKPOINT
+bool TakeFailureMessage(X86Context& ctx, uint32_t menu, uint32_t message) {
+    if (!OffersCheckpoint(menu)) return false;
+    int line = int(R32(menu + kMissionLine));
+    if (message == kUp || message == kDown) {
+        int step = message == kUp ? kMissionLines - 1 : 1;
+        kernel::W32(menu + kMissionLine, uint32_t((line + step) % kMissionLines));
+        PlayToggle(ctx);
+        return true;
+    }
+    if (message != kAccept || line != kCheckpointLine) return false;
+    game::RequestLastCheckpoint();
+    return true;
+}
+
 void UpdatePauseMouse(X86Context& ctx, uint32_t menu) {
     g_drawn_ms = NowMs();
     Pointer p{};
@@ -688,6 +728,7 @@ bool driving::ClickAccepts() { return g_accepting; }
 void DrivingRecompPage(X86Context& ctx, uint8_t*) {
     uint32_t menu = ctx.ebp;
     UpdatePauseMouse(ctx, menu);
+    if (OffersCheckpoint(menu)) DrawCheckpoint(ctx, menu);
     if (!RecompShown(menu)) return;
     DrawPage(ctx, menu);
     SetLegend(ctx.esp, g_page.pages.level());
@@ -713,9 +754,26 @@ void DrivingRecompLegend(X86Context& ctx) {
 // the pause opened, thiscall (menu)
 X86_EXTERN_FUNC(__imp__sub_000DCAE0);
 X86_FUNC(sub_000DCAE0) {
+    uint32_t menu = ctx.ecx;
     __imp__sub_000DCAE0(ctx, base);
     g_page = {};
     g_page.pages.Open();
+    if (OffersCheckpoint(menu)) kernel::W32(menu + kMissionLine, uint32_t(kCheckpointLine));
+}
+
+// the mark by the selected line, thiscall (menu, x, y): the tabless page has no place for its first line
+X86_EXTERN_FUNC(__imp__sub_000D9570);
+X86_FUNC(sub_000D9570) {
+    constexpr uint32_t kMarkLeft = 0x18ABFC, kMarkDown = 0x189DE8;  // floats, as the stock lines take them
+    uint32_t menu = ctx.ecx;
+    if (OffersCheckpoint(menu) && R32(menu + kMissionLine) == uint32_t(kCheckpointLine)) {
+        X86Context before = ctx;
+        float x = CheckpointX(ctx, menu) - G<float>(kMarkLeft);
+        ctx = before;
+        G<float>(ctx.esp + 4) = x;
+        G<float>(ctx.esp + 8) = ObjectY(menu, kFirstMissionLine) + G<float>(kMarkDown);
+    }
+    __imp__sub_000D9570(ctx, base);
 }
 
 // the pause menu's messages, thiscall (menu, message)
@@ -723,6 +781,6 @@ X86_EXTERN_FUNC(__imp__sub_000DCC10);
 X86_FUNC(sub_000DCC10) {
     uint32_t menu = ctx.ecx;
     uint32_t message = R32(ctx.esp + 4);
-    if (!TakeMessage(ctx, menu, message)) return __imp__sub_000DCC10(ctx, base);
+    if (!TakeFailureMessage(ctx, menu, message) && !TakeMessage(ctx, menu, message)) return __imp__sub_000DCC10(ctx, base);
     kernel::Return(ctx, 0, 1);
 }

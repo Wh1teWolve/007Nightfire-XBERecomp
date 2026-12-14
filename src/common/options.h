@@ -77,7 +77,6 @@ struct Options {
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     uint32_t fmv_scale = 0;  // the full screen films on a wider screen: 0 fill it, 1 in a 4:3 frame
     bool sharp_movies = true;  // the films enlarged with a sharper filter than the game's (FilmHlsl)
-    bool sharp_loading = true;  // the loading screens in textures\loading (src/gpu/texturedumper.cpp)
     bool sharp_flashes = true;  // the muzzle flashes in textures\flashes (src/gpu/texturedumper.cpp)
     bool hd_textures = true;  // the images in textures\hd (src/gpu/texturedumper.cpp)
     bool sharp_art = true;  // text and HUD enlarged with sharp edges (src/d3d/sharp_art.cpp)
@@ -87,7 +86,8 @@ struct Options {
     std::string lan_address;  // a PC to look for a LAN game on besides those that answer by themselves (src/common/lan.cpp)
     std::string online_server;  // the rooms' for online play in place of ours, ws:// or wss:// (src/common/online.cpp)
     // online, no player is told this PC's address: all goes by way of the server, a little slower (src/common/online.cpp)
-    bool hide_address = true;
+    bool hide_address = false;
+    uint32_t host_for = 0;  // who can join the games hosted: everyone online, who has the code, or this network (src/game/lan_screen.cpp)
     bool host_pc_content = true;  // the games hosted have the PC version's maps, characters and guns, and who lacks them stays out
     bool ask_to_start = false;  // once the game's code is compiled, wait on Start or Exit instead of starting
     bool pause_on_focus_loss = true;  // the game and its sound stop while the window is in the background
@@ -135,8 +135,9 @@ struct Options {
     uint32_t mission_pistol = 0;
     bool gold_guns = true;  // in multiplayer, the pistols whose upgrade was won are gold
     bool secrets_warned = false;  // that unlocking from the cheat list skips the progression (src/game/cheats_screen.cpp)
-    bool paris_manual = false;  // the last answer to how to drive Paris Prelude (src/game/paris_drive.cpp)
-    uint32_t driving_cheats = 0;  // those on, DrivingCheat (common/driving_cheats.h)
+    bool paris_manual = false;  // the last answer to how to drive Paris Prelude (src/game/driving_start.cpp)
+    uint32_t driving_mission = 0;  // the level last started from that page, and what was chosen for it:
+    uint32_t driving_cheats = 0;   // DrivingCheat (common/driving_cheats.h)
     // the HUD (src/game/sharp_hud.cpp, src/game/health_bar.cpp, src/game/name_colours.cpp)
     uint32_t crosshair_colour = 0;  // 0 the game's red, then green, cyan, blue, yellow, orange, pink, white, black
     uint32_t crosshair_size = 100;  // percent of the game's, 50 to 300
@@ -166,11 +167,10 @@ struct Options {
     bool shiny_cars = true;  // the driving missions' cars mirror what is round them (src/d3d/paint.h)
     bool heat_haze = true;  // the air shimmers over fire and hot barrels
     bool better_goggles = true;  // night vision and infrared have grain, glow and a lens's edge
-    bool scope_glass = true;  // a sniper scope's glass reflects (src/d3d/glass_hlsl.h)
+    bool scope_glass = true;  // a sniper scope's glass reflects (src/d3d/glass_hlsl.h), and the Micro-Camera's new view
     uint32_t health_bar_multiplayer = 0;  // 0 the game's line, 1 the modern one
     bool gadget_screens = true;  // the phone's and the Decryptor's screens move (src/game/gadget_screens.cpp)
     bool pc_pistol = false;  // the PC version's P99 in place of the console's (src/game/pc_pistol.cpp)
-    bool pc_camera_frame = false;  // the PC version's frame round the Micro-Camera's view (src/game/camera_frame.cpp)
     bool modern_terminals = true;  // the computers, keypads and the Q-Worm's work (src/game/terminal_screens.cpp)
     bool laser_blinds = true;  // the laser watch in an enemy's face blinds them a moment (src/game/laser_blind.cpp)
     // the mission in space
@@ -184,6 +184,8 @@ struct Options {
     bool sharp_pickups = true;  // what was picked up, a line each (src/common/captions.cpp)
     bool sharp_subtitles = true;  // on a soft backing
     uint32_t subtitle_size = 1;   // small, medium, large
+    uint32_t ammo_counter = 1;  // in missions: 0 the game's, 1 modern, 2 flat (src/game/ammo_rounds.cpp, energy_bar.cpp)
+    uint32_t ammo_counter_multiplayer = 0;  // 0 the text alone, as the game has it, 1 modern, 2 flat (src/game/match_ammo.cpp)
 };
 Options& Opt();
 // the passes over the scene's depth leave characters out, or shade them less (src/game/fov.cpp marks them)

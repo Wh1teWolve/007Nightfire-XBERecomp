@@ -20,6 +20,23 @@ inline size_t PackImageBytes(const texturedumper::Image& img) {
     return bytes;
 }
 
+// Copying an image to the GPU takes time from the frame that draws it. A picture waits for the next frame once this
+// frame's copies are past the share, so that a new room or an explosion with many of them doesn't stop the game.
+class PackShare {
+   public:
+    bool Spent(uint64_t frame) {
+        if (frame != frame_) bytes_ = 0;
+        frame_ = frame;
+        return bytes_ >= kMost;
+    }
+    void Spend(size_t bytes) { bytes_ += bytes; }
+
+   private:
+    static constexpr size_t kMost = size_t(16) << 20;
+    uint64_t frame_ = 0;
+    size_t bytes_ = 0;
+};
+
 // textures: the game's, each with the pack image it draws in swap; release(image) frees one
 template <class Textures, class Pack, class Release>
 void DropIdlePackImages(Textures& textures, Pack& pack, uint64_t presents, Release release) {

@@ -3,6 +3,7 @@
 // is held back here until a player presses A or ENTER: the cameras turn and the pause starts at once, as the game does
 // it, with a line that says what to press.
 #include "game/match_end.h"
+#include "game/gun_game.h"
 
 #include <algorithm>
 #include <chrono>
@@ -117,6 +118,8 @@ bool Leaving(X86Context& ctx) {
 
 bool game::MatchEndWaits() { return g_waits; }
 
+bool game::MatchEndCamera() { return R32(kMultiplayer) && R32(kStep) >= kLeave && R32(kLevel) != kMenuLevel; }
+
 X86_EXTERN_FUNC(__imp__sub_000A2B80);
 X86_FUNC(sub_000A2B80) {
     if (!Leaving(ctx)) {
@@ -125,5 +128,8 @@ X86_FUNC(sub_000A2B80) {
         kernel::Return(ctx, 0, 0);
         return;
     }
-    __imp__sub_000A2B80(ctx, base);
+    {
+        game::GunGameLimit points;
+        __imp__sub_000A2B80(ctx, base);
+    }
 }

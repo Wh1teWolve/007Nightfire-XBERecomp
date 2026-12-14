@@ -24,13 +24,14 @@
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/achievements_screen.h"
+#include "game/bots_screen.h"
 #include "game/cheats_screen.h"
+#include "game/driving_start.h"
 #include "game/lan_lobby.h"
 #include "game/lan_screen.h"
 #include "game/main_menu.h"
 #include "game/options_label.h"
 #include "game/options_menu.h"
-#include "game/paris_drive.h"
 #include "game/pc_fighters.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
@@ -53,6 +54,7 @@ constexpr uint32_t kRecordSize = 0x1D8;
 constexpr uint32_t kRecordMessage = 0x92C40;
 constexpr uint32_t kRecordPage = 0x1BC;
 constexpr uint32_t kShowPage = 0x44;      // (id, how)
+constexpr uint32_t kGoBack = 0x5F;
 constexpr uint32_t kMakeWidget = 0x42;    // (definition): make a widget on that page
 constexpr uint32_t kFinishWidget = 0x51;  // (widget): the loader is done with it
 // widget and page messages, (widget, message, a, b); a page is told of a finished widget too
@@ -218,6 +220,8 @@ X86_FUNC(sub_00092C40) {
     bool opens = message == kShowPage && !R32(ctx.esp + 16);
     if (message == kShowPage) kernel::W32(ctx.esp + 12, game::LanPage(a));
     if (opens && game::ShowCheatsInstead(ctx, record, a)) return kernel::Return(ctx, 0, 0);
+    if (message == kShowPage && game::ShowBotsInstead(ctx, record, a, R32(ctx.esp + 16))) return kernel::Return(ctx, 0, 0);
+    if (message == kGoBack && game::LeaveBot(ctx, record)) return kernel::Return(ctx, 0, 0);
     bool finished = message == kFinishWidget && a && a == g_codenames.widget;
     if (finished) {
         __imp__sub_00092C40(ctx, base);
@@ -264,7 +268,8 @@ X86_FUNC(sub_00072630) {
     if (message == kPressed && b == 0 && widget && a) {
         game::PickCheat(ctx, widget, a);
         game::PickLanGame(ctx, widget, a);
-        game::PickParisDrive(ctx, widget, a);
+        game::PickBotRow(ctx, widget, a);
+        game::PickDrivingStart(ctx, widget, a);
     }
     if (id == kQuitId && !g_asking) AskToQuit(ctx, widget);
     if (id == kAchievementsId && !g_asking && !app::MenuOpen()) game::OpenAchievementsScreen(ctx, 0);

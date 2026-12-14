@@ -1,9 +1,9 @@
 #pragma once
 #include <cstdint>
 
-// The driving missions' cheats, which Driving.xbe takes as buttons in its pause menu. The cheat list
-// (src/game/cheats_screen.cpp) keeps those switched on in Options::driving_cheats, and src/driving/cheats.cpp applies
-// them as a mission starts.
+// The driving missions' cheats, which Driving.xbe takes as buttons in its pause menu. The page
+// that starts a driving mission (src/game/driving_start.cpp) keeps those chosen in Options::driving_cheats, for the one
+// mission in driving_mission, and src/driving/cheats.cpp applies them as it starts.
 namespace game {
 
 enum DrivingCheat : uint32_t {

@@ -12,6 +12,7 @@
 // the wound (the game's own, 0x2C4E0) meet the floor and walls. The splats are particles too, lying on the surface;
 // the oldest fade as new ones come, sooner where many land together.
 #include "game/blood.h"
+#include "game/cold_breath.h"
 #include "game/drawn_texture.h"
 #include "game/pc_maps.h"
 
@@ -148,7 +149,8 @@ struct Throw {
     uint32_t of;   // whose blood
 };
 std::vector<Throw> g_throws;
-save::Keep g_keep{g_blood, g_splats, g_throws};
+uint32_t g_level = 0;  // the level start these belong to
+save::Keep g_keep{g_blood, g_splats, g_throws, g_level};
 
 float Smooth(float a, float b, float x) {
     float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
@@ -393,14 +395,13 @@ void DrawBlood(X86Context& ctx, uint32_t object, uint32_t view, const Blood& b) 
 
 // a level's start, a restart too, frees the last one's particles
 void ForgetLastLevel() {
-    static uint32_t last = 0;
     uint32_t level = game::LevelStarts();
-    if (level != last) {
+    if (level != g_level) {
         g_blood.clear();
         g_splats.clear();
         g_throws.clear();
     }
-    last = level;
+    g_level = level;
 }
 
 void ThrowDown(uint32_t room, Vec from, float size) {
@@ -491,8 +492,12 @@ void game::UpdateBlood(X86Context& ctx) {
     }
     UpdateStains(ctx);
     if (g_throws.empty()) return;
+    // each takes up to some twenty rays, and a shotgun throws dozens: a few a frame, the rest wait for the next
+    constexpr size_t kMostAFrame = 3, kMostWaiting = 60;
     std::vector<Throw> throws = std::move(g_throws);
-    g_throws.clear();
+    size_t now = std::min(throws.size(), std::max(kMostAFrame, throws.size() > kMostWaiting ? throws.size() - kMostWaiting : 0));
+    g_throws.assign(throws.begin() + std::ptrdiff_t(now), throws.end());
+    throws.resize(now);
     for (const Throw& t : throws) SpawnSplat(ctx, t);
 }
 
@@ -501,6 +506,7 @@ X86_EXTERN_FUNC(__imp__sub_000CD140);
 X86_FUNC(sub_000CD140) {
     TexturesToCome();
     __imp__sub_000CD140(ctx, base);
+    game::ForgetCloud(ctx.eax);
     if (!g_blood.empty() && g_blood.erase(ctx.eax)) std::erase(g_splats, ctx.eax);
 }
 
@@ -508,6 +514,7 @@ X86_FUNC(sub_000CD140) {
 X86_EXTERN_FUNC(__imp__sub_000CD560);
 X86_FUNC(sub_000CD560) {
     uint32_t object = R32(ctx.esp + 4);
+    game::SlowCloud(object);
     __imp__sub_000CD560(ctx, base);
     auto it = g_blood.find(object);
     if (it == g_blood.end()) return;

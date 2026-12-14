@@ -35,6 +35,7 @@
 #include "gpu/spirv.h"
 #include "gpu/texturedumper.h"
 #include "d3d/backend_common.h"
+#include "d3d/shader_store.h"
 #include "d3d/sharp_art.h"
 #include "d3d/occlusion.h"
 #include "d3d/pack_budget.h"
@@ -533,8 +534,10 @@ struct PassDraw {
     const char* ps;
     Image* out;
     Image* src[3] = {};
-    float p[8] = {};
+    std::array<float, 8> p = {};
     Onto onto = Onto::Replace;
+    RECT at{};       // the part of the target the pass lies over, all of it when empty
+    RECT scissor{};  // what of that it draws, all of it when empty
 };
 
 // a precomputed SMAA lookup: format, size, bytes per texel and the texels
@@ -829,10 +832,10 @@ private:
     bool Acquire(VkSemaphore acquired, uint32_t& index);
     Image* ShownFrame(Target* t);
     void Screenshot(Image& shown);
-    Image* Smaa(Image& src, DXGI_FORMAT fmt);
+    Image* Smaa(Image& src, DXGI_FORMAT fmt, const std::vector<RECT>& views);
     bool EnsureSmaaLookups();
     bool EnsureSmaaTargets(DXGI_FORMAT fmt, uint32_t w, uint32_t h);
-    bool DrawSmaaPasses(Image& src);
+    bool DrawSmaaPasses(Image& src, const RECT& view);
     void DrawFrame(Image* shown, uint32_t index);
     void DrawSdrFrame(Image* shown, Image& bb);
     bool EnsureOutTargets();
@@ -949,6 +952,7 @@ private:
     uint32_t recent_used_next_ = 0;
     std::unordered_map<uint64_t, Tex> textures_;  // by data address, a P8 texture's with its palette's above
     std::unordered_map<uint64_t, Tex> pack_textures_;  // texture pack images by key
+    PackShare pack_share_;
     Target* bound_rt_ = nullptr;
     Target* bound_ds_ = nullptr;
     Target* draw_rt_ = nullptr;  // the draw's targets, the bound ones go when a texture's target is made again
@@ -962,6 +966,7 @@ private:
     bool wide_box_ = false;  // draws between the game's 16:9 box marks
     float wide_box_side_ = kBoxMiddle;
     bool characters_ = false;  // draws between the game's character marks
+    bool casts_ = false;       // and between its marks of what casts contact shadows
     Image bloom_[kBloomLevels];
     Image ao_[2];              // occlusion, then blurred across
     Image beneath_;            // the scene and its depth before the view's first water
@@ -985,6 +990,7 @@ private:
     SceneOutput draw_output_ = SceneOutput::None;  // what the draw being bound writes beside its colour
     bool bound_output_ = false;                    // the drawn motion is attached beside bound_rt_
     bool bloom_scene_ = false;                     // bloom too, after it
+    SceneViews scene_views_;                       // the open scene's
     bool smaa_scene_ = false;                      // SMAA goes over the open scene at SceneEnd
 
     // surfaces locked without a wait: copies in flight, the newest finished one goes to guest memory
@@ -1827,10 +1833,15 @@ ID3DBlob* VulkanBackend::Compile(const std::string& src, const char* entry, cons
     hash = Hash(src.data(), src.size(), entry_seed);
     auto it = blobs_.find(hash);
     if (it != blobs_.end()) return it->second.Get();
+    if (ComPtr<ID3DBlob> kept = store::Find(store::Code::Spirv, hash)) {
+        blobs_[hash] = kept;
+        return kept.Get();
+    }
     PerfScope perf_compile{g_perf.compile};
     g_perf.shaders++;
     std::string errors;
     ComPtr<ID3DBlob> code = CompileSpirv(src, entry, profile, errors);
+    store::Keep(store::Code::Spirv, hash, code.Get());
     if (!code) {
         LOGE("vulkan: %s compile failed: %s", profile, errors.c_str());
         LOGE("%s", src.c_str());
@@ -2007,7 +2018,12 @@ bool VulkanBackend::RunPass(const PassDraw& d) {
         views[i] = d.src[i]->view;
     }
     SetBlitTarget(*d.out);
-    DrawFullScreen(p, d.p, sizeof(d.p), views);
+    if (d.at.right > d.at.left) {
+        SetViewport(float(d.at.left), float(d.at.top), float(d.at.right - d.at.left), float(d.at.bottom - d.at.top));
+        SetScissor(d.at);
+    }
+    if (d.scissor.right > d.scissor.left) SetScissor(d.scissor);
+    DrawFullScreen(p, d.p.data(), sizeof(d.p), views);
     return true;
 }
 
@@ -2531,6 +2547,7 @@ void VulkanBackend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo
 void VulkanBackend::LatchPackImage(Tex& tx) {
     auto it = pack_textures_.find(tx.pack_key);
     if (it == pack_textures_.end()) {
+        if (pack_share_.Spent(presents_)) return;
         texturedumper::Image img;
         texturedumper::Lookup got = texturedumper::Take(tx.pack_key, img);
         if (got == texturedumper::Lookup::Loading) return;
@@ -2539,7 +2556,9 @@ void VulkanBackend::LatchPackImage(Tex& tx) {
             return;
         }
         it = pack_textures_.emplace(tx.pack_key, Tex{}).first;
+        PerfScope perf_pack{g_perf.pack};
         CreatePackTexture(it->second, img);
+        pack_share_.Spend(it->second.pack_bytes);
     }
     if (it->second.img.view) tx.swap = &it->second;
     tx.pack_key = 0;
@@ -2893,7 +2912,7 @@ void VulkanBackend::SetBlendFactorStencilRef(const State& s, const PsoKey& k, ui
     Color(SimpleState(s, kMBlendColor), bf);
     vkCmdSetBlendConstants(Cmd(), bf);
     uint32_t ref = SimpleState(s, kMStencilRef) & 0xFF;
-    if (k.ao_mark) ref = MarkRef(characters_, surface);
+    if (k.ao_mark) ref = MarkRef(characters_, casts_, surface);
     vkCmdSetStencilReference(Cmd(), VK_STENCIL_FACE_FRONT_AND_BACK, ref);
 }
 
@@ -3127,6 +3146,10 @@ void VulkanBackend::Clear(const State& s, uint32_t count, const uint8_t* rects, 
     }
     if (flags == kClearCharacters) {
         characters_ = stencil != 0;
+        return;
+    }
+    if (flags == kClearCasts) {
+        casts_ = stencil != 0;
         return;
     }
     if (flags == kClearSteel) {
@@ -3639,12 +3662,16 @@ void VulkanBackend::SmaaScene(const State& s) {
     Target* t = FindTarget(s.rt, false);
     if (!t || t->gw != guest_w_ || t->gh != guest_h_) return;
     Image* flat = ReadableTarget(*t);
-    Image* blended = flat ? Smaa(*flat, t->fmt) : nullptr;
+    std::vector<RECT> views = scene_views_.In(*t);
+    Image* blended = flat && !views.empty() ? Smaa(*flat, t->fmt, views) : nullptr;
     if (!blended) return;
     Transition(*blended, kReadOnly);
     SetBlitTarget(t->img);
     const float all[4] = {0, 0, 1, 1};
-    Blit(blended->view, all, {.alpha = true, .rtv = t->fmt, .samples = t->samples});
+    for (const RECT& view : views) {
+        SetScissor(view);
+        Blit(blended->view, all, {.alpha = true, .rtv = t->fmt, .samples = t->samples});
+    }
     t->drawn = true;
     t->resolved = false;
 }
@@ -3664,23 +3691,27 @@ void VulkanBackend::BloomScene(const State& s) {
     if (!t || t->gw != guest_w_ || t->gh != guest_h_ || !EnsureBloomTargets(t->w, t->h)) return;
     Image* scene = ReadableTarget(*t);
     if (!scene) return;
-    auto draw = [&](const char* entry, Image& to, Image& from, Onto onto, float share) {
+    // one level into another, -1 the scene
+    auto draw = [&](const RECT& view, const char* entry, int to, int from, Onto onto, float share) {
         PassDraw d{.hlsl = kBloomHlsl,
                    .ps = entry,
-                   .out = &to,
-                   .src = {&from},
-                   .p = {1.0f / float(from.w), 1.0f / float(from.h), kBloomFrom, share},
-                   .onto = onto};
+                   .out = to < 0 ? &t->img : &bloom_[to],
+                   .src = {from < 0 ? scene : &bloom_[from]},
+                   .p = BloomConstants(view, t->w, t->h, from, share),
+                   .onto = onto,
+                   .at = BloomPart(view, to)};
         return RunPass(d);
     };
-    if (!draw("bright", bloom_[0], *scene, Onto::Replace, 0)) return;
-    for (int i = 1; i < kBloomLevels; i++) {
-        if (!draw("down", bloom_[i], bloom_[i - 1], Onto::Replace, 0)) return;
+    for (const RECT& view : scene_views_.In(*t)) {
+        if (!draw(view, "bright", 0, -1, Onto::Replace, 0)) return;
+        for (int i = 1; i < kBloomLevels; i++) {
+            if (!draw(view, "down", i, i - 1, Onto::Replace, 0)) return;
+        }
+        for (int i = kBloomLevels - 1; i > 0; i--) {
+            if (!draw(view, "up", i - 1, i, Onto::Screen, kBloomWider)) return;
+        }
+        draw(view, "glow", -1, 0, Onto::Screen, 1);
     }
-    for (int i = kBloomLevels - 1; i > 0; i--) {
-        if (!draw("up", bloom_[i - 1], bloom_[i], Onto::Screen, kBloomWider)) return;
-    }
-    draw("glow", t->img, bloom_[0], Onto::Screen, 1);
     t->drawn = true;
     t->resolved = false;
 }
@@ -3702,9 +3733,11 @@ void VulkanBackend::VisionScene(const State& s, const uint8_t* vision) {
 }
 
 // SMAA's blend of src, null when it can't run
-Image* VulkanBackend::Smaa(Image& src, DXGI_FORMAT fmt) {
+Image* VulkanBackend::Smaa(Image& src, DXGI_FORMAT fmt, const std::vector<RECT>& views) {
     if (!EnsureSmaaLookups() || !EnsureSmaaTargets(fmt, src.w, src.h)) return nullptr;
-    if (!DrawSmaaPasses(src)) return nullptr;
+    for (const RECT& view : views) {
+        if (!DrawSmaaPasses(src, view)) return nullptr;
+    }
     return &smaa_[kSmaaBlend];
 }
 
@@ -3750,15 +3783,13 @@ bool VulkanBackend::EnsureSmaaTargets(DXGI_FORMAT fmt, uint32_t w, uint32_t h) {
 }
 
 // edges, blend weights, then the blend of src into smaa_[kSmaaBlend]
-bool VulkanBackend::DrawSmaaPasses(Image& src) {
+bool VulkanBackend::DrawSmaaPasses(Image& src, const RECT& view) {
     static const std::string hlsl = std::string(kSmaaConfig) + kSmaaHlsl + kSmaaPasses;
-    // edge detection and the weights discard where there is nothing, so they start clear each frame
+    // edge detection and the weights discard where there is nothing, so they start clear for each view
     ClearImage(smaa_[kSmaaEdges]);
     ClearImage(smaa_[kSmaaWeights]);
-    float w = float(src.w);
-    float h = float(src.h);
     PassDraw pass{.hlsl = hlsl.c_str(), .vs = "vs_edges", .ps = "smaa_edges", .out = &smaa_[kSmaaEdges],
-                  .src = {&src}, .p = {1 / w, 1 / h, w, h}};
+                  .src = {&src}, .p = SmaaConstants(view, src.w, src.h), .scissor = view};
     if (!RunPass(pass)) return false;
     pass.vs = "vs_weights";
     pass.ps = "smaa_weights";
@@ -3922,6 +3953,7 @@ void VulkanBackend::SceneEnd(const State& s) {
     ResolveScene(s);
     if (std::exchange(smaa_scene_, false)) SmaaScene(s);
     if (std::exchange(bloom_scene_, false)) BloomScene(s);
+    scene_views_.Clear();
 }
 
 // the scene's motion from its draws and depth, its colour resolved over the history, then sharpened back into it, or
@@ -4028,15 +4060,17 @@ bool VulkanBackend::ResolveTaa(Target& rt, bool reset) {
     Image& prev = taa_.img[kTaaHistory + int(taa_.now)];
     Image& now = taa_.img[kTaaHistory + int(taa_.now ^ 1)];
     const float* j = taa_frame_.Jitter();
-    const float p[4] = {j[0] / float(rt.w), j[1] / float(rt.h), reset ? 1.0f : 0.0f, 0};
-    TaaPass pass{.hlsl = kTaaHlsl,
-                 .entry = "taa",
-                 .out = &now,
-                 .rect = {0, 0, LONG(rt.w), LONG(rt.h)},
-                 .src = {&rt.img, &prev, &taa_.img[kTaaMotion], &taa_.img[kTaaDrawn]},
-                 .p = p,
-                 .floats = 4};
-    if (!DrawTaaPass(pass)) return false;
+    for (const RECT& view : scene_views_.Covering(rt)) {
+        auto p = TaaConstants(j, rt, reset, view);
+        TaaPass pass{.hlsl = kTaaHlsl,
+                     .entry = "taa",
+                     .out = &now,
+                     .rect = view,
+                     .src = {&rt.img, &prev, &taa_.img[kTaaMotion], &taa_.img[kTaaDrawn]},
+                     .p = p.data(),
+                     .floats = kTaaConstants};
+        if (!DrawTaaPass(pass)) return false;
+    }
     taa_.now ^= 1;
     return true;
 }
@@ -4044,20 +4078,22 @@ bool VulkanBackend::ResolveTaa(Target& rt, bool reset) {
 // the history into the scene through AMD CAS; blitted in as it is when the pass fails
 void VulkanBackend::Sharpen(Target& rt) {
     Image& history = taa_.img[kTaaHistory + int(taa_.now)];
-    float p[kCasConstants];
-    CasConstants(0, 0, p);
-    TaaPass pass{.hlsl = CasHlsl(),
-                 .entry = "cas",
-                 .out = &rt.img,
-                 .rect = {0, 0, LONG(rt.w), LONG(rt.h)},
-                 .src = {&history, &history},
-                 .p = p,
-                 .floats = kCasConstants};
-    if (!DrawTaaPass(pass)) {
+    for (const RECT& view : scene_views_.Covering(rt)) {
+        float p[kCasConstants];
+        CasConstants(0, 0, view, p);
+        TaaPass pass{.hlsl = CasHlsl(),
+                     .entry = "cas",
+                     .out = &rt.img,
+                     .rect = view,
+                     .src = {&history, &history},
+                     .p = p,
+                     .floats = kCasConstants};
+        if (DrawTaaPass(pass)) continue;
         Transition(history, kReadOnly);
         SetBlitTarget(rt.img);
         const float all[4] = {0, 0, 1, 1};
         Blit(history.view, all, {.alpha = true, .rtv = rt.fmt});
+        break;
     }
     rt.drawn = true;
     rt.resolved = false;
@@ -4099,6 +4135,7 @@ void VulkanBackend::OpenScene(const State& s, const SceneView& v) {
     // SMAA goes over a multisampled scene too
     smaa_scene_ = smaa_scene_ || game::Opt().smaa;
     bloom_scene_ = bloom_scene_ || game::Opt().bloom;
+    scene_views_.Add(v.id, s.viewport);
     if ((!game::Opt().taa && !game::Opt().fsr) || !SceneTarget(*rt)) return;
     bool open = taa_frame_.Open();
     bool fsr = Fsr();
@@ -4153,16 +4190,18 @@ bool VulkanBackend::UpscaleScene(const State& s, Target& rt, Target& ds, bool re
 // kCasPass's entry into out from FSR's output, its alpha from the scene
 bool VulkanBackend::DrawUpscaled(Target& rt, Target& out, const char* entry) {
     const float* j = taa_frame_.Jitter();
-    float p[kCasConstants];
-    CasConstants(j[0] / float(rt.w), j[1] / float(rt.h), p);
-    TaaPass pass{.hlsl = CasHlsl(),
-                 .entry = entry,
-                 .out = &out.img,
-                 .rect = {0, 0, LONG(out.w), LONG(out.h)},
-                 .src = {&upscaled_, &rt.img},
-                 .p = p,
-                 .floats = kCasConstants};
-    if (!DrawTaaPass(pass)) return false;
+    for (const RECT& view : scene_views_.Covering(out)) {
+        float p[kCasConstants];
+        CasConstants(j[0] / float(rt.w), j[1] / float(rt.h), view, p);
+        TaaPass pass{.hlsl = CasHlsl(),
+                     .entry = entry,
+                     .out = &out.img,
+                     .rect = view,
+                     .src = {&upscaled_, &rt.img},
+                     .p = p,
+                     .floats = kCasConstants};
+        if (!DrawTaaPass(pass)) return false;
+    }
     out.drawn = true;
     out.resolved = false;
     return true;
@@ -4203,7 +4242,8 @@ void VulkanBackend::Present(const Surface& front) {
     // a scene still open when the frame is shown was never resolved
     if (taa_frame_.Close()) taa_frame_.Resolved(false);
     upscaling_ = false;
-    smaa_scene_ = false;
+    smaa_scene_ = bloom_scene_ = false;
+    scene_views_.Clear();
     DetectHdr();
     ResizeSwap();
     Target* t = EnsureTarget(front, false);

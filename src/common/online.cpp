@@ -47,6 +47,8 @@ constexpr int64_t kTryAfresh = 5000;  // at least between two rounds of tries a 
 constexpr int64_t kPassEvery = 50;    // packets go to the server together, as it counts messages
 constexpr size_t kMostLinks = 12, kMostPlaces = 8, kMostQueued = 256, kMostLocal = 5;
 constexpr size_t kMostPacket = 1400, kMostTogether = 12000, kMostMessage = 0x4000;
+constexpr int64_t kAnnounceEvery = 60000, kAnnounceAgain = 1500, kLookEvery = 8000;
+constexpr size_t kMostListed = 100, kMostList = 0x4000;
 constexpr int kFirstPort = 1024;  // lower ones are servers', not a game's
 
 // What goes straight to another PC is encrypted and signed with a key that only its two ends have, which went by way of
@@ -225,6 +227,9 @@ struct Room {
     std::condition_variable wake;
     bool quit = false;
     bool hosting = false;
+    bool listed = false;
+    std::string announced;  // and when
+    int64_t announced_at = 0;
     bool direct = false;  // whether the others may know this PC's address, and it theirs
     std::string code, key, version;
     State state = State::Connecting;
@@ -459,17 +464,14 @@ struct Handle {
 
 std::wstring Wide(const std::string& ascii) { return {ascii.begin(), ascii.end()}; }
 
-// null when the server cannot be reached
-HINTERNET Connect(Room& r, HINTERNET session) {
+struct Server {
+    std::wstring host;
+    INTERNET_PORT port;
+    bool secure;
+};
+Server TheServer() {
     std::string server = game::Opt().online_server.empty() ? kServer : game::Opt().online_server;
     bool secure = !server.starts_with("ws://");
-    std::string path = r.hosting ? "/host" : "/join";
-    std::string headers;
-    {
-        std::lock_guard lock(r.lock);
-        if (!r.code.empty()) path += "/" + r.code;
-        headers = "X-Version: " + r.version + "\r\n" + (r.hosting ? "X-Long-Code: 1\r\nX-Key: " + r.key + "\r\n" : "");
-    }
     size_t name = server.find("://");
     std::string host = name == std::string::npos ? server : server.substr(name + 3);
     INTERNET_PORT port = secure ? 443 : 80;
@@ -477,10 +479,30 @@ HINTERNET Connect(Room& r, HINTERNET session) {
         port = INTERNET_PORT(std::atoi(host.c_str() + colon + 1));
         host.resize(colon);
     }
-    Handle connection = WinHttpConnect(session, Wide(host).c_str(), port, 0);
+    return {Wide(host), port, secure};
+}
+
+HINTERNET OpenSession() {
+    HINTERNET session = WinHttpOpen(L"Nightfire", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                    WINHTTP_NO_PROXY_BYPASS, 0);
+    WinHttpSetTimeouts(session, 5000, 5000, 5000, 8000);
+    return session;
+}
+
+// null when the server cannot be reached
+HINTERNET Connect(Room& r, HINTERNET session) {
+    const Server server = TheServer();
+    std::string path = r.hosting ? "/host" : "/join";
+    std::string headers;
+    {
+        std::lock_guard lock(r.lock);
+        if (!r.code.empty()) path += "/" + r.code;
+        headers = "X-Version: " + r.version + "\r\n" + (r.hosting ? "X-Long-Code: 1\r\nX-Key: " + r.key + "\r\n" : "");
+    }
+    Handle connection = WinHttpConnect(session, server.host.c_str(), server.port, 0);
     if (!connection) return nullptr;
     Handle request = WinHttpOpenRequest(connection, L"GET", Wide(path).c_str(), nullptr, WINHTTP_NO_REFERER,
-                                        WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0);
+                                        WINHTTP_DEFAULT_ACCEPT_TYPES, server.secure ? WINHTTP_FLAG_SECURE : 0);
     DWORD status = 0, size = sizeof status;
     if (!request || !WinHttpSetOption(request, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0) ||
         !WinHttpSendRequest(request, Wide(headers).c_str(), DWORD(-1), nullptr, 0, 0, 0) ||
@@ -607,9 +629,7 @@ bool TryAgain(Room& r, USHORT why) {
 void Run(std::shared_ptr<Room> room) {
     Room& r = *room;
     if (r.direct) std::thread([room] { FindQuestioned(*room); }).detach();
-    Handle session = WinHttpOpen(L"Nightfire", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                 WINHTTP_NO_PROXY_BYPASS, 0);
-    WinHttpSetTimeouts(session, 5000, 5000, 5000, 8000);
+    Handle session = OpenSession();
     constexpr int kTries = 2;       // before it is said to be unreachable
     constexpr int kLongestWait = 15;  // s
     int wait = 1, failed = 0;
@@ -622,6 +642,7 @@ void Run(std::shared_ptr<Room> room) {
                 if (r.quit) return;
                 r.texts.clear();
                 r.packets.clear();
+                r.announced.clear();
                 for (Link& l : r.links) l.told.clear();
                 r.socket = socket;
             }
@@ -650,11 +671,12 @@ void Run(std::shared_ptr<Room> room) {
     }
 }
 
-void Open(bool hosting, const std::string& code, const std::string& version) {
+void Open(bool hosting, const std::string& code, const std::string& version, bool listed = false) {
     Leave();
     auto room = std::make_shared<Room>();
     room->hosting = hosting;
-    room->direct = !game::Opt().hide_address;
+    room->listed = listed;
+    room->direct = !listed && !game::Opt().hide_address;  // whoever likes can join a listed one
     room->code = code;
     room->version = version;
     room->key = Hex(Random()) + Hex(Random());
@@ -672,6 +694,89 @@ void Open(bool hosting, const std::string& code, const std::string& version) {
         g_room = room;
     }
     std::thread(Run, room).detach();
+}
+
+// ---- the list of matches that everyone can join ----
+
+std::string FromLatin1(const std::string& text) {
+    std::string utf8;
+    for (char ch : text) {
+        auto c = uint8_t(ch);
+        if (c < 0x80) utf8 += ch;
+        else utf8 += {char(0xC0 | c >> 6), char(0x80 | (c & 0x3F))};
+    }
+    return utf8;
+}
+
+std::string ToLatin1(const std::string& utf8) {
+    std::string text;
+    for (size_t i = 0; i < utf8.size(); i++) {
+        auto c = uint8_t(utf8[i]);
+        if (c < 0x80) text += char(c);
+        else if ((c & 0xFC) == 0xC0 && i + 1 < utf8.size()) text += char((c & 3) << 6 | (uint8_t(utf8[++i]) & 0x3F));
+        else text += '?';
+    }
+    return text;
+}
+
+// "games" and how many, then for each its code and what its host said (Announce)
+std::vector<lan::Game> ReadList(const std::string& text) {
+    std::istringstream lines(text);
+    std::string line;
+    std::vector<lan::Game> games;
+    if (!std::getline(lines, line) || !line.starts_with("games ")) return games;
+    while (games.size() < kMostListed && std::getline(lines, line)) {
+        std::istringstream words(line);
+        lan::Game g;
+        lan::About& a = g.about;
+        if (!(words >> g.code >> a.players >> a.mode >> a.level >> a.pc_map >> a.pc_content >> a.playing) || words.get() != ' ') continue;
+        std::getline(words, g.host);
+        g.host = ToLatin1(g.host);
+        if (CleanCode(g.code) == g.code && a.players <= match_slots::kMostHumans) games.push_back(std::move(g));
+    }
+    return games;
+}
+
+std::optional<std::string> FetchList(HINTERNET session, const std::string& version) {
+    const Server server = TheServer();
+    Handle connection = WinHttpConnect(session, server.host.c_str(), server.port, 0);
+    if (!connection) return std::nullopt;
+    Handle request = WinHttpOpenRequest(connection, L"GET", L"/games", nullptr, WINHTTP_NO_REFERER,
+                                        WINHTTP_DEFAULT_ACCEPT_TYPES, server.secure ? WINHTTP_FLAG_SECURE : 0);
+    const std::wstring headers = Wide("X-Version: " + version + "\r\n");
+    DWORD status = 0, size = sizeof status;
+    if (!request || !WinHttpSendRequest(request, headers.c_str(), DWORD(-1), nullptr, 0, 0, 0) ||
+        !WinHttpReceiveResponse(request, nullptr) ||
+        !WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &size, nullptr) ||
+        status != HTTP_STATUS_OK)
+        return std::nullopt;
+    std::string text;
+    char part[2048];
+    for (DWORD read = 0; text.size() < kMostList && WinHttpReadData(request, part, sizeof part, &read) && read;) text.append(part, read);
+    return text;
+}
+
+// its thread holds it too, as a question to the server can outlast the page
+struct Looker {
+    std::mutex lock;
+    std::condition_variable wake;
+    bool quit = false;
+    std::vector<lan::Game> games;
+};
+std::shared_ptr<Looker> g_looker;  // the menus' thread's
+
+void LookOn(std::shared_ptr<Looker> l, std::string version) {
+    Handle session = OpenSession();
+    for (int missed = 0;;) {
+        std::optional<std::string> text = FetchList(session, version);
+        std::unique_lock lock(l->lock);
+        missed = text ? 0 : missed + 1;
+        if (missed == 1) LOGR("online: the list of games did not come");
+        constexpr int kForgetAfterMissed = 3;
+        if (text) l->games = ReadList(*text);
+        else if (missed >= kForgetAfterMissed) l->games.clear();
+        if (l->wake.wait_for(lock, std::chrono::milliseconds(kLookEvery), [&] { return l->quit; })) return;
+    }
 }
 
 // ---- this PC's address on the internet, asked of a STUN server (RFC 8489) ----
@@ -796,7 +901,7 @@ void KeepWay(const Room& r, Link& l, SOCKET s, int64_t now) {
 
 }  // namespace
 
-void online::Host(const std::string& version) { Open(true, "", version); }
+void online::Host(const std::string& version, bool listed) { Open(true, "", version, listed); }
 void online::Join(const std::string& code, const std::string& version) { Open(false, code, version); }
 
 void online::Leave() {
@@ -809,6 +914,41 @@ void online::Leave() {
     std::lock_guard lock(room->lock);
     room->quit = true;
     room->wake.notify_all();
+}
+
+void online::Announce(const lan::About& a, const std::string& host) {
+    auto room = Current();
+    if (!room) return;
+    Room& r = *room;
+    std::lock_guard lock(r.lock);
+    if (!r.listed || !r.socket || r.state != State::Ready) return;
+    std::ostringstream text;
+    text << "list " << a.players << ' ' << a.mode << ' ' << a.level << ' ' << a.pc_map << ' ' << a.pc_content << ' ' << a.playing << ' '
+         << FromLatin1(host);
+    int64_t since = Clock() - r.announced_at;
+    if (since < kAnnounceAgain || (text.str() == r.announced && since < kAnnounceEvery)) return;
+    r.announced = text.str();
+    r.announced_at = Clock();
+    QueueText(r, text.str());
+}
+
+void online::Look(bool on, const std::string& version) {
+    if (on == bool(g_looker)) return;
+    if (on) {
+        g_looker = std::make_shared<Looker>();
+        std::thread(LookOn, g_looker, version).detach();
+        return;
+    }
+    auto l = std::exchange(g_looker, nullptr);
+    std::lock_guard lock(l->lock);
+    l->quit = true;
+    l->wake.notify_all();
+}
+
+std::vector<lan::Game> online::Listed() {
+    if (!g_looker) return {};
+    std::lock_guard lock(g_looker->lock);
+    return g_looker->games;
 }
 
 bool online::On() { return Current() != nullptr; }

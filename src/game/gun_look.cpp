@@ -1,8 +1,11 @@
 #include "game/gun_look.h"
 
+#include <algorithm>
+
 #include "common/guest_call.h"
 #include "d3d/occlusion.h"
-#include "game/glock18.h"
+#include "game/glock.h"
+#include "game/pc_guns.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -34,8 +37,10 @@ constexpr Steel kSteel[] = {
     {0x2A, 0x2B, 8},              // grenade launcher
 };
 
-// two pairs of guns share their models: the second of each has something of its own
-constexpr int kGlock18 = 0x0C;
+constexpr uint32_t kFamasSteel = 20;  // percent
+
+constexpr int kGlock = 0x0A, kGlockBursts = 0x0B;  // glock.h
+// has the AT-420 Sentinel's model, and a band of its own
 constexpr int kScorpion = 0x2E, kScorpionUnguided = 0x2F;
 
 constexpr uint32_t kMeshById = 0x6B610;  // cdecl (id): the item 0xDDE50 draws
@@ -44,8 +49,27 @@ constexpr uint32_t kViewPosition = 0xB8;
 constexpr uint32_t kMatrixSize = 64;
 constexpr float kNearer = 0.8f;  // of the way from the eye
 
+constexpr uint32_t kFirstLight = 8, kLights = 4;  // their places on the model, from the front of the gun to its back
+constexpr uint32_t kShowPart = 0x135D0;           // cdecl (model, place, mesh or 0, frames or 0xFF for good)
+constexpr uint32_t kForGood = 0xFF;
+
+constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C;
+constexpr uint32_t kRecordBase = 0x02;               // word: the weapon the record is a mode of
+constexpr uint32_t kRounds = 0x15C, kRoundsSize = 12;  // in the controller, by record: the clip's rounds, a word
+
 uint32_t g_light = 0;  // the lights' mesh while the gun draws in a player's hands
 uint32_t g_view = 0;
+
+// how many are lit: one for each grenade left in the gun, all with more than there are lights
+uint32_t GrenadeLights(uint32_t controller) {
+    return uint32_t(std::clamp<int>(G<int16_t>(controller + kRounds + kAimsGrenades * kRoundsSize), 0, kLights));
+}
+
+bool HoldsAims(uint32_t player) {
+    uint32_t character = player ? R32(player + kObjectAnimation) : 0;
+    int record = character ? G<int8_t>(character + kWeaponInHand) : 0;
+    return record > 0 && G<uint16_t>(kRecords + uint32_t(record) * kRecordSize + kRecordBase) == kAims;
+}
 
 // the weapon a pickup is, 0 of another object
 int PickupWeapon(uint32_t object) {
@@ -56,8 +80,10 @@ int PickupWeapon(uint32_t object) {
     return data ? G<int16_t>(data + kWeapon) : 0;
 }
 
+bool IsGlock(int weapon) { return weapon == kGlock || weapon == kGlockBursts; }
+
 d3d::Detail DetailOf(int weapon, bool own) {
-    if (weapon == kGlock18) return d3d::Detail::Marks;
+    if (IsGlock(weapon)) return d3d::Detail::Marks;
     if (weapon != kScorpion && weapon != kScorpionUnguided) return d3d::Detail::None;
     return own ? d3d::Detail::Band : d3d::Detail::BandElsewhere;
 }
@@ -97,10 +123,11 @@ game::GunLook::GunLook(X86Context& ctx, uint32_t object, uint32_t view) {
     uint32_t character = own || IsCharacter(holder) ? R32(holder + kObjectAnimation) : 0;
     int record = character ? G<int8_t>(character + kWeaponInHand) : 0;
     uint32_t share = d3d::kSteelShare;
+    if (game::IsFamas(record)) share = kFamasSteel, ours_ = true;
     for (const Steel& steel : kSteel)
-        if (record >= steel.first && record <= steel.last) share = steel.percent, ours_ = true;
+        if (record >= steel.first && record <= steel.last && !game::IsFamas(record)) share = steel.percent, ours_ = true;
     int weapon = record ? record : PickupWeapon(object);
-    DrawsGlock18(weapon != kGlock18 ? Glock18::None : record ? Glock18::Held : Glock18::Lying);
+    DrawsGlock(!IsGlock(weapon) ? Glock::None : record ? Glock::Held : Glock::Lying);
     d3d::Detail detail = DetailOf(weapon, own);
     ours_ |= detail != d3d::Detail::None;
     if (ours_) d3d::SteelShare(share, detail);
@@ -111,7 +138,7 @@ game::GunLook::GunLook(X86Context& ctx, uint32_t object, uint32_t view) {
 
 game::GunLook::~GunLook() {
     if (own_) d3d::OwnGun(false);
-    DrawsGlock18(Glock18::None);
+    DrawsGlock(Glock::None);
     if (!ours_) return;
     d3d::SteelShare(d3d::kSteelShare);
     g_light = 0;
@@ -127,4 +154,19 @@ uint32_t game::GunLightMatrix(uint32_t item, uint32_t matrix) {
         G<float>(nearer + at) = v;
     }
     return nearer;
+}
+
+// the first-person weapon's input and parts each frame, cdecl (player)
+X86_EXTERN_FUNC(__imp__sub_000BB300);
+X86_FUNC(sub_000BB300) {
+    uint32_t player = R32(ctx.esp + 4);
+    bool held = HoldsAims(player);
+    __imp__sub_000BB300(ctx, base);
+    uint32_t controller = held && HoldsAims(player) ? R32(player + kPlayerController) : 0;
+    uint32_t model = controller ? R32(controller + kControllerModel) : 0;
+    if (!model) return;
+    // they go out from the front, so the last ones are nearest to the player
+    uint32_t lit = GrenadeLights(controller);
+    for (uint32_t i = 0; i < kLights; i++)
+        kernel::CallGuest(ctx, kShowPart, {model, kFirstLight + i, i + lit >= kLights ? kLightMesh : 0, kForGood});
 }

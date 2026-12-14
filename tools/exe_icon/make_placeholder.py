@@ -1,4 +1,4 @@
-"""Draws the placeholder icon, src/common/placeholder.ico: the letters N and F cut from bars, on a night blue tile.
+"""Draws the placeholder icon, src/common/placeholder.ico: the number 007 in plain digits, gold to orange on black.
 
     python tools/exe_icon/make_placeholder.py [out.ico]
 
@@ -10,8 +10,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
-TOP, BOTTOM = (30, 42, 68), (9, 13, 24)
-LETTER_TOP, LETTER_BOTTOM = (255, 214, 120), (240, 112, 32)
+TOP, BOTTOM = (8, 6, 6), (44, 17, 4)
+DIGIT_TOP, DIGIT_BOTTOM = (255, 218, 112), (238, 88, 14)
 SCALE = 8
 
 
@@ -36,19 +36,14 @@ def draw(size):
     tile = Image.new("L", (n, n), 0)
     ImageDraw.Draw(tile).rounded_rectangle((0, 0, n - 1, n - 1), radius=6 * unit, fill=255)
 
-    letters = Image.new("L", (n, n), 0)
-    pen = ImageDraw.Draw(letters)
-    for part in (
-        shape((4, 8), (7.5, 8), (7.5, 24), (4, 24)),  # N
-        shape((4, 8), (8, 8), (16, 24), (12, 24)),
-        shape((12.5, 8), (16, 8), (16, 24), (12.5, 24)),
-        shape((19, 8), (22.5, 8), (22.5, 24), (19, 24)),  # F
-        shape((19, 8), (29, 8), (27.6, 11.5), (19, 11.5)),
-        shape((19, 14.5), (27, 14.5), (25.6, 18), (19, 18)),
-    ):
-        pen.polygon(part, fill=255)
+    digits = Image.new("L", (n, n), 0)
+    pen = ImageDraw.Draw(digits)
+    for x in (2.2, 11.7):  # 0
+        pen.rounded_rectangle(shape((x, 7.5), (x + 8.3, 24.5)), radius=4.1 * unit, fill=255)
+        pen.rounded_rectangle(shape((x + 2.8, 10.4), (x + 5.5, 21.6)), radius=1.35 * unit, fill=0)
+    pen.polygon(shape((21.2, 7.5), (30, 7.5), (30, 10.2), (25.9, 24.5), (22.8, 24.5), (26.8, 10.6), (21.2, 10.6)), fill=255)  # 7
 
-    image = Image.composite(gradient(n, LETTER_TOP, LETTER_BOTTOM), gradient(n, TOP, BOTTOM), letters)
+    image = Image.composite(gradient(n, DIGIT_TOP, DIGIT_BOTTOM), gradient(n, TOP, BOTTOM), digits)
     image.putalpha(tile)
     return image.resize((size, size), Image.LANCZOS)
 

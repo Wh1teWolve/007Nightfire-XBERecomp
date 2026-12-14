@@ -1,6 +1,12 @@
 #include "game/bones.h"
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <unordered_map>
+
 #include "common/options.h"
+#include "game/cold_breath.h"
 #include "game/fpsfixes/step.h"
 #include "game/lan_match.h"
 #include "game/pc_guns.h"
@@ -20,6 +26,7 @@ constexpr uint32_t kFreeContacts = 0x294D0;
 constexpr uint32_t kFloorWay = 8;
 constexpr uint32_t kContactNormal = 0x10;
 constexpr uint32_t kContactPosition = 0x38;
+constexpr uint32_t kContactMaterial = 0x44;  // byte, low six bits
 constexpr uint32_t kContactObject = 0x4C;
 
 }  // namespace
@@ -83,6 +90,7 @@ Hit Ray(X86Context& ctx, uint32_t object, V a, V b, uint32_t passes) {
         hit.at = G<V>(contact + kContactPosition);
         hit.normal = Unit(G<V>(contact + kContactNormal));
         hit.on = R32(contact + kContactObject);
+        hit.material = G<uint8_t>(contact + kContactMaterial) & 0x3F;
         hit.met = Finite(hit.at) && Finite(hit.normal) && Length(hit.normal) > 0.5f;
     }
     kernel::CallGuest(ctx, kFreeContacts, {scratch + kOut});
@@ -121,6 +129,46 @@ float FrameSeconds() {
 
 }  // namespace bones
 
+namespace {
+
+uint64_t NowMs() {
+    using namespace std::chrono;
+    return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+using kernel::G;
+using kernel::R32;
+
+struct Head {
+    float over = 0;
+    uint64_t at = 0;
+};
+std::unordered_map<uint32_t, Head> g_heads;  // by object
+constexpr uint64_t kHeadKept = 500;  // ms
+
+void SeeHead(uint32_t object, uint32_t instance) {
+    constexpr uint32_t kMultiplayer = 0x260018, kHead = 5;  // the bone, where the neck ends
+    constexpr float kCrown = 0.26f;
+    uint32_t parents = 0;
+    if (!R32(kMultiplayer) || !object || !instance) return;
+    uint8_t type = G<uint8_t>(object + bones::kObjectType);
+    if (type != bones::kCharacter && type != bones::kPlayer) return;
+    if (!(G<uint32_t>(instance + bones::kMade) & bones::kWorldMade) || !R32(instance + bones::kWorld)) return;
+    if (!bones::Human(instance, parents)) return;
+    bones::M head = bones::Load(R32(instance + bones::kWorld) + kHead * bones::kMatrixSize);
+    float over = head.t.y + std::max(head.r[1].y, 0.0f) * kCrown - G<float>(object + bones::kPosition + 4);
+    if (!std::isfinite(over) || std::fabs(over) > 1.5f) return;
+    g_heads[object] = {over, NowMs()};
+}
+
+}  // namespace
+
+std::optional<float> bones::HeadOver(uint32_t object) {
+    auto head = g_heads.find(object);
+    if (head == g_heads.end() || NowMs() - head->second.at > kHeadKept) return {};
+    return head->second.over;
+}
+
 // a character's pose, cdecl (object, instance, the skin's matrices too): the bones' world matrices, then the skin's
 // from them. The bones are changed in between.
 X86_EXTERN_FUNC(__imp__sub_000DD290);
@@ -133,7 +181,8 @@ X86_FUNC(sub_000DD290) {
     uint32_t instance = R32(ctx.esp + 8);
     const game::Options& o = game::Opt();
     uint32_t parents = 0;
-    bool changes = !inner && (o.feet_on_ground || o.snow || o.ragdolls || game::LanCrouch(object)) && object && instance &&
+    bool cold = game::Cold();
+    bool changes = !inner && (o.feet_on_ground || o.snow || o.ragdolls || cold || game::LanCrouch(object)) && object && instance &&
                    !(G<uint32_t>(instance + bones::kMade) & bones::kWorldMade) && bones::Human(instance, parents);
     bool arms = !inner && instance && game::PosesHeldArms(object);
     if (arms) {
@@ -153,8 +202,10 @@ X86_FUNC(sub_000DD290) {
         if (made && !game::BodyFalls(ctx, object, instance, parents)) {
             game::FeetOnGround(ctx, object, instance, parents);
             game::LeaveFootprints(ctx, object, instance);
+            if (cold) game::NoteFace(object, instance);
         }
         ctx = saved;
     }
     __imp__sub_000DD290(ctx, base);
+    if (!inner) SeeHead(object, instance);
 }

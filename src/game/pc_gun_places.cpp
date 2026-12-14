@@ -7,7 +7,7 @@
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
-// The PC version's P90 in the missions: some lie where the player can find them, and some of Drake's guards carry one.
+// The PC version's guns and the FAMAS in the missions: some lie where the player can find them, and some guards carry one.
 // A level's things are a list of records, and the second pass over it (0xA66F0), after all the level's files are
 // loaded, makes the guards and the weapons that lie about: the guards' records are changed right before it, and ours
 // are laid down right after.
@@ -34,28 +34,49 @@ struct Table {
     uint32_t first;  // the weapon the first byte is for
 } constexpr kTables[] = {{0x429B0, 0}, {0x1EB18, 1}, {0x1EE0C, 1}};
 
+enum : size_t { kP90, kMac, kMinigun, kFamas = game::kFamas };
 struct Place {
     uint32_t level;
-    float at[3], turned[3];
-    uint32_t guards_with;  // the weapon of the guards some of whom have a P90 instead
+    size_t gun;
+    uint32_t guards_with;  // the weapon of the guards some of whom have it instead; 0 for none
     uint32_t one_in;
+    uint32_t rounds;  // of the one that lies there; 0 for none
+    float at[3], turned[3];
 };
 constexpr float kOnItsSide = 1.571f;
 constexpr Place kPlaces[] = {
     // Chain Reaction: by the Delta Repeater
-    {0x0700000C, {47.35f, 8.75f, -155.0f}, {0, 0.6f, kOnItsSide}, 0x12, 4},
+    {0x0700000C, kP90, 0x12, 4, 50, {47.35f, 8.75f, -155.0f}, {0, 0.6f, kOnItsSide}},
     // Phoenix Fire: the stash with the satchels
-    {0x07000011, {15.35f, 15.05f, 5.2f}, {0, 0.6f, kOnItsSide}, 0x19, 4},
+    {0x07000011, kP90, 0x19, 4, 50, {15.35f, 15.05f, 5.2f}, {0, 0.6f, kOnItsSide}},
     // Countdown: the weapons store's table
-    {0x07000014, {-35.18f, 2.03f, 32.5f}, {0, 1.9f, kOnItsSide}, 0x14, 5},
+    {0x07000014, kP90, 0x14, 5, 50, {-35.18f, 2.03f, 32.5f}, {0, 1.9f, kOnItsSide}},
     // The Nightshift: the helicopter's seat, by the golf bag with the rocket launcher
-    {0x0700000B, {1.7f, 58.8f, 42.0f}, {0, 0.3f, kOnItsSide}, 0x19, 4},
+    {0x0700000B, kP90, 0x19, 4, 50, {1.7f, 58.8f, 42.0f}, {0, 0.3f, kOnItsSide}},
+    // Double Cross: guards alone in the first part, and by the sniper rifle in the second
+    {0x07000001, kMac, 0x12, 4, 0, {}, {}},
+    {0x07000002, kMac, 0x12, 4, 64, {-74.3f, 5.62f, 23.2f}, {0, 0.6f, kOnItsSide}},
+    // Phoenix Fire: by the SG 552 and the Desert Eagle
+    {0x07000012, kFamas, 0x19, 4, 75, {5.95f, 0.525f, 20.05f}, {0, 0.15f, kOnItsSide}},
+    // Countdown, the last before the Moon: on the floor by the crates, as it is out of reach on top of them
+    {0x07000016, kMinigun, 0, 0, 200, {3.72f, -0.075f, -133.1f}, {0, 0, kOnItsSide}},
 };
-constexpr uint32_t kRounds = 50;
 
-void LikeItsLender() {
-    for (const Table& t : kTables)
-        G<uint8_t>(t.at + game::kMissionGun - t.first) = G<uint8_t>(t.at + game::MissionGunLender() - t.first);
+// a gun fights as its lender does, and a record that is not lent as the game has it
+void LikeTheirLenders() {
+    static uint8_t own[std::size(kTables)][game::kPcGuns][2];
+    static bool kept = false;
+    for (bool back : {true, false})  // two guns may have one record, in different levels
+        for (size_t t = 0; t < std::size(kTables); t++)
+            for (size_t gun = 0; gun < game::kPcGuns; gun++)
+                for (uint32_t mode : {0u, 1u}) {
+                    if (mode && gun != kFamas) continue;
+                    const uint32_t table = kTables[t].at - kTables[t].first, record = game::MissionRecord(gun) + mode;
+                    if (back && !kept) own[t][gun][mode] = G<uint8_t>(table + record);
+                    else if (back) G<uint8_t>(table + record) = own[t][gun][mode];
+                    else if (uint32_t lender = game::MissionGunLender(gun)) G<uint8_t>(table + record) = G<uint8_t>(table + lender);
+                }
+    kept = true;
 }
 
 void ArmGuards(const Place& place, uint32_t list, uint32_t size) {
@@ -66,22 +87,23 @@ void ArmGuards(const Place& place, uint32_t list, uint32_t size) {
             uint32_t pair = r + kFixedSize + i * 8;
             if (R32(pair) != kGuardWeapon || R32(pair + 4) != place.guards_with) continue;
             if (++seen % place.one_in) continue;
-            W32(pair + 4, game::kMissionGun);
+            W32(pair + 4, game::MissionRecord(place.gun));
             armed++;
         }
         r += kFixedSize + traits * 8;
     }
-    LOGR("pc guns: %u of %u guards carry the P90", armed, seen);
+    LOGR("pc guns: %u of %u guards carry gun %u", armed, seen, uint32_t(place.gun));
 }
 
-void Lay(X86Context& ctx, const Place& place, uint32_t mesh) {
+void Lay(X86Context& ctx, const Place& place) {
     static const uint32_t at = mem::AllocSystem(sizeof place.at + sizeof place.turned);
     for (uint32_t i = 0; i < 3; i++) {
         G<float>(at + i * 4) = place.at[i];
         G<float>(at + 12 + i * 4) = place.turned[i];
     }
     kernel::CallGuest(ctx, kLayWeapon,
-                      {at, at + 12, 0, mesh, 0, game::kMissionGun, kRounds, 0, 0xFFFF, 1, 0, 0, 0});
+                      {at, at + 12, 0, game::MissionGunMesh(place.gun), 0, game::MissionRecord(place.gun), place.rounds, 0,
+                       0xFFFF, 1, 0, 0, 0});
 }
 
 }  // namespace
@@ -91,18 +113,20 @@ X86_EXTERN_FUNC(__imp__sub_000A66F0);
 X86_FUNC(sub_000A66F0) {
     uint32_t size = R32(R32(ctx.esp + 4)), list = R32(ctx.esp + 8), loaded = R32(ctx.esp + 12);
     const X86Context before = ctx;
-    uint32_t mesh = loaded && !R32(kMultiplayer) ? game::LendMissionGun(ctx) : 0;
+    if (loaded && !R32(kMultiplayer)) game::LendMissionGuns(ctx);
+    if (loaded) LikeTheirLenders();
     ctx = before;
-    const Place* place = nullptr;
-    for (const Place& p : kPlaces)
-        if (mesh && p.level == R32(kLevel)) place = &p;
-    if (mesh) LikeItsLender();
-    if (place && size > 4) ArmGuards(*place, list + 4, size - 4);
+    auto here = [&](const Place& place) {
+        return loaded && place.level == R32(kLevel) && game::MissionGunLender(place.gun);
+    };
+    for (const Place& place : kPlaces)
+        if (here(place) && place.guards_with && size > 4) ArmGuards(place, list + 4, size - 4);
     if (size > 4) game::ShareWeaponPlaces(list + 4, size - 4);
     __imp__sub_000A66F0(ctx, base);
     game::PutBackWeaponPlaces();
-    if (!place) return;
+    game::LayMoreWeapons(ctx);
     const X86Context after = ctx;
-    Lay(ctx, *place, mesh);
+    for (const Place& place : kPlaces)
+        if (here(place) && place.rounds) Lay(ctx, place);
     ctx = after;
 }

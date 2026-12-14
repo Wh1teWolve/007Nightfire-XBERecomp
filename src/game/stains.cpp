@@ -17,6 +17,7 @@
 #include <future>
 #include <list>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -230,6 +231,7 @@ struct Mesh {
 };
 std::map<uint32_t, std::shared_future<Mesh>> g_meshes;
 std::vector<uint32_t> g_to_learn;  // characters drawn with a mesh not there
+std::set<uint32_t> g_learned;      // characters whose meshes are all there, or on their way
 
 Mesh MakeMesh(const std::vector<game::SkinTriangle>& triangles) {
     Mesh out;
@@ -260,6 +262,13 @@ void LearnMeshes(X86Context& ctx, uint32_t character) {
     for (auto& [mesh, triangles] : fresh) {
         g_meshes[mesh] = std::async(std::launch::async, MakeMesh, std::move(triangles)).share();
     }
+    g_learned.insert(character);
+}
+
+// a mesh still being worked out is not waited for in the middle of a frame
+bool Learned(uint32_t mesh) {
+    auto it = g_meshes.find(mesh);
+    return it == g_meshes.end() || it->second.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
 }
 
 Stain* StainOf(uint32_t object, uint32_t mesh, uint32_t group, uint8_t layer) {
@@ -400,15 +409,18 @@ struct Painting {
     std::vector<game::SkinTriangle> triangles;
 };
 std::deque<Painting> g_paintings;
-save::Keep g_keep{g_stains, g_free, g_made, g_meshes, g_to_learn, g_paintings};
+uint32_t g_level = 0;  // the level start these belong to
+save::Keep g_keep{g_stains, g_free, g_made, g_meshes, g_to_learn, g_learned, g_paintings, g_level};
 
 void PaintSome() {
     using Clock = std::chrono::steady_clock;
     constexpr auto kSpare = std::chrono::microseconds(1000);
-    constexpr size_t kMostWaiting = 24;  // wounds: past these the oldest are done at once
-    auto end = Clock::now() + kSpare;
-    while (!g_paintings.empty() && (Clock::now() < end || g_paintings.size() > kMostWaiting)) {
+    constexpr size_t kMany = 12, kMostWaiting = 64;  // wounds: past the first they get twice the time, past these the oldest go
+    while (g_paintings.size() > kMostWaiting) g_paintings.pop_front();
+    auto end = Clock::now() + (g_paintings.size() > kMany ? 2 * kSpare : kSpare);
+    while (!g_paintings.empty() && Clock::now() < end) {
         Painting& p = g_paintings.front();
+        if (!p.triangles.empty() && !Learned(p.triangles.back().mesh)) return;
         if (p.triangles.empty()) {
             g_paintings.pop_front();
             continue;
@@ -437,14 +449,14 @@ void Paint(X86Context& ctx, uint32_t character, V at, V out, float reach) {
 
 // a level's start, a restart too, frees the last one's characters; the next are at the same addresses
 void ForgetLastLevel() {
-    static uint32_t last = 0;
     uint32_t level = game::LevelStarts();
-    if (level != last) {
+    if (level != g_level) {
         game::ForgetAllStains();
         g_meshes.clear();
         g_to_learn.clear();
+        g_learned.clear();
     }
-    last = level;
+    g_level = level;
 }
 
 }  // namespace
@@ -453,7 +465,7 @@ void game::StainCharacter(X86Context& ctx, uint32_t character, const Wound& woun
     constexpr float kEntry = 0.15f, kExit = 0.22f;
     if (!character) return;
     ForgetLastLevel();
-    LearnMeshes(ctx, character);
+    if (!g_learned.contains(character)) LearnMeshes(ctx, character);
     Paint(ctx, character, From(wound.at), Unit(From(wound.normal)), kEntry);
     if (wound.through) Paint(ctx, character, From(wound.exit), Unit(From(wound.shot)), kExit);
 }
@@ -477,6 +489,7 @@ void game::ForgetAllStains() {
 void game::MoveStains(uint32_t from, uint32_t to) {
     ForgetStains(to);
     std::erase(g_to_learn, from);
+    g_learned.erase(from);
     for (Painting& p : g_paintings) {
         if (p.object == from) p.object = to;
     }
@@ -486,6 +499,7 @@ void game::MoveStains(uint32_t from, uint32_t to) {
 }
 
 void game::ForgetStains(uint32_t object) {
+    g_learned.erase(object);
     std::erase(g_to_learn, object);
     std::erase_if(g_paintings, [object](const Painting& p) { return p.object == object; });
     std::erase_if(g_stains, [object](const Stain& s) {

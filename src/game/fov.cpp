@@ -259,6 +259,32 @@ namespace {
 
 using GuestFn = void (*)(X86Context&, uint8_t*);
 
+// Contact shadows are cast by people, bodies and loose things: not by the level, its doors, or what just stands in it.
+class Casting {
+public:
+    Casting(uint32_t object, bool figure) {
+        constexpr uint32_t kObjectType = 0xDB;  // byte
+        constexpr uint8_t kStill = 1;           // up to it: scenery
+        constexpr uint8_t kDoor = 0x1C;
+        if (!game::Opt().contact_shadows || on_) return;
+        uint8_t type = G<uint8_t>(object + kObjectType);
+        if (type == kDoor || (!figure && type <= kStill)) return;
+        own_ = on_ = true;
+        d3d::CastsShadows(true);
+    }
+    ~Casting() {
+        if (!own_) return;
+        on_ = false;
+        d3d::CastsShadows(false);
+    }
+    Casting(const Casting&) = delete;
+    Casting& operator=(const Casting&) = delete;
+
+private:
+    static inline bool on_ = false;  // a figure draws what it holds
+    bool own_ = false;
+};
+
 // a model draw (object, view, ...) from a view's object lists (0xDA890)
 void DrawModel(X86Context& ctx, uint8_t* base, GuestFn original) {
     int index = ModelView(R32(ctx.esp + 4));
@@ -281,7 +307,10 @@ X86_FUNC(sub_00016C20) {
     bool marked = game::MarksCharacters() || game::MarksSurfaces();
     if (marked) d3d::MarkCharacters(true);
     game::BeginHeldGun(ctx, R32(ctx.esp + 4));
-    DrawModel(ctx, base, __imp__sub_00016C20);
+    {
+        Casting casting(R32(ctx.esp + 4), true);
+        DrawModel(ctx, base, __imp__sub_00016C20);
+    }
     game::EndHeldGun();
     if (marked) d3d::MarkCharacters(false);
 }
@@ -294,6 +323,7 @@ X86_FUNC(sub_000DA750) {
     }
     if (game::HidesPart(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
     game::BeginHeldPart(ctx, R32(ctx.esp + 4));
+    Casting casting(R32(ctx.esp + 4), false);
     DrawModel(ctx, base, __imp__sub_000DA750);
     game::EndHeldGun();
 }
@@ -302,6 +332,7 @@ X86_EXTERN_FUNC(__imp__sub_00068930);
 X86_FUNC(sub_00068930) {
     if (game::HidesPart(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
     game::BeginHeldPart(ctx, R32(ctx.esp + 4));
+    Casting casting(R32(ctx.esp + 4), false);
     DrawModel(ctx, base, __imp__sub_00068930);
     game::EndHeldGun();
 }

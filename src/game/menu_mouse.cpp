@@ -9,13 +9,15 @@
 #include "common/mouse_keyboard.h"
 #include "core/log.h"
 #include "game/achievements_screen.h"
+#include "game/bots_screen.h"
 #include "game/cheats_screen.h"
 #include "game/code_page.h"
+#include "game/driving_start.h"
 #include "game/lan_screen.h"
 #include "game/main_menu.h"
 #include "game/name_entry.h"
 #include "game/options_label.h"
-#include "game/paris_drive.h"
+#include "game/weapon_sets.h"
 #include "xdk/hle.h"
 
 // The game's menus run on a pointer of their own: each page update (0x95A80) first focuses the widget under the
@@ -229,9 +231,10 @@ void SelectRow(X86Context& ctx, uint32_t list, int py, bool click) {
     if (height <= 0.0f) return;
     uint32_t style = kernel::CallGuest(ctx, kStyleOf, {list});
     int pad = style ? G<int16_t>(style + kStylePadTop) : 0;
-    if (int at = game::ParisDriveRowsAt(list); at >= 0) pad = at;
     int shown = int(std::floor(float(py - r.y - pad) / height));
     int row = int(R32(list + kListTop)) + shown;
+    if (int at = game::DrivingRowAt(list, py); at >= 0) row = shown = at;
+    if (int at = game::BotRowAt(list, py); at >= 0) row = shown = at;
     if (shown < 0 || shown >= int(R32(list + kListVisible)) || row >= int(R32(list + kListRows))) return;
     if (row < int(R32(list + kListFirstRow))) return;
     if (!click && list == last_list && row == last_row) return;
@@ -239,7 +242,7 @@ void SelectRow(X86Context& ctx, uint32_t list, int py, bool click) {
     last_row = row;
     // a pick past the counted rows selects none, and 0x34 then walks off the end of the rows
     int pick = CountedRow(list, row);
-    if (game::CheatHeading(list, pick)) return;
+    if (game::CheatHeading(list, pick) || game::BotRowShut(list, pick) || game::LanPassed(list, pick)) return;
     int was = int(kernel::CallGuest(ctx, kPostMessage, {list, kSelectedRow, 0, 0}));
     kernel::CallGuest(ctx, kPostMessage, {list, kSelectRow, uint32_t(pick), 0});
     // the sound the scrollbar plays for a dpad step up or down (0x97BE0)
@@ -308,7 +311,9 @@ void Point(X86Context& ctx, uint32_t record, uint32_t page) {
     int py = y - p.y;
     if (game::PointAtAchievementsBar(ctx, page, px, py, down, click)) return;
     if (game::PointAtCheatsBar(ctx, page, px, py, down, click)) return;
-    if (game::PointAtLanOption(ctx, page, px, py, click)) return;
+    if (game::PointAtLanOption(ctx, page, px, py, down, click)) return;
+    if (game::PointAtBotArrows(ctx, page, px, py, click)) return;
+    if (game::PointAtDrivingArrows(ctx, page, px, py, click)) return;
     if (!moved && !click) return;
     // Coming onto a carousel row brings the item it shows then into the band; the pointer stays. A click accepts the
     // band's.
@@ -360,10 +365,12 @@ X86_FUNC(sub_00095A80) {
     }
     __imp__sub_00095A80(ctx, base);
     if (current) game::UpdateCheatsScreen(ctx, record, input);
+    if (current) game::UpdateBotsScreen(ctx, record, input);
     if (current) game::UpdateCodePage(ctx, record);
+    if (current && R32(record + kRecordPage) == page) game::UpdateWeaponSetKeys(ctx, record, page, input);
+    if (current) game::UpdateDrivingStart(ctx, record, input);
     if (!input || !current) return;
     game::UpdateLanScreen(ctx, record);
-    game::UpdateParisDrive(ctx, record);
 }
 
 // as the records hold it: a menu run on the right button's back missed the pause page for a frame

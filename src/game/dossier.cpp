@@ -37,7 +37,6 @@ struct Weapon {
     const char* picture;  // null for that of the row
     int gun;            // of pc_guns.h, -1 for the console's
 } constexpr kWeapons[] = {
-    {kGlock, "Glock 18 Auto", "Fully automatic sidearm with an 18-round clip. Hits harder than the Glock 17.", "dossier_glock18", -1},
     {kMagnum, "Desert Eagle .50", "Magnum handgun firing .50 rounds. Twice the damage of the .357 model, but only a 7-round clip.",
      "dossier_eagle50", -1},
     {kStorm, nullptr, "Fully automatic machine pistol with a silencer and a 32-round clip.", "dossier_mp9s", 1},
@@ -47,6 +46,7 @@ struct Weapon {
     {kSamurai, nullptr, "Rotary machine gun fed by a 100-round box. Devastating sustained fire, but slow to reload.", "dossier_minigun", 2},
 };
 constexpr uint32_t kCount = uint32_t(std::size(kWeapons));
+constexpr uint32_t kGlockPicture = kFirstPicture + kCount;  // of the Glock 17 as glock.h has it, in place of the game's
 
 bool Here(const Weapon& weapon) {
     if (weapon.gun < 0) return true;
@@ -68,7 +68,8 @@ Rows Ready() {
             std::memcpy(&G<uint8_t>(to), &G<uint8_t>(from), kRowSize);
             return to;
         };
-        add();
+        uint32_t shown = add();
+        if (own == kGlock) W32(shown, kGlockPicture);
         if (own == 0) {
             uint32_t name = R32(from + 4), row = add();
             const Pistol& other = name == kP99.name || name == kGoldP99 ? kPpk : kP99;
@@ -107,10 +108,14 @@ uint32_t game::DossierText(uint32_t id) {
 }
 
 const char* game::DossierPicture(uint32_t id) {
+    if (id == kGlockPicture) return "dossier_glock";
     return id >= kFirstPicture && id < kFirstPicture + kCount ? kWeapons[id - kFirstPicture].picture : nullptr;
 }
 
-uint32_t game::DossierHostPicture(uint32_t id) { return R32(kRows + kWeapons[id - kFirstPicture].after * kRowSize); }
+uint32_t game::DossierHostPicture(uint32_t id) {
+    uint32_t row = id == kGlockPicture ? kGlock : kWeapons[id - kFirstPicture].after;
+    return R32(kRows + row * kRowSize);
+}
 
 // what happens to the list of weapons, cdecl (page, list, ?, event): the game's own, over our rows
 X86_EXTERN_FUNC(__imp__sub_00086AD0);

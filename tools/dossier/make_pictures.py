@@ -3,10 +3,9 @@
     python tools/dossier/make_pictures.py [--assets DIR] [--xray DIR]
 
 Each goes on the green dial of the game's own pictures, which is found by what those have in common: the guns of the
-.pcg files in the xray folder (tools/xray, tools/famas) from their models, the Glock 18 Auto from the game's Glock with
-its own parts, the second Desert Eagle from the first one's picture. Writes dossier_*.xrp beside them, in resources/xray, where
-nightfire.exe looks for them (src/game/dossier.cpp). They are the games' art: they stay out of git, and only your own
-build has them.
+.pcg files in the xray folder (tools/xray, tools/famas) from their models, the Glock 17 from the game's Glock with
+its own parts, the second Desert Eagle from the first one's picture. Writes dossier_*.xrp beside them, in resources/xray, where nightfire.exe looks for them (src/game/dossier.cpp). They are the
+games' art: they stay out of git, and only your own build has them.
 """
 import argparse
 import io
@@ -23,7 +22,7 @@ REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
 sys.path[:0] = [os.path.join(REPO, "tools", "wheel_icons", "game"), os.path.join(REPO, "tools", "xray"),
                 os.path.join(REPO, "tools", "famas")]
 import game_icons  # noqa: E402
-import glock18  # noqa: E402
+import glock  # noqa: E402
 import make_famas  # noqa: E402
 import make_xray  # noqa: E402
 
@@ -168,15 +167,15 @@ def picture_of(w, h, data):
     return np.asarray(Image.open(io.BytesIO(dds + data[:w * h // 2])).convert("RGB")).astype(float)
 
 
-class Glock18(Gun):
-    """The game's Glock with the parts src/game/glock18.cpp gives it."""
+class Glock(Gun):
+    """The game's Glock with the parts src/game/glock.cpp gives it."""
 
     def __init__(self, assets):
-        game_icons.MODELS = {"glock18": (*GLOCK, 1, (), 0)}
-        path, at = game_icons.find_models(assets)["glock18"][:2]
+        game_icons.MODELS = {"glock": (*GLOCK, 1, (), 0)}
+        path, at = game_icons.find_models(assets)["glock"][:2]
         b = open(path, "rb").read()
         mesh = make_famas.Mesh(b, at)
-        blocks, looks, low, by = glock18.shape()
+        blocks, looks, low, by = glock.shape()
         places = mesh.places.copy()
         places[places[:, 1] < low] += by
         self.places = np.concatenate([places, blocks.reshape(-1, 3)])
@@ -234,7 +233,7 @@ def main():
     game_icons.make_blob(os.path.join(args.assets, "default.xbe"))
     own = menu_pictures(args.assets)
     dial = empty_dial(own.values())
-    made = {"eagle50": blackened(own[EAGLE], dial), "glock18": on_dial(dial, *Glock18(args.assets).drawn(*GLOCK_LIES))}
+    made = {"eagle50": blackened(own[EAGLE], dial), "glock": on_dial(dial, *Glock(args.assets).drawn(*GLOCK_LIES))}
     for name, lies in GUNS.items():
         path = os.path.join(args.xray, name + ".pcg")
         if os.path.exists(path):

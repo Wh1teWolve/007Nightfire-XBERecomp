@@ -80,7 +80,8 @@ struct One {
     Copy copy;
 };
 One g_all[kMost];
-save::Keep g_keep{g_all};
+uint32_t g_level = 0;  // the level start these belong to
+save::Keep g_keep{g_all, g_level};
 
 One* OfCopy(uint32_t object) {
     for (One& one : g_all) {
@@ -165,9 +166,8 @@ void DiedAgain(One& one) {
 }  // namespace
 
 void game::UpdateMatchBodies(X86Context&) {
-    static uint32_t last = 0;
-    bool fresh = LevelStarts() != last;
-    last = LevelStarts();
+    bool fresh = LevelStarts() != g_level;
+    g_level = LevelStarts();
     if (fresh || !R32(kMultiplayer)) {
         ForgetAll();
         return;

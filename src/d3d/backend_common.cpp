@@ -279,7 +279,28 @@ double PerfMs(PerfClock::time_point t) {
 
 bool CaptureOn() { return logx::kVerbose; }
 
+static Perf g_perf_was;  // at the frame before
+
+// a frame far longer than the rest, and what it spent its time on
+void LogHitch() {
+    constexpr double kLong = 25;
+    static PerfClock::time_point last = PerfClock::now();
+    Perf& was = g_perf_was;
+    double took = PerfMs(last);
+    last = PerfClock::now();
+    const Perf& p = g_perf;
+    if (took > kLong) {
+        LOGR("perf: a frame of %.0f ms: compile %.1f (%llu shaders), pipelines %.1f (%llu), pack images %.1f, "
+             "textures %.1f (%llu), read-backs %.1f, GPU %.1f, swap %.1f",
+             took, p.compile - was.compile, (unsigned long long)(p.shaders - was.shaders), p.pso - was.pso,
+             (unsigned long long)(p.psos - was.psos), p.pack - was.pack, p.texup - was.texup,
+             (unsigned long long)(p.texups - was.texups), p.sync - was.sync, p.wait - was.wait, p.swap - was.swap);
+    }
+    was = p;
+}
+
 void LogPerf() {
+    LogHitch();
     static PerfClock::time_point perf_start = PerfClock::now();
     static uint64_t tsc_start = __rdtsc();
     static uint64_t perf_frames = 0;
@@ -312,7 +333,7 @@ void LogPerf() {
              p.sig_bytes / n / 1048576.0, p.texups / n, p.texup_bytes / n / 1048576.0, p.newtex / n,
              p.targets / n, p.rtups / n, p.shrinks / n, p.syncs / n, p.lates / n,
              (unsigned long long)p.shaders, (unsigned long long)p.psos);
-        g_perf = Perf{};
+        g_perf = g_perf_was = Perf{};
         perf_start = PerfClock::now();
         tsc_start = __rdtsc();
         perf_frames = 0;
@@ -454,6 +475,62 @@ RECT ScaledViewportRect(const Viewport& v, const TargetBase& rt) {
     LONG x1 = std::clamp<LONG>(LONG((v.x + v.w) * sx), 0, w);
     LONG y1 = std::clamp<LONG>(LONG((v.y + v.h) * sy), 0, h);
     return {x0, y0, x1, y1};
+}
+
+RECT BloomPart(const RECT& view, int level) {
+    if (level < 0) return view;
+    return {0, 0, LONG(BloomSide(uint32_t(view.right - view.left), level)),
+            LONG(BloomSide(uint32_t(view.bottom - view.top), level))};
+}
+
+std::array<float, kBloomConstants> BloomConstants(const RECT& view, uint32_t w, uint32_t h, int from, float share) {
+    RECT part = BloomPart(view, from);
+    float x = 1.0f / float(BloomSide(w, from)), y = 1.0f / float(BloomSide(h, from));
+    return {x, y, kBloomFrom, share, float(part.left) * x, float(part.top) * y,
+            float(part.right - part.left) * x, float(part.bottom - part.top) * y};
+}
+
+void SceneViews::Add(uint32_t id, const Viewport& v) {
+    for (auto& [known, viewport] : views_) {
+        if (known != id) continue;
+        viewport = v;
+        return;
+    }
+    views_.emplace_back(id, v);
+}
+
+std::vector<RECT> SceneViews::In(const TargetBase& rt) const {
+    auto holds = [](const RECT& a, const RECT& b) {
+        return a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom;
+    };
+    std::vector<RECT> out;
+    for (const auto& [id, viewport] : views_) {
+        RECT r = ScaledViewportRect(viewport, rt);
+        if (r.right <= r.left || r.bottom <= r.top) continue;
+        if (std::ranges::any_of(out, [&](const RECT& o) { return holds(o, r); })) continue;
+        std::erase_if(out, [&](const RECT& o) { return holds(r, o); });
+        out.push_back(r);
+    }
+    return out;
+}
+
+std::vector<RECT> SceneViews::Covering(const TargetBase& rt) const {
+    std::vector<RECT> out = In(rt);
+    uint64_t covered = 0;
+    for (const RECT& r : out) covered += uint64_t(r.right - r.left) * uint64_t(r.bottom - r.top);
+    if (covered < uint64_t(rt.w) * rt.h) out.insert(out.begin(), RECT{0, 0, LONG(rt.w), LONG(rt.h)});
+    return out;
+}
+
+std::array<float, 8> SmaaConstants(const RECT& view, uint32_t w, uint32_t h) {
+    float x = 1.0f / float(w), y = 1.0f / float(h);
+    return {x, y, float(w), float(h), (float(view.left) + 0.5f) * x, (float(view.top) + 0.5f) * y,
+            (float(view.right) - 0.5f) * x, (float(view.bottom) - 0.5f) * y};
+}
+
+std::array<float, kTaaConstants> TaaConstants(const float jitter[2], const TargetBase& rt, bool reset, const RECT& view) {
+    return {jitter[0] / float(rt.w), jitter[1] / float(rt.h), reset ? 1.0f : 0.0f, 0,
+            float(view.left), float(view.top), float(view.right), float(view.bottom)};
 }
 
 RECT VisionRect(const uint8_t* vision, const TargetBase& rt) {
@@ -721,15 +798,16 @@ void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_
     k.ao_mark = 1;
     k.sten = 1;
     k.sfunc = kStencilAlways;
-    k.swmask = kAoCharacterBit | kSurfaceBits;
+    k.swmask = kCastsBit | kAoCharacterBit | kSurfaceBits;
     k.sfail = kStencilKeep;
     k.szfail = kStencilKeep;
     k.spass = kStencilReplace;
 }
 
-uint32_t MarkRef(bool character, uint32_t surface) {
+uint32_t MarkRef(bool character, bool casts, uint32_t surface) {
     if (surface > uint32_t(surfaces::Kind::Metal)) surface = 0;  // no bits for these
-    return character ? kAoCharacterBit : (surface << kSurfaceShift) & kSurfaceBits;
+    uint32_t mark = character ? kAoCharacterBit : (surface << kSurfaceShift) & kSurfaceBits;
+    return casts ? mark | kCastsBit : mark;
 }
 
 const std::string& AoHlsl(bool ms) {
@@ -1529,11 +1607,12 @@ const char* CasHlsl() {
     return hlsl.c_str();
 }
 
-void CasConstants(float shift_x, float shift_y, float out[kCasConstants]) {
+void CasConstants(float shift_x, float shift_y, const RECT& view, float out[kCasConstants]) {
     // AMD's default sharpness, the least ringing
     constexpr float kSharpness = 0.0f;
     // const1 as bits: -1 / lerp(8, 5, sharpness), its half pair unused, then 8
-    const float p[kCasConstants] = {-1.0f / std::lerp(8.0f, 5.0f, kSharpness), 0, 8, 0, shift_x, shift_y, 0, 0};
+    const float p[kCasConstants] = {-1.0f / std::lerp(8.0f, 5.0f, kSharpness), 0, 8, 0, shift_x, shift_y, 0, 0,
+                                    float(view.left), float(view.top), float(view.right), float(view.bottom)};
     std::copy(p, p + kCasConstants, out);
 }
 

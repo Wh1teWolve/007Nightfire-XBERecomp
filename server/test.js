@@ -26,6 +26,20 @@ let host = open("/host", mine);
 const code = (await host.next()).split(" ")[1];
 assert.match(code, /^[A-Z]{8}$/);
 
+const games = async (version = "1") => {
+  await new Promise((done) => setTimeout(done, 3200)); // the list is kept for three seconds
+  const answer = await fetch(base.replace(/^ws/, "http") + "/games", { headers: { "X-Version": version } });
+  const [head, ...lines] = (await answer.text()).trimEnd().split("\n");
+  assert.equal(head, `games ${lines.length}`);
+  return lines.filter((line) => line.startsWith(code));
+};
+assert.deepEqual(await games(), []); // not unless the host says so
+host.send("list 9 1 2 3 4 0 Bond"); // more players than there may be
+host.send("list 2 1 2 3 4 0 Bond\nXXXXXXXX 1 1 1 1 1 0 Fake");
+host.send("list 2 536870913 117440550 0 3 0 J\u00e4ger 7");
+assert.deepEqual(await games(), [`${code} 2 536870913 117440550 0 3 0 J\u00e4ger 7`]);
+assert.deepEqual(await games("2"), []);
+
 const a = open(`/join/${code}`, theirs), b = open(`/join/${code}`, theirs);
 assert.equal(await a.next(), "joined");
 assert.equal(await b.next(), "joined");
@@ -52,6 +66,7 @@ assert.deepEqual(await open(`/host/${code}`, { ...mine, "X-Key": "f".repeat(32) 
 
 // the host loses its connection and comes back to the same room
 host.close();
+assert.deepEqual(await games(), []);
 host = open(`/host/${code}`, mine);
 assert.equal(await host.next(), `code ${code}`);
 assert.deepEqual([await host.next(), await host.next()].sort(), [`here ${number} token-a 1.2.3.4:5`, `here ${other} token-b`].sort());

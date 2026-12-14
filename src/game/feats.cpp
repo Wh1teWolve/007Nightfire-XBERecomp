@@ -12,6 +12,7 @@
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
 #include "game/lan_match.h"
+#include "game/match_stats.h"
 #include "game/pc_guns.h"
 #include "game/pc_maps.h"
 #include "game/photo_mode.h"
@@ -254,6 +255,7 @@ void WatchMoments(uint32_t level) {
 X86_EXTERN_FUNC(__imp__sub_00031F80);
 X86_FUNC(sub_00031F80) {
     uint32_t who = R32(ctx.esp + 4), blast = R32(ctx.esp + 8), player = R32(kPlayer);
+    if (who && blast) game::StatsBlast(R32(blast + kBlastShooter), who);
     if (!game::LanMayHurt(who, 0)) return kernel::Return(ctx, 0, 0);
     if (blast && player && R32(blast + kBlastShooter) == player && Target(who)) {
         uint32_t frame = R32(game::kFrameCount);
@@ -360,7 +362,12 @@ void game::SawDrawn(uint32_t mesh, uint32_t object) {
 }
 
 void game::FeatsFrame() {
+    constexpr uint32_t kType = 0xDB;
+    constexpr uint8_t kAlive = 3, kDead = 0x12;
     uint32_t player = R32(kPlayer);
+    // as a level ends he is freed some frames before he is forgotten
+    uint8_t type = player ? G<uint8_t>(player + kType) : 0;
+    if (type != kAlive && type != kDead) player = 0;
     if (!player) g_hits.clear();
     uint32_t state = player ? R32(player + kPlayerState) : 0;
     WatchForDeath(state, state ? G<float>(state + kHealth) : 0);
@@ -368,7 +375,7 @@ void game::FeatsFrame() {
     if (PhotoActive() && ScreenshotJustSaved()) Achieve("say_cheese");
     if (R32(kMultiplayer)) {
         uint32_t level = R32(kLevel), pc_map = PcMapNumber();
-        if (player && level != kMenusLevel) CountOnce("world_is_not_enough", pc_map ? pc_map : level);
+        if (player && level != kMenusLevel && !OnCustomMap()) CountOnce("world_is_not_enough", pc_map ? pc_map : level);
         return;
     }
     WatchMoments(player ? R32(kLevel) : 0);

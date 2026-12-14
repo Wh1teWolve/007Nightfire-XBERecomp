@@ -1,7 +1,8 @@
 #pragma once
 
 // The heat haze, after kAoHlsl and kSurfaceHlsl. more[0].x: seconds; from [1] fog.w spots, two each: the place in the
-// view and its radius, then how strong and a seed (common/heat_haze.cpp)
+// view and its radius, then how strong, a seed and whether it shows on a surface alone
+// (common/heat_haze.cpp)
 namespace gpu {
 
 inline constexpr const char* kHazeHlsl = R"(
@@ -20,6 +21,7 @@ float4 haze(float4 pos : SV_Position) : SV_Target {
     for (int i = 0; i < int(fog.w); i++) {
         float4 s = more[1 + i * 2], how = more[2 + i * 2];
         if (s.z < 0.1 || z < s.z - s.w) continue;
+        if (how.z > 0 && abs(View(ToPixel(s.xyz)).z - s.z) > 0.15 + s.z * 0.03) continue;
         float size = s.w / s.z / proj.y * 0.5 * vp.w;  // its radius in pixels
         float2 q = (pos.xy - ToPixel(s.xyz)) / size;
         // a column of hot air, taller than wide, standing on the fire

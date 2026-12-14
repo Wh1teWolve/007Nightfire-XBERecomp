@@ -2,8 +2,12 @@
   "name": "nightfire-online",
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",
-  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "DIRECTORY", "class_name": "Directory" }] },
   // new connections from one address, so that codes cannot be guessed
-  "ratelimits": [{ "name": "ASKS", "namespace_id": "1", "simple": { "limit": 20, "period": 60 } }],
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+  // and looks at the list of games, which a game on that page takes every eight seconds
+  "ratelimits": [
+    { "name": "ASKS", "namespace_id": "1", "simple": { "limit": 20, "period": 60 } },
+    { "name": "LOOKS", "namespace_id": "2", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Directory"] }]
 }

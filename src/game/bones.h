@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 #include "xdk/hle.h"
 
@@ -74,6 +75,7 @@ struct Hit {
     V at;
     V normal = kUp;
     uint32_t on = 0;  // the object met, none for the level itself
+    uint8_t material = 0;  // none for a level's invisible lid and its sky
 };
 inline constexpr uint32_t kFloorPasses = 0x0C;  // a player's floor
 inline constexpr uint32_t kLevelOnly = 0x90;    // past objects and the rooms' furnishings
@@ -82,6 +84,9 @@ Hit Ray(X86Context& ctx, uint32_t object, V a, V b, uint32_t passes = kFloorPass
 // true for an instance with the human skeleton; parents has a byte a bone, kNoParent in its low 7 bits for none
 bool Human(uint32_t instance, uint32_t& parents);
 inline uint32_t Parent(uint32_t parents, uint32_t bone) { return G<uint8_t>(parents + bone) & 0x7Fu; }
+
+// how far the top of a character's head was over its middle as last drawn; none when that is a while ago
+std::optional<float> HeadOver(uint32_t object);
 
 // seconds of play this frame, none while the game is paused
 float FrameSeconds();

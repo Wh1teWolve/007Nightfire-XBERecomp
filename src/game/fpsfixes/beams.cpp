@@ -1,6 +1,7 @@
 #include <array>
 #include <unordered_map>
 
+#include "common/heat_haze.h"
 #include "common/save_keep.h"
 #include "game/fpsfixes/step.h"
 #include "kernel/memory.h"
@@ -60,12 +61,28 @@ bool UpdateHeld(double& seconds, uint32_t& counted_frame) {
     return seconds + kSlack < kConsoleFrame;
 }
 
+// the air shimmers a little where a player's laser watch burns
+void HeatHit(uint32_t character, const Vector& hit) {
+    constexpr uint32_t kPlayers = 4, kPlayerObjects = 0x1F6654, kController = 0xBC, kCharacter = 0xB8;
+    constexpr uint32_t kPlayerIndex = 0x8DE, kWeaponInHand = 0x52;  // signed bytes
+    constexpr int kWatch = 0x4E, kStrongWatch = 0x4F;
+    int player = G<int8_t>(character + kPlayerIndex);
+    for (uint32_t i = 0; i < kPlayers; i++) {
+        uint32_t object = R32(kPlayerObjects + i * 4);
+        if (!object || R32(object + kController) != character) continue;
+        uint32_t held = R32(object + kCharacter);
+        int weapon = held ? G<int8_t>(held + kWeaponInHand) : 0;
+        if (weapon == kWatch || weapon == kStrongWatch) game::HeatMark(player, {hit[0], hit[1], hit[2]});
+    }
+}
+
 void RedrawLaser(X86Context& ctx, uint32_t character, const Shot& shot) {
     uint32_t hit = HitScratch();
     for (uint32_t i = 0; i < shot.hit.size(); i++) G<float>(hit + i * 4) = shot.hit[i];
     g_redrawing = true;
     kernel::CallGuest(ctx, kDrawLaser, {character, hit});
     g_redrawing = false;
+    HeatHit(character, shot.hit);
 }
 
 void ShowLightning(X86Context& ctx, uint32_t character, const Shot& shot) {
@@ -85,6 +102,7 @@ X86_FUNC(sub_000B8260) {
     Shot shot{.frame = R32(game::kFrameCount)};
     shot.hit = {G<float>(hit), G<float>(hit + 4), G<float>(hit + 8)};
     g_shots[character] = shot;
+    HeatHit(character, shot.hit);
 }
 
 // a stunner shot's chain, cdecl (character data, hit point)

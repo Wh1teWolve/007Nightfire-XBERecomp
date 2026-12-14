@@ -41,6 +41,7 @@ struct Rules {
     std::array<uint32_t, 6> weapons;  // for the sets the game keeps as Random, the last 0 but for Custom
     uint32_t tight_movement;
     uint32_t radar;
+    uint32_t gun_game;    // the mode, which the options have as Arena
     uint32_t pc_content;  // what everyone must have of it, by game::PcContent's bits
 };
 
@@ -70,11 +71,20 @@ struct Event {
     uint8_t data[0x40];  // a hit's record; a shot's origin, direction and sound
 };
 
-struct Game {  // found on the network
-    std::string host, map;
-    uint32_t players = 0;
+constexpr uint32_t kGunGame = 1000;  // for a mode, which the game itself has as Arena
+
+struct About {  // a match, for who may want to join it
+    uint32_t players = 0;     // people
+    uint32_t mode = 0, level = 0, pc_map = 0;  // as the game's block and Rules have them, 0 not chosen yet
+    uint32_t pc_content = 0;  // Rules'
+    uint32_t playing = 0;
+};
+struct Game {  // found on the network, or with a code in the online list
+    std::string host, map;  // the map's name only from the network
+    About about;
     uint32_t ip = 0;
     uint16_t port = 0;
+    std::string code;
 };
 
 constexpr uint16_t Key(uint8_t peer, uint8_t local) { return uint16_t(peer << 8 | local); }
@@ -89,13 +99,13 @@ int64_t Clock();   // the host's, ms
 void Host();
 void Join(uint32_t ip, uint16_t port);
 // the same over the internet, with a code for the others to join by (src/common/online.h)
-void HostOnline();
+void HostOnline(bool listed);  // where everyone finds it, and then no PC is told where this one is
 void JoinOnline(const std::string& code);
 bool Online();
 void Leave();
 
 void Search(bool on);
-std::vector<Game> Games();
+std::vector<Game> Games();  // those of the network first
 
 // what this copy tells the others, kept up by the game each frame
 void SetPlayers(const std::vector<Player>& players);  // the host's computer players with its own

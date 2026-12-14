@@ -10,6 +10,8 @@
 namespace {
 
 using namespace game::hud;
+using kernel::G;
+using kernel::R32;
 using game::Picture;
 
 constexpr float kDegrees = 57.29578f;
@@ -179,4 +181,17 @@ const game::hud::Atlas& game::hud::AtlasFor(int unit, bool large) {
     auto it = g_atlases.find(size);
     if (it == g_atlases.end()) it = g_atlases.emplace(size, MakeAtlas(unit, large)).first;
     return it->second;
+}
+
+uint32_t game::hud::AnyTexture() {
+    constexpr uint32_t kTextures = 0x2CC400, kTextureSize = 0x24, kMostTextures = 0x400;
+    constexpr uint32_t kSizes = 4, kInTexels = 0x0A;  // two words each
+    constexpr uint32_t kTextureSet = 0x2C6F84, kItemSizes = 0x28;
+    for (uint32_t i = 1; i < kMostTextures; i++) {
+        uint32_t at = kTextures + i * kTextureSize;
+        if (!R32(at) || !G<uint16_t>(at + kSizes) || !G<uint16_t>(at + kSizes + 2) || G<uint16_t>(at + kInTexels)) continue;
+        kernel::W32(kTextureSet, i);
+        return at + kSizes - kItemSizes;
+    }
+    return 0;
 }

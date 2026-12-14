@@ -169,6 +169,8 @@ public:
         return it == used_.end() ? 0 : it->second;
     }
 
+    const std::map<uint32_t, uint32_t>& Taken() const { return used_; }
+
     uint64_t Used() const {
         uint64_t n = 0;
         for (auto& u : used_) n += u.second;
@@ -430,7 +432,7 @@ struct Snapshot {
     std::vector<Run> runs;
     std::vector<uint8_t> bytes;
     std::vector<uint8_t> committed;
-    Ranges contig, system, stacks, user;
+    Ranges contig, system, host, stacks, user;
     std::map<uint32_t, uint32_t> stack_tops;
     std::map<uint32_t, Reservation> reserved;
 };
@@ -443,6 +445,7 @@ std::shared_ptr<const Snapshot> Take() {
     s->committed = g_committed;
     s->contig = g_contig;
     s->system = g_system;
+    s->host = g_host;
     s->stacks = g_stacks;
     s->user = g_user;
     s->stack_tops = g_stack_tops;
@@ -474,13 +477,29 @@ void Put(const Snapshot& s, std::vector<uint8_t>& changed) {
         if (s.committed[page]) Commit(va, kPage);
         else if (va < kHostBase || va >= kSystemBase + kSystemSize) Decommit(va, kPage);
     }
+    auto back = [&](uint32_t va, const uint8_t* from, uint32_t size) {
+        if (!std::memcmp(g_base + va, from, size)) return;
+        std::memcpy(g_base + va, from, size);
+        changed[va / kPage] = 1;
+    };
     for (const Snapshot::Run& r : s.runs) {
         for (uint32_t off = 0; off < r.size; off += kPage) {
-            uint8_t* to = g_base + r.va + off;
+            uint32_t va = r.va + off;
             const uint8_t* from = &s.bytes[r.at + off];
-            if (!std::memcmp(to, from, kPage)) continue;
-            std::memcpy(to, from, kPage);
-            changed[(r.va + off) / kPage] = 1;
+            if (va < kHostBase || va >= kSystemBase + kSystemSize) {
+                back(va, from, kPage);
+                continue;
+            }
+            // The host's blocks made since share pages with older ones and stay as they are: a texture's header put back
+            // to zeros would have no references, and the game would free it into its own heap.
+            const auto& then = s.host.Taken();
+            auto it = then.upper_bound(va);
+            if (it != then.begin()) --it;
+            for (; it != then.end() && it->first < va + kPage; ++it) {
+                if (g_host.SizeOf(it->first) != it->second) continue;
+                uint32_t first = std::max<uint32_t>(it->first, va), end = std::min<uint32_t>(it->first + it->second, va + kPage);
+                if (first < end) back(first, from + (first - va), end - first);
+            }
         }
     }
     g_contig = s.contig;

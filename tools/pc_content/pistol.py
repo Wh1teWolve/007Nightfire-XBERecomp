@@ -30,6 +30,14 @@ LASER_TONE = 0.66
 NAMES = "v_p99", "v_silencer"
 LARGER = 4
 PLATE = 186, 564, 238, 684  # the number on the back, in the enlarged picture
+MIDDLE = -0.0002  # the gun's, from side to side
+LEVERS = 0.015  # what lies wholly further left than this is on the left side only
+PORT = 0.1035, -0.02, 0.042  # above, behind and before: the opening for the shells, on the right side only
+MUZZLE = 0.18, np.array([MIDDLE, 0.1061]), 0.0118  # the barrel's end: how far forward, its middle and its radius
+MUZZLE_PICTURE = np.array([507, 553]) / 1024, np.array([33, -38]) / 1024
+FRONT = 0.14  # what is further forward than this is the gun's front
+PLAIN = np.array([0.3, 0.2])  # a place in the picture with nothing on it
+WITHIN = np.array([[.6, .2, .2], [.2, .6, .2], [.2, .2, .6], [1 / 3] * 3, [.45, .45, .1], [.1, .45, .45], [.45, .1, .45]])
 
 
 def connected(tris, places):
@@ -49,6 +57,94 @@ def connected(tris, places):
     for t in tris:
         out.setdefault(root(weld[t[0]]), []).append(t)
     return [np.array(t) for t in out.values()]
+
+
+def outward(places, normals, tris):
+    """Each triangle's own direction. The normals point inwards, as the console keeps them."""
+    a, b, c = places[tris].transpose(1, 0, 2)
+    n = np.cross(b - a, c - a)
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    return n * np.where((n * normals[tris].sum(1)).sum(1) > 0, -1, 1)[:, None]
+
+
+def is_there(point, way, places, tris, ways):
+    """Whether the gun has a face at that point that looks that way."""
+    a, b, c = places[tris].transpose(1, 0, 2)
+    off = ((point - a) * ways).sum(1)
+    on = point - off[:, None] * ways
+    sides = np.stack([(np.cross(v - u, on - u) * ways).sum(1) for u, v in ((a, b), (b, c), (c, a))])
+    return ((ways @ way > 0.7) & (np.abs(off) < 0.003) & ((sides >= -1e-9).all(0) | (sides <= 1e-9).all(0))).any()
+
+
+def both_sides(places, normals, uvs, found):
+    """The PC's gun has no right side, which its player never sees: what is missing there, from the left side."""
+    places, normals, uvs, found = list(places), list(normals), list(uvs), dict(found)
+    for part in ("R_GUN", "R_SLIDE", "R_CLIP"):
+        p, n = np.array(places), np.array(normals)
+        ways, more = outward(p, n, found[part]), []
+        for piece in connected(found[part], p):
+            own = p[piece.reshape(-1)]
+            if own[:, 0].min() > LEVERS:
+                continue
+            mirrored = {}
+            for tri, way in zip(piece, outward(p, n, piece)):
+                q = p[tri] * [-1, 1, 1] + [2 * MIDDLE, 0, 0]
+                port = q[:, 1].min() > PORT[0] and q[:, 2].min() > PORT[1] and q[:, 2].max() < PORT[2]
+                if port or np.mean([is_there(x, way * [-1, 1, 1], p, found[part], ways) for x in WITHIN @ q]) > 0.5:
+                    continue
+                for v, place in zip(tri, q):
+                    if v not in mirrored:
+                        near = own[np.linalg.norm(own - place, axis=1).argmin()]
+                        mirrored[v] = len(places)
+                        places.append(near if np.linalg.norm(near - place) < 0.0016 else place)  # no gap between the sides
+                        normals.append(n[v] * [-1, 1, 1])
+                        uvs.append(uvs[v])
+                more.append([mirrored[v] for v in tri[::-1]])
+        found[part] = np.r_[found[part], np.array(more)]
+        found[part] = np.r_[found[part], between(places, normals, uvs, found[part])]
+    return np.array(places), np.array(normals), np.array(uvs), found
+
+
+def between(places, normals, uvs, tris):
+    """Faces from the left side's open edges to the right side's, for the front, which its player never sees either."""
+    p, n = np.array(places), np.array(normals)
+    number = {}
+    weld = np.array([number.setdefault(tuple(np.rint(x * 2000).astype(int)), len(number)) for x in p])
+    edges, ways = {}, outward(p, n, tris)
+    for tri, way in zip(tris, ways):
+        a, b, c = tri
+        if np.cross(p[b] - p[a], p[c] - p[a]) @ way < 0:
+            b, c = c, b
+        for u, v in ((a, b), (b, c), (c, a)):
+            edges.setdefault(frozenset((weld[u], weld[v])), []).append((u, v))
+    open_ones = [e[0] for k, e in edges.items() if len(e) == 1 and len(k) == 2]
+    ends = np.array([[p[u], p[v]] for u, v in open_ones])
+    out = []
+    for u, v in open_ones:
+        if min(p[u][0], p[v][0]) < 0.003:
+            continue
+        there = p[[v, u]] * [-1, 1, 1] + [2 * MIDDLE, 0, 0]  # the other side's goes the other way
+        apart = np.linalg.norm(ends - there, axis=2).max(1)
+        if apart.min() > 0.0016:
+            continue
+        q = [p[v], p[u], *ends[apart.argmin()][::-1]]
+        way = np.cross(q[1] - q[0], q[2] - q[0])
+        if np.linalg.norm(way) < 1e-9:
+            continue
+        way /= np.linalg.norm(way)
+        if is_there(np.mean(q, 0), way, p, tris, ways):
+            continue
+        first = len(places)
+        places += q
+        normals += [-way] * 4
+        if way[2] < 0.7 or min(x[2] for x in q) < FRONT:
+            uvs += [uvs[v], uvs[u], uvs[u], uvs[v]]
+        elif min(x[2] for x in q) > MUZZLE[0]:
+            uvs += [MUZZLE_PICTURE[0] + (x[:2] - MUZZLE[1]) / MUZZLE[2] * MUZZLE_PICTURE[1] for x in q]
+        else:
+            uvs += [PLAIN] * 4
+        out += [[first, first + 2, first + 1], [first, first + 3, first + 2]]  # the PC's way round
+    return np.array(out, int).reshape(-1, 3)
 
 
 def enlarged(picture, esrgan):
@@ -174,7 +270,7 @@ def parts(disc):
             if len(set(of[t])) == 1 and of[t[0]] in ("R_GUN", "R_SLIDE", "R_PORT", "R_CLIP", "SILENCER"):
                 found.setdefault(of[t[0]], []).append(t)
     found = {k: np.array(v) for k, v in found.items()}
-    return places, normals, m.uvs, found
+    return both_sides(places, normals, m.uvs, found)
 
 
 def make(disc, level, out, esrgan=None):

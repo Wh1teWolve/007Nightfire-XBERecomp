@@ -17,8 +17,10 @@ Running the Xbox game on a PC at all, with its renderers, widescreen, mouse and 
 ### Single player
 - **[Checkpoints](#general)**: go back to the last one, or start from any part of a mission, from the pause menu.
 - **Quick saves**: <kbd>F4</kbd> saves and <kbd>F5</kbd> loads, anywhere in a mission, on foot and driving.
-- **53 achievements**, with a Bond moment to find in almost every mission, a photo mode, a list of every cheat, and a choice of the assisted or the manual Paris drive.
+- **53 achievements**, with a Bond moment to find in almost every mission, a photo mode and a list of every cheat.
+- **Ways to play the driving missions**: the assisted or the manual Paris drive, an SUV or a bonus race in Enemies Vanquished, and modifiers such as super bullets and double speed for all of them.
 - **The laser watch blinds enemies** for a moment when its beam hits their face.
+- **Breath in the cold**, Bond's in cutscenes too.
 
 | Checkpoints | Achievements |
 |---|---|
@@ -74,6 +76,7 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 - **Windows, cars and scopes** mirror their surroundings too.
 - **Heat haze, better night vision and infrared, and sharper muzzle flashes.**
 - **New views** from guided missiles, the small remote helicopters and tanks, and the Phoenix Ronin.
+- **Fewer pauses**: what the graphics card needs is kept between starts, so shots, blood and new places no longer stop the picture the second time round.
 - **Water, bloom, contact shadows and bumpy surfaces**. Every effect has its own switch.
 - **[HD textures](#hd-textures-optional)**: an optional pack you make from your own game files.
 
@@ -82,6 +85,11 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 | ![A trail of footprints in the snow](docs/screenshots/snow-footprints.jpg) | ![Guards outside the castle as it snows](docs/screenshots/snow.jpg) |
 | **The castle's marble floor** | **Gold PPK, gold P99 and Golden Gun** |
 | ![A painting mirrored in a marble floor](docs/screenshots/castle-marble.jpg) | ![The three golden guns in the Casino](docs/screenshots/gold-guns.jpg) |
+
+### Ammo counter
+The rounds of each weapon drawn sharp, in the original's colours or in one pale gold, and a slimmer bar for the laser and the Phoenix Samurai. Missions and matches have a setting each, and the original stays a choice.
+
+![The modern rounds, the flat ones and the laser's bar](docs/screenshots/ammo-counter.jpg)
 
 ### Crosshair and radar
 Both are yours to set up, along with the health bars, name colours and score style, under HUD in the game's settings. The edge of the screen also shows which side a hit came from.
@@ -95,18 +103,24 @@ Both are yours to set up, along with the health bars, name colours and score sty
 | ![A cross and a ring in five widths](docs/screenshots/crosshairs.jpg) | ![The three radar styles in red](docs/screenshots/radar-styles.jpg) |
 
 ### Multiplayer
+- **Gun Game**: a new mode. Every kill gets you the next weapon, from the P99 to the Golden Gun.
 - **Sixteen in a match**: up to eight people and eight computer players over LAN or online, or up to four people and eight computer players on one PC.
 - **Split screen** with more to set up: your own six weapons for a match, changes to any weapon set, a choice of [radar](#crosshair-and-radar), and name colours for friends and enemies.
-- **[LAN and online](#general)** for up to eight PCs. Online, the host gets an eight-letter code and friends join with it. Your IP address is hidden from the other players unless you choose otherwise.
-- **A scoreboard** on <kbd>Caps Lock</kbd>, new match results, and text chat with <kbd>Y</kbd> and <kbd>T</kbd>.
+- **Computer players set up at once**: their number, difficulty, teams and characters on one page.
+- **[LAN and online](#general)** for up to eight PCs, with a list of the games to join. A game is open to everyone online, to friends with its eight-letter code, or to your own network. With a code the PCs connect directly where they can, so the players can learn each other's IP address; OBFUSCATE MY IP hides yours, and adds lag.
+- **A scoreboard** on <kbd>Caps Lock</kbd>, new match results with your own accuracy, favourite weapon and longest kill streak, and text chat with <kbd>Y</kbd> and <kbd>T</kbd>.
 - **A FAMAS to carry**, made from your own Xbox game files.
+- **[Twelve maps from the PC version](#from-the-pc-version)** (**`Needs PC files`**): Casino, Fort Knox Grounds, Romania and more, added to the map list with computer players.
+- **[Counter-Strike map support](#counter-strike-and-custom-maps-optional)** (**`Needs PC files`**): put a `.bsp` map from Counter-Strike: Source, CS:GO, 1.6 or Condition Zero in a folder and play it here. Weapons, computer players and the menu picture are added by themselves. No Counter-Strike maps are included.
 
 > [!WARNING]
 > LAN and online play are untested. They are included for you to try, but expect problems.
 
 | Scoreboard | Split screen | LAN and online |
 |---|---|---|
-| ![The scoreboard with eight people and eight computer players](docs/screenshots/scoreboard.jpg) | ![Two players in split screen on Fort Knox Grounds](docs/screenshots/split-screen.jpg) | ![The LAN and online page](docs/screenshots/lan-and-online.jpg) |
+| ![The scoreboard with eight people and eight computer players](docs/screenshots/scoreboard.jpg) | ![Two players in split screen on Fort Knox Grounds](docs/screenshots/split-screen.jpg) | ![The LAN and online page, with made-up games](docs/screenshots/lan-and-online.jpg) |
+
+![The AI Bots page](docs/screenshots/ai-bots.jpg)
 
 ### From the PC version
 **`Needs PC files`** for everything in this section. [A script](#pc-content-optional) converts it from your own copy of the PC version; none of it is included.
@@ -158,11 +172,10 @@ Both are yours to set up, along with the health bars, name colours and score sty
 ### Graphics
 - **Renderer** - Choose between DirectX 12, DirectX 11 and Vulkan, which can be switched while the game is running.
 - **HD Textures** - Draws the sharper textures in the `textures\hd` folder in [resources](resources/README.md), where an HD texture pack goes. TOGGLE HD TEXTURES in the key bindings switches it as you play.
-- **Sharp Loading Screens** - Draws the sharper loading screens in the `textures\loading` folder in `resources`, which the HD texture script makes.
 - **Sharp Muzzle Flashes** - Draws the muzzle flashes in the `textures\flashes` folder in `resources`, the game's own with finer flames. [A script](#muzzle-flashes-optional) makes them.
 - **Ambient Occlusion** - Adds screen space ambient occlusion, creating soft contact shadows where surfaces meet. Choose between SSAO and GTAO.
 - **Multisample Antialiasing (MSAA)** - Enables 2x, 4x or 8x MSAA to smooth jagged edges while preserving a sharp image, or Temporal Antialiasing (TAA).
-- **Contact Shadows** - Adds small shadows right under and beside things, on foot and while driving.
+- **Contact Shadows** - Adds small shadows right under and beside people, bodies, dropped weapons and other loose things. Walls and the rest of the level cast none.
 - **Shot and Explosion Lights** - Muzzle flashes and explosions light up the walls and floor around them, on foot.
 - **Bloom** - Bright lights, flashes and skies glow softly. The HUD is left alone.
 - **Surface Effects** - One setting for all of these. On by default; turn this off first on a slow graphics card, then the three above it.
@@ -175,12 +188,12 @@ Both are yours to set up, along with the health bars, name colours and score sty
   - **Reflective Steel Guns** - The metal of the ordinary guns, PC guns included, faintly mirrors the scene. Grips, wood and plastic, such as all of the P90 and the AIMS-20, stay as they were.
   - **Shiny Cars and Glass** - In the driving missions, paint, chrome and windows mirror a little more of the road and the sky than in the original.
   - **Glass Reflections** - The windows and glass walls of the levels, PC maps included, faintly mirror the room, more as you look along them.
-  - **Scope Reflections** - The scopes on the guns have glass that mirrors what is around you, and a zoomed sniper scope catches gleams near its edge, on the side the map's lamps or sky light it from, which go round the glass as you turn.
+- **Scopes** - On by default. The scopes on the guns have glass that mirrors what is around you, and a zoomed sniper scope catches gleams near its edge, on the side the map's lamps or sky light it from, which go round the glass as you turn. The Micro-Camera's new view goes with them: the PC version's black frame, a sharper ring, a compass, and scales for tilt and range beside the original marks. Off brings back the Xbox's frame and view.
 - **Heat Haze, Goggles and Space** - One setting for all of these. On by default.
   - **Heat Haze** - The air shimmers over explosions, on foot and in the driving missions, and over a gun's barrel after a long burst.
-  - **Better Goggles** - Night vision and infrared get a lens edge with a gleam, fine grain and a glow round bright lights, and turn themselves down in daylight.
+  - **Better Goggles** - Night vision and infrared get a lens edge with a gleam, fine grain and a glow round bright lights, and turn themselves down in daylight. Their battery is drawn in the Micro-Camera's style; it lasts 45 seconds in night vision and infrared, against 30 in the original, and fills up again under x-ray or with the glasses off.
   - **Equinox in Space** - The last mission has a sharp star field with a faint Milky Way, a round sun without the black square, northern lights round the Earth's poles and softer lens flares. You see it through the visor of your spacesuit, whose clear glass bends and mirrors the view a little at the edges of the screen, under the soft shade of the helmet in its top corners, with the suit's own readouts: a compass, its seal, oxygen and power, your speed and the time. The seal is your health; oxygen and power are only for show. In multiplayer, whoever plays as Bond Spacesuit sees through the same glass, without the readouts.
-- **Modern Screens and Notices** - One setting for all of these, and for the modern match results, pickup notices and subtitles. On by default.
+- **Gadget Screens and Terminals** - One setting for both of these. On by default.
   - **Animated Gadget Screens** - The screens of Bond's phone and of the Decryptor move, with gold lines on black as the modern radar has. The phone switches on as it opens, looks for grapple points and closes in on one in view; the Decryptor's iris opens on the code it is after, whose digits are found one by one while you use it. Both show your PC's time.
   - **Modern Terminals** - In the Phoenix building, the computers, the security keypads and the last terminal with the Nightfire data have sharp moving screens in the original's colours, and a keypad's code is put in on a new panel. A computer that takes the Q-Worm is hacked before your eyes: lines of code run over it until Q's sign is up and the locks open. The space station's screens in the last mission's opening are drawn anew too.
 - **Subpixel Morphological Antialiasing (SMAA)** - Enables SMAA to smooth jagged edges across the whole frame with a softer image. SMAA also smooths alpha-tested edges such as fences and foliage, and can be combined with MSAA.
@@ -196,6 +209,9 @@ Both are yours to set up, along with the health bars, name colours and score sty
 - **Single Player Health Bar** - The wheel (the original), the line that multiplayer uses, with its original art read from your game files, or Modern: armour over health, each in four pieces. It is for the missions on foot.
 - **Multiplayer Health Bar** - The line (the original) or Modern.
 - **Micro-Camera Frame** - Xbox or PC. PC frames the view through the lighter's camera as the PC version does, in black with a wide opening whose corners are cut. It needs no PC files.
+- **Single Player Ammo Counter** - Modern draws the rounds of each weapon sharp, with the original's colours and glints, and the bar of the laser and the Phoenix Samurai slimmer with a thin ruler beside it. Flat draws the same shapes in one pale gold. Original keeps the game's own.
+- **Multiplayer Ammo Counter** - Text Only is the original. Modern and Flat add the same rounds and bar over the number in matches.
+- **Modern Results and Notices** - One setting for the modern match results, pickup notices and subtitles. Off brings back the original's. On by default.
 - **Vehicle HUD** - One setting for all of these. On by default.
   - **Vehicle Speed** - The driving missions show your speed beside the health ring, in km/h in the cars and in knots in the submarine.
   - **Car Radar** - The driving missions' files have pictures of a radar the game never shows. Cars get one in the gold style of the modern multiplayer radar, with enemies in red and the objective in green.
@@ -224,7 +240,7 @@ Both are yours to set up, along with the health bars, name colours and score sty
 - **Match results** in the same look, with everyone in them.
 - **Text Chat** - In LAN and online matches <kbd>Y</kbd> writes to everyone and <kbd>T</kbd> to your team; both can be rebound. The setting is On, Team Only or Off.
 - **Pickup notices and subtitles** - What you pick up shows a line each, and subtitles have a soft backing, in three sizes.
-- The results, notices and subtitles belong to the Modern Screens and Notices setting above.
+- The Modern Results and Notices setting above turns the modern results, notices and subtitles on and off.
 
 ### Effects
 - **Faster Deaths** - A character's fall starts on the frame they die, without the original's delay. It has no setting.
@@ -239,13 +255,19 @@ Both are yours to set up, along with the health bars, name colours and score sty
 - **Feet On Slopes And Steps** - Characters bend their legs so that both feet rest on the ground under them.
 - **PC Maps** - **`Needs PC files`** twelve multiplayer maps of the PC version, with working doors, lifts and ladders and routes for the computer players, after the Xbox's own in the map list, where `resources\maps` has them.
 - **Q and Zoe** - **`Needs PC files`** two of the PC version's multiplayer characters, after the Xbox's own in the player and bot lists, where `resources\xray` has them.
-- **PC Weapons** - **`Needs PC files`** one more weapon set for multiplayer: the PC version's P90, silenced MAC-10 (its files call it an MP9) and minigun, with their own sounds, beside the P99 and the sniper rifle, where `resources\xray` has them. The P90 also lies in The Nightshift, Chain Reaction, Phoenix Fire and Countdown, where some of Drake's guards carry it.
-- **Custom weapon set** - pick a multiplayer match's six weapons yourself, from all of the console's and, with the PC files, the PC guns: choose Custom under Player Mods and confirm. The choice is kept.
-- **Edit any weapon set** - Choose a set under Player Mods, turn on Edit Weapons and confirm to see its weapons and change them for the next matches. The changes last until the game closes.
+- **PC Weapons** - **`Needs PC files`** one more weapon set for multiplayer: the PC version's P90, silenced MAC-10 (its files call it an MP9) and minigun, with their own sounds, beside the P99 and the sniper rifle, where `resources\xray` has them. In the missions the P90 lies in The Nightshift, Chain Reaction, Phoenix Fire and Countdown, where some of Drake's guards carry it. The silenced MAC-10 is in Double Cross, with some of the guards and by a sniper rifle, and the minigun lies in Countdown's last part.
+- **Custom weapon set** - pick a multiplayer match's six weapons yourself, from all of the console's and, with the PC files, the PC guns: choose Custom under Player Mods and press E (X on a controller). The choice is kept.
+- **Edit any weapon set** - choose a set under Player Mods and press E (X on a controller) to see its weapons and change them. Every set keeps its own changes until the game closes, and R (Y) restores the original.
 - **Eight Computer Players** - A multiplayer match takes up to eight computer players instead of six, next to the one to four people who share the PC. The number starts at three as before.
-- **FAMAS** - The mounted FAMAS as a rifle to carry in multiplayer, fully automatic or in bursts of three, in the Custom set and any set you edit. [A script](#famas-and-dossier-pictures-optional) makes it from your Xbox files.
-- **Real gun names** - Walther PPK, Desert Eagle, SPAS-12 and so on, in every language, and names that tell the lookalikes apart, such as the Glock 17 and the Glock 18 Auto. The Glock 18 Auto has a compensator, a longer magazine and cuts in its slide, and the AT-600 Scorpion a yellow band.
-- **Dossier weapons** - The dossier also has pages for the second Desert Eagle, the Glock 18 Auto, both the P99 and the PPK, and the added guns you have.
+- **AI Bots page** - the computer players on one page: how many, the difficulty for all of them (Default, which keeps each one's own, Easy, Hard or Mixed), the teams, and a shuffle of the characters. Each can still be set up by itself.
+- **Gun Game** - one more multiplayer mode, below Team Arena in the list: everyone goes through the same seventeen weapons in the same order, bare hands and grenades among them, from the Walther P99 to the Golden Gun. Every kill gets you the next weapon, killing yourself takes you back one, and the first to get a kill with the Golden Gun wins. Computer players and network matches take part; computer players keep the P99 for the kill with bare hands. With the PC version's files its P90, FAMAS and minigun come on top.
+- **Counter-Strike Maps** - **`Needs PC files`** put a `.bsp` map from Counter-Strike: Source, CS:GO, Counter-Strike 1.6 or Condition Zero in a `custom_maps` folder beside the exe. The game makes it ready in the background and adds it at the end of the map list, with places to start, weapons, armour, routes for the computer players and a menu picture. Each side starts in its own base, and flags, targets and the other things the modes are played with go to the bases, the bomb sites and the places between. The sky is one of Nightfire's, and what is stuck on the walls as a decal is left out. CS2 maps don't work, as they are no `.bsp` files, and network matches leave these maps out. [How to add them](#counter-strike-and-custom-maps-optional). No maps are included: use only maps you may use, and keep what is made from them to yourself.
+- **Custom Nightfire Maps** - **`Needs PC files`** maps that players have made for the PC version of Nightfire go in the same `custom_maps` folder and work the same way. The twelve maps of the PC version itself don't need it: see PC Maps above.
+- **Match Stats** - Below a match's results: your own accuracy, favourite weapon and longest kill streak.
+- **Cold Breath** - Breath shows in the cold: Bond's in cutscenes, and everyone's in matches on the snowy maps.
+- **FAMAS** - The mounted FAMAS as a rifle to carry in multiplayer, fully automatic or in bursts of three, in the Custom set and any set you edit. One lies in the second part of Phoenix Fire too, where some of the guards carry it. [Two scripts](#famas-and-dossier-pictures-optional) make it from your Xbox files.
+- **Real gun names** - Walther PPK, Desert Eagle, SPAS-12 and so on, in every language. The AT-600 Scorpion has a yellow band, which tells it from the AT-420 Sentinel.
+- **Dossier weapons** - The dossier also has pages for the second Desert Eagle, both the P99 and the PPK, and the added guns you have.
 - **P99 Model** - **`Needs PC files`** Xbox or PC. PC draws the PC version's P99, with its silencer, in place of the console's, with the same arms, animations and laser under the barrel, where `resources\xray` has it.
 - **X-Ray Skeletons** - **`Needs PC files`** The PC version's x-ray view, missing from the Xbox version, is back after night vision and infrared as the glasses' third mode. Without the files the glasses keep the Xbox's two. It shows guards see-through with a skeleton inside. Off, guards stay as they are and only their hidden guns show.
 - **X-Ray Filter** - **`Needs PC files`** X-ray vision looks like x-ray film: black and white with hard contrast. Off, the scene keeps its own colours.
@@ -257,7 +279,7 @@ Both are yours to set up, along with the health bars, name colours and score sty
 - **Texture Replacement** - Replaces the game's textures with your own `.dds` or `.png` images in the `textures\replacement` folder in [resources](resources/README.md). They go before HD Textures where both have one.
 - **Texture Dumping** - Saves every texture the game uses into the `textures\dumps` folder in `resources` as you play.
 - **Dump Format** - Choose between PNG or DDS, which keeps the original compression and mipmaps.
-- **HD texture pack** - [tools/hd_textures](tools/hd_textures/make_pack.py) makes a pack for HD Textures out of your own copy of the game: the world, people and things on foot, driving and in the PC maps, four times as large through [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN). The pictures of the mission select, the dossier, the pause menu, the medals and the reward cards are made too, and the loading screens. Text and the HUD have their own setting, and blood and effects stay as they are.
+- **HD texture pack** - [tools/hd_textures](tools/hd_textures/make_pack.py) makes a pack for HD Textures out of your own copy of the game: the world, people and things on foot, driving and in the PC maps, four times as large through [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN). The pictures of the menus and the loading screens always stay the game's own. Text and the HUD have their own setting, and blood and effects stay as they are.
 
 ### Input
 - **Mouse and Keyboard** - Full keyboard and mouse support with raw input.
@@ -273,12 +295,13 @@ Both are yours to set up, along with the health bars, name colours and score sty
 - **Laser Watch Blinds Enemies** - In missions, the laser watch's beam in an enemy's face blinds them for about two and a half seconds: they reel with their hands to their face and stop fighting, then recover. Shots hurt them as usual meanwhile. The beam reaches about four metres and has to come from in front of them. On by default.
 - **Mission Pistol** - picks the pistol you start missions with, among those your codename has won: the PPK, the gold PPK, the P99 or the gold P99. By default it is the last upgrade, as in the original. GOLD PISTOLS IN MULTIPLAYER, off, keeps both pistols plain in matches. Both take effect as the next level starts.
 - **LAN And Online** - Untested between PCs so far, so expect problems. Multiplayer on up to eight PCs, from LAN AND ONLINE on the multiplayer screen, which otherwise starts a local match. One player hosts, picks the mode, map, rules and computer players as usual, and starts the match once the others are there; the others choose a team and character and wait. Each PC can bring split-screen players of its own, up to eight people in all, with up to eight computer players on top. Hits, kills, scores, the clock and the radar setting are shared, so Arena and Team Arena are the modes it is made for: flags and other objectives are each PC's own. The host chooses whether the match has the PC version's maps, characters and guns; a player without those files is told so and stays out. Everyone needs this version of the game.
-  - **Online** - HOST ONLINE gives an eight-letter code and copies it, ready to paste to your friends. They pick JOIN WITH A CODE, where a code they have copied is filled in already. No router settings are needed and no port is opened. HIDE MY IP ADDRESS, on by default, sends everything through the room server, so that no player learns another's address. With it off on both sides, two PCs connect directly where they can, encrypted, which has less lag; each then knows the other's IP address, so turn it off only with people you trust. Whoever has the code can join, so share it with people you trust. The room server this fork runs is on a free plan with a daily limit, shared by everyone, so online play may stop until the next day when it is used up. To use your own, set one up as [server/README.md](server/README.md) describes and put its address in `online_server` in `settings.toml` on every PC.
+  - **Online** - HOST A GAME for everyone online puts your game in the list that others see, for friends with a code gives an eight-letter code and copies it, ready to paste to them. They pick JOIN WITH A CODE, where a code they have copied is filled in already. No router settings are needed and no port is opened. Two PCs connect directly where they can, encrypted, which has the least lag; each then knows the other's IP address, so give your code only to people you trust. OBFUSCATE MY IP, off by default, sends everything through the room server instead, so that no player learns your address, and adds lag. Games hosted for everyone online always go through the server. Whoever has the code can join, so share it with people you trust. The room server this fork runs is on a free plan with a daily limit, shared by everyone, so online play may stop until the next day when it is used up. To use your own, set one up as [server/README.md](server/README.md) describes and put its address in `online_server` in `settings.toml` on every PC.
   - **On one network** - the others find the host's game in the list. Windows asks once to let the game through the firewall (UDP port 27788). Only PCs on your own network are answered. Where a game isn't found by itself, put the host's address in `lan_address` in `settings.toml`.
 - **Achievements** - 53 achievements, each with a picture from the game's own menus. 20 are for finishing missions, earning medals, playing on 00 Agent and finding Bond Moves; the other 33 are for a Bond moment in every mission but the last and for how you play, such as cutting the castle's searchlights, three enemies with one explosion or a picture in photo mode. Winning one shows its picture and plays one of the game's own stings. They have a screen of their own, under Achievements on the main menu and in the pause menu's OPTIONS tab, which also shows what each mission's medals unlock, and are kept in `achievements.toml` beside the exe.
-- **Paris Prelude, assisted or manual** - the first mission asks how to drive each time it starts: the guided version with automatic driving, scoping and slow motion, which the game only gives a new codename once, or the full one. Retries keep the answer.
-- **Cheat list** - Secret Unlocks on the Codename page lists every cheat with its code and what it does while the keyboard and mouse play, with one icon for what can be earned in play and another for what only a cheat gives. They are grouped into driving, missions, upgrades and multiplayer, with what is unlocked or on in gold; left and right change the group. Selecting a row enters the code, or switches one of the driving missions' button cheats on or off. The first unlock asks first, as it skips the game's progression. A controller still opens the keypad; Y goes from one to the other.
+- **Ways to play the driving missions** - picking a driving mission asks how to play it, and the mission list says which extra ways it has. Paris Prelude can be assisted, the guided version with automatic driving, scoping and slow motion that the game only gives a new codename once, or manual. Enemies Vanquished can be driven in the Aston Martin or an SUV, or be a bonus race. All five take modifiers: up to four times the armour, super bullets, double speed, speed trails and berserk. They count for the mission started and its retries only. These are the game's own button cheats, which still work in the pause menu on a controller.
+- **Cheat list** - Secret Unlocks on the Codename page lists every code and what it unlocks while the keyboard and mouse play. They are grouped into missions, upgrades and multiplayer, with what is unlocked in gold; left and right change the group. Selecting a row enters the code. The first unlock asks first, as it skips the game's progression. A controller still opens the keypad; Y goes from one to the other.
 - **Quick Save And Load** - <kbd>F4</kbd> saves anywhere in a mission, on foot or driving, and <kbd>F5</kbd> (both rebindable) goes back to that moment: place, health, ammunition, enemies and all. Both are in the pause menu's OPTIONS tab too. There is one save, kept in memory: it is gone when the game closes, and when it goes from a mission on foot to one at the wheel or back.
+- **Deep Descent Checkpoints** - the submarine mission keeps a checkpoint at the start of each of its stages, so dying no longer means starting over: pick LAST CHECKPOINT on the failure screen, or in the pause menu's OPTIONS tab. They leave the quick save alone and, like it, last until the game closes.
 - **Photo Mode** - <kbd>F9</kbd> (rebindable), or PHOTO MODE in the pause menu's OPTIONS tab, pauses a mission, takes the HUD away and frees the camera. Fly with the mouse and the move keys or with a controller, and change the field of view, the exposure, the look and whether Bond is in the picture. <kbd>F12</kbd>, or Y on a controller, takes it.
 - **Screenshots** - <kbd>F12</kbd> (rebindable) saves the picture without the Settings overlay to the `Screenshots` folder beside the exe.
 
@@ -329,7 +352,7 @@ Install [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) and 
 - When it finishes, run `out\build\release\nightfire.exe`.
 
 ## Optional Extras
-None of these are needed to build or play. Everything you add goes in one folder, `resources`; [its README](resources/README.md) lists what goes where. They are your own files or made from them, and are not to be passed on.
+None of these are needed to build or play. The scripts are not in the release zip: with a release, download the source code of the same version and put its `tools` folder beside `nightfire.exe`. Everything you add goes in one folder, `resources`; [its README](resources/README.md) lists what goes where. They are your own files or made from them, and are not to be passed on.
 
 ### PC Content (optional)
 The PC version's twelve multiplayer maps, its P90, silenced MAC-10 and minigun, its P99, its characters, Q and Zoe among them, and the x-ray view are converted from your own PC disc. It needs [Python 3](https://www.python.org/downloads/) with two packages, the build tools above, and the extracted Xbox files in `assets`:
@@ -339,14 +362,21 @@ python tools/pc_content/make.py "D:\path\to\the PC disc.iso"
 ```
 The disc's drive or a folder with its files will do in place of the `.iso`. The guns and characters take a few minutes, the maps about an hour; `--only characters guns` leaves the maps out, and `--esrgan "C:\path\to\realesrgan"` makes the P99's textures sharper (see [HD Textures](#hd-textures-optional)). They go into `resources\maps` and `resources\xray`. Without them the game runs as normal and shows only what the Xbox version has.
 
+### Counter-Strike and Custom Maps (optional)
+Maps from Counter-Strike: Source, CS:GO, Counter-Strike 1.6 and Condition Zero, and maps made by players for the PC version of Nightfire, can be played in local matches. No maps come with this project. What the game makes them ready with comes from your own PC disc, the first time only, and needs the same as [PC Content](#pc-content-optional):
+```
+python tools/pc_maps/custom.py --setup "D:\path\to\the PC disc.iso"
+```
+Then put `NAME.bsp` in a `custom_maps` folder beside `nightfire.exe` and start the game. It makes new maps ready in the background, which takes about ten minutes for a large one, and they come at the end of the map list. `custom_maps\converted` has a `NAME.failed` with the reason where one can't be. The top of [custom.py](tools/pc_maps/custom.py) says how to give a map a name, a picture and routes of your own.
+
+Use only maps you may use, and don't pass on what is made from them.
+
 ### HD Textures (optional)
 A pack of sharper textures, made out of your own game files with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases) (the `ncnn-vulkan` download for Windows, unpacked to a folder). It needs a graphics card with Vulkan, about 2 GB of space and some patience:
 ```
 python tools/hd_textures/make_pack.py --esrgan "C:\path\to\realesrgan"
 ```
 It goes into `resources\textures\hd`. `--maps resources/maps` adds the PC maps' textures.
-
-The missions' loading screens go into `resources\textures\loading`.
 
 ### Muzzle Flashes (optional)
 The game's own muzzle flashes, eight times as large and with finer flames, made out of your own game files in `assets`:
@@ -359,15 +389,16 @@ They go into `resources\textures\flashes`.
 The FAMAS one can carry is made out of the game's mounted one, and so are the dossier's pictures of the added weapons. Make the PC content first if you want it, so that its guns get their pictures too:
 ```
 python tools/famas/make_famas.py
+python tools/famas/make_hands.py
 python tools/dossier/make_pictures.py
 ```
-Both write to `resources\xray`.
+All write to `resources\xray`. `make_hands.py` is for the FAMAS in Phoenix Fire.
 
 ### Menu Font (optional)
 The game's letters are small pictures of the ITC Conduit typeface, and enlarging them only goes so far. With a font file in `resources\fonts`, Sharp Text And HUD draws them from it. ITC Conduit is sold by its foundry and can't be included; its regular weight, as `conduit-itc-regular.otf`, gives the game's own look. Any other `.otf` or `.ttf` works too, each letter fitted to the space of the game's. Without a font the game's letters are enlarged.
 
 ### Icon (optional)
-The game has a plain NF icon. To use one of your own instead, put it in `resources` as `icon.ico`: the game's window shows it, and if it is there as you build, `nightfire.exe` gets it too. `python tools/exe_icon/make_icon.py picture.png resources/icon.ico` makes one from a picture on a white background.
+The window and the taskbar show the game's own icon, read from your copy as it starts. `nightfire.exe` itself has a plain 007 in gold on black, as nothing of the game is included. To use one of your own instead, put it in `resources` as `icon.ico`: the game's window shows it, and if it is there as you build, `nightfire.exe` gets it too. `python tools/exe_icon/make_icon.py picture.png resources/icon.ico` makes one from a picture on a white background.
 
 ## Credits
 - **[TGP482](https://github.com/TGP482)** made the [original port](https://github.com/TGP482/007Nightfire-XBERecomp) this is a fork of, and the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool under it, with **[Joshhhuaaa](https://github.com/Joshhhuaaa)**. The renderers, the settings overlay, widescreen, mouse and keyboard, controller support, MSAA, SMAA, HDR and much else are theirs. The Sponsor button on this page goes to them.

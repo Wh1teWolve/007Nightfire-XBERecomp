@@ -31,9 +31,9 @@ constexpr LensPlace kLenses[] = {
     // dark grey blue
     {surfaces::Kind::LensSniper,
      "float4(0.1875, 0.9375, 0.06, 0.06), float4(0.27, 0.31, 0.37, 0.2), float3(0.2, 0.23, 0.28), 1, 1, 1"},
-    // violet to blue and green
+    // dim violet to blue and green
     {surfaces::Kind::LensRifle,
-     "float4(0.9375, 0.783, 0.06, 0.06), float4(0.35, 0.75, 0.6, 1), float3(0.62, 0.45, 1), 1, 1, 0"},
+     "float4(0.9375, 0.783, 0.06, 0.06), float4(0.36, 0.55, 0.48, 1), float3(0.47, 0.39, 0.65), 1, 0.8, 0"},
     // dark green
     {surfaces::Kind::LensRocket,
      "float4(0.89, 0.845, 0.1, 0.15), float4(0.13, 0.3, 0.06, 0.1), float3(0.05, 0.32, 0.11), 1, 1, 0"},

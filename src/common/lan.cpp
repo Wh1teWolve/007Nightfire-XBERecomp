@@ -37,7 +37,7 @@ namespace {
 
 using namespace lan;
 
-constexpr uint32_t kMagic = 0x384C464E;  // NFL and the version: copies of another do not meet
+constexpr uint32_t kMagic = 0x414C464E;  // NFL and the version: copies of another do not meet
 constexpr uint16_t kPort = 27788;
 constexpr int64_t kBodiesEvery = 33, kListsEvery = 400, kPingEvery = 500, kHelloEvery = 500, kQueryEvery = 1000;  // ms
 constexpr int64_t kGone = 5000, kHostQuiet = 2500, kGameGone = 3500;
@@ -86,6 +86,7 @@ struct Answer {
     char host[24];
     char map[32];
     uint32_t players;
+    About about;  // copies from before 2026-12-14 leave it out
 };
 struct MatchHead {
     uint32_t number;
@@ -421,8 +422,14 @@ void TakeEvent(Session& s, const Event& e, const sockaddr_in& from) {
 // the match is on: who plays, and for whom, is as it was when it began
 bool Running(const Session& s) { return s.match.number && !(s.limit > 0 && s.played >= s.limit); }
 
+// who may speak and be spoken to: those of the match, then those who came since
 std::vector<Player> Present(const Session& s) {
-    return Running(s) ? s.match.players : g_hosting ? Everyone(s) : s.everyone;
+    std::vector<Player> now = g_hosting ? Everyone(s) : s.everyone;
+    if (!Running(s)) return now;
+    std::vector<Player> all = s.match.players;
+    for (const Player& p : now)
+        if (std::ranges::none_of(s.match.players, [&](const Player& o) { return Key(o) == Key(p); })) all.push_back(p);
+    return all;
 }
 
 bool HasTeams(const Session& s) {
@@ -540,6 +547,21 @@ void Welcome(Session& s, const sockaddr_in& from) {
     s.tell_now = true;
 }
 
+About AboutMatch(const Session& s) {
+    constexpr size_t kMapAt = 0x10, kModeAt = 0xC;  // in the game's block
+    const Rules& rules = Running(s) ? s.match.rules : s.rules;
+    About about;
+    std::memcpy(&about.level, rules.options + kMapAt, sizeof about.level);
+    std::memcpy(&about.mode, rules.options + kModeAt, sizeof about.mode);
+    if (rules.gun_game) about.mode = kGunGame;
+    about.pc_map = rules.pc_map;
+    about.pc_content = rules.pc_content;
+    about.playing = Running(s);
+    for (const Player& p : Everyone(s)) about.players += p.local < kFirstComputer;
+    about.players = std::max(about.players, 1u);  // a host still to press start
+    return about;
+}
+
 void TellHostInfo(Session& s, const sockaddr_in& to) {
     Answer answer{};
     char name[MAX_COMPUTERNAME_LENGTH + 1] = "NightFire";
@@ -547,7 +569,8 @@ void TellHostInfo(Session& s, const sockaddr_in& to) {
     GetComputerNameA(name, &size);
     strncpy_s(answer.host, name, _TRUNCATE);
     strncpy_s(answer.map, s.map.c_str(), _TRUNCATE);
-    for (const Player& p : Everyone(s)) answer.players += p.local < 4;
+    answer.about = AboutMatch(s);
+    answer.players = answer.about.players;
     Packet packet(Type::Answer, Now());
     packet.Add(answer);
     packet.SendTo(s.socket, to);
@@ -733,6 +756,7 @@ void HostTells(Session& s, Every& bodies, Every& lists) {
     }
     if (!lists.Due(s.tell_now)) return;
     s.tell_now = false;
+    if (g_online && !s.mine.empty()) online::Announce(AboutMatch(s), s.mine.front().name);
     Packet lobby = LobbyPacket(s), match = MatchPacket(s);
     for (const auto& [number, peer] : s.peers) {
         lobby.SendTo(s.socket, peer.address);
@@ -833,11 +857,15 @@ void Hear(SOCKET s) {
     while ((size = recvfrom(s, data, sizeof data, 0, reinterpret_cast<sockaddr*>(&from), &length)) > 0) {
         Reader in(data, size_t(size));
         Header h = in.Take<Header>();
+        // what an older copy leaves out is zero
+        std::memset(data + size, 0, sizeof data - size_t(size));
+        in = Reader(data + sizeof h, sizeof(Answer));
         Answer answer = in.Take<Answer>();
-        if (!in.Good() || h.magic != kMagic || h.type != Type::Answer) continue;
+        if (size_t(size) < sizeof h + offsetof(Answer, about) || h.magic != kMagic || h.type != Type::Answer) continue;
         CleanText(answer.host);
         CleanText(answer.map);
-        Game game{answer.host, answer.map, answer.players, from.sin_addr.s_addr, ntohs(from.sin_port)};
+        answer.about.players = std::min<uint32_t>(answer.players, match_slots::kMostHumans);
+        Game game{answer.host, answer.map, answer.about, from.sin_addr.s_addr, ntohs(from.sin_port), ""};
         std::lock_guard lock(g_finder.lock);
         // this PC answers from two addresses
         auto known = std::ranges::find_if(g_finder.games, [&](const auto& g) { return g.first.host == game.host; });
@@ -895,9 +923,9 @@ void lan::Host() { Open(true, 0, 0); }
 void lan::Join(uint32_t ip, uint16_t port) { Open(false, ip, port); }
 
 // copies of another version do not meet: the server tells them so
-void lan::HostOnline() {
+void lan::HostOnline(bool listed) {
     Open(true, 0, 0, true);
-    if (g_on) online::Host(std::to_string(kMagic));
+    if (g_on) online::Host(std::to_string(kMagic), listed);
 }
 
 void lan::JoinOnline(const std::string& code) {
@@ -922,6 +950,7 @@ void lan::Leave() {
 }
 
 void lan::Search(bool on) {
+    online::Look(on, std::to_string(kMagic));
     if (on == g_finder.thread.joinable()) return;
     if (on) {
         if (!StartSockets()) return;
@@ -938,6 +967,13 @@ std::vector<Game> lan::Games() {
     std::lock_guard lock(g_finder.lock);
     std::vector<Game> games;
     for (const auto& [game, heard] : g_finder.games) games.push_back(game);
+    for (Game& game : online::Listed()) {
+        char name[sizeof(Player::name)];
+        strncpy_s(name, game.host.c_str(), _TRUNCATE);
+        CleanText(name);
+        game.host = name;
+        games.push_back(std::move(game));
+    }
     return games;
 }
 

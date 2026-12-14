@@ -30,6 +30,8 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "game/bones.h"
+#include "game/gun_game.h"
+#include "game/match_stats.h"
 #include "game/pc_content.h"
 #include "game/pc_fighters.h"
 #include "game/pc_guns.h"
@@ -462,6 +464,7 @@ bool OwnSide(int victim, int by) {
 
 // as the game counts one (0xA2211): by the victim for one of its own doing, which costs it a kill, or -1 for nobody's
 void CountDeath(int victim, int by) {
+    game::GunGameCount count;
     bool own = by == victim;
     uint32_t dead = ScoreOf(victim);
     W32(dead + kDeaths, R32(dead + kDeaths) + 1);
@@ -494,7 +497,7 @@ int RightKiller(int slot, int by) {
     W32(score + kDeaths, R32(score + kDeaths) - 1);
     if (by == slot) {
         W32(score + kKills, R32(score + kKills) + 1);
-        if (PointsForKills()) G<float>(score + kScore) += 1;
+        if (PointsForKills()) G<float>(score + kScore) += game::GunGame() ? game::GunGameLost(slot) : 1;
     }
     CountDeath(slot, hitter.slot);
     return hitter.slot;
@@ -697,7 +700,7 @@ void EndMatch() {
 // little: the host's count goes for all.
 void ShareScores() {
     constexpr uint32_t kTeamScores = 0x262918, kArena = 1, kTeamArena = 0x20000002;
-    if (R32(kMode) == kArena || R32(kMode) == kTeamArena) return;  // deaths are told one by one
+    if ((R32(kMode) == kArena && !game::GunGame()) || R32(kMode) == kTeamArena) return;  // deaths are told one by one
     lan::Scores scores{};
     if (!lan::Hosting() && !lan::HostScores(scores)) return;
     auto share = [](uint32_t here, float& hosts) {
@@ -818,6 +821,7 @@ lan::Rules game::LanRules() {
     rules.weapon_set = MatchWeaponSet();
     rules.tight_movement = Opt().tight_movement;
     rules.radar = MatchRadar();
+    rules.gun_game = GunGame();
     rules.pc_content = PcContent();
     return rules;
 }
@@ -833,6 +837,7 @@ bool game::TakeLanRules(const lan::Rules& rules) {
     SetMatchWeaponSet(rules.weapon_set);
     SetTightMovement(rules.tight_movement != 0);
     SetMatchRadar(rules.radar != 0);
+    SetGunGame(rules.gun_game != 0);
     return SetPcMapNumber(rules.pc_map);
 }
 
@@ -876,7 +881,7 @@ void game::LanFrame(X86Context& ctx) {
     if (g_playing) {
         TellDeaths();
         KeepClock();
-        if (!R32(kMatchStep)) ShareScores();
+        if (!R32(kMatchStep) || GunGame()) ShareScores();  // its winner's last point ends it
     } else if (!g_on && menus) {
         KeepToPcContent();
         lan::SetPlayers(OwnPlayers(ctx));
@@ -888,6 +893,7 @@ void game::LanFrame(X86Context& ctx) {
 // it was the dead one's own doing, which costs it a kill. A puppet's is counted as its own copy tells it (CountDeath).
 X86_EXTERN_FUNC(__imp__sub_000A1FC0);
 X86_FUNC(sub_000A1FC0) {
+    game::GunGameCount count;
     int slot = g_playing ? SlotOf(R32(ctx.esp + 4)) : -1;
     if (slot < 0) return __imp__sub_000A1FC0(ctx, base);
     if (Puppet(slot)) {
@@ -914,6 +920,7 @@ X86_EXTERN_FUNC(__imp__sub_000A25F0);
 X86_FUNC(sub_000A25F0) {
     if (g_on) WriteBots(Seated());
     __imp__sub_000A25F0(ctx, base);
+    game::StartMatchStats();
     game::LoadFaces(ctx);
     g_named = g_on;
     if (!g_on) return NameBots(ctx);

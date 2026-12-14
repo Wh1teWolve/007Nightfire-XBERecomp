@@ -15,6 +15,8 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include <functional>
+#include <string>
 #include <string_view>
 #include <thread>
 
@@ -23,6 +25,7 @@
 #include <SDL3/SDL.h>
 
 #include "app/app.h"
+#include "app/game_icon.h"
 #include "common/code_patches.h"
 #include "common/options.h"
 #include "core/input.h"
@@ -752,6 +755,7 @@ HWND OpenWindow() {
     SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, LONG_PTR(CreateFontIndirectW(&metrics.lfMessageFont)));
     SetTimer(hwnd, 1, 16, nullptr);  // the controller and cursor are read with each repaint
+    ShowGameIcon(hwnd);
     ShowWindow(hwnd, SW_SHOW);
     return hwnd;
 }
@@ -809,8 +813,9 @@ bool BuildWithWindow(std::vector<Target>& targets) {
 }  // namespace
 
 bool PrepareGameCode(const GameFiles& game) {
-    // one build at a time: a second copy of the game started meanwhile waits for it, then finds the DLL current
-    std::wstring mutex_name = std::wstring(kGame.name) + L"-GameCode";
+    // one build at a time in a folder: a second copy started from it meanwhile waits, then finds the DLL current
+    size_t folder = std::hash<std::wstring>{}(fs::weakly_canonical(ExeDir()).wstring());
+    std::wstring mutex_name = std::wstring(kGame.name) + L"-GameCode-" + std::to_wstring(folder);
     HANDLE lock = CreateMutexW(nullptr, FALSE, mutex_name.c_str());
     WaitForSingleObject(lock, INFINITE);
     std::vector<Image> images = Images();

@@ -1,6 +1,7 @@
 #include "common/pc_wording.h"
 #include "game/custom_layout.h"
 #include "game/dossier.h"
+#include "game/gun_game.h"
 #include "game/pc_fighters.h"
 #include "game/pc_guns.h"
 #include "game/pc_maps.h"
@@ -19,4 +20,5 @@ X86_FUNC(sub_0006D460) {
     if (uint32_t fighter = game::PcFighterText(id)) ctx.eax = fighter;
     if (uint32_t map = game::PcMapText(id)) ctx.eax = map;
     if (uint32_t weapon = game::DossierText(id)) ctx.eax = weapon;
+    if (uint32_t mode = game::GunGameText(id)) ctx.eax = mode;
 }

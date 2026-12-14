@@ -38,6 +38,7 @@
 #include "game/character_hit.h"
 #include "game/feats.h"
 #include "game/impacts.h"
+#include "game/match_stats.h"
 #include "game/pc_maps.h"
 #include "game/stains.h"
 #include "common/options.h"
@@ -98,6 +99,11 @@ constexpr uint32_t kMaterialSound = 0x40;   // its +0x14 sound, 0xFFFF for LAST 
 constexpr uint32_t kPlayer1 = 0x1F6654;
 constexpr uint32_t kMultiplayer = 0x260018;  // not 0 in a match
 constexpr uint8_t kSnow = 12;
+constexpr uint32_t kBits = 0x74;  // the model, speed and number of the bits that fly off, and the effect (0xC) at the end
+constexpr uint8_t kStone = 10;
+// EARTH's effect throws lumps of dark gravel and SAND's and GRAVEL's bright spots, which is made for the game's own dark
+// soil: a converted map has these for pale sand, yards and walls, where they looked like black clumps
+constexpr uint8_t kLoose[] = {8, 9, 11};
 constexpr uint8_t kBlood = 22;  // LAST, which no surface uses
 
 struct Particle {
@@ -172,6 +178,7 @@ struct Table {
     std::array<uint8_t, kTableSize> stock{};
     bool effects = false;
     uint32_t size = 0;
+    bool converted = false;  // for a converted map
 };
 Table g_table;
 
@@ -185,15 +192,23 @@ void ApplyTable() {
     const game::Options& o = game::Opt();
     bool effects = o.impact_effects;
     uint32_t size = std::clamp<uint32_t>(o.impact_size, game::kMinImpactSize, game::kMaxImpactSize);
+    bool converted = game::PcMapNumber() != 0;
     if (!g_table.latched) {
         std::memcpy(g_table.stock.data(), kernel::HostPtr(kMaterials), kTableSize);
         g_table.latched = true;
-    } else if (g_table.effects == effects && g_table.size == size) {
+    } else if (g_table.effects == effects && g_table.size == size && g_table.converted == converted) {
         return;
     }
     g_table.effects = effects;
     g_table.size = size;
+    g_table.converted = converted;
     std::memcpy(kernel::HostPtr(kMaterials), g_table.stock.data(), kTableSize);
+    if (converted) {
+        for (uint8_t m : kLoose) {
+            std::memcpy(kernel::HostPtr(kMaterials + m * kMaterialSize + kBits),
+                        g_table.stock.data() + kStone * kMaterialSize + kBits, kMaterialSize - kBits);
+        }
+    }
     if (!effects) return;
     for (const Dust& d : kAddedDust) {
         if (!R32(ParticleAt(d.material, kDust))) {
@@ -398,6 +413,7 @@ X86_FUNC(sub_00070430) {
     uint32_t shot = R32(ctx.esp + 8);
     uint32_t flags = R32(ctx.esp + 12);
     if (uint32_t wall = game::PcMapWallRoom(contact)) kernel::W32(contact + kContactRoom, wall);
+    if (contact) game::PcMapMarked(R32(contact + kContactRoom));
     ApplyTable();
     const game::Options& o = game::Opt();
     bool character = contact && HitsCharacter(contact);
@@ -448,6 +464,7 @@ X86_FUNC(sub_00070430) {
     // not on a body: its death marks it (0x20) a frame after the killing shot
     uint32_t object = contact ? R32(contact + kContactObject) : 0;
     bool body = object && (R32(object + kObjectFlags) & kDeadFlag);
+    if (character && !body) game::StatsContact(shot, object);
     if (character && !body && ShotByPlayer1(shot)) game::SawContact(shot);
     if (character && !body && o.hit_sound && ShotByPlayer1(shot) && !GadgetShot(shot)) PlayHitSound();
 }

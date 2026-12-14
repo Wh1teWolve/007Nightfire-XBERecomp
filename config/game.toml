@@ -493,6 +493,11 @@ at = 0xAE552
 call = "GlowCount"
 on_true = 0xAE568
 
+# the AIMS-20's and the minigun's flashes are smaller (src/game/fpsfixes/muzzle_glow.cpp)
+[[hook]]
+at = 0xB80A5
+call = "FlashSize"
+
 # a laser or stunner beam shows for a 60 fps frame after its shot (src/game/fpsfixes/beams.cpp)
 [[hook]]
 at = 0xBB35D

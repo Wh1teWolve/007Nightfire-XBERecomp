@@ -1,5 +1,6 @@
 // The SDK's texture packs and dumps, with a second folder: HD Textures draws the images in textures\hd\, Texture
-// Replacement those in textures\replacement\, the player's own, which win where both have one.
+// Replacement those in textures\replacement\, the player's own, which win where both have one. The menus' pictures stay
+// the game's own: whatever textures\hd\ has for them is left out.
 #include "gpu/texturedumper.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -33,7 +34,6 @@
 #include "app/app.h"
 #include "common/options.h"
 #include "common/resources.h"
-#include "common/pack_loading.h"
 #include "core/log.h"
 #include "gpu/shaders.h"
 
@@ -44,6 +44,11 @@ namespace gpu::texturedumper {
 namespace {
 
 namespace fs = std::filesystem;
+
+constexpr uint64_t kMenuPictures[] = {  // sorted
+#include "gpu/menu_pictures.inc"
+};
+static_assert(std::ranges::is_sorted(kMenuPictures));
 
 constexpr size_t kKeyDigits = 16;
 constexpr uint32_t kMaxSide = 16384;  // D3D12's 2D texture limit
@@ -59,7 +64,6 @@ using Clock = std::chrono::steady_clock;
 // the settings as Update latched them, the render thread's
 struct Latched {
     bool own = false;      // textures\replacement
-    bool loading = false;  // textures\loading
     bool flashes = false;  // textures\flashes
     bool hd = false;       // textures\hd
     bool dumping = false;
@@ -80,8 +84,8 @@ struct Pack {
     Latched set;
     uint32_t generation = 1;
     // the first to have a key wins
-    Folder folders[4] = {{L"replacement", &Latched::own}, {L"loading", &Latched::loading},
-                         {L"flashes", &Latched::flashes}, {L"hd", &Latched::hd}};
+    Folder folders[3] = {{L"replacement", &Latched::own}, {L"flashes", &Latched::flashes},
+                         {L"hd", &Latched::hd}};
     fs::path root;
     fs::path dump_dir;
     std::once_flag worker;
@@ -92,7 +96,6 @@ struct Pack {
     std::unordered_set<uint64_t> asked;
     std::unordered_map<uint64_t, std::optional<Image>> loaded;  // empty: the file did not load
     std::unordered_set<uint64_t> dumped;
-    bool working = false;  // on a job taken from the list
 };
 
 Pack g;
@@ -108,11 +111,8 @@ void Work() {
             g.wake.wait(l, [] { return !g.jobs.empty(); });
             job = std::move(g.jobs.front());
             g.jobs.pop_front();
-            g.working = true;
         }
         job();
-        std::lock_guard l(g.lock);
-        g.working = false;
     }
 }
 
@@ -196,15 +196,21 @@ std::string Utf8(const fs::path& p) {
 void ListPack(Folder& folder) {
     fs::path dir = g.root / folder.name;
     folder.files.clear();
+    size_t menus = 0;
     std::error_code ec;
     fs::recursive_directory_iterator it(dir, ec);
     for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         const fs::path& p = it->path();
         bool image = _wcsicmp(p.extension().c_str(), L".dds") == 0 || _wcsicmp(p.extension().c_str(), L".png") == 0;
         uint64_t key = image ? KeyInName(p.stem().wstring()) : 0;
+        if (key && folder.on == &Latched::hd && std::ranges::binary_search(kMenuPictures, key)) {
+            menus++;
+            continue;
+        }
         if (key) folder.files.emplace(key, p);
     }
     LOGR("texture pack: %zu images in %s", folder.files.size(), Utf8(dir).c_str());
+    if (menus) LOGR("texture pack: %zu pictures of the menus left out, they stay the game's own", menus);
 }
 
 // DDS files
@@ -290,8 +296,10 @@ void MakeOpaque(Image& img) {
 }
 
 bool ReadDds(const fs::path& path, Image& img) {
-    std::ifstream in(path, std::ios::binary);
-    std::vector<uint8_t> f{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    std::vector<uint8_t> f(in ? size_t(in.tellg()) : 0);
+    in.seekg(0);
+    if (!in.read(reinterpret_cast<char*>(f.data()), std::streamsize(f.size()))) return false;
     if (f.size() < kDdsHeaderBytes || Read32(f, 0) != kDdsMagic) return false;
     size_t at = 0;
     img.format = DdsFormat(f, at);
@@ -512,8 +520,8 @@ Image Decode(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette
 // the settings into g.set; false when none changed
 bool LatchSettings() {
     const app::Settings& s = app::Get();
-    Latched now{s.custom_textures, game::Opt().sharp_loading, game::Opt().sharp_flashes, game::Opt().hd_textures,
-                s.dump_textures, s.texture_dump_format};
+    Latched now{s.custom_textures, game::Opt().sharp_flashes, game::Opt().hd_textures, s.dump_textures,
+                s.texture_dump_format};
     if (now == g.set) return false;
     g.set = now;
     g.root = game::Resource("textures");
@@ -611,8 +619,7 @@ bool Update() {
     Latched was = g.set;
     bool changed = LatchSettings();
     // a key's image can be the other folder's now
-    bool reloaded = was.own != g.set.own || was.loading != g.set.loading ||
-                    was.flashes != g.set.flashes || was.hd != g.set.hd;
+    bool reloaded = was.own != g.set.own || was.flashes != g.set.flashes || was.hd != g.set.hd;
     for (Folder& f : g.folders) reloaded |= UpdatePackFiles(f);
     if (reloaded) {
         ForgetLoaded();
@@ -691,8 +698,3 @@ Lookup Take(uint64_t key, Image& out) {
 }
 
 }  // namespace gpu::texturedumper
-
-bool app::PackLoading() {
-    std::lock_guard l(gpu::texturedumper::g.lock);
-    return gpu::texturedumper::g.working || !gpu::texturedumper::g.jobs.empty();
-}

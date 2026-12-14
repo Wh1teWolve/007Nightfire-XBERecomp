@@ -120,7 +120,7 @@ inline constexpr const char* kDetailPixelHlsl = R"(// guns on the ground are lit
 float3 DetailLight(float3 color, float3 lit) {
     return color * min(lerp(GoldLuma(lit), lit, 0.6) * 2, 0.9);
 }
-// the Glock 18 Auto's slanted cuts and the grooves across its back, told by whole turns in u: glock18.cpp's Finish
+// the Glock 17's slanted cuts and the grooves across its back, told by whole turns in u: glock.cpp's Finish
 float3 Marks(VOut i, float3 drawn, float3 lit) {
     float2 uv = i.tc0.xy / i.tc0.w;
     if (uv.x < 24) return drawn;

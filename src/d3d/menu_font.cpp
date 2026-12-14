@@ -13,24 +13,29 @@
 #include "d3d/menu_font.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdlib>
-#include <numbers>
 #include <cmath>
+#include <cstring>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <numbers>
 #include <span>
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <unordered_map>
 
 #include "app/app.h"
 #include "common/resources.h"
 #include "core/log.h"
 #include "d3d/menu_font_letters.h"
+#include "gpu/shaders.h"
 
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -154,20 +159,8 @@ class FontFile {
         return out;
     }
 
-   private:
-    FontFile() {
-        std::filesystem::path path = Find();
-        if (path.empty()) return;
-        std::ifstream in(path, std::ios::binary);
-        bytes_.assign(std::istreambuf_iterator<char>(in), {});
-        constexpr size_t kLeast = 1024;
-        int at = bytes_.size() < kLeast ? -1 : stbtt_GetFontOffsetForIndex(bytes_.data(), 0);
-        good_ = at >= 0 && stbtt_InitFont(&font_, bytes_.data(), at);
-        LOGR("menu font: %s %s", path.filename().string().c_str(), good_ ? "draws the letters" : "can't be read");
-    }
-
     // the game's typeface if it is there, else the first font by name
-    static std::filesystem::path Find() {
+    static std::filesystem::path Path() {
         std::filesystem::path folder = game::Resource("fonts"), best;
         std::error_code none;
         for (const auto& entry : std::filesystem::directory_iterator(folder, none)) {
@@ -178,6 +171,18 @@ class FontFile {
             if (best.empty() || entry.path() < best) best = entry.path();
         }
         return best;
+    }
+
+   private:
+    FontFile() {
+        std::filesystem::path path = Path();
+        if (path.empty()) return;
+        std::ifstream in(path, std::ios::binary);
+        bytes_.assign(std::istreambuf_iterator<char>(in), {});
+        constexpr size_t kLeast = 1024;
+        int at = bytes_.size() < kLeast ? -1 : stbtt_GetFontOffsetForIndex(bytes_.data(), 0);
+        good_ = at >= 0 && stbtt_InitFont(&font_, bytes_.data(), at);
+        LOGR("menu font: %s %s", path.filename().string().c_str(), good_ ? "draws the letters" : "can't be read");
     }
 
     std::vector<uint8_t> bytes_;
@@ -278,6 +283,19 @@ struct TitleFile {
     }
 };
 
+// each(i) for all below count, letters that have their cells to themselves
+template <class Each>
+void OnThreads(size_t count, Each each) {
+    std::atomic<size_t> next = 0;
+    auto work = [&] {
+        for (size_t i = next++; i < count; i = next++) each(i);
+    };
+    std::vector<std::thread> threads;
+    for (uint32_t n = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 8u); n > 1; n--) threads.emplace_back(work);
+    work();
+    for (std::thread& t : threads) t.join();
+}
+
 // clears each letter's cell of the titles' sheet and draws its shapes there, slanted
 void DrawTitles(const TitleFile& file, uint32_t scale, uint32_t width, std::vector<uint32_t>& picture) {
     constexpr float kSlant = 0.25f;
@@ -289,7 +307,11 @@ void DrawTitles(const TitleFile& file, uint32_t scale, uint32_t width, std::vect
         }
     };
     for (const TitleCell& c : file.cells) each(c, [](uint32_t& px, Point) { px = kWhite; });
-    for (const TitleCell& c : file.cells) {
+    std::map<std::pair<uint32_t, uint32_t>, std::vector<const TitleCell*>> places;  // an accent shares its letter's
+    for (const TitleCell& c : file.cells) places[{c.x, c.y}].push_back(&c);
+    std::vector<std::vector<const TitleCell*>> apart;
+    for (auto& [at, cells] : places) apart.push_back(std::move(cells));
+    auto draw = [&](const TitleCell& c) {
         std::vector<Lines> parts;  // an outline and its holes each
         for (const Shape& s : file.shapes[c.shape]) {
             std::vector<Point> corners;
@@ -308,7 +330,10 @@ void DrawTitles(const TitleFile& file, uint32_t scale, uint32_t width, std::vect
         for (const Lines& part : parts) {
             each(c, [&](uint32_t& px, Point p) { px = std::max(px, Shown(Inside(part, p))); });
         }
-    }
+    };
+    OnThreads(apart.size(), [&](size_t i) {
+        for (const TitleCell* c : apart[i]) draw(*c);
+    });
 }
 
 // a sheet is known by how much its texels show
@@ -329,6 +354,26 @@ const Sheet* Find(const std::vector<uint32_t>& texels) {
 
 }  // namespace
 
+bool KnownLetters(const std::vector<uint32_t>& texels) {
+    return (FontFile::Get() && Find(texels)) || TitleLetters(texels);
+}
+
+uint64_t LettersVersion() {
+    static const uint64_t version = [] {
+        constexpr uint32_t kDrawing = 1;  // raised when the letters are drawn another way from the same shapes
+        uint64_t h = Hash(&kDrawing, sizeof(kDrawing));
+        auto add = [&](const auto&... cells) { ((h = Hash(cells, sizeof(cells), h)), ...); };
+        add(kMenuGlyphs, kLargeGlyphs, kDrivingGlyphs);
+        for (const std::filesystem::path& file : {FontFile::Path(), game::Resource("fonts/title-letters.txt")}) {
+            std::ifstream in(file, std::ios::binary);
+            std::string bytes{std::istreambuf_iterator<char>(in), {}};
+            h = Hash(bytes.data(), bytes.size(), h);
+        }
+        return h;
+    }();
+    return version;
+}
+
 bool TitleLetters(const std::vector<uint32_t>& texels) { return HashShown(texels) == kTitleSheet && TitleFile::Get(); }
 
 bool DrawLetters(const std::vector<uint32_t>& texels, uint32_t width, uint32_t scale, std::vector<uint32_t>& picture) {
@@ -339,7 +384,9 @@ bool DrawLetters(const std::vector<uint32_t>& texels, uint32_t width, uint32_t s
     const FontFile* file = FontFile::Get();
     const Sheet* sheet = file ? Find(texels) : nullptr;
     if (!sheet) return false;
-    for (const GlyphCell& c : sheet->glyphs) DrawGlyph(*file, c, sheet->bolder, scale, width, picture);
+    OnThreads(sheet->glyphs.size(), [&](size_t i) {
+        DrawGlyph(*file, sheet->glyphs[i], sheet->bolder, scale, width, picture);
+    });
     return true;
 }
 

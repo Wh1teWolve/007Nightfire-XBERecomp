@@ -238,7 +238,6 @@ const ImU32 kSoft = IM_COL32(200, 190, 175, 220);
 const ImU32 kDim = IM_COL32(130, 122, 110, 200);
 const ImU32 kRimStroke = IM_COL32(244, 198, 112, 255);
 const ImU32 kMark = IM_COL32(236, 172, 96, 255);
-const ImU32 kBand = IM_COL32(255, 196, 32, 255);
 
 // Icons: game-icons.net masks (src/common/wheel_icons.h), or ones drawn from the game's models, in the font atlas,
 // so they draw as the text does. The kind comes from the item's name, as the game's text has it.
@@ -302,21 +301,13 @@ int IconFor(const Item& item) {
     if (Has(n, {"famas"})) return kFamas;
     if (Has(n, {"rifle", "assault", "carbine"})) return kRifle;
     if (Has(n, {"p2k", "p99"})) return silenced ? kP99Silenced : kP99;
-    if (Has(n, {"glock 18", "type 80", "typ 80", "tipo 80", "k-80"})) return kGlock18;
-    if (Has(n, {"kowloon", "type 40", "k-40", "k-80", "glock"})) return kGlock;
+    if (Has(n, {"kowloon", "type 40", "k-40", "glock"})) return kGlock;
     if (Has(n, {"raptor", "magnum", "eagle", "mustang"})) return kMagnum;
     return silenced ? kPistolSilenced : kPistol;
 }
 
-// the Scorpion, whose yellow band tells it from the other launcher
-bool Banded(const Item& item) {
-    std::string n = item.name;
-    for (char& ch : n) ch = char(std::tolower(uint8_t(ch)));
-    return !item.gadget && Has(n, {"at-600", "scorpion"});
-}
-
 // size is its height: a mask is wider than high, for the long guns
-void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour, bool banded) {
+void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour) {
     if (!g_icons) return;
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
     const ImFontAtlasCustomRect* rect = atlas->GetCustomRectByIndex(g_rects[size_t(icon)]);
@@ -326,15 +317,7 @@ void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour, boo
     float half = size / 2.0f;
     float across = half * float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
     dl->AddImage(atlas->TexID, {at.x - across, at.y - half}, {at.x + across, at.y + half}, uv0, uv1, colour);
-    if (!banded) return;
-    // round the tube, as on the gun but wide enough to see: parts of the mask
-    constexpr float kFrom = 0.457f, kTo = 0.5f, kUnder = 0.31f;
-    auto x = [&](float part) { return at.x + across * (part * 2.0f - 1.0f); };
-    auto u = [&](float part) { return uv0.x + (uv1.x - uv0.x) * part; };
-    dl->AddImage(atlas->TexID, {x(kFrom), at.y - half}, {x(kTo), at.y + half * (kUnder * 2.0f - 1.0f)}, {u(kFrom), uv0.y},
-                 {u(kTo), uv0.y + (uv1.y - uv0.y) * kUnder}, (colour & IM_COL32_A_MASK) | (kBand & ~IM_COL32_A_MASK));
 }
-
 void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool gadget, float h) {
     std::vector<int> ring = Ring(s.items, gadget);
     int slots = Slots(s.items, gadget);
@@ -361,7 +344,7 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
         ImVec2 centre = At(c, (r0 + r1) / 2.0f, mid);
         ImU32 colour = item.usable ? kText : kDim;
         if (icons_only) {
-            DrawIcon(dl, centre, std::min(thick * 0.5f, across / kWide), IconFor(item), colour, Banded(item));
+            DrawIcon(dl, centre, std::min(thick * 0.5f, across / kWide), IconFor(item), colour);
             continue;
         }
         Label name = FitName(item.name, width, scale);
@@ -372,7 +355,7 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
         float text_height = line * float(name.lines.size()) + (ammo ? ammo_line : 0.0f);
         float total = icon + thick * 0.06f + text_height;
         float top = centre.y - total / 2.0f;
-        DrawIcon(dl, {centre.x, top + icon / 2.0f}, icon, IconFor(item), colour, Banded(item));
+        DrawIcon(dl, {centre.x, top + icon / 2.0f}, icon, IconFor(item), colour);
         float y = top + icon + thick * 0.06f + line / 2.0f;
         for (const std::string& l : name.lines) {
             CentredText(dl, {centre.x, y}, colour, l, name.scale);
@@ -454,6 +437,12 @@ void FillIcons(ImFontAtlas* atlas) {
         }
     }
     g_icons = true;
+}
+
+float IconWidth(float high) { return high * float(wheel_icons::kWidth) / float(wheel_icons::kHeight); }
+
+void DrawItemIcon(ImDrawList* list, float x, float y, float high, const Item& item, uint32_t colour) {
+    DrawIcon(list, {x + IconWidth(high) / 2, y}, high, IconFor(item), colour);
 }
 
 }  // namespace wheel

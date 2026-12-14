@@ -660,6 +660,22 @@ std::string StepMultiplayerHealthBar(Settings&, int step) {
     return StepHealthBarOf(game::Opt().health_bar_multiplayer, 1, step);
 }
 
+std::string StepAmmoCounterOf(uint32_t& counter, const char* first, uint32_t by_default, int step) {
+    const char* const styles[] = {first, "MODERN", "FLAT"};
+    constexpr int count = int(std::size(styles));
+    if (counter >= uint32_t(count)) counter = by_default;
+    if (step) counter = uint32_t(StepIndex(int(counter), step, count));
+    return styles[counter];
+}
+
+std::string StepAmmoCounter(Settings&, int step) {
+    return StepAmmoCounterOf(game::Opt().ammo_counter, "ORIGINAL", game::Options{}.ammo_counter, step);
+}
+// the game has no pictures of rounds in a match
+std::string StepMultiplayerAmmoCounter(Settings&, int step) {
+    return StepAmmoCounterOf(game::Opt().ammo_counter_multiplayer, "TEXT ONLY", game::Options{}.ammo_counter_multiplayer, step);
+}
+
 std::string StepNameColours(Settings&, int step) {
     uint32_t& colours = game::Opt().name_colours;
     if (step) colours = colours ? 0 : 1;
@@ -777,12 +793,6 @@ std::string StepPistolModel(Settings&, int step) {
     return pc ? "PC" : "XBOX";
 }
 
-std::string StepCameraFrame(Settings&, int step) {
-    bool& pc = game::Opt().pc_camera_frame;
-    if (step) pc = !pc;
-    return pc ? "PC" : "XBOX";
-}
-
 std::string StepGyroAiming(Settings&, int step) {
     bool& on = game::Opt().gyro.enabled;
     if (step) on = !on;
@@ -882,6 +892,8 @@ enum RowId {
     kCrosshairStrokeRow,
     kHealthBarRow,
     kMultiplayerHealthBarRow,
+    kAmmoCounterRow,
+    kMultiplayerAmmoCounterRow,
     kNameColoursRow,
     kRadarRow,
     kRadarColourRow,
@@ -926,7 +938,6 @@ enum RowId {
     kRagdollsRow,
     kFeetRow,
     kSharpMoviesRow,
-    kSharpLoadingRow,
     kSharpFlashesRow,
     kTightMovementRow,
     kSharpArtRow,
@@ -937,15 +948,16 @@ enum RowId {
     kMissionPistolRow,
     kGoldGunsRow,
     kPistolModelRow,
-    kCameraFrameRow,
     kLaserBlindsRow,
     kDamageMarkerRow,
     kTextChatRow,
     kSubtitleSizeRow,
     kReflectionsGroupRow,
+    kScopesRow,
     kSurfacesRow,
     kHazeGogglesSpaceRow,
     kModernScreensRow,
+    kModernNoticesRow,
     kVehicleHudRow,
 };
 
@@ -985,6 +997,8 @@ constexpr StepFn kSteps[] = {
     StepCrosshairStroke,
     StepHealthBar,
     StepMultiplayerHealthBar,
+    StepAmmoCounter,
+    StepMultiplayerAmmoCounter,
     StepNameColours,
     StepRadar,
     StepRadarColour,
@@ -1029,7 +1043,6 @@ constexpr StepFn kSteps[] = {
     StepRagdolls,
     StepToggle<&game::Options::feet_on_ground>,
     StepToggle<&game::Options::sharp_movies>,
-    StepToggle<&game::Options::sharp_loading>,
     StepToggle<&game::Options::sharp_flashes>,
     StepToggle<&game::Options::tight_movement>,
     StepToggle<&game::Options::sharp_art>,
@@ -1040,15 +1053,16 @@ constexpr StepFn kSteps[] = {
     StepMissionPistol,
     StepToggle<&game::Options::gold_guns>,
     StepPistolModel,
-    StepCameraFrame,
     StepToggle<&game::Options::laser_blinds>,
     StepToggle<&game::Options::damage_marker>,
     StepTextChat,
     StepSubtitleSize,
     StepGroup<game::kReflections>,
+    StepToggle<&game::Options::scope_glass>,
     StepGroup<game::kSurfaces>,
     StepGroup<game::kHazeGogglesSpace>,
     StepGroup<game::kModernScreens>,
+    StepGroup<game::kModernNotices>,
     StepGroup<game::kVehicleHud>,
 };
 
@@ -1097,15 +1111,15 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kSharpArtRow, "SHARP TEXT AND HUD"},
     {Kind::Value, kXboxButtonsRow, "MODERN BUTTON PICTURES"},
     {Kind::Value, kSharpMoviesRow, "SHARP MOVIES"},
-    {Kind::Value, kSharpLoadingRow, "SHARP LOADING SCREENS"},
     {Kind::Value, kAoRow, "AMBIENT OCCLUSION"},
     {Kind::Value, kContactShadowsRow, "CONTACT SHADOWS"},
     {Kind::Value, kShotLightsRow, "SHOT AND EXPLOSION LIGHTS"},
     {Kind::Value, kBloomRow, "BLOOM"},
     {Kind::Value, kSurfacesRow, "SURFACE EFFECTS"},
     {Kind::Value, kReflectionsGroupRow, "REFLECTIONS"},
+    {Kind::Value, kScopesRow, "SCOPES"},
     {Kind::Value, kHazeGogglesSpaceRow, "HEAT HAZE, GOGGLES AND SPACE"},
-    {Kind::Value, kModernScreensRow, "MODERN SCREENS AND NOTICES"},
+    {Kind::Value, kModernScreensRow, "GADGET SCREENS AND TERMINALS"},
     {Kind::Value, kAntiAliasingRow, "ANTI ALIASING"},
     {Kind::Value, kSmaaRow, "SMAA"},
     {Kind::Value, kAnisoRow, "ANISOTROPIC FILTERING"},
@@ -1118,6 +1132,8 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kDamageMarkerRow, "DAMAGE DIRECTION MARKER"},
     {Kind::Value, kHealthBarRow, "SINGLE PLAYER HEALTH BAR"},
     {Kind::Value, kMultiplayerHealthBarRow, "MULTIPLAYER HEALTH BAR"},
+    {Kind::Value, kAmmoCounterRow, "SINGLE PLAYER AMMO COUNTER"},
+    {Kind::Value, kMultiplayerAmmoCounterRow, "MULTIPLAYER AMMO COUNTER"},
     {Kind::Value, kNameColoursRow, "MULTIPLAYER NAME COLOURS"},
     {Kind::Value, kRadarRow, "MULTIPLAYER RADAR STYLE"},
     {Kind::Value, kRadarColourRow, "MULTIPLAYER RADAR COLOUR"},
@@ -1125,8 +1141,8 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kRadarDotsRow, "MULTIPLAYER RADAR DOTS"},
     {Kind::Value, kScoreEdgeRow, "MULTIPLAYER SCORE STYLE"},
     {Kind::Value, kTextChatRow, "TEXT CHAT"},
-    {Kind::Value, kCameraFrameRow, "MICRO-CAMERA FRAME"},
     {Kind::Value, kSubtitleSizeRow, "SUBTITLE SIZE"},
+    {Kind::Value, kModernNoticesRow, "MODERN RESULTS AND NOTICES"},
     {Kind::Value, kVehicleHudRow, "VEHICLE HUD"},
     {Kind::Heading, -1, "EFFECTS"},
     {Kind::Value, kSharpFlashesRow, "SHARP MUZZLE FLASHES"},
@@ -1424,6 +1440,8 @@ void RestoreDefaults(int page) {
     game::Opt().crosshair_stroke_colour = game::Options{}.crosshair_stroke_colour;
     game::Opt().health_bar = game::Options{}.health_bar;
     game::Opt().health_bar_multiplayer = game::Options{}.health_bar_multiplayer;
+    game::Opt().ammo_counter = game::Options{}.ammo_counter;
+    game::Opt().ammo_counter_multiplayer = game::Options{}.ammo_counter_multiplayer;
     game::Opt().name_colours = game::Options{}.name_colours;
     game::Opt().radar = game::Options{}.radar;
     game::Opt().radar_colour = game::Options{}.radar_colour;
@@ -1439,7 +1457,6 @@ void RestoreDefaults(int page) {
     game::Opt().fps_counter = game::Options{}.fps_counter;
     game::Opt().fmv_scale = game::Options{}.fmv_scale;
     game::Opt().sharp_movies = game::Options{}.sharp_movies;
-    game::Opt().sharp_loading = game::Options{}.sharp_loading;
     game::Opt().sharp_flashes = game::Options{}.sharp_flashes;
     game::Opt().sharp_art = game::Options{}.sharp_art;
     game::Opt().xbox_buttons = game::Options{}.xbox_buttons;
@@ -1468,7 +1485,6 @@ void RestoreDefaults(int page) {
     game::Opt().gadget_screens = game::Options{}.gadget_screens;
     game::Opt().modern_terminals = game::Options{}.modern_terminals;
     game::Opt().pc_pistol = game::Options{}.pc_pistol;
-    game::Opt().pc_camera_frame = game::Options{}.pc_camera_frame;
     game::Opt().laser_blinds = game::Options{}.laser_blinds;
     game::Opt().space_sky = game::Options{}.space_sky;
     game::Opt().space_flares = game::Options{}.space_flares;

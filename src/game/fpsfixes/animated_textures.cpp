@@ -7,6 +7,7 @@
 #include "game/fpsfixes/animated_textures.h"
 #include "game/fpsfixes/step.h"
 #include "game/gadget_screens.h"
+#include "game/mission_time.h"
 #include "game/photo_mode.h"
 #include "game/terminal_screens.h"
 #include "xdk/hle.h"
@@ -74,6 +75,7 @@ X86_EXTERN_FUNC(__imp__sub_0006ACA0);
 X86_FUNC(sub_0006ACA0) {
     __imp__sub_0006ACA0(ctx, base);
     UpdateTextureTime();
+    game::UpdateMissionTime();
     game::UpdateGadgetScreens();
     game::UpdateTerminalScreens();
     bool photo = game::PhotoActive();

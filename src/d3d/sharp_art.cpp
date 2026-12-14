@@ -3,9 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstring>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -14,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/app.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "d3d/button_art.h"
@@ -661,6 +666,82 @@ uint32_t Scale(const TextureDesc& d) {
     return side <= kSmallSide ? kSmallScale : side <= kLargeSide ? kPictureScale : kLargeScale;
 }
 
+// The sheets of letters, kept in shadercache once drawn: they are ready with the first frame of the next start. Each is a
+// file of runs, a count and a texel, as most of a sheet is empty.
+struct SheetHead {
+    uint64_t key;
+    uint32_t width, height, levels, runs;
+};
+
+std::filesystem::path SheetFile(uint64_t key) {
+    char name[40];
+    std::snprintf(name, sizeof(name), "letters-%016llx.bin", static_cast<unsigned long long>(key));
+    return app::ExeDir() / "shadercache" / name;
+}
+
+uint64_t SheetKey(uint64_t key) {
+    uint64_t parts[] = {key, LettersVersion()};
+    return Hash(parts, sizeof(parts));
+}
+
+void KeepSheet(uint64_t key, const Image& img) {
+    std::vector<uint32_t> runs;
+    for (const texturedumper::Level& level : img.levels) {
+        size_t count = level.px.size() / 4;
+        std::vector<uint32_t> px(count);
+        std::memcpy(px.data(), level.px.data(), level.px.size());
+        for (size_t i = 0, end = 0; i < count; i = end) {
+            while (end < count && px[end] == px[i]) end++;
+            runs.push_back(uint32_t(end - i));
+            runs.push_back(px[i]);
+        }
+    }
+    SheetHead head{key, img.width, img.height, uint32_t(img.levels.size()), uint32_t(runs.size())};
+    std::filesystem::path path = SheetFile(key), part = path;
+    part += ".part";
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    {
+        std::ofstream out(part, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(&head), sizeof(head));
+        out.write(reinterpret_cast<const char*>(runs.data()), std::streamsize(runs.size() * 4));
+        if (!out) return;
+    }
+    std::filesystem::rename(part, path, ec);
+}
+
+bool ReadSheet(uint64_t key, uint32_t width, uint32_t height, Image& out) {
+    std::ifstream in(SheetFile(key), std::ios::binary);
+    SheetHead head;
+    if (!in.read(reinterpret_cast<char*>(&head), sizeof(head))) return false;
+    constexpr uint32_t kMostRuns = 1u << 24, kMostLevels = 8;
+    if (head.key != key || head.width != width || head.height != height) return false;
+    if (head.runs > kMostRuns || head.levels > kMostLevels) return false;
+    std::vector<uint32_t> runs(head.runs);
+    if (!in.read(reinterpret_cast<char*>(runs.data()), std::streamsize(runs.size() * 4))) return false;
+    Image img;
+    img.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    img.width = width;
+    img.height = height;
+    size_t at = 0;
+    for (uint32_t l = 0; l < head.levels; l++) {
+        uint32_t w = std::max(width >> l, 1u), h = std::max(height >> l, 1u);
+        std::vector<uint32_t> px(size_t(w) * h);
+        for (size_t filled = 0; filled < px.size(); at += 2) {
+            if (at + 1 >= runs.size() || !runs[at] || runs[at] > px.size() - filled) return false;
+            std::fill_n(px.begin() + std::ptrdiff_t(filled), runs[at], runs[at + 1]);
+            filled += runs[at];
+        }
+        texturedumper::Level level;
+        level.pitch = w * 4;
+        level.px.resize(px.size() * 4);
+        std::memcpy(level.px.data(), px.data(), level.px.size());
+        img.levels.push_back(std::move(level));
+    }
+    out = std::move(img);
+    return true;
+}
+
 Image Make(const Job& job) {
     Image out;
     Picture texels;
@@ -703,6 +784,26 @@ Image Make(const Job& job) {
     return out;
 }
 
+// the game's letters at once, as a menu first drawn with its own would be seen to change: from the file, or drawn now,
+// which the first start alone waits for
+bool MakeLetters(const Job& job, Image& out) {
+    Picture texels;
+    if (!job.enlarge || !Letters(job.d) || !Decode(job, texels) || !KnownLetters(texels.px)) return false;
+    auto start = std::chrono::steady_clock::now();
+    uint64_t key = SheetKey(job.key);
+    uint32_t scale = TitleLetters(texels.px) ? kFontScale : Scale(job.d);
+    bool kept = ReadSheet(key, texels.w * scale, texels.h * scale, out);
+    if (!kept) {
+        out = Make(job);
+        if (out.levels.empty()) return false;
+        std::thread([key, img = out] { KeepSheet(key, img); }).detach();
+    }
+    LOGR("sharp art: a %ux%u sheet of letters %s in %lld ms", texels.w, texels.h, kept ? "read" : "drawn",
+         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now() - start).count()));
+    return true;
+}
+
 void Worker() {
     for (;;) {
         Job job;
@@ -733,7 +834,8 @@ uint32_t Generation() {
 }
 
 bool Wanted(const State& s, const TextureDesc& d, const FormatInfo& fi, const Copy& copy, uint64_t frame) {
-    if (copy.settled || frame < copy.changed + kStillFrames) return false;
+    // letters don't wait: no film is drawn from a sheet of that shape
+    if (copy.settled || (!Letters(d) && frame < copy.changed + kStillFrames)) return false;
     if (!game::Opt().sharp_art && !(game::Opt().xbox_buttons && ButtonAtlasSize(d))) return false;
     if (MenuPicture(d, g_menus) && !ButtonAtlasSize(d)) return false;
     if (d.cube || d.depth > 1 || fi.depth || (d.linear && d.format != kLinA8)) return false;
@@ -745,7 +847,8 @@ bool Wanted(const State& s, const TextureDesc& d, const FormatInfo& fi, const Co
 }
 
 uint64_t Key(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette) {
-    uint32_t shape[] = {d.format, d.width, d.height, d.pitch, game::Opt().sharp_art, game::Opt().xbox_buttons, g_menus};
+    uint32_t shape[] = {d.format, d.width, d.height, d.pitch, game::Opt().sharp_art, game::Opt().xbox_buttons,
+                        g_menus && !Letters(d)};
     uint64_t key = Hash(shape, sizeof(shape), kSalt);
     if (palette) key = Hash(palette, 256 * sizeof(uint32_t), key);
     return Hash(guest, LevelSize(d, 0), key);
@@ -753,7 +856,7 @@ uint64_t Key(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette
 
 Lookup Take(uint64_t key, const TextureDesc& d, const uint8_t* guest, const uint32_t* palette, Image& out) {
     std::call_once(g.started, [] { std::thread(Worker).detach(); });
-    std::lock_guard l(g.lock);
+    std::unique_lock l(g.lock);
     auto it = g.made.find(key);
     if (it == g.made.end()) {
         if (g.used > kBudget) return Lookup::None;
@@ -761,6 +864,13 @@ Lookup Take(uint64_t key, const TextureDesc& d, const uint8_t* guest, const uint
         Job job{key, d, {guest, guest + LevelSize(d, 0)}, {}, game::Opt().sharp_art, game::Opt().xbox_buttons, g_menus};
         job.d.levels = 1;
         if (palette) job.palette.assign(palette, palette + 256);
+        l.unlock();
+        if (MakeLetters(job, out)) {
+            l.lock();
+            g.made.erase(key);
+            return Lookup::Ready;
+        }
+        l.lock();
         g.jobs.push_back(std::move(job));
         g.wake.notify_one();
         return Lookup::Loading;

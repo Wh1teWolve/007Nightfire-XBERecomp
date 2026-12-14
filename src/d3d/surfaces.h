@@ -41,6 +41,8 @@ enum class Kind : uint8_t {
     SteelMgl,
     SteelSniper,
     SteelPc,
+    SteelHeldFamas,  // the FAMAS one carries, with lighter black parts than the one on a stand (Add)
+    SteelSight,  // its rear sight and lit edges (Add)
     SteelPcP99,  // one of our own files' (Add)
     Pane,  // clear glass of a level, where it is see-through: its shader mirrors the scene faintly (gold_hlsl.h)
     SkyStars,  // of the space mission (sky.h)
@@ -54,8 +56,9 @@ struct Found {
     Kind kind = Kind::None;
 };
 
-// a gun's texture that one of our own files brings (game/pc_pistol.cpp), one of a kind: Gold, Steel, SteelPcP99 or LensP90. DXT1,
-// the largest level first
+// a gun's texture that one of our own files brings (game/pc_pistol.cpp), one of a kind: Gold, Steel, SteelHeldFamas,
+// SteelSight, SteelPcP99
+// or LensP90. DXT1, the largest level first
 void Add(Kind kind, uint32_t width, uint32_t height, const uint8_t* dxt);
 
 Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette);

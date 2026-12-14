@@ -6,13 +6,12 @@ The game looks for a folder named `resources` beside `nightfire.exe`, or in any 
 
 | Put here | What it does | Where to get it |
 | --- | --- | --- |
-| `icon.ico` | The icon of the window and the taskbar. If it is here when you build, `nightfire.exe` gets it too. Without it the game shows a plain NF icon. | Any Windows icon. To make one from a picture on a white background: `python tools/exe_icon/make_icon.py picture.png resources/icon.ico` |
+| `icon.ico` | The icon of the window and the taskbar. If it is here when you build, `nightfire.exe` gets it too. Without it the window shows the game's own icon, read from your `assets`, and `nightfire.exe` has a plain 007 in gold on black. | Any Windows icon. To make one from a picture on a white background: `python tools/exe_icon/make_icon.py picture.png resources/icon.ico` |
 | `fonts\conduit-itc-regular.otf` | Crisp menu and HUD letters, with Sharp Text And HUD on. Without it the game's small letters are enlarged. | ITC Conduit is the game's typeface and is sold by its foundry. Without that file the first other `.otf` or `.ttf` in `fonts` is used. |
 | `xray\` and `maps\` | The PC version's characters, guns, P99 and twelve multiplayer maps. | `python tools/pc_content/make.py "PC disc.iso"` makes both from your own PC disc. |
-| `xray\famas.pcg` | The FAMAS one can carry. | `python tools/famas/make_famas.py` makes it from your own game files. |
+| `xray\famas.pcg` | The FAMAS one can carry. | `python tools/famas/make_famas.py` makes it from your own game files. `make_hands.py` beside it makes `famas_hands.bin`, for the one in Phoenix Fire. |
 | `xray\dossier_*.xrp` | The dossier's pictures of the added weapons. | `python tools/dossier/make_pictures.py` makes them from your own game files and the guns in `xray`. |
 | `textures\hd\` | Sharper textures, with HD Textures on. | `python tools/hd_textures/make_pack.py --esrgan FOLDER` makes them from your own game files. |
-| `textures\loading\` | Sharper loading screens, with Sharp Loading Screens on. | `make_pack.py` makes them along with the HD textures. |
 | `textures\flashes\` | Sharper muzzle flashes, with Sharp Muzzle Flashes on. | `python tools/hd_textures/flashes.py` makes them from your own game files. |
 | `textures\replacement\` | Your own `.png` or `.dds` pictures in place of the game's, with Texture Replacement on. | Texture Dumping saves the game's to `textures\dumps`, under the names to use. |
 | `hitmarker.wav` | The sound of Hit Sound. | Any `.wav` file. |
@@ -31,7 +30,6 @@ resources\
     maps\
     xray\
     textures\hd\
-    textures\loading\
     textures\flashes\
     textures\replacement\
 ```

@@ -58,6 +58,10 @@ struct Atlas {
 // the marks for a view with so many pixels in half its height, made the first time
 const Atlas& AtlasFor(int unit, bool large);
 
+// The queue divides by the size of the texture it was last told of, and a 2D item has that of its own: one for the
+// marks, with any texture there is set as the last
+uint32_t AnyTexture();
+
 inline constexpr float kFrameWidth = 640, kFrameHeight = 480;
 inline constexpr uint32_t kViews = 0x1F661C;  // a player's each
 // its sides on the frame

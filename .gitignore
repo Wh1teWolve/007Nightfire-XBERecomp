@@ -13,6 +13,10 @@
 # user's own game files
 /assets/
 
+# players' own maps, theirs or others' work
+/custom_maps/
+*.bsp
+
 # runtime files
 settings.toml
 /logs/

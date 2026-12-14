@@ -379,6 +379,11 @@ void MarkCharacters(bool on) {
     if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearCharacters, 0, 0, on ? 1 : 0);
 }
 
+void CastsShadows(bool on) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearCasts, 0, 0, on ? 1 : 0);
+}
+
 void SteelShare(uint32_t percent, Detail detail) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearSteel, 0, 0, percent | uint32_t(detail) << 8);

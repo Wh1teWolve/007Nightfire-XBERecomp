@@ -1,0 +1,392 @@
+// Gun Game: see gun_game.h. A player's points (a score's +0x18) are the weapons left behind, so the weapon to hold follows
+// from them alone, for people, computer players and the players of a LAN match alike. Nothing lies about but armour, and
+// the dead drop nothing.
+#include "game/gun_game.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <iterator>
+#include <map>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "common/guest_call.h"
+#include "common/lan.h"
+#include "common/translations.h"
+#include "common/ui_atlas.h"
+#include "core/log.h"
+#include "game/drawn_texture.h"
+#include "game/gun_game_picture.h"
+#include "game/lan_match.h"
+#include "game/pc_guns.h"
+#include "game/weapon_sets.h"
+#include "kernel/memory.h"
+
+namespace {
+
+using kernel::G;
+using kernel::R32;
+using kernel::W32;
+
+constexpr uint32_t kMultiplayer = 0x260018, kMode = 0x26003C, kArena = 1;
+constexpr uint32_t kScoreLimit = 0x260034, kWeaponSet = 0x26004C, kRandomSet = 10;
+constexpr uint32_t kRandomWeapons = 0x17E63C;  // words, the starting weapon first
+constexpr uint32_t kMatchStep = 0x262920;      // 0 while it is played
+constexpr uint32_t kLevel = 0x1F658C, kMenusLevel = 0x07000048;
+
+constexpr uint32_t kUnarmed = 0x01;
+constexpr uint32_t kOrder[] = {
+    0x06,                           // Walther P99
+    kUnarmed,
+    0x0A,                           // Glock 17
+    0x12,                           // MAC-11
+    0x14,                           // MP5K
+    game::kPcGun,                   // P90; the PC version's guns only where a match may have them
+    game::kPcGun + game::kFamas,    // FAMAS
+    0x1A,                           // AIMS-20
+    0x1C,                           // SPAS-12
+    0x19,                           // SG 552 with a scope
+    game::kPcGun + 2,               // minigun
+    0x2A,                           // grenade launcher
+    0x2E,                           // AT-600 Scorpion
+    0x33,                           // Phoenix Samurai
+    0x1E,                           // winter sniper rifle
+    0x11,                           // crossbow
+    0x34,                           // fragmentation grenades
+    0x10,                           // Desert Eagle .50
+    0x02,                           // Walther PPK
+    0x42,                           // Golden Gun
+};
+
+bool g_on = false;
+std::vector<uint32_t> g_picked;   // the PC guns by their own numbers
+std::vector<uint32_t> g_weapons;  // and by the records lent to them, none until a match is set up
+std::array<float, match_slots::kAll> g_lost{};
+
+std::vector<uint32_t> Order() {
+    std::vector<uint32_t> order;
+    for (uint32_t weapon : kOrder)
+        if (weapon < game::kPcGun || game::PcGunOffered(weapon - game::kPcGun)) order.push_back(weapon);
+    return order;
+}
+
+// weapon records
+constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C;
+constexpr uint32_t kRecordBase = 0x02;  // word: the weapon it is a mode of
+constexpr uint32_t kRecordAmmo = 0x90;  // byte: its kind of rounds
+constexpr uint32_t kRecordClip = 0x92;  // word
+constexpr uint32_t kMostAmmo = 0x18CE0A, kAmmoSize = 12;
+
+// characters
+constexpr uint32_t kHandWeapon = 0xB8, kOwn = 0xBC, kState = 0xD0, kType = 0xDB;
+constexpr uint32_t kInHand = 0x52, kWanted = 0x53;
+constexpr uint8_t kComputer = 2, kPlayer = 3;
+constexpr uint16_t kUp = 1;
+constexpr uint32_t kBrain = 0x974;  // a computer player's, in its own
+
+uint32_t Record(uint32_t weapon) { return kRecords + weapon * kRecordSize; }
+uint32_t BaseOf(uint32_t weapon) { return G<uint16_t>(Record(weapon) + kRecordBase); }
+
+bool InMatch() { return game::GunGame() && R32(kMultiplayer) && R32(kLevel) != kMenusLevel && !g_weapons.empty(); }
+
+uint32_t Steps() { return uint32_t(InMatch() ? g_weapons.size() : Order().size()); }
+
+uint32_t ScoreAt(uint32_t slot) { return match_slots::kScores + slot * match_slots::kSize + 0x18; }
+uint32_t ObjectIn(uint32_t slot) { return R32(match_slots::kObjects + slot * match_slots::kSize); }
+uint32_t StepOf(uint32_t slot) {
+    float points = G<float>(ScoreAt(slot));
+    return points > 0 ? std::min(uint32_t(points), uint32_t(g_weapons.size()) - 1) : 0;
+}
+
+// Computer players never come close enough to punch, so they keep the weapon before for that kill.
+bool KeepsLast(uint32_t slot, uint32_t step) {
+    return step && g_picked[step] == kUnarmed && slot >= match_slots::kPeople && !game::LanPerson(int(slot));
+}
+uint32_t ToHold(uint32_t slot) {
+    uint32_t step = StepOf(slot);
+    return step - KeepsLast(slot, step);
+}
+
+struct Pack {  // what a character carries
+    uint32_t weapons;  // 12 bytes each: the rounds in it, a word, then whether he has it
+    uint32_t rounds;   // a word for each kind
+    bool Has(uint32_t weapon) const { return G<uint8_t>(weapons + weapon * 12 + 2) != 0; }
+    void Take(uint32_t weapon) const {
+        for (uint32_t w : {weapon, BaseOf(weapon)}) {
+            G<uint16_t>(weapons + w * 12) = 0;
+            G<uint8_t>(weapons + w * 12 + 2) = 0;
+        }
+    }
+    void Fill(uint32_t weapon) const {
+        uint32_t kind = G<uint8_t>(Record(weapon) + kRecordAmmo);
+        uint16_t most = G<uint16_t>(kMostAmmo + kind * kAmmoSize);
+        G<uint16_t>(rounds + kind * 2) = most;
+        if (!most && weapon != kUnarmed)  // the Samurai has what is in it and no more
+            G<uint16_t>(weapons + BaseOf(weapon) * 12) = G<uint16_t>(Record(weapon) + kRecordClip);
+    }
+};
+Pack PackOf(uint32_t who, bool player) {
+    uint32_t own = R32(who + kOwn);
+    if (player) return {own + 0x15C, own + 0x114};
+    uint32_t brain = R32(own + kBrain);
+    return {brain + 0x138, brain + 0x68C};
+}
+
+bool Holds(uint32_t who, uint32_t weapon) {
+    uint32_t hand = who ? R32(who + kHandWeapon) : 0;
+    return hand && G<int8_t>(hand + kInHand) > 0 && BaseOf(G<uint8_t>(hand + kInHand)) == BaseOf(weapon);
+}
+
+bool Alive(X86Context& ctx, uint32_t who) {
+    constexpr uint32_t kIsDown = 0x1A190;  // (a computer player)
+    uint8_t type = G<uint8_t>(who + kType);
+    if (type == kPlayer) return G<uint16_t>(who + kState) == kUp;
+    return type == kComputer && R32(R32(who + kOwn) + kBrain) && !(kernel::CallGuest(ctx, kIsDown, {who}) & 0xFF);
+}
+
+void Arm(X86Context& ctx, uint32_t who, uint32_t weapon) {
+    constexpr uint32_t kGive = 0xBA5E0, kGiveComputer = 0x1E6F0;  // (its own, weapon, rounds)
+    constexpr uint32_t kTakeOut = 0x1E470;                        // (its own, weapon, 0, 0)
+    constexpr uint32_t kRounds = 999;
+    bool player = G<uint8_t>(who + kType) == kPlayer;
+    uint32_t own = R32(who + kOwn);
+    Pack pack = PackOf(who, player);
+    bool had = pack.Has(BaseOf(weapon));
+    if (!had) kernel::CallGuest(ctx, player ? kGive : kGiveComputer, {own, weapon, kRounds});
+    if (!pack.Has(BaseOf(weapon))) return;  // better an old one than none
+    bool others = false;
+    for (uint32_t other : g_weapons) {
+        if (other == kUnarmed || BaseOf(other) == BaseOf(weapon) || !pack.Has(BaseOf(other))) continue;
+        pack.Take(other);
+        others = true;
+    }
+    pack.Fill(weapon);
+    if (had && !others) return;
+    if (player) G<uint8_t>(R32(who + kHandWeapon) + kWanted) = uint8_t(weapon);
+    else kernel::CallGuest(ctx, kTakeOut, {own, weapon, 0, 0});
+}
+
+// the starting weapon of the match's set is this character's own meanwhile
+template <class F>
+void Spawn(uint32_t who, bool player, F make) {
+    uint32_t slot = 0;
+    while (slot < match_slots::kAll && ObjectIn(slot) != who) slot++;
+    if (!who || !game::GunGame() || !R32(kMultiplayer) || g_weapons.empty()) return make();
+    uint32_t weapon = g_weapons[slot < match_slots::kAll ? ToHold(slot) : 0];
+    uint32_t set = R32(kWeaponSet);
+    uint16_t first = G<uint16_t>(kRandomWeapons);
+    W32(kWeaponSet, kRandomSet);
+    G<uint16_t>(kRandomWeapons) = uint16_t(weapon);
+    make();
+    W32(kWeaponSet, set);
+    G<uint16_t>(kRandomWeapons) = first;
+    PackOf(who, player).Fill(weapon);  // a person about to come back has the type of the dead still
+}
+
+// ---- the menus ----
+
+constexpr uint32_t kModeRows = 0x17C7A8, kRowSize = 24, kGameModes = 13, kModes = kGameModes + 1;
+constexpr uint32_t kArenaRow = 1, kOurRow = 3;  // after Arena and Team Arena
+constexpr uint32_t kRowName = 4, kRowAbout = 8, kRowMode = 12, kRowUnlocked = 16;
+constexpr uint32_t kFirstText = 0x1000A00;  // past the game's texts and our others: its name, then what it is
+constexpr const char* kTexts[] = {"Gun Game", "Every kill gets you the next weapon. Win with the Golden Gun."};
+constexpr uint32_t kTell = 0x72630, kGetRow = 0x40, kSetRange = 0x27;  // (list, message, a, b)
+constexpr uint32_t kRowPicked = 0x4B, kListMade = 0x51;
+
+uint32_t Text(std::string_view english) {
+    static std::map<std::string, uint32_t, std::less<>> texts;
+    if (auto found = texts.find(english); found != texts.end()) return found->second;
+    std::string text = game::GameText(english);
+    uint32_t at = mem::AllocSystem(uint32_t(text.size()) + 1);
+    std::memcpy(&G<char>(at), text.c_str(), text.size() + 1);
+    return texts[std::string(english)] = at;
+}
+
+// the game's rows as they are now, ours among them
+uint32_t Rows() {
+    static const uint32_t at = mem::AllocSystem(kModes * kRowSize);
+    uint32_t ours = at + kOurRow * kRowSize;
+    std::memcpy(&G<uint8_t>(at), &G<uint8_t>(kModeRows), kOurRow * kRowSize);
+    std::memcpy(&G<uint8_t>(ours + kRowSize), &G<uint8_t>(kModeRows + kOurRow * kRowSize), (kGameModes - kOurRow) * kRowSize);
+    std::memcpy(&G<uint8_t>(ours), &G<uint8_t>(kModeRows + kArenaRow * kRowSize), kRowSize);
+    W32(ours, game::kGunGamePicture);
+    W32(ours + kRowName, kFirstText);
+    W32(ours + kRowAbout, kFirstText + 1);
+    G<uint8_t>(ours + kRowUnlocked) = 1;
+    return at;
+}
+
+}  // namespace
+
+bool game::GunGame() { return g_on && R32(kMode) == kArena; }
+void game::SetGunGame(bool on) { g_on = on; }
+
+void game::ArmGunGame() {
+    g_picked = Order();
+    g_weapons = g_picked;
+    LendPcGuns(g_weapons);
+    g_lost = {};
+}
+
+void game::GunGameFrame(X86Context& ctx) {
+    if (!InMatch() || R32(kMatchStep)) return;
+    const X86Context before = ctx;
+    for (uint32_t slot = 0; slot < match_slots::kAll; slot++) {
+        uint32_t who = ObjectIn(slot);
+        if (who && R32(who + kOwn) && R32(who + kHandWeapon) && !LanPuppet(who) && Alive(ctx, who))
+            Arm(ctx, who, g_weapons[ToHold(slot)]);
+    }
+    ctx = before;
+}
+
+game::GunGameCount::GunGameCount() : on_(InMatch()) {
+    for (uint32_t s = 0; on_ && s < match_slots::kAll; s++) before_[s] = G<float>(ScoreAt(s));
+}
+
+game::GunGameCount::~GunGameCount() {
+    for (uint32_t s = 0; on_ && s < match_slots::kAll; s++) {
+        float& points = G<float>(ScoreAt(s));
+        float was = before_[s], change = std::clamp(points - was, -1.0f, 1.0f);
+        if (lan::Guest() && LanMatchOn()) change = 0;
+        bool last = was + change >= float(g_weapons.size());
+        points = last && !Holds(ObjectIn(s), g_weapons.back()) ? was : std::max(was + change, 0.0f);
+        if (change < 0) g_lost[s] = was - points;
+    }
+}
+
+float game::GunGameLost(int slot) { return g_lost[size_t(slot)]; }
+
+game::GunGameLimit::GunGameLimit() : on_(GunGame()) {
+    if (!on_) return;
+    chosen_ = R32(kScoreLimit);
+    W32(kScoreLimit, Steps());
+}
+
+game::GunGameLimit::~GunGameLimit() {
+    if (on_) W32(kScoreLimit, chosen_);
+}
+
+std::string game::GunGameWeapon(X86Context& ctx, uint32_t slot) {
+    if (g_weapons.empty()) return {};
+    uint32_t weapon = g_picked[ToHold(slot)], name = weapon == kUnarmed ? Text("Unarmed") : MatchWeaponName(ctx, weapon);
+    return name ? ui::Utf8({&G<char>(name), strnlen(&G<char>(name), 64)}) : std::string();
+}
+
+game::XrayPicture game::GunGamePicture() {
+    using namespace gun_game_picture;
+    paint::Image image{kSide, kSide, {std::begin(kColours), std::end(kColours)}};
+    for (uint32_t& colour : image.px) colour |= 0xFF000000;
+    std::vector<uint32_t> texels = Texels(std::move(image));
+    auto* from = reinterpret_cast<const uint8_t*>(texels.data());
+    return {kSide, kSide, {from, from + texels.size() * 4}, true};
+}
+
+uint32_t game::GunGameHostPicture() { return R32(kModeRows + kArenaRow * kRowSize); }
+
+uint32_t game::GunGameText(uint32_t id) {
+    return id - kFirstText < std::size(kTexts) ? Text(kTexts[id - kFirstText]) : 0;
+}
+
+uint32_t game::GunGameRow(uint32_t rows, uint32_t mode) {
+    return rows == kModeRows && mode == kArena && GunGame() ? Rows() + kOurRow * kRowSize : 0;
+}
+
+bool game::TellGunGamePoints(X86Context& ctx) {
+    constexpr uint32_t kPoints = 0x100000F6, kAddRow = 0x10, kClearRows = 0x17, kSelect = 0x1E, kSelected = 0x35;
+    static bool cleared = false;
+    if (R32(ctx.esp + 8) != kPoints || !GunGame()) return false;
+    uint32_t message = R32(ctx.esp + 12);
+    if (message == kClearRows) cleared = true;
+    if (message == kAddRow) {
+        if (!std::exchange(cleared, false)) {
+            kernel::Return(ctx, 0, 0);
+            return true;
+        }
+        W32(ctx.esp + 16, Text(std::to_string(Steps())));
+        W32(ctx.esp + 20, Steps());
+    }
+    if (message == kSelect) W32(ctx.esp + 16, Steps());
+    if (message == kSelected) kernel::Return(ctx, R32(kScoreLimit), 0);  // the other modes keep theirs
+    return message == kSelected;
+}
+
+// a player is given what he starts with, cdecl (object)
+X86_EXTERN_FUNC(__imp__sub_0009D5B0);
+X86_FUNC(sub_0009D5B0) {
+    Spawn(R32(ctx.esp + 4), true, [&] { __imp__sub_0009D5B0(ctx, base); });
+}
+
+// and a computer player, cdecl (its data)
+X86_EXTERN_FUNC(__imp__sub_0001EF90);
+X86_FUNC(sub_0001EF90) {
+    constexpr uint32_t kOwner = 0x0C;
+    uint32_t data = R32(ctx.esp + 4);
+    Spawn(data ? R32(data + kOwner) : 0, false, [&] { __imp__sub_0001EF90(ctx, base); });
+}
+
+// a weapon is dropped by the dead, cdecl (matrix, weapon, rounds, 0): the pickup, 0 for none
+X86_EXTERN_FUNC(__imp__sub_000A7F10);
+X86_FUNC(sub_000A7F10) {
+    if (InMatch()) return kernel::Return(ctx, 0, 0);
+    __imp__sub_000A7F10(ctx, base);
+}
+
+// what the results go by, cdecl (slot): in Arena the kills
+X86_EXTERN_FUNC(__imp__sub_0007FFA0);
+X86_FUNC(sub_0007FFA0) {
+    uint32_t slot = G<uint8_t>(ctx.esp + 4);
+    if (game::GunGame() && slot < match_slots::kAll) return kernel::Return(ctx, uint32_t(std::lround(G<float>(ScoreAt(slot)))), 0);
+    __imp__sub_0007FFA0(ctx, base);
+}
+
+// what a player's display tells of him, cdecl (slot): his kills and, under them, his deaths, mostly a
+// line down to be beside their signs; here how far he has come in the place of the kills
+X86_EXTERN_FUNC(__imp__sub_0009D8D0);
+X86_FUNC(sub_0009D8D0) {
+    constexpr size_t kRoom = 16;
+    uint32_t slot = G<uint16_t>(ctx.esp + 4);
+    __imp__sub_0009D8D0(ctx, base);
+    if (!InMatch() || slot >= match_slots::kAll || !ctx.eax) return;
+    const char* down = G<char>(ctx.eax) == '\n' ? "\n" : "";
+    std::snprintf(&G<char>(ctx.eax), kRoom, "%s%d/%u\n%u", down, int(G<float>(ScoreAt(slot))), Steps(),
+                  R32(ScoreAt(slot) - 0x18 + 8));
+}
+
+// the match menu is opened, cdecl (player, page, id, message, a, b), and its list put on the mode's row (0x759D0,
+// pc_maps.cpp)
+bool game::PlaceModeList(X86Context& ctx, uint8_t* base, void (*place)(X86Context&, uint8_t*)) {
+    if (R32(ctx.esp + 8) != kModeRows) return false;
+    uint32_t rows = Rows(), mode = rows + kOurRow * kRowSize + kRowMode;
+    constexpr uint32_t kNone = ~0u;  // Arena's comes first, so ours has its own for the search
+    W32(mode, kNone);
+    W32(ctx.esp + 8, rows);
+    W32(ctx.esp + 12, kModes);
+    if (GunGame()) W32(ctx.esp + 16, kNone);
+    place(ctx, base);
+    return true;
+}
+
+// its messages, cdecl (player, list, ..., message): it reads the rows by number, so ours lie over the game's meanwhile,
+// the last where another table starts
+void game::ModeList(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, uint8_t*)) {
+    uint32_t list = R32(ctx.esp + 8), message = R32(ctx.esp + 16);
+    const X86Context before = ctx;
+    if (message == kRowPicked) {
+        uint32_t row = kernel::CallGuest(ctx, kTell, {list, kGetRow, 0, 0}) & 0xFF;
+        g_on = row == kOurRow;
+        ctx = before;
+    }
+    uint32_t rows = Rows();
+    uint8_t saved[kModes * kRowSize];
+    std::memcpy(saved, &G<uint8_t>(kModeRows), sizeof saved);
+    std::memcpy(&G<uint8_t>(kModeRows), &G<uint8_t>(rows), sizeof saved);
+    tell(ctx, base);
+    std::memcpy(&G<uint8_t>(kModeRows), saved, sizeof saved);
+    if (message != kListMade) return;
+    const X86Context after = ctx;
+    kernel::CallGuest(ctx, kTell, {list, kSetRange, 0, kModes - 1});
+    ctx = after;
+}

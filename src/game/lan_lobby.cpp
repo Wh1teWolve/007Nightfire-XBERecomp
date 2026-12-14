@@ -5,6 +5,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "common/lan.h"
@@ -40,7 +41,7 @@ constexpr uint32_t kAsk = 0x75FB0;         // (player, text, value, with a choic
 constexpr uint32_t kTakeAnswer = 0x761A0;  // (0): 0 while none
 
 constexpr uint32_t kOptions = 0x26003C, kTeams = 0x20000000;
-constexpr uint32_t kHumans = 0x260044;
+constexpr uint32_t kHumans = 0x260044, kTimeLimit = 0x260038, kNoLimit = 0xFFFFFFFF, kMinute = 60;
 constexpr uint32_t kJoined = 0x245240, kJoinSize = 0x10;
 constexpr uint32_t kPorts = 4;
 constexpr uint32_t kNames = match_slots::kRecords, kSlotSize = match_slots::kSize, kNameSize = 16;
@@ -53,7 +54,21 @@ bool g_refill = false;
 bool g_told = false;       // a message is up
 uint32_t g_played = 0;     // the host's match last started here
 DWORD g_connected = 0;     // when the host was last there
+uint32_t g_minutes = 0;    // the time limit of the match last started, until it is put back
 DWORD g_there = 0;         // and when a page of the session was last shown
+
+// The lobby's A turns the time limit's minutes into seconds, which the results' page needs to play again. The menus take
+// them for minutes: the match after ran sixty times as long.
+void PutMinutesBack() {
+    uint32_t minutes = std::exchange(g_minutes, 0);
+    if (minutes && R32(kTimeLimit) == minutes * kMinute) W32(kTimeLimit, minutes);
+}
+
+void Press(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, uint8_t*)) {
+    uint32_t minutes = R32(kTimeLimit);
+    page(ctx, base);
+    if (minutes != kNoLimit && R32(kTimeLimit) == minutes * kMinute) g_minutes = minutes;
+}
 
 uint32_t Text(const std::string& english) {
     static std::map<std::string, uint32_t> texts;
@@ -214,8 +229,9 @@ std::optional<scoreboard::Board> game::LanLobbyBoard() {
 }
 
 void game::LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, uint8_t*)) {
-    if (!lan::On()) return page(ctx, base);
     uint32_t message = R32(ctx.esp + 0x10);
+    if (message == kOpened) PutMinutesBack();
+    if (!lan::On()) return message == kPressed ? Press(ctx, base, page) : page(ctx, base);
     const X86Context before = ctx;
     if (message == kOpened) {
         g_refill = true;  // once it is shown
@@ -235,10 +251,15 @@ void game::LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, ui
         ctx = before;
         if (!starts) return kernel::Return(ctx, 1, 0);
     }
+    if (R32(ctx.esp + 0x10) == kPressed) return Press(ctx, base, page);
     page(ctx, base);
 }
 
 void game::LanLobbyFrame(X86Context& ctx) {
+    for (uint32_t i = 0; g_minutes && i < kRecordCount; i++) {
+        uint32_t page = R32(kRecords + i * kRecordSize + kRecordPage);
+        if (page && (R32(page + kId) == kModePage || R32(page + kId) == kOptionsPage)) PutMinutesBack();
+    }
     if (!lan::On()) {
         g_page = 0;
         g_played = 0;

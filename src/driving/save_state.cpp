@@ -7,6 +7,7 @@
 
 #include "common/achievements.h"
 #include "common/save_state.h"
+#include "driving/checkpoints.h"
 #include "kernel/kernel.h"
 
 namespace {
@@ -27,6 +28,7 @@ void driving::StateFrame(X86Context& ctx) {
     uint32_t player = R32(kPlayer);
     float health = player ? G<float>(player + kPlayerHealth) : 0;
     game::WatchForDeath(player, health);
+    CheckpointFrame(health);
     game::StateFrame(ctx, health > 0, true);
 }
 

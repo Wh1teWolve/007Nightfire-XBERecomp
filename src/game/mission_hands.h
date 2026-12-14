@@ -1,0 +1,19 @@
+#pragma once
+#include <cstdint>
+#include <span>
+#include <vector>
+
+// The FAMAS's hands in Phoenix Fire. One holds it as the AIMS-20, whose hands only Countdown has: they are added to the
+// levels of Phoenix Fire that have a FAMAS as those load, from xray\famas_hands.bin (tools/famas/make_hands.py)
+namespace game {
+
+uint32_t FamasHandsGrowth();           // bytes the package of the level to load needs over its own, 0 for most
+void AddFamasHands(uint32_t package);  // to the package that was just read
+
+struct FamasSound {
+    uint32_t id, rate;
+    std::vector<uint8_t> data;  // ADPCM
+};
+std::span<const FamasSound> FamasSounds();  // which those levels lack as well
+
+}  // namespace game

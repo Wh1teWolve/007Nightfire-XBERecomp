@@ -41,6 +41,7 @@
 #include "gpu/fsr.h"
 #include "gpu/texturedumper.h"
 #include "d3d/backend_common.h"
+#include "d3d/shader_store.h"
 #include "d3d/sharp_art.h"
 #include "d3d/occlusion.h"
 #include "d3d/pack_budget.h"
@@ -264,8 +265,10 @@ struct PassDraw {
     uint32_t w;
     uint32_t h;
     ID3D11ShaderResourceView* src[3] = {};
-    float p[8] = {};
+    std::array<float, 8> p = {};
     Onto onto = Onto::Replace;
+    RECT at{};       // the part of the target the pass lies over, all of it when empty
+    RECT scissor{};  // what of that it draws, all of it when empty
 };
 
 // a precomputed SMAA lookup: format, size, bytes per texel and the texels
@@ -497,11 +500,12 @@ private:
     void UploadGammaRamp();
     ID3D11ShaderResourceView* ShownFrame(Target* t);
     void Screenshot(ID3D11ShaderResourceView* shown);
-    ID3D11ShaderResourceView* Smaa(ID3D11ShaderResourceView* src, DXGI_FORMAT fmt, uint32_t w, uint32_t h);
+    ID3D11ShaderResourceView* Smaa(ID3D11ShaderResourceView* src, DXGI_FORMAT fmt, uint32_t w, uint32_t h,
+                                   const std::vector<RECT>& views);
     bool EnsureSmaaLookups();
     ComPtr<ID3D11ShaderResourceView> CreateLookupTexture(const SmaaLookup& l);
     bool EnsureSmaaTargets(DXGI_FORMAT fmt, uint32_t w, uint32_t h);
-    bool DrawSmaaPasses(ID3D11ShaderResourceView* src, uint32_t w, uint32_t h);
+    bool DrawSmaaPasses(ID3D11ShaderResourceView* src, uint32_t w, uint32_t h, const RECT& view);
     void DrawFrame(ID3D11ShaderResourceView* shown);
     void DrawSdrFrame(ID3D11ShaderResourceView* shown);
     bool EnsureOutTargets();
@@ -600,6 +604,7 @@ private:
     uint32_t recent_used_next_ = 0;
     std::unordered_map<uint64_t, Tex> textures_;  // by data address, a P8 texture's with its palette's above
     std::unordered_map<uint64_t, Tex> pack_textures_;  // texture pack images by key
+    PackShare pack_share_;
     CaptureLog cap_;
     struct CapTex {
         ComPtr<ID3D11ShaderResourceView> srv;
@@ -621,6 +626,7 @@ private:
     bool wide_box_ = false;  // draws between the game's 16:9 box marks
     float wide_box_side_ = kBoxMiddle;
     bool characters_ = false;  // draws between the game's character marks
+    bool casts_ = false;       // and between its marks of what casts contact shadows
     PassTarget bloom_[kBloomLevels];
     uint32_t bloom_w_ = 0;
     uint32_t bloom_h_ = 0;
@@ -647,6 +653,7 @@ private:
     SceneOutput draw_output_ = SceneOutput::None;  // what the draw being bound writes beside its colour
     bool bound_output_ = false;                    // the drawn motion is bound beside bound_rt_
     bool bloom_scene_ = false;                     // bloom too, after it
+    SceneViews scene_views_;                       // the open scene's
     bool smaa_scene_ = false;                      // SMAA goes over the open scene at SceneEnd
 
     ComPtr<ID3D11Texture2D> lut_;
@@ -916,7 +923,11 @@ ID3DBlob* D3D11Backend::Compile(const std::string& src, const char* entry, const
     hash = Hash(src.data(), src.size(), entry_seed);
     auto it = blobs_.find(hash);
     if (it != blobs_.end()) return it->second.Get();
-    ComPtr<ID3DBlob> code;
+    ComPtr<ID3DBlob> code = store::Find(store::Code::Dxbc, hash);
+    if (code) {
+        blobs_[hash] = code;
+        return code.Get();
+    }
     ComPtr<ID3DBlob> err;
     PerfScope perf_compile{g_perf.compile};
     g_perf.shaders++;
@@ -928,6 +939,7 @@ ID3DBlob* D3D11Backend::Compile(const std::string& src, const char* entry, const
         blobs_[hash] = nullptr;
         return nullptr;
     }
+    store::Keep(store::Code::Dxbc, hash, code.Get());
     blobs_[hash] = code;
     return code.Get();
 }
@@ -1009,9 +1021,16 @@ bool D3D11Backend::RunPass(const PassDraw& d) {
     ctx_->OMSetRenderTargets(1, &d.rtv, nullptr);
     bound_rt_ = bound_ds_ = nullptr;
     SetFullViewport(d.w, d.h);
+    if (d.at.right > d.at.left) {
+        D3D11_VIEWPORT vp{float(d.at.left), float(d.at.top), float(d.at.right - d.at.left),
+                          float(d.at.bottom - d.at.top), 0, 1};
+        ctx_->RSSetViewports(1, &vp);
+        ctx_->RSSetScissorRects(1, &d.at);
+    }
+    if (d.scissor.right > d.scissor.left) ctx_->RSSetScissorRects(1, &d.scissor);
     ID3D11ShaderResourceView* views[4] = {d.src[0], d.src[1], d.src[2], nullptr};
     ctx_->PSSetShaderResources(0, 4, views);
-    BindPass(*pass, d.p, sizeof(d.p));
+    BindPass(*pass, d.p.data(), sizeof(d.p));
     ctx_->OMSetBlendState(onto_blend_[int(d.onto)].Get(), nullptr, 0xFFFFFFFF);
     ctx_->Draw(3, 0);
     return true;
@@ -1531,6 +1550,7 @@ void D3D11Backend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo&
 void D3D11Backend::LatchPackImage(Tex& tx) {
     auto it = pack_textures_.find(tx.pack_key);
     if (it == pack_textures_.end()) {
+        if (pack_share_.Spent(presents_)) return;
         texturedumper::Image img;
         texturedumper::Lookup got = texturedumper::Take(tx.pack_key, img);
         if (got == texturedumper::Lookup::Loading) return;
@@ -1539,7 +1559,9 @@ void D3D11Backend::LatchPackImage(Tex& tx) {
             return;
         }
         it = pack_textures_.emplace(tx.pack_key, Tex{}).first;
+        PerfScope perf_pack{g_perf.pack};
         CreatePackTexture(it->second, img);
+        pack_share_.Spend(it->second.pack_bytes);
     }
     if (it->second.srv) tx.swap = &it->second;
     tx.pack_key = 0;
@@ -1736,7 +1758,7 @@ void D3D11Backend::ApplyStates(const State& s, const PsoKey& k, uint32_t surface
     Color(SimpleState(s, kMBlendColor), factor);
     ctx_->OMSetBlendState(st.blend.Get(), factor, 0xFFFFFFFF);
     uint32_t ref = SimpleState(s, kMStencilRef) & 0xFF;
-    if (k.ao_mark) ref = MarkRef(characters_, surface);
+    if (k.ao_mark) ref = MarkRef(characters_, casts_, surface);
     ctx_->OMSetDepthStencilState(st.depth.Get(), ref);
     ctx_->RSSetState(st.raster.Get());
 }
@@ -2148,6 +2170,10 @@ void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
         characters_ = stencil != 0;
         return;
     }
+    if (flags == kClearCasts) {
+        casts_ = stencil != 0;
+        return;
+    }
     if (flags == kClearSteel) {
         gold_.SteelShare(stencil);
         return;
@@ -2534,11 +2560,15 @@ void D3D11Backend::SmaaScene(const State& s) {
     Target* t = FindTarget(s.rt, false);
     if (!t || t->gw != guest_w_ || t->gh != guest_h_) return;
     ID3D11ShaderResourceView* flat = ReadableTarget(*t).srv;
-    ID3D11ShaderResourceView* blended = flat ? Smaa(flat, t->fmt, t->w, t->h) : nullptr;
+    std::vector<RECT> views = scene_views_.In(*t);
+    ID3D11ShaderResourceView* blended = flat ? Smaa(flat, t->fmt, t->w, t->h, views) : nullptr;
     if (!blended) return;
     SetBlitTarget(t->rtv.Get(), t->w, t->h);
     const float all[4] = {0, 0, 1, 1};
-    Blit(blended, all, {.alpha = true, .rtv = t->fmt});
+    for (const RECT& view : views) {
+        ctx_->RSSetScissorRects(1, &view);
+        Blit(blended, all, {.alpha = true, .rtv = t->fmt});
+    }
     t->drawn = true;
     t->resolved = false;
 }
@@ -2561,25 +2591,28 @@ void D3D11Backend::BloomScene(const State& s) {
     ID3D11ShaderResourceView* scene = ReadableTarget(*t).srv;
     if (!scene) return;
     // one level into another, -1 the scene
-    auto draw = [&](const char* entry, int to, int from, Onto onto, float share) {
+    auto draw = [&](const RECT& view, const char* entry, int to, int from, Onto onto, float share) {
         PassDraw d{.hlsl = kBloomHlsl,
                    .ps = entry,
                    .rtv = to < 0 ? t->rtv.Get() : bloom_[to].rtv.Get(),
                    .w = BloomSide(t->w, to),
                    .h = BloomSide(t->h, to),
                    .src = {from < 0 ? scene : bloom_[from].srv.Get()},
-                   .p = {1.0f / BloomSide(t->w, from), 1.0f / BloomSide(t->h, from), kBloomFrom, share},
-                   .onto = onto};
+                   .p = BloomConstants(view, t->w, t->h, from, share),
+                   .onto = onto,
+                   .at = BloomPart(view, to)};
         return RunPass(d);
     };
-    if (!draw("bright", 0, -1, Onto::Replace, 0)) return;
-    for (int i = 1; i < kBloomLevels; i++) {
-        if (!draw("down", i, i - 1, Onto::Replace, 0)) return;
+    for (const RECT& view : scene_views_.In(*t)) {
+        if (!draw(view, "bright", 0, -1, Onto::Replace, 0)) return;
+        for (int i = 1; i < kBloomLevels; i++) {
+            if (!draw(view, "down", i, i - 1, Onto::Replace, 0)) return;
+        }
+        for (int i = kBloomLevels - 1; i > 0; i--) {
+            if (!draw(view, "up", i - 1, i, Onto::Screen, kBloomWider)) return;
+        }
+        draw(view, "glow", -1, 0, Onto::Screen, 1);
     }
-    for (int i = kBloomLevels - 1; i > 0; i--) {
-        if (!draw("up", i - 1, i, Onto::Screen, kBloomWider)) return;
-    }
-    draw("glow", -1, 0, Onto::Screen, 1);
     t->drawn = true;
     t->resolved = false;
 }
@@ -2602,9 +2635,11 @@ void D3D11Backend::VisionScene(const State& s, const uint8_t* vision) {
 
 // SMAA's blend of src, null when it can't run
 ID3D11ShaderResourceView* D3D11Backend::Smaa(ID3D11ShaderResourceView* src, DXGI_FORMAT fmt, uint32_t w,
-                                             uint32_t h) {
+                                             uint32_t h, const std::vector<RECT>& views) {
     if (!EnsureSmaaLookups() || !EnsureSmaaTargets(fmt, w, h)) return nullptr;
-    if (!DrawSmaaPasses(src, w, h)) return nullptr;
+    for (const RECT& view : views) {
+        if (!DrawSmaaPasses(src, w, h, view)) return nullptr;
+    }
     return smaa_[kSmaaBlend].srv.Get();
 }
 
@@ -2650,14 +2685,14 @@ bool D3D11Backend::EnsureSmaaTargets(DXGI_FORMAT fmt, uint32_t w, uint32_t h) {
     return true;
 }
 
-// edges, blend weights, then the blend of src into smaa_[kSmaaBlend]
-bool D3D11Backend::DrawSmaaPasses(ID3D11ShaderResourceView* src, uint32_t w, uint32_t h) {
+// edges, blend weights, then the blend of src into smaa_[kSmaaBlend], of one view
+bool D3D11Backend::DrawSmaaPasses(ID3D11ShaderResourceView* src, uint32_t w, uint32_t h, const RECT& view) {
     static const std::string hlsl = std::string(kSmaaConfig) + kSmaaHlsl + kSmaaPasses;
-    // edge detection and the weights discard where there is nothing, so they start clear each frame
+    // edge detection and the weights discard where there is nothing, so they start clear for each view
     const float clear[4] = {};
     ctx_->ClearRenderTargetView(smaa_[kSmaaEdges].rtv.Get(), clear);
     ctx_->ClearRenderTargetView(smaa_[kSmaaWeights].rtv.Get(), clear);
-    PassDraw pass{.hlsl = hlsl.c_str(), .w = w, .h = h, .p = {1.0f / w, 1.0f / h, float(w), float(h)}};
+    PassDraw pass{.hlsl = hlsl.c_str(), .w = w, .h = h, .p = SmaaConstants(view, w, h), .scissor = view};
     pass.vs = "vs_edges";
     pass.ps = "smaa_edges";
     pass.rtv = smaa_[kSmaaEdges].rtv.Get();
@@ -2822,6 +2857,7 @@ void D3D11Backend::SceneEnd(const State& s) {
     ResolveScene(s);
     if (std::exchange(smaa_scene_, false)) SmaaScene(s);
     if (std::exchange(bloom_scene_, false)) BloomScene(s);
+    scene_views_.Clear();
 }
 
 // a view of the scene; the first opens it
@@ -2832,6 +2868,7 @@ void D3D11Backend::OpenScene(const State& s, const SceneView& v) {
     // SMAA goes over a multisampled scene too
     smaa_scene_ = smaa_scene_ || game::Opt().smaa;
     bloom_scene_ = bloom_scene_ || game::Opt().bloom;
+    scene_views_.Add(v.id, s.viewport);
     if ((!game::Opt().taa && !game::Opt().fsr) || !SceneTarget(*rt)) return;
     taa_frame_.View(v, s.viewport, presents_);
 }
@@ -2939,17 +2976,19 @@ bool D3D11Backend::ResolveTaa(Target& rt, bool reset) {
     PassTarget& prev = taa_.t[kTaaHistory + int(taa_.now)];
     PassTarget& now = taa_.t[kTaaHistory + int(taa_.now ^ 1)];
     const float* j = taa_frame_.Jitter();
-    const float p[4] = {j[0] / float(rt.w), j[1] / float(rt.h), reset ? 1.0f : 0.0f, 0};
-    TaaPass pass{.hlsl = kTaaHlsl,
-                 .entry = "taa",
-                 .rtv = now.rtv.Get(),
-                 .w = rt.w,
-                 .h = rt.h,
-                 .rect = {0, 0, LONG(rt.w), LONG(rt.h)},
-                 .src = {rt.srv.Get(), prev.srv.Get(), taa_.t[kTaaMotion].srv.Get(), taa_.t[kTaaDrawn].srv.Get()},
-                 .p = p,
-                 .floats = 4};
-    if (!DrawTaaPass(pass)) return false;
+    for (const RECT& view : scene_views_.Covering(rt)) {
+        auto p = TaaConstants(j, rt, reset, view);
+        TaaPass pass{.hlsl = kTaaHlsl,
+                     .entry = "taa",
+                     .rtv = now.rtv.Get(),
+                     .w = rt.w,
+                     .h = rt.h,
+                     .rect = view,
+                     .src = {rt.srv.Get(), prev.srv.Get(), taa_.t[kTaaMotion].srv.Get(), taa_.t[kTaaDrawn].srv.Get()},
+                     .p = p.data(),
+                     .floats = kTaaConstants};
+        if (!DrawTaaPass(pass)) return false;
+    }
     taa_.now ^= 1;
     return true;
 }
@@ -2957,18 +2996,22 @@ bool D3D11Backend::ResolveTaa(Target& rt, bool reset) {
 // the history into the scene through AMD CAS; copied in as it is when the pass fails
 void D3D11Backend::Sharpen(Target& rt) {
     PassTarget& history = taa_.t[kTaaHistory + int(taa_.now)];
-    float p[kCasConstants];
-    CasConstants(0, 0, p);
-    TaaPass pass{.hlsl = CasHlsl(),
-                 .entry = "cas",
-                 .rtv = rt.rtv.Get(),
-                 .w = rt.w,
-                 .h = rt.h,
-                 .rect = {0, 0, LONG(rt.w), LONG(rt.h)},
-                 .src = {history.srv.Get(), history.srv.Get()},
-                 .p = p,
-                 .floats = kCasConstants};
-    if (!DrawTaaPass(pass)) ctx_->CopyResource(rt.res.Get(), history.res.Get());
+    for (const RECT& view : scene_views_.Covering(rt)) {
+        float p[kCasConstants];
+        CasConstants(0, 0, view, p);
+        TaaPass pass{.hlsl = CasHlsl(),
+                     .entry = "cas",
+                     .rtv = rt.rtv.Get(),
+                     .w = rt.w,
+                     .h = rt.h,
+                     .rect = view,
+                     .src = {history.srv.Get(), history.srv.Get()},
+                     .p = p,
+                     .floats = kCasConstants};
+        if (DrawTaaPass(pass)) continue;
+        ctx_->CopyResource(rt.res.Get(), history.res.Get());
+        break;
+    }
     rt.drawn = true;
     rt.resolved = false;
 }
@@ -2990,7 +3033,8 @@ void D3D11Backend::Present(const Surface& front) {
     }
     // a scene still open when the frame is shown was never resolved
     if (taa_frame_.Close()) taa_frame_.Resolved(false);
-    smaa_scene_ = false;
+    smaa_scene_ = bloom_scene_ = false;
+    scene_views_.Clear();
     DetectHdr();
     ResizeSwap();
     Target* t = EnsureTarget(front, false);

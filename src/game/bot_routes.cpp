@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 #include "common/match_slots.h"
 #include "core/log.h"
@@ -23,15 +24,35 @@ constexpr uint32_t kRate = 0x17C0F4;  // frames a second
 constexpr uint32_t kHeading = 0x34, kAt = 0x44, kCount = 0x46, kUnderWay = 0x58, kWhose = 0x98;
 constexpr uint32_t kNextPoint = 0x4AE90;
 
+// what a computer player thinks: two goals, one of them the one it is after, each with the thing it wants
+constexpr uint32_t kBrain = 0x974, kCurrentGoal = 0x759, kGoals = 2, kGoalSize = 0x3C, kGoalThing = 0x2C, kGoalKind = 0x35;
+constexpr uint32_t kAsked = 0x720, kStates = 0xEC, kThingOwn = 0xBC, kThingState = 0x18;
+constexpr uint8_t kAThing = 1;
+constexpr uint16_t kTaken = 2;
+constexpr uint32_t kForgetGoal = 0x1BB50, kAskState = 0x4E320, kChooseGoal = 0xF9;
+
+// the nets of points: how many there are, then each net's kind, points, and a point's own data with its place
+constexpr uint32_t kNetCount = 0x274CC8, kNets = 0x274CCC, kNetSize = 0x48, kNetKind = 0x08, kNetPoints = 0x2C, kNetFirst = 0x34;
+constexpr uint32_t kPointSize = 0x30, kPointData = 0x04, kPointPlace = 0x10;
+constexpr uint8_t kNotForWalking = 0x0D;
+
 constexpr float kStill = 0.25f;     // metres: no further than that from where it came to rest
 constexpr uint32_t kPatience = 1;   // seconds
 constexpr float kThere = 0.5f;      // the point counts as reached
 constexpr float kPace = 2.5f;       // metres a second
 constexpr float kFar = 8.0f;
+constexpr uint32_t kFighting = 3;   // seconds, instead of kPatience, for one that knows of an enemy
+constexpr uint32_t kPushes = 2;     // seconds of pushing against what is in its way, before it is taken over it
+constexpr uint32_t kIdle = 4;       // seconds at rest with no way to walk
+constexpr float kMiddle = 1.1f;     // a player's middle above the floor
 
 struct Way {
     uint32_t who = 0, path = 0, frames = 0;
+    uint32_t walks = 0;  // frames since it last followed its path
     float x = 0, z = 0;
+    uint32_t choices = 0;  // how often it chose again without leaving this place
+    bool carried = false;
+    float at[3] = {}, to[3] = {};  // while it is: where, and where to
 };
 std::array<Way, match_slots::kComputers> g_ways;
 
@@ -39,6 +60,59 @@ Way* WayOf(uint32_t who) {
     for (uint32_t i = 0; who && i < (std::min)(R32(kBotCount), uint32_t(g_ways.size())); i++)
         if (R32(kBots + i * kBotSize) == who) return &g_ways[i];
     return nullptr;
+}
+
+// it looks for something else to do
+void ChooseAgain(X86Context& ctx, uint32_t own, uint32_t brain) {
+    const X86Context before = ctx;
+    if (uint8_t goal = G<uint8_t>(brain + kCurrentGoal); goal < kGoals) kernel::CallGuest(ctx, kForgetGoal, {brain, goal});
+    kernel::CallGuest(ctx, kAskState, {own + kStates, kChooseGoal, 0});
+    kernel::W32(brain + kAsked, kChooseGoal);
+    ctx = before;
+}
+
+// the thing it is after is gone: the game's own would wait beside it until it is back
+bool WaitsForNothing(uint32_t brain) {
+    uint32_t goal = G<uint8_t>(brain + kCurrentGoal);
+    if (goal >= kGoals || G<uint8_t>(brain + goal * kGoalSize + kGoalKind) != kAThing) return false;
+    uint32_t thing = R32(brain + goal * kGoalSize + kGoalThing);
+    if (thing < match_slots::kThings || thing >= match_slots::kThings + match_slots::kThingCount * match_slots::kThingSize) return false;
+    uint32_t object = R32(thing), own = object ? R32(object + kThingOwn) : 0;
+    return own && G<uint16_t>(own + kThingState) == kTaken;
+}
+
+void Carry(Way& w, uint32_t t, const float (&to)[3]) {
+    w.carried = true;
+    for (uint32_t k = 0; k < 3; k++) {
+        w.at[k] = G<float>(t + kPlace + k * 4);
+        w.to[k] = to[k] + (k == 1 ? kMiddle : 0);
+    }
+}
+
+// To the nearest point of the routes: beside a crate it may be where none can be walked to, and then it has no way to anything.
+bool CarryToRoutes(Way& w, uint32_t t) {
+    const float* p = &G<float>(t + kPlace);
+    float best = kFar / 2, to[3] = {};
+    for (uint32_t n = 0; n < (std::min)(R32(kNetCount), 8u); n++) {
+        uint32_t net = kNets + n * kNetSize;
+        if (G<uint8_t>(net + kNetKind) & kNotForWalking) continue;
+        for (uint32_t i = 0; i < R32(net + kNetPoints); i++) {
+            const float* q = &G<float>(R32(R32(net + kNetFirst) + i * kPointSize + kPointData) + kPointPlace);
+            float far = std::hypot(q[0] - p[0], q[2] - p[2]);
+            if (far < kThere || far > best || std::abs(q[1] + kMiddle - p[1]) > kMiddle) continue;
+            best = far;
+            std::copy(q, q + 3, to);
+        }
+    }
+    if (best < kFar / 2) Carry(w, t, to);
+    return w.carried;
+}
+
+bool SeesEnemy(uint32_t own, uint32_t brain) {
+    uint32_t enemy = R32(own + kEnemy);
+    for (uint32_t i = 0; enemy && i < match_slots::kAll; i++)
+        if (R32(match_slots::kObjects + i * match_slots::kSize) == enemy) return G<uint8_t>(brain + match_slots::kSights + i * 16 + 12) & 2;
+    return false;
 }
 
 bool Ours() { return R32(kMatch) && (game::PcMapNumber() || game::OnRavine()); }
@@ -54,38 +128,68 @@ void game::BotRoutesFrame(X86Context& ctx) {
             w = {t};
             continue;
         }
-        uint32_t own = R32(t + kOwn);
+        uint32_t own = R32(t + kOwn), rate = (std::max)(R32(kRate), 1u);
+        w.walks++;
         float x = G<float>(t + kPlace), z = G<float>(t + kPlace + 8);
-        bool rests = std::hypot(x - w.x, z - w.z) < kStill;
-        if (!rests || (R32(t + kRemoved) & 0x10) || !(G<float>(own + kHealth) > 0) || R32(own + kEnemy)) {
-            w.x = x;
-            w.z = z;
-            w.frames = 0;
+        if ((R32(t + kRemoved) & 0x10) || !(G<float>(own + kHealth) > 0)) {
+            w = {t};
             continue;
         }
-        if (++w.frames < kPatience * R32(kRate)) continue;
-        if (!w.path || R32(w.path + kWhose) != t || !G<uint8_t>(w.path + kUnderWay)) continue;
-        uint16_t at = G<uint16_t>(w.path + kAt), count = G<uint16_t>(w.path + kCount);
-        float dx = G<float>(w.path + kHeading) - x, dz = G<float>(w.path + kHeading + 8) - z, far = std::hypot(dx, dz);
-        if (at > count || far > kFar) continue;
+        uint32_t brain = R32(own + kBrain);
+        if (!brain) continue;  // a person on another PC
+        if (w.carried) {
+            float far = std::hypot(w.to[0] - w.at[0], w.to[2] - w.at[2]), part = (std::min)(kPace / float(rate) / (std::max)(far, 0.001f), 1.0f);
+            for (uint32_t k = 0; k < 3; k++) G<float>(t + kPlace + k * 4) = w.at[k] += (w.to[k] - w.at[k]) * part;
+            if (part == 1) w = {t, w.path};
+            continue;
+        }
+        if (!(std::hypot(x - w.x, z - w.z) < kStill)) {
+            w.x = x;
+            w.z = z;
+            w.frames = w.choices = 0;
+            continue;
+        }
+        uint32_t patience = R32(own + kEnemy) ? kFighting : kPatience;
+        if (++w.frames < patience * rate) continue;
+
         static int logged = 0;
+        auto choose = [&](const char* why) {
+            w.frames = 0;
+            bool carried = w.choices++ && CarryToRoutes(w, t);
+            if (logged++ < 60) LOGR("bot routes: %u %s at %.2f %.2f: %s", i, carried ? "is carried to the routes" : "chooses again", x, z, why);
+            ChooseAgain(ctx, own, brain);
+        };
+        bool gone = WaitsForNothing(brain), idle = w.frames >= (w.choices ? kPatience : kIdle) * rate;
+        if (!w.path || w.walks > rate / 4 + 2 || R32(w.path + kWhose) != t || !G<uint8_t>(w.path + kUnderWay)) {
+            if (SeesEnemy(own, brain)) w.frames = 0;  // it stands to shoot
+            else if (gone || idle) choose(gone ? "what it waits for is gone" : "no way to walk");
+            continue;
+        }
+        uint16_t at = G<uint16_t>(w.path + kAt), count = G<uint16_t>(w.path + kCount);
+        const float(&heading)[3] = G<float[3]>(w.path + kHeading);
+        float dx = heading[0] - x, dz = heading[2] - z, far = std::hypot(dx, dz);
+        if (at > count || far > kFar || (far < kThere && at == count)) {  // the last is where it wanted to be
+            if (gone || idle) choose(gone ? "what it waits for is gone" : "nothing to do");
+            continue;
+        }
         if (far < kThere) {
-            if (at == count) continue;  // where it wanted to be
-            if (logged++ < 40) LOGR("bot routes: %u goes on from point %u of %u at %.2f %.2f", i, at, count, x, z);
+            if (logged++ < 60) LOGR("bot routes: %u goes on from point %u of %u at %.2f %.2f", i, at, count, x, z);
+            w.frames = 0;
             const X86Context before = ctx;
             ctx.eax = w.path;
             kernel::CallGuest(ctx, kNextPoint, {1, 0});
             ctx = before;
             continue;
         }
-        if (w.frames == kPatience * R32(kRate) && logged++ < 40)
-            LOGR("bot routes: %u is helped %.2f m to point %u of %u at %.2f %.2f", i, far, at, count, x, z);
+        if (w.frames > (patience + kPushes) * rate) {
+            if (logged++ < 60) LOGR("bot routes: %u is carried %.2f m to point %u of %u at %.2f %.2f", i, far, at, count, x, z);
+            Carry(w, t, heading);
+            continue;
+        }
         // it is still at rest for this until it walks by itself
-        float step = (std::min)(kPace / float((std::max)(R32(kRate), 1u)), far);
-        x += dx / far * step;
-        z += dz / far * step;
-        G<float>(t + kPlace) = w.x = x;
-        G<float>(t + kPlace + 8) = w.z = z;
+        float step = (std::min)(kPace / float(rate), far);
+        G<float>(t + kPlace) = w.x = x + dx / far * step;
+        G<float>(t + kPlace + 8) = w.z = z + dz / far * step;
     }
 }
 
@@ -94,4 +198,15 @@ X86_EXTERN_FUNC(__imp__sub_0004AE90);
 X86_FUNC(sub_0004AE90) {
     if (Way* w = Ours() ? WayOf(R32(ctx.eax + kWhose)) : nullptr) w->path = ctx.eax;
     __imp__sub_0004AE90(ctx, base);
+}
+
+// a player on its way, cdecl (the way)
+X86_EXTERN_FUNC(__imp__sub_0004B010);
+X86_FUNC(sub_0004B010) {
+    uint32_t path = R32(ctx.esp + 4);
+    if (Way* w = Ours() ? WayOf(R32(path + kWhose)) : nullptr) {
+        w->path = path;
+        w->walks = 0;
+    }
+    __imp__sub_0004B010(ctx, base);
 }

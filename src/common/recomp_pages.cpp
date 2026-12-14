@@ -18,6 +18,7 @@ constexpr char kAchievements[] = "ACHIEVEMENTS";
 constexpr char kPhotoMode[] = "PHOTO MODE";
 // while a mission is played
 constexpr const char* kStateLines[] = {"QUICK SAVE", "QUICK LOAD"};
+constexpr char kLastCheckpoint[] = "LAST CHECKPOINT";  // where the mission has none of the game's own
 constexpr char kRestoreDefaults[] = "RESTORE DEFAULTS";
 // the question, then NO first so a second press keeps the settings
 const char* const kConfirmLines[] = {"RESTORE ALL DEFAULTS?", "NO", "YES"};
@@ -91,6 +92,7 @@ std::vector<RecompPages::Line> RecompPages::Lines() const {
         if (!extra_label_.empty()) lines.push_back({extra_label_, {}});
         if (game::CanSave()) {
             for (const char* line : kStateLines) lines.push_back({line, {}});
+            if (game::HasCheckpoint()) lines.push_back({kLastCheckpoint, {}});
         }
         for (int page : Categories()) lines.push_back({kCategories[page], {}});
         if (game::HasPhotoMode()) lines.push_back({kPhotoMode, {}});
@@ -168,6 +170,10 @@ RecompPages::Pressed RecompPages::Press(int line) {
         if (line == 1) game::RequestLoad();
         line -= int(std::size(kStateLines));
         if (line < 0) return Pressed::Nothing;
+        if (game::HasCheckpoint() && line-- == 0) {
+            game::RequestLastCheckpoint();
+            return Pressed::Nothing;
+        }
     }
     std::vector<int> pages = Categories();
     if (line < int(pages.size())) {

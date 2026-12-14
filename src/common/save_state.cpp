@@ -66,15 +66,18 @@ struct State {
     std::vector<FilePosition> files;
     std::vector<save::Copy> kept;
 };
-std::optional<State> g_state;
+std::optional<State> g_quick;
+std::optional<State> g_checkpoint;
 
-enum class Ask { None, Save, Load };
+enum class Ask { None, Save, Load, Checkpoint, LastCheckpoint };
 constexpr uint64_t kGiveUpMs = 2000;  // the helper threads are between two reads for longer than a moment in a load
 constexpr uint32_t kHoldMs = 30;      // a try, one a frame
 constexpr uint64_t kNoticeMs = 2000;
 std::atomic<Ask> g_ask{Ask::None};
 std::atomic<uint64_t> g_asked_at{0};
-std::atomic<bool> g_has{false};
+std::atomic<bool> g_has_checkpoint{false};
+std::atomic<uint32_t> g_checkpoints_taken{0};
+std::atomic<uint32_t> g_checkpoints_loaded{0};
 std::atomic<bool> g_can_save{false};
 std::atomic<const char*> g_notice{nullptr};
 std::atomic<uint64_t> g_notice_at{0};
@@ -138,7 +141,7 @@ private:
 };
 
 // false when the other threads are not where they can be held yet
-bool Save(X86Context& ctx, const HostStack& stack) {
+bool Save(X86Context& ctx, const HostStack& stack, std::optional<State>& to) {
     auto start = Clock::now();
     d3d::Settle();
     Held held;
@@ -161,19 +164,17 @@ bool Save(X86Context& ctx, const HostStack& stack) {
          "DPCs, %zu APCs, %zu threads, %zu host variables, esp %08X, %u calls deep",
          Ms(start), (unsigned long long)(mem::SnapshotBytes(*s.memory) >> 20), n.handles, n.files, n.by_address, n.timers,
          n.dpcs, s.apcs.size(), kernel::Threads().size(), s.kept.size(), ctx.esp, stack.count);
-    g_state = std::move(s);
-    g_has = true;
+    to = std::move(s);
     return true;
 }
 
 // the main thread is at the same place it was when the state was taken
-bool SamePlace(const X86Context& ctx, const HostStack& stack) {
-    return g_state && g_state->stack == stack && g_state->ctx.esp == ctx.esp;
+bool SamePlace(const State& s, const X86Context& ctx, const HostStack& stack) {
+    return s.stack == stack && s.ctx.esp == ctx.esp;
 }
 
 // false when the other threads are not where they were yet
-bool Load(X86Context& ctx) {
-    const State& s = *g_state;
+bool Load(X86Context& ctx, const State& s) {
     auto start = Clock::now();
     d3d::Settle();
     Held held;
@@ -213,6 +214,17 @@ void Done(const char* notice) {
 
 void game::RequestSave() { Request(Ask::Save); }
 void game::RequestLoad() { Request(Ask::Load); }
+void game::RequestCheckpoint() {
+    if (g_ask == Ask::None) Request(Ask::Checkpoint);
+}
+void game::RequestLastCheckpoint() { Request(Ask::LastCheckpoint); }
+bool game::HasCheckpoint() { return g_has_checkpoint; }
+void game::DropCheckpoint() {
+    g_checkpoint.reset();
+    g_has_checkpoint = false;
+}
+uint32_t game::CheckpointsTaken() { return g_checkpoints_taken; }
+uint32_t game::CheckpointsLoaded() { return g_checkpoints_loaded; }
 bool game::CanSave() { return g_can_save; }
 
 const char* game::StateNotice() {
@@ -228,16 +240,26 @@ void game::StateFrame(X86Context& ctx, bool can_save, bool can_load) {
     HostStack stack = CallsHere(2);
     if (ask == Ask::Save) {
         if (!can_save || late) return Done("CAN'T SAVE NOW");
-        if (Save(ctx, stack)) Done("GAME SAVED");
+        if (Save(ctx, stack, g_quick)) Done("GAME SAVED");
         return;
     }
-    if (!g_has) return Done("NO QUICK SAVE");
-    if (!can_load || late || !SamePlace(ctx, stack)) {
-        LOGR("state: not loaded, esp %08X for %08X, %u calls deep for %u%s", ctx.esp, g_state->ctx.esp, stack.count,
-             g_state->stack.count, late ? ", too late" : "");
+    if (ask == Ask::Checkpoint) {  // nobody asked for it, so nobody is told it failed
+        if (!can_save || late) return Done(nullptr);
+        if (!Save(ctx, stack, g_checkpoint)) return;
+        g_has_checkpoint = true;
+        g_checkpoints_taken++;
+        return Done("CHECKPOINT");
+    }
+    bool last_checkpoint = ask == Ask::LastCheckpoint;
+    const std::optional<State>& state = last_checkpoint ? g_checkpoint : g_quick;
+    if (!state) return Done(last_checkpoint ? "CAN'T LOAD NOW" : "NO QUICK SAVE");
+    if (!can_load || late || !SamePlace(*state, ctx, stack)) {
+        LOGR("state: not loaded, esp %08X for %08X, %u calls deep for %u%s", ctx.esp, state->ctx.esp, stack.count,
+             state->stack.count, late ? ", too late" : "");
         return Done("CAN'T LOAD NOW");
     }
-    if (!Load(ctx)) return;
+    if (!Load(ctx, *state)) return;
+    if (last_checkpoint) g_checkpoints_loaded++;
     StopRumble();
     Done("GAME LOADED");
 }

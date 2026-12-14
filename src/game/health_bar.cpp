@@ -123,11 +123,18 @@ X86_FUNC(sub_000B2B50) {
     }
 }
 
+// The game makes the line as long as what the player has left, also past its picture, which then repeats across the screen
+static void KeepInFrame(uint32_t item) {
+    for (uint32_t size : {kItemW, kItemUw}) G<int16_t>(item + size) = std::min(G<int16_t>(item + size), int16_t(kWidth));
+}
+
 // The panel's frame stands for the whole of the modern bar, which is drawn with what the player has left; the game still
 // decides when it shows.
 static void ModernBar(uint32_t controller, uint32_t slot) {
     uint32_t frame = Item(slot, kFrame), health = Item(slot, kHealth), armour = Item(slot, kArmour);
     if (!frame || !health || !armour) return;
+    KeepInFrame(health);
+    KeepInFrame(armour);
     if (!Modern()) {
         if (game::SharpItem(frame) != game::Sharp::ModernBar) return;
         game::ForgetSharp(frame);

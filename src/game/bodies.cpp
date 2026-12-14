@@ -11,6 +11,7 @@
 #include "common/save_keep.h"
 #include "game/blood.h"
 #include "game/bones.h"
+#include "game/cold_breath.h"
 #include "game/impacts.h"
 #include "game/level_start.h"
 #include "game/mp_bodies.h"
@@ -137,6 +138,7 @@ X86_FUNC(sub_0002D080) {
         game::ForgetMatchBody(object);
         game::ForgetStains(object);
         game::ForgetRagdoll(object);
+        game::ForgetFace(object);
     }
     __imp__sub_0002D080(ctx, base);
 }
@@ -182,19 +184,19 @@ struct Seen {
     float shown;
 };
 std::vector<Seen> g_seen;
-save::Keep g_keep{g_bodies, g_released, g_seen};
+uint32_t g_level = 0;  // the level start these belong to
+save::Keep g_keep{g_bodies, g_released, g_seen, g_level};
 
 }  // namespace
 
 X86_EXTERN_FUNC(__imp__sub_0002DD00);
 X86_FUNC(sub_0002DD00) {
-    static uint32_t last = 0;
-    if (game::LevelStarts() != last) {  // a restart too: none of these are there any more
+    if (game::LevelStarts() != g_level) {  // a restart too: none of these are there any more
         g_bodies.clear();
         g_released.clear();
         g_seen.clear();
     }
-    last = game::LevelStarts();
+    g_level = game::LevelStarts();
     __imp__sub_0002DD00(ctx, base);
     static int logged = 0;
     for (uint32_t object : g_bodies) {
@@ -218,5 +220,6 @@ X86_FUNC(sub_0002DD00) {
     }
     game::UpdateMatchBodies(ctx);
     game::UpdateBlood(ctx);
+    game::BreatheInTheCold(ctx);
     game::PrepareHitSound();
 }

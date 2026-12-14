@@ -12,6 +12,7 @@
 
 #include "common/match_slots.h"
 #include "core/log.h"
+#include "game/bot_setup.h"
 #include "game/pc_maps.h"
 #include "kernel/memory.h"
 
@@ -196,9 +197,13 @@ void game::RavineFrame(X86Context& ctx) {
     }
 }
 
-// the menu's players for a match, cdecl (): it leaves out the computer's on Ravine
+// the menu's players for a match, cdecl (): it leaves out the computer's on Ravine. The mode
+// may have changed since the bots were set up, and the people's sides.
 X86_EXTERN_FUNC(__imp__sub_00075DD0);
 X86_FUNC(sub_00075DD0) {
+    const X86Context before = ctx;
+    game::bots::Settle(ctx);
+    ctx = before;
     AsAnother([&] { __imp__sub_00075DD0(ctx, base); });
 }
 

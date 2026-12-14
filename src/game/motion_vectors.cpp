@@ -6,8 +6,10 @@
 
 #include "common/options.h"
 #include "d3d/d3d8.h"
+#include "game/match_end.h"
 #include "game/photo_mode.h"
 #include "game/scope_light.h"
+#include "game/scope_pictures.h"
 #include "game/space_suit.h"
 #include "game/xray.h"
 #include "game/pc_sight.h"
@@ -75,6 +77,8 @@ X86_FUNC(sub_000DD950) {
         float x = G<float>(kCamera + kAhead * 4), y = G<float>(kCamera + (kAhead + 1) * 4);
         float z = G<float>(kCamera + (kAhead + 2) * 4);
         d3d::VisionView(kind, std::atan2(x, z), std::asin(std::clamp(y, -1.0f, 1.0f)));
+    } else if (float grown = game::ZoomSmear(view); !kind && grown != 1) {
+        d3d::VisionView(gpu::kZooming, grown, 0);
     }
     if (!game::SendsScene()) return;
     uint32_t id = WorldView(view);
@@ -85,8 +89,9 @@ X86_FUNC(sub_000DD950) {
 X86_EXTERN_FUNC(__imp__sub_000DAC20);
 X86_FUNC(sub_000DAC20) {
     game::PhotoBeforeViews(ctx);
-    // the free camera gets where rooms are not drawn: the HUD last there would stay, and bloom grow on it
-    if (game::PhotoActive()) d3d::ClearPicture();
+    // the free camera and the one at a match's end get where rooms are not drawn: the HUD last there would stay, and
+    // bloom grow on it
+    if (game::PhotoActive() || game::MatchEndCamera()) d3d::ClearPicture();
     __imp__sub_000DAC20(ctx, base);
     game::PhotoAfterViews();
     game::DrawVisor();

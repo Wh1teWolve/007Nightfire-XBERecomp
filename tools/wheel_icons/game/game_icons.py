@@ -35,7 +35,7 @@ MODELS = {
     "PistolSilenced": ("Ppks_3rd_LOD0", 751, 1, (), 0),
     "P99": ("Handgun_3rd_LOD0", 844, 1, (), 0),  # Wolfram P2K
     "P99Silenced": ("P99s_3rd_LOD0", 914, 1, (), 0),
-    "Glock": ("Glock_3rd_LOD0", 508, 1, (), 0),  # Kowloon Type 40 and 80
+    "Glock": ("Glock_3rd_LOD0", 508, 1, (), 0),  # the Glock 17
     "Magnum": ("Deagle_3rd_LOD0", 569, 1, (), 0),
     "GoldenGun": ("Goldengun_3rd_LOD0", 1355, 1, (), 0),
     "Dart": ("P11", 914, 3, (), 0),  # Korsakov K5
@@ -364,12 +364,12 @@ def main():
             im.putalpha(im.getchannel("A").filter(ImageFilter.MaxFilter(5)))
         im.save(os.path.join(PNG_OUT, name + ".png"))
         print("drew", name)
-    if "Glock" in found:  # the Glock 18 Auto: the same with what src/game/glock18.cpp gives it
+    if "Glock" in found:  # drawn again with what src/game/glock.cpp gives it
         sys.path.insert(0, os.path.join(REPO, "tools", "dossier"))
-        import glock18
+        import glock
         v, t = model(*found["Glock"][:2], 1, ())
-        icon(*glock18.given(v, t), 0).save(os.path.join(PNG_OUT, "Glock18.png"))
-        print("drew Glock18")
+        icon(*glock.given(v, t), 0).save(os.path.join(PNG_OUT, "Glock.png"))
+        print("drew the Glock's own look")
     for name, (file, parts) in PC_GUNS.items():
         path = os.path.join(args.pc_guns, file)
         if os.path.exists(path):

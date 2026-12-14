@@ -8,7 +8,6 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstring>
-#include <ctime>
 #include <iterator>
 #include <mutex>
 #include <thread>
@@ -20,6 +19,7 @@
 #include "game/code_page.h"
 #include "game/drawn_texture.h"
 #include "game/terminal_art.h"
+#include "game/mission_time.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -160,9 +160,8 @@ Scene Now(double time) {
         s.opened = g_computers.opened;
         std::memcpy(s.code, &G<char>(kCodes + R16(R32(g_computers.used + kObjectData) + kCodeIndex) * kCodeSize), 4);
     }
-    std::time_t clock = std::time(nullptr);
-    std::tm local{};
-    if (!localtime_s(&local, &clock)) s.hour = local.tm_hour, s.minute = local.tm_min;
+    game::TimeOfDay shown = game::ShownTime();
+    s.hour = shown.hour, s.minute = shown.minute;
     return s;
 }
 

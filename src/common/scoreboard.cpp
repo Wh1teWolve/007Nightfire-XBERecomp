@@ -8,6 +8,8 @@
 
 #include <imgui.h>
 
+#include "common/lan.h"
+#include "common/options.h"
 #include "common/translations.h"
 #include "common/ui_atlas.h"
 
@@ -26,14 +28,18 @@ constexpr float kRankAt = 30, kFaceAt = 58, kNameAt = 116;
 constexpr float kColumnWide = 130;
 constexpr float kEmblem = 64;
 constexpr float kSideWide = 5;
-// the columns of the game's results page, of the display's height
-constexpr float kResultsTop = 92 / 480.0f, kResultsBottom = 350 / 480.0f, kResultsLarger = 1.2f;
+// the results page between its title and the box that tells who won, of the display's height
+constexpr float kResultsTop = 92 / 480.0f, kResultsBottom = 374 / 480.0f, kResultsLarger = 1.2f;
 
 constexpr float kIcon = 26;
+
+// the strip under the results with what the players of this screen did: one line, or one for each with its name
+constexpr float kOwnGap = 8, kOwnHigh = 58, kOwnEach = 40, kOwnIcon = 38;
 
 // the lobby page's two boxes, under their titles, on the menus' 640 by 480
 constexpr float kMenuWide = 640, kMenuHigh = 480;
 constexpr float kBoxLeft[] = {52.5f, 324.5f}, kBoxWide = 262, kBoxTop = 192.5f, kBoxBottom = 409;
+constexpr float kChatHigh = 72;  // of the boxes, at their foot
 constexpr size_t kLobbyRows = 8;  // a box's before they get lower
 constexpr ImU32 kBoxes[] = {IM_COL32(84, 8, 8, 255), IM_COL32(34, 20, 92, 255)};  // Phoenix, MI6
 constexpr ImU32 kBoxesBelow[] = {IM_COL32(52, 4, 6, 255), IM_COL32(20, 8, 58, 255)};
@@ -71,6 +77,7 @@ public:
         if (board.results) {
             top = kResultsTop * display.y, room = (kResultsBottom - kResultsTop) * display.y, place = 0.5f;
             unit_ *= kResultsLarger;
+            if (!board.own.empty()) room -= (kOwnGap + OwnHigh()) * ui::Unit();
         } else {
             room *= 0.96f, top = (display.y - room) / 2;
         }
@@ -80,6 +87,7 @@ public:
         y_ = std::round(top + (room - high * tall_) * place);
         list_ = ImGui::GetForegroundDrawList();
         ImVec2 to{left_ + kWidth * unit_, y_ + high * tall_};
+        bottom_ = to.y;
         list_->AddRectFilled({left_, y_}, to, Faded(kBack, fade_), 6 * unit_);
         list_->AddRect({left_, y_}, to, Faded(kEdge, fade_), 6 * unit_);
     }
@@ -95,6 +103,7 @@ public:
         } else {
             Rows([](const Row&) { return true; });
         }
+        if (!board_.own.empty()) OwnStats();
     }
 
 private:
@@ -192,17 +201,68 @@ private:
         y_ += kRowHigh * tall_;
     }
 
+    float OwnHigh() const { return board_.own.size() == 1 ? kOwnHigh : kOwnEach * float(board_.own.size()); }
+
+    void OwnStats() {
+        float unit = ui::Unit(), top = std::round(bottom_ + kOwnGap * unit), each = OwnHigh() * unit / float(board_.own.size());
+        ImVec2 from{left_, top}, to{left_ + kWidth * unit_, top + OwnHigh() * unit};
+        list_->AddRectFilled(from, to, Faded(kBack, fade_), 6 * unit_);
+        list_->AddRect(from, to, Faded(kEdge, fade_), 6 * unit_);
+        for (size_t i = 0; i < board_.own.size(); i++) OwnLine(board_.own[i], top + each * (float(i) + 0.5f));
+    }
+
+    void OwnLine(const Own& own, float y) {
+        constexpr float kToValue = 12, kToIcon = 8;
+        float unit = ui::Unit(), gap = kToValue * unit, icon = own.weapon.name.empty() ? 0 : wheel::IconWidth(kOwnIcon * unit);
+        struct Cell {
+            std::string label, value;
+            float icon;
+        };
+        const std::string none = "-";
+        Cell cells[] = {{game::PanelText("ACCURACY"), own.accuracy < 0 ? none : std::to_string(own.accuracy) + "%", 0},
+                        {game::PanelText("FAVOURITE WEAPON"), icon ? own.weapon.name : none, icon ? icon + kToIcon * unit : 0},
+                        {game::PanelText("LONGEST KILL STREAK"), std::to_string(own.streak), 0}};
+        float at = X(kPad), end = X(kWidth - kPad);
+        if (board_.own.size() > 1) {
+            constexpr float kNameWide = 150;
+            Text(Letters::Body, at, y, kText, ui::Cut(Letters::Body, own.name, (kNameWide - kToValue) * unit_));
+            at += kNameWide * unit_;
+        }
+        auto wide = [&](const Cell& c) {
+            return ui::Width(Letters::Small, c.label) + gap + c.icon + ui::Width(Letters::Body, c.value);
+        };
+        float room = end - at;
+        for (const Cell& c : cells) room -= wide(c);
+        if (room < 2 * gap) cells[1].value = ui::Cut(Letters::Body, cells[1].value, ui::Width(Letters::Body, cells[1].value) + room - 2 * gap);
+        room = end - at;
+        for (const Cell& c : cells) room -= wide(c);
+        for (const Cell& c : cells) {
+            Text(Letters::Small, at, y + unit, kSoft, c.label);
+            float value = at + ui::Width(Letters::Small, c.label) + gap;
+            if (c.icon) wheel::DrawItemIcon(list_, value, y, kOwnIcon * unit, own.weapon, Faded(kText, fade_));
+            Text(Letters::Body, value + c.icon, y, kGold, c.value);
+            at += wide(c) + room / 2;
+        }
+    }
+
     const Board& board_;
+    float bottom_ = 0;
     float fade_, unit_, tall_ = 1, left_ = 0, y_ = 0;
     int groups_ = 1;
     ImDrawList* list_ = nullptr;
 };
 
 // who is to play, by team, or half of them in each of the page's boxes
+float ChatHigh() {
+    constexpr uint32_t kChatOff = 2;
+    return lan::On() && game::Opt().text_chat != kChatOff ? kChatHigh : 0;
+}
+
 void DrawLobby(const Board& board, float fade) {
     ImDrawList* list = ImGui::GetForegroundDrawList();
     ImVec2 display = ImGui::GetIO().DisplaySize;
     float scale = display.y / kMenuHigh, left = (display.x - kMenuWide * scale) / 2, unit = ui::Unit();
+    float chat = std::round(ChatHigh() * scale);
     size_t half = std::max((board.rows.size() + 1) / 2, std::min(board.rows.size(), kLobbyRows));
     for (int box = 0; box < 2; box++) {
         int team = 1 - box;  // MI6 on the left
@@ -213,7 +273,7 @@ void DrawLobby(const Board& board, float fade) {
         ImVec2 to{std::round(left + (kBoxLeft[box] + kBoxWide) * scale), std::round(kBoxBottom * scale)};
         ImU32 above = Faded(kBoxes[team], fade), below = Faded(kBoxesBelow[team], fade);
         list->AddRectFilledMultiColor(from, to, above, above, below, below);
-        float pad = 8 * unit, gap = 3 * unit, high = (to.y - from.y - pad) / float(std::max(rows.size(), kLobbyRows));
+        float pad = 8 * unit, gap = 3 * unit, high = (to.y - from.y - pad - chat) / float(std::max(rows.size(), kLobbyRows));
         for (size_t i = 0; i < rows.size(); i++) {
             const Row& row = *rows[i];
             ImVec2 a{from.x + pad, std::round(from.y + pad + float(i) * high)}, b{to.x - pad, std::round(a.y + high - gap)};
@@ -248,6 +308,19 @@ void Hide() {
 bool OverPlay() {
     std::lock_guard lock(g_lock);
     return g_shown && !g_board.results && !g_board.lobby;
+}
+
+bool ChatRoom(Area& area) {
+    {
+        std::lock_guard lock(g_lock);
+        bool there = g_shown && Clock::now() - g_updated <= std::chrono::duration<double>(kShownSeconds);
+        if (!there || !g_board.lobby || !ChatHigh()) return false;
+    }
+    ImVec2 display = ImGui::GetIO().DisplaySize;
+    float scale = display.y / kMenuHigh, left = (display.x - kMenuWide * scale) / 2, in = std::round(8 * ui::Unit());
+    area = {std::round(left + kBoxLeft[0] * scale) + in, std::round((kBoxBottom - kChatHigh) * scale) + in / 2,
+            std::round(left + (kBoxLeft[1] + kBoxWide) * scale) - in, std::round(kBoxBottom * scale) - in};
+    return true;
 }
 
 void Draw() {

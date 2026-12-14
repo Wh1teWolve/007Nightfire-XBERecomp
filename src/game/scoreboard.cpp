@@ -17,8 +17,10 @@
 #include "common/ui_atlas.h"
 #include "core/log.h"
 #include "d3d/icon_art.h"
+#include "game/gun_game.h"
 #include "game/lan_lobby.h"
 #include "game/lan_match.h"
+#include "game/match_stats.h"
 #include "game/menu_images.h"
 #include "game/pc_fighters.h"
 #include "game/xray.h"
@@ -70,12 +72,15 @@ constexpr uint32_t kBotName = 0x7EB90;  // cdecl (character)
 // the results page, made by 0x8B890; what is on it hangs in a list by its link at kLink words
 constexpr uint32_t kShownPage = 0x25F1D0 + 0x1BC, kPageId = 0x18, kResults = 0x40000033;
 constexpr uint32_t kFirst = 0x94, kLink = 0xA0;
-constexpr uint32_t kX = 0x70, kY = 0x72;  // shorts, of 640 by 480
+constexpr uint32_t kX = 0x70, kY = 0x72, kHigh = 0x76;  // shorts, of 640 by 480
 // its four columns and their labels, between the title and the line that tells who won
 constexpr int kColumnsTop = 90, kColumnsBottom = 350;
 constexpr int kAway = 2000;
 // that line's box stands under the columns, to the right of their labels
 constexpr int kWinnerBottom = 410, kWinnerLeft = 170, kToMiddle = 60;
+// its box is made lower, down to the same edge, to leave more room for sixteen players
+constexpr uint32_t kWinnerText = 0x1000023D;
+constexpr int kBoxTop = 355, kBoxHigh = 52, kBoxLower = 24;
 
 std::string Guest(uint32_t text) {
     constexpr size_t kMost = 64;
@@ -143,6 +148,7 @@ scoreboard::Row RowOf(X86Context& ctx, uint32_t slot, bool sides) {
     row.deaths = int(R32(kDeaths + at));
     uint32_t mode = R32(kMode), lives = R32(kMostDeaths);
     row.mark = MarkOf(slot, mode);
+    if (game::GunGame() && R32(kLevel) != kMenusLevel) row.mark = game::GunGameWeapon(ctx, slot);
     if (mode == kTopAgent && int32_t(lives) > 0) {
         row.score = std::max(0, int(lives) - row.deaths);
         if (!row.score) row.mark = game::PanelText("OUT");
@@ -164,6 +170,7 @@ scoreboard::Board Standing(X86Context& ctx) {
         board.team[t] = {Text(ctx, kTeamNames[t]), int(std::lround(G<float>(kTeamScores + t * 4))), NoteOf(int(t), mode)};
     if (auto other = std::ranges::find(kOthers, mode, &Mode::number); other != std::end(kOthers))
         board.points = game::PanelText(other->counts);
+    if (game::GunGame()) board.points = game::PanelText("POINTS");
     bool sides = board.teams || mode == kAssassination;
     for (uint32_t s = 0; s < std::min(R32(kHumans), slots::kPeople); s++) board.rows.push_back(RowOf(ctx, s, sides));
     uint32_t others = game::LanOthers() ? game::LanOthers() : R32(kBots);
@@ -190,6 +197,12 @@ void ClearColumns(uint32_t page) {
         int y = G<int16_t>(item + kY);
         if (y >= kColumnsTop && y < kColumnsBottom && x < kAway) x = int16_t(x + kAway);
         if (y >= kColumnsBottom && y < kWinnerBottom && x >= kWinnerLeft) x = int16_t(x - kToMiddle);
+        int16_t& high = G<int16_t>(item + kHigh);
+        if (y == kBoxTop && high == kBoxHigh) {
+            G<int16_t>(item + kY) = int16_t(y + kBoxLower);
+            high = int16_t(high - kBoxLower);
+        }
+        if (R32(item + kPageId) == kWinnerText && y < kBoxTop + kBoxLower) G<int16_t>(item + kY) = int16_t(y + kBoxLower / 2);
     }
 }
 
@@ -207,6 +220,18 @@ std::optional<ui::Face> Emblem(int team) {
             face.bgra[size_t(y) * side + x] = (picture->bgra[size_t(y) * picture->width + left + x] & 0xFFFFFF) | alpha << 24;
         }
     return face;
+}
+
+std::vector<scoreboard::Own> OwnStats() {
+    std::vector<scoreboard::Own> all;
+    for (uint32_t s = 0; s < std::min(R32(kHumans), slots::kPeople); s++) {
+        game::PlayerStats stats = game::StatsOf(s);
+        scoreboard::Own own{.streak = stats.streak, .weapon = std::move(stats.weapon)};
+        own.name = ui::Utf8({&G<char>(slots::kRecords + s * slots::kSize), strnlen(&G<char>(slots::kRecords + s * slots::kSize), kNameSize)});
+        if (stats.shots) own.accuracy = int(std::lround(100.0f * float(stats.hits) / float(stats.shots)));
+        all.push_back(std::move(own));
+    }
+    return all;
 }
 
 }  // namespace
@@ -255,6 +280,7 @@ void game::ScoreboardFrame(X86Context& ctx, bool menu) {
     if (results) {
         board.results = true;
         board.time.clear();
+        board.own = OwnStats();
         ClearColumns(page);
     }
     scoreboard::Show(std::move(board));

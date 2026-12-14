@@ -1,5 +1,6 @@
 // The frame round the Micro-Camera's view as the PC version has it: black above and below a wide opening with its
-// corners cut, open at the sides. The camera's marks are the game's own, drawn over it.
+// corners cut, open at the sides. The camera's marks are drawn over it, the ring in their middle by flight_view.cpp.
+// It goes with the scopes' setting.
 #include "game/camera_frame.h"
 
 #include <algorithm>
@@ -86,6 +87,7 @@ X86_FUNC(sub_000B5C30) {
     if (panel == kRonin) game::RoninPanelMade(player, slot);
     if (panel == kSamurai) game::SamuraiPanelMade(player, slot);
     if (panel != kCameraView) return;
+    game::CameraPanelMade(player, slot);
     uint32_t frame = kernel::R32(kernel::R32(slot + kSlotItems) + kFrame * 4);
     if (!frame) return;
     game::MarkSharp(frame, game::Sharp::CameraFrame);
@@ -95,7 +97,7 @@ X86_FUNC(sub_000B5C30) {
 }
 
 bool game::DrawCameraFrame(X86Context& ctx, const SharpSprite& s) {
-    if (!Opt().pc_camera_frame) return false;
+    if (!Opt().scope_glass) return false;
     uint32_t view = 0;
     {
         std::lock_guard<std::mutex> lock(g_lock);

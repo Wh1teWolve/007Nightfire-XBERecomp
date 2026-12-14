@@ -15,6 +15,7 @@
 #include <toml++/toml.hpp>
 
 #include "app/app.h"
+#include "app/game_icon.h"
 #include "common/chat.h"
 #include "common/match_slots.h"
 #include "common/menu.h"
@@ -103,8 +104,9 @@ bool SwallowKeyMenu(uintptr_t command, intptr_t* result) {
     return Take(result);
 }
 
-// the player's icon on the window and the taskbar; the exe's own is set when it is built (CMakeLists.txt)
+// the player's icon on the window and the taskbar, or the game's; the exe's own is set when it is built (CMakeLists.txt)
 void WindowOpened(void* hwnd) {
+    app::ShowGameIcon(hwnd);
     std::wstring file = Resource("icon.ico").wstring();
     auto set = [&](WPARAM kind, int across, int down) {
         HANDLE icon = LoadImageW(nullptr, file.c_str(), IMAGE_ICON, GetSystemMetrics(across), GetSystemMetrics(down), LR_LOADFROMFILE);
@@ -320,6 +322,7 @@ void Load(const void* table) {
     o.lan_address = t["lan_address"].value_or(o.lan_address);
     o.online_server = t["online_server"].value_or(o.online_server);
     o.hide_address = t["hide_address"].value_or(o.hide_address);
+    o.host_for = std::min(t["host_for"].value_or(o.host_for), 2u);
     o.host_pc_content = t["host_pc_content"].value_or(o.host_pc_content);
     if (const toml::table* keys = t["keys"].as_table())
         for (auto&& [id, value] : *keys)
@@ -353,6 +356,7 @@ void Save(void* table) {
     t.insert("lan_address", Opt().lan_address);
     t.insert("online_server", Opt().online_server);
     t.insert("hide_address", Opt().hide_address);
+    t.insert("host_for", Opt().host_for);
     t.insert("host_pc_content", Opt().host_pc_content);
     toml::table keys;
     for (const auto& [id, value] : Opt().keys) keys.insert(id, value);
@@ -427,7 +431,6 @@ const app::GameInfo app::kGame = {
                 {"crosshair_type", nullptr, &game::Opt().crosshair_type},
                 {"tight_movement", &game::Opt().tight_movement, nullptr},
                 {"sharp_movies", &game::Opt().sharp_movies, nullptr},
-                {"sharp_loading_screens", &game::Opt().sharp_loading, nullptr},
                 {"sharp_muzzle_flashes", &game::Opt().sharp_flashes, nullptr},
                 {"hd_textures", &game::Opt().hd_textures, nullptr},
                 {"sharp_text_and_hud", &game::Opt().sharp_art, nullptr},
@@ -439,6 +442,8 @@ const app::GameInfo app::kGame = {
                 {"crosshair_stroke_colour", nullptr, &game::Opt().crosshair_stroke_colour},
                 {"health_bar", nullptr, &game::Opt().health_bar},
                 {"health_bar_multiplayer", nullptr, &game::Opt().health_bar_multiplayer},
+                {"ammo_counter", nullptr, &game::Opt().ammo_counter},
+                {"ammo_counter_multiplayer", nullptr, &game::Opt().ammo_counter_multiplayer},
                 {"name_colours", nullptr, &game::Opt().name_colours},
                 {"radar", nullptr, &game::Opt().radar},
                 {"radar_colour", nullptr, &game::Opt().radar_colour},
@@ -489,7 +494,6 @@ const app::GameInfo app::kGame = {
                 {"gadget_screens", &game::Opt().gadget_screens, nullptr},
                 {"modern_terminals", &game::Opt().modern_terminals, nullptr},
                 {"pc_pistol", &game::Opt().pc_pistol, nullptr},
-                {"pc_camera_frame", &game::Opt().pc_camera_frame, nullptr},
                 {"laser_blinds", &game::Opt().laser_blinds, nullptr},
                 {"space_sky", &game::Opt().space_sky, nullptr},
                 {"space_flares", &game::Opt().space_flares, nullptr},
@@ -504,6 +508,7 @@ const app::GameInfo app::kGame = {
                 {"secrets_warned", &game::Opt().secrets_warned, nullptr},
                 {"gold_guns", &game::Opt().gold_guns, nullptr},
                 {"paris_manual", &game::Opt().paris_manual, nullptr},
+                {"driving_mission", nullptr, &game::Opt().driving_mission},
                 {"driving_cheats", nullptr, &game::Opt().driving_cheats},
                 {"debug_level", nullptr, &game::Opt().debug_level}},  // game settings kept in the settings file
     .load = game::Load,                     // reads more from the settings file's toml::table

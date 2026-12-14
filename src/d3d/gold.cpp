@@ -34,6 +34,8 @@ std::string_view Plastic(uint32_t metal) {
         case surfaces::Kind::SteelMac: return "float4(0.1, 0.21, 1, 0.52)";
         case surfaces::Kind::SteelMp5: return "float4(0.34, 0.75, 1, 1), float4(0.62, 0.25, 1, 0.49)";
         case surfaces::Kind::SteelFamas: return "float4(0, 0, 1, 0.73)";
+        case surfaces::Kind::SteelHeldFamas:
+            return "float4(0, 0.28, 0.88, 0.385), float4(0.25, 0.6, 0.75, 0.74), float4(0.83, 0.385, 1, 0.75)";
         case surfaces::Kind::SteelSpas: return "float4(0, 0.68, 0.92, 1)";
         case surfaces::Kind::SteelEagle: return "float4(0.7, 0.5, 1, 0.93), float4(0, 0.68, 0.62, 1)";
         case surfaces::Kind::SteelMgl: return "float4(0.42, 0.3, 1, 1)";

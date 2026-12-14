@@ -16,6 +16,7 @@
 
 #include "game/pc_content.h"
 #include "game/dossier.h"
+#include "game/gun_game.h"
 #include "game/pc_maps.h"
 #include "game/prompts.h"
 #include "game/weapon_sets.h"
@@ -213,6 +214,7 @@ X86_FUNC(sub_0007CF70) {
         kernel::Return(ctx, map, 0);
         return;
     }
+    if (uint32_t mode = game::GunGameRow(rows, number)) return kernel::Return(ctx, mode, 0);
     __imp__sub_0007CF70(ctx, base);
 }
 
@@ -240,6 +242,7 @@ X86_FUNC(sub_00072820) {
             W32(ours + i * kRowSize + kRowUnlocked, R32(kShownRows + kTraitsOf * kRowSize + kRowUnlocked));
         W32(ctx.esp + 20, kLast);
     }
+    if (game::TellGunGamePoints(ctx)) return;
     game::TellWeaponSets(ctx, base, __imp__sub_00072820);
 }
 
@@ -252,7 +255,10 @@ X86_FUNC(sub_000891E0) {
         std::memcpy(saved, &G<uint8_t>(kPastBotRows), sizeof saved);
         std::memcpy(&G<uint8_t>(kPastBotRows), &G<uint8_t>(Ready().rows), sizeof saved);
     }
-    game::LanLobby(ctx, base, __imp__sub_000891E0);
+    game::LanLobby(ctx, base, [](X86Context& c, uint8_t* b) {
+        game::GunGameLimit points;  // told there
+        __imp__sub_000891E0(c, b);
+    });
     if (ready) std::memcpy(&G<uint8_t>(kPastBotRows), saved, sizeof saved);
 }
 
@@ -287,12 +293,13 @@ X86_FUNC(sub_0001B170) {
 
 namespace {
 
-// a picture of the maps' menu or the dossier by its id: its file, "" for any other, and the game's without it
+// a picture of the maps' or modes' menu or the dossier by its id: its file, "" for any other, and the game's without it
 struct OwnPicture {
     std::string file;
     uint32_t host = 0;
 };
 OwnPicture PictureOf(uint32_t id) {
+    if (id == game::kGunGamePicture) return {game::kGunGamePictureName, game::GunGameHostPicture()};
     if (const char* weapon = game::DossierPicture(id)) return {weapon, game::DossierHostPicture(id)};
     return {game::PcMapPicture(id), game::PcMapHostPicture()};
 }

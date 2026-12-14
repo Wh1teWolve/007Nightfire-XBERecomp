@@ -8,7 +8,7 @@ What this repository holds of others' work, and where each licence is.
 | [007 Nightfire Remastered](https://github.com/papand7/007-Nightfire-Remastered) by papand7 and Harry | code and ideas for the features the README's credits name; the source files that have them say so at their top | MIT, [third_party/nightfire_remastered/LICENSE](third_party/nightfire_remastered/LICENSE) |
 | [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) | FSR 3 | MIT, [third_party/fidelityfx/license.txt](third_party/fidelityfx/license.txt) |
 | [SMAA](https://github.com/iryoku/smaa) by Jorge Jimenez and others | the SMAA filter, through the original port | MIT, at the top of [src/d3d/smaa_shader.h](src/d3d/smaa_shader.h) |
-| [game-icons.net](https://game-icons.net) by Skoll, Delapouite and Lorc | icons of the weapon wheel, changed in colour, size and line | CC BY 3.0, [tools/wheel_icons/license.txt](tools/wheel_icons/license.txt) |
+| [game-icons.net](https://game-icons.net) by Skoll, Delapouite and Lorc | icons of the weapon wheel and in Gun Game's menu picture, changed in colour, size and line | CC BY 3.0, [tools/wheel_icons/license.txt](tools/wheel_icons/license.txt) |
 
 The build downloads the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) SDK by TGP482, whose `THIRD_PARTY.txt` covers what the executables get through it: toml++, Dear ImGui with stb_truetype, SDL and the DirectX Shader Compiler.
 

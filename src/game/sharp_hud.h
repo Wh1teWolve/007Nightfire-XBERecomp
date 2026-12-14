@@ -9,7 +9,7 @@ struct X86Context;
 namespace game {
 
 enum class Sharp : uint8_t { No, Crosshair, Scope, GrapplePoint, BarFrame, BarHealth, BarArmour, Radar, RadarTinted, RadarDot, ModernBar,
-                             Flight, FlightTarget, Samurai, Sight, CameraFrame, Silo, SuitHud, Hidden };
+                             Flight, FlightTarget, Samurai, Sight, CameraFrame, CameraSight, GlassesBattery, Silo, SuitHud, EnergyBar, AmmoRounds, Hidden };
 
 void MarkSharp(uint32_t item, Sharp what);  // a 2D item, until it is made anew
 void ForgetSharp(uint32_t item);

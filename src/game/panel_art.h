@@ -18,5 +18,8 @@ const KeyPicture* BoxPanel(int wide, int tall);          // a menu's box, behind
 const KeyPicture* HeadingLine(int wide, int tall);       // under a heading among the rows
 const KeyPicture* BarTrack(int wide, int tall);
 const KeyPicture* BarThumb(int wide, int tall);
+const KeyPicture* SmallArrow(bool right);                // beside a value that left and right change
+const KeyPicture* PipRow(int wide, int tall, int lit, int of);  // a skill, as so many of its blocks lit
+const KeyPicture* SmallArrowDown();                      // beside what is open below
 
 }  // namespace game

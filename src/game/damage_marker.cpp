@@ -67,21 +67,6 @@ float Smooth(float t) {
     return t * t * (3 - 2 * t);
 }
 
-// The queue divides by the size of the texture it was last told of, and a 2D item has that of its own: one for the
-// marks, with any texture there is set as the last
-uint32_t AnyTexture() {
-    constexpr uint32_t kTextures = 0x2CC400, kTextureSize = 0x24, kMostTextures = 0x400;
-    constexpr uint32_t kSizes = 4, kInTexels = 0x0A;  // two words each
-    constexpr uint32_t kTextureSet = 0x2C6F84, kItemSizes = 0x28;
-    for (uint32_t i = 1; i < kMostTextures; i++) {
-        uint32_t at = kTextures + i * kTextureSize;
-        if (!R32(at) || !G<uint16_t>(at + kSizes) || !G<uint16_t>(at + kSizes + 2) || G<uint16_t>(at + kInTexels)) continue;
-        kernel::W32(kTextureSet, i);
-        return at + kSizes - kItemSizes;
-    }
-    return 0;
-}
-
 float Left(uint32_t controller) { return G<float>(controller + kHealthLeft) + G<float>(controller + kArmourLeft); }
 
 // from the player to who did it, or against the way the hit went where no one is known to have

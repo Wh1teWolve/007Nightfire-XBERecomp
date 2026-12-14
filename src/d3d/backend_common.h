@@ -47,6 +47,8 @@ struct Perf {
     double sig = 0;
     double texup = 0;
     double compile = 0;
+    double pso = 0;
+    double pack = 0;  // the texture pack's images to the GPU
     double clear = 0;
     double copy = 0;
     double present = 0;
@@ -237,8 +239,9 @@ constexpr uint32_t kQuadVertices = 6;  // a quad drawn as two triangles
 
 constexpr uint64_t kPixelKeySalt = 0x9E3779B97F4A7C15ull;
 
-// stencil bit 6 marks a character for ambient occlusion, the three under it a surfaces::Kind; the game never uses
-// stencil
+// stencil bit 7 marks what casts contact shadows, bit 6 a character for ambient occlusion, the three under it a
+// surfaces::Kind; the game never uses stencil
+constexpr uint32_t kCastsBit = 0x80;
 constexpr uint32_t kAoCharacterBit = 0x40;
 constexpr uint32_t kSurfaceShift = 3;
 constexpr uint32_t kSurfaceBits = 7 << kSurfaceShift;
@@ -318,6 +321,11 @@ constexpr float kBloomFrom = 0.8f;    // the brightness that starts to glow
 constexpr float kBloomWider = 1.3f;   // each wider level's share, so small lamps get a halo too
 // a side of the scene's at a level, -1 the scene itself
 inline uint32_t BloomSide(uint32_t side, int level) { return std::max(side >> (level + 1), 1u); }
+// where a view's picture at a level is: its own place in the scene, else the level's corner, one view after another
+RECT BloomPart(const RECT& view, int level);
+constexpr uint32_t kBloomConstants = 8;
+// kBloomHlsl's, reading level from for a view of a w x h scene
+std::array<float, kBloomConstants> BloomConstants(const RECT& view, uint32_t w, uint32_t h, int from, float share);
 
 // diagnostics
 bool CaptureOn();  // F3 captures, debug builds only
@@ -371,7 +379,7 @@ void KeyDepthStencil(const State& s, const Assembled& a, const TargetBase* ds, P
 // a draw to the frame's scene that leaves depth also marks characters and surfaces in the stencil
 void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_h, uint32_t surface);
 // what a marked draw writes: a character's mark, or else its surface
-uint32_t MarkRef(bool character, uint32_t surface);
+uint32_t MarkRef(bool character, bool casts, uint32_t surface);
 // kAoHlsl, kSurfaceHlsl, kHazeHlsl and kVisorHlsl, for a multisampled depth or not
 const std::string& AoHlsl(bool ms);
 void KeyRasterizer(const State& s, const Assembled& a, PsoKey& k);
@@ -438,7 +446,27 @@ constexpr DXGI_FORMAT kMotionFormat = DXGI_FORMAT_R16G16_FLOAT;
 constexpr DXGI_FORMAT kDrawnMotionFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 constexpr float kNoMotion = 32768;  // the drawn motion's clear and an unmatched draw's: the depth is reprojected there
 constexpr uint32_t kMotionConstants = 32;  // kMotionHlsl's, a view
-constexpr uint32_t kCasConstants = 8;      // kCasPass's
+constexpr uint32_t kCasConstants = 12;     // kCasPass's
+constexpr uint32_t kTaaConstants = 8;      // kTaaHlsl's
+
+// The views the frame's scene has been drawn through. Each player's is a picture of its own: what filters the scene
+// does so view by view and reads nothing past the view's edge.
+class SceneViews {
+public:
+    void Add(uint32_t id, const Viewport& v);
+    void Clear() { views_.clear(); }
+    bool Empty() const { return views_.empty(); }
+    // their places in rt, none inside another
+    std::vector<RECT> In(const TargetBase& rt) const;
+    // these after all of rt, when they leave some of it out
+    std::vector<RECT> Covering(const TargetBase& rt) const;
+
+private:
+    std::vector<std::pair<uint32_t, Viewport>> views_;
+};
+// SMAA's constants for a view of a w x h scene
+std::array<float, 8> SmaaConstants(const RECT& view, uint32_t w, uint32_t h);
+std::array<float, kTaaConstants> TaaConstants(const float jitter[2], const TargetBase& rt, bool reset, const RECT& view);
 
 // a draw's primitives as Backend::Draw takes them
 struct DrawRange {
@@ -520,8 +548,9 @@ private:
 // what the last scenes did, logged when it changes
 void LogTaa(const char* what);
 
-// AMD CAS: its HLSL, then its constants (CasSetup in ffx_cas.h, sharpening alone) and the alpha source's shift in uv
+// AMD CAS: its HLSL, then its constants (CasSetup in ffx_cas.h, sharpening alone), the alpha source's shift in uv and
+// the view it is drawn for
 const char* CasHlsl();
-void CasConstants(float shift_x, float shift_y, float out[kCasConstants]);
+void CasConstants(float shift_x, float shift_y, const RECT& view, float out[kCasConstants]);
 
 }  // namespace gpu

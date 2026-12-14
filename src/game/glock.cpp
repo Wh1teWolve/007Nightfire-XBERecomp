@@ -1,4 +1,4 @@
-#include "game/glock18.h"
+#include "game/glock.h"
 
 #include <algorithm>
 #include <array>
@@ -19,9 +19,6 @@ namespace {
 using kernel::G;
 using kernel::R32;
 
-// its longer magazine holds more than the Glock 17's 18
-constexpr uint32_t kRoundsHeld = 0x18CFA0 + 0x0C * 0x10C + 0x92;  // u16, in its weapon record
-constexpr uint16_t kRounds = 25;
 using pcmodel::kHeader;
 using pcmodel::kVertexSize;
 
@@ -70,7 +67,6 @@ constexpr Piece kSmallMagazine = {0, 0.0108f, -0.137f, -0.0715f, -0.1362f, -0.08
 constexpr float kSmaller = 0.596f, kTop = 0.132f, kSmallTop = 0.076f, kBack = -0.18f, kSmallBack = -0.129f;
 constexpr float kSmallFurther = 0.0005f;  // its back is a little further out than the rest
 
-
 struct Part {
     std::string_view name;
     uint32_t vertices;  // a mission has them twice, for a pass of shine
@@ -98,7 +94,7 @@ struct Made {
 } g_made[std::size(kParts)];
 save::Keep g_keep{g_made};
 pcmodel::Model g_models[std::size(kParts)];
-game::Glock18 g_drawn = game::Glock18::None;
+game::Glock g_drawn = game::Glock::None;
 
 // the game's normals point into the model; 11, 11 and 10 bits
 uint32_t Pack(const float* n) {
@@ -240,10 +236,10 @@ void Free(X86Context& ctx, Made& made) {
 
 }  // namespace
 
-void game::DrawsGlock18(Glock18 drawn) { g_drawn = drawn; }
+void game::DrawsGlock(Glock drawn) { g_drawn = drawn; }
 
-uint32_t game::Glock18Part(X86Context& ctx, uint32_t mesh) {
-    if (g_drawn == Glock18::None) return 0;
+uint32_t game::GlockPart(X86Context& ctx, uint32_t mesh) {
+    if (g_drawn == Glock::None) return 0;
     uint32_t record = mesh && mesh < kTableSize ? R32(kMeshes + mesh * 4) : 0;
     if (!record) return 0;
     const char* at = &G<char>(record + kName);
@@ -252,14 +248,14 @@ uint32_t game::Glock18Part(X86Context& ctx, uint32_t mesh) {
     for (size_t i = 0; i < std::size(kParts); i++) {
         const Part& part = kParts[i];
         if (name != part.name || (count != part.vertices && count != part.vertices * 2)) continue;
-        if (part.small && (g_drawn == Glock18::Lying) != (part.lift > 0)) continue;
+        if (part.small && (g_drawn == Glock::Lying) != (part.lift > 0)) continue;
         Made& made = g_made[i];
         if (made.record == record) return made.vertex && made.index ? made.ours : 0;
         Free(ctx, made);
         made.record = record;
         pcmodel::Model& m = g_models[i];
         std::vector<uint8_t> own = Make(record, part);
-        LOGR("glock 18: %s %s", at, own.empty() ? "is not the mesh known" : "made");
+        LOGR("glock: %s %s", at, own.empty() ? "is not the mesh known" : "made");
         if (own.empty()) return 0;
         if (own.size() != m.mesh.size()) m.data = 0;  // another level's may be larger
         m.mesh = std::move(own);
@@ -273,11 +269,10 @@ uint32_t game::Glock18Part(X86Context& ctx, uint32_t mesh) {
     return 0;
 }
 
-void game::StartGlock18(X86Context& ctx) {
-    G<uint16_t>(kRoundsHeld) = kRounds;
+void game::StartGlock(X86Context& ctx) {
     for (Made& made : g_made) Free(ctx, made);
 }
 
-void game::ForgetGlock18Buffers() {
+void game::ForgetGlockBuffers() {
     for (Made& made : g_made) made.vertex = made.index = 0;
 }

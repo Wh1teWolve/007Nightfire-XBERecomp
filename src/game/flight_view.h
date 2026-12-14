@@ -19,5 +19,12 @@ bool DrawFlightView(X86Context& ctx, const SharpSprite& s);    // the whole of i
 bool DrawFlightTarget(X86Context& ctx, const SharpSprite& s);  // round someone the missile could hit
 // the laser rifle's: the game's two long lines and open cross, with the way one looks, the zoom and the charge on them
 bool DrawSamuraiSight(X86Context& ctx, const SharpSprite& s);
+// the Micro-Camera's: the game's ring made sharp, and what a camera tells round it; its other marks stay the game's
+void CameraPanelMade(uint32_t controller, uint32_t slot);
+bool DrawCameraSight(X86Context& ctx, const SharpSprite& s);
+// the glasses' battery in the camera's look: a panel's three items of it, the first of which draws all
+enum class Battery : uint8_t { Console, Drawn, Hidden };
+void ShowBattery(uint32_t controller, uint32_t slot, uint32_t first, Battery how);
+bool DrawGlassesBattery(X86Context& ctx, const SharpSprite& s);
 
 }  // namespace game

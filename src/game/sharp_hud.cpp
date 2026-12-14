@@ -25,6 +25,8 @@
 #include "game/bar_art.h"
 #include "game/blood_texture.h"
 #include "game/camera_frame.h"
+#include "game/ammo_rounds.h"
+#include "game/energy_bar.h"
 #include "game/flight_view.h"
 #include "game/hud_marks.h"
 #include "game/name_colours.h"
@@ -541,6 +543,14 @@ struct Pixels {
     float from_y = 0;
 };
 
+// less what is above top: a shot lifts the scope, and in split screen another player's view may be there
+Pixels Below(Pixels p, float top) {
+    float over = std::clamp(top - p.y, 0.0f, p.h);
+    p.y += over, p.h -= over;
+    if (!p.mirror_y) p.from_y += over;
+    return p;
+}
+
 constexpr float kQueueShift = 0.03125f;  // what the sprite queue takes from positions (0xE6030)
 
 void Queue(X86Context& ctx, const Pixels& p, const Screen& screen, float texture_side, uint32_t item,
@@ -581,8 +591,9 @@ uint32_t ScopePlayer(uint32_t item) {
 }
 
 // What the glass reflects, under the marks and the dark round it: four quarters of a texture the renderer knows and
-// gives a shader of its own (src/d3d/glass.h). Its grey is the glass's radius in the quarter.
-void DrawGlass(X86Context& ctx, float middle_x, float middle_y, float q, const Screen& screen, uint32_t item) {
+// gives a shader of its own (src/d3d/glass.h). Its grey is the glass's radius in the quarter, and its alpha how far the
+// view goes on over the glass's middle, in halves of that radius. top: where the view starts.
+void DrawGlass(X86Context& ctx, float middle_x, float middle_y, float q, float top, const Screen& screen, uint32_t item) {
     constexpr uint32_t kSide = 32, kRadius = 212;
     if (!g_glass) {
         Picture marker = Blank(kSide);
@@ -595,11 +606,13 @@ void DrawGlass(X86Context& ctx, float middle_x, float middle_y, float q, const S
     kernel::CallGuest(ctx, kFlush, {});
     kernel::CallGuest(ctx, kBlend, {1});
     kernel::CallGuest(ctx, kDeviceSetTexture, {0, g_glass});
-    uint32_t colour = 0xFF000000 | game::ScopeLight(ScopeOwner(item));
+    uint32_t above = uint32_t(std::clamp((middle_y - top) / q * 127.5f, 1.0f, 255.0f));
+    uint32_t colour = above << 24 | game::ScopeLight(ScopeOwner(item));
     for (int i = 0; i < 4; i++) {
         bool right = i & 1, low = i & 2;
         Pixels p{right ? middle_x : middle_x - q, low ? middle_y : middle_y - q, q, q, right, low};
-        Queue(ctx, p, screen, q, item, colour);
+        p = Below(p, top);
+        if (p.h > 0) Queue(ctx, p, screen, q, item, colour);
     }
     kernel::CallGuest(ctx, kFlush, {});
     kernel::CallGuest(ctx, kBlend, {blend});
@@ -642,15 +655,15 @@ void DrawOwnScope(X86Context& ctx, float middle_x, float middle_y, float up, uin
     kernel::CallGuest(ctx, kBlend, {kOver});
     kernel::CallGuest(ctx, kDeviceSetTexture, {0, texture});
     float q = float(side), e = float(extent), rest = q - e / 2;
-    Pixels glass{middle_x - e / 2, middle_y - up - e / 2, e, e};
+    Pixels glass = Below({middle_x - e / 2, middle_y - up - e / 2, e, e}, middle_y - q);
     Queue(ctx, glass, screen, float(std::bit_ceil(extent)), item, game::ScopeColour(style));
     if (uint32_t surround = SurroundTexture(style)) {
         kernel::CallGuest(ctx, kFlush, {});
         kernel::CallGuest(ctx, kDeviceSetTexture, {0, surround});
         for (const Pixels& p : {Pixels{middle_x - q, middle_y - q, 2 * q, rest - up},
                                 Pixels{middle_x - q, middle_y - up + e / 2, 2 * q, rest + up},
-                                Pixels{middle_x - q, middle_y - up - e / 2, rest, e},
-                                Pixels{middle_x + e / 2, middle_y - up - e / 2, rest, e}}) {
+                                Below({middle_x - q, middle_y - up - e / 2, rest, e}, middle_y - q),
+                                Below({middle_x + e / 2, middle_y - up - e / 2, rest, e}, middle_y - q)}) {
             if (p.h > 0) Queue(ctx, p, screen, float(kSide), item, game::ScopeColour(style));
         }
     }
@@ -767,7 +780,7 @@ bool DrawAimsScope(X86Context& ctx, const game::SharpSprite& s) {
     uint32_t blend = R32(kBlendNow);
     if (texture && game::Opt().scope_glass) {
         float glass = std::round(float(side) * game::ScopeGlassSize(kStyle));
-        DrawGlass(ctx, middle_x, middle_y - up, glass, screen, s.item);
+        DrawGlass(ctx, middle_x, middle_y - up, glass, middle_y - float(side), screen, s.item);
         kernel::CallGuest(ctx, kDeviceSetTexture, {0, BlackTexture()});
     }
     uint32_t one = Bits(1.0f);
@@ -803,7 +816,7 @@ bool DrawScopeSprite(X86Context& ctx, const game::SharpSprite& s) {
     float q = float(side);
     float up = std::round(q * game::ScopeKick(ScopeOwner(s.item)));
     float glass = std::round(q * game::ScopeGlassSize(style));
-    if (game::Opt().scope_glass && glass > 0) DrawGlass(ctx, middle_x, middle_y - up, glass, screen, s.item);
+    if (game::Opt().scope_glass && glass > 0) DrawGlass(ctx, middle_x, middle_y - up, glass, middle_y - q, screen, s.item);
     if (style != game::ScopeStyle::Sniper) {
         DrawOwnScope(ctx, middle_x, middle_y, up, side, screen, s.item, style, texture);
         DrawScopeZoom(ctx, s, style);
@@ -1126,8 +1139,12 @@ bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
         case Sharp::Samurai: return DrawSamuraiSight(ctx, sprite);
         case Sharp::Sight: return DrawAimsScope(ctx, sprite);
         case Sharp::CameraFrame: return DrawCameraFrame(ctx, sprite);
+        case Sharp::GlassesBattery: return DrawGlassesBattery(ctx, sprite);
+        case Sharp::CameraSight: return DrawCameraSight(ctx, sprite);
         case Sharp::Silo: return DrawSiloSprite(ctx, sprite);
         case Sharp::SuitHud: return DrawSuitHud(ctx, sprite);
+        case Sharp::EnergyBar: return DrawEnergyBar(ctx, sprite);
+        case Sharp::AmmoRounds: return DrawAmmoRounds(ctx, sprite);
         case Sharp::Hidden: return true;
         default: return DrawBarSprite(ctx, what, sprite);
     }
