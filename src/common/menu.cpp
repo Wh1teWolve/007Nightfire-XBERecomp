@@ -959,6 +959,7 @@ enum RowId {
     kModernScreensRow,
     kModernNoticesRow,
     kVehicleHudRow,
+    kWeaponAutoSwitchRow,
 };
 
 // in RowId order
@@ -1064,6 +1065,7 @@ constexpr StepFn kSteps[] = {
     StepGroup<game::kModernScreens>,
     StepGroup<game::kModernNotices>,
     StepGroup<game::kVehicleHud>,
+    StepToggle<&game::Options::weapon_auto_switch>,
 };
 
 bool Held(int id) { return id == kMonitorRow || id == kDisplayModeRow || id == kResolutionRow; }
@@ -1321,6 +1323,7 @@ const std::vector<Row>& SettingsRows() {
                                        {Kind::Value, kGoldGunsRow, "GOLD PISTOLS IN MULTIPLAYER"}};
             out.insert(out.begin() + std::ptrdiff_t(general), std::begin(kOnFoot), std::end(kOnFoot));
         }
+        out.insert(out.begin() + std::ptrdiff_t(general), {Kind::Value, kWeaponAutoSwitchRow, "WEAPON AUTO SWITCH"});
         InsertGameOptions(out, general, game::OptionPlace::Gameplay);
         if (HasGameOption(game::OptionPlace::Gameplay)) {
             out.insert(out.begin() + std::ptrdiff_t(general), {Kind::Heading, -1, "GAMEPLAY"});
@@ -1485,6 +1488,7 @@ void RestoreDefaults(int page) {
     game::Opt().gadget_screens = game::Options{}.gadget_screens;
     game::Opt().modern_terminals = game::Options{}.modern_terminals;
     game::Opt().pc_pistol = game::Options{}.pc_pistol;
+    game::Opt().weapon_auto_switch = game::Options{}.weapon_auto_switch;
     game::Opt().laser_blinds = game::Options{}.laser_blinds;
     game::Opt().space_sky = game::Options{}.space_sky;
     game::Opt().space_flares = game::Options{}.space_flares;

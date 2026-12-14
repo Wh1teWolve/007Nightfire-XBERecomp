@@ -24,7 +24,6 @@ constexpr GameOption kOptions[] = {
     {"CROSSHAIRS", OptionKind::OnOff, OptionPlace::Gameplay, 0x1FE6D8},
     {"CROUCH", OptionKind::HoldToggle, OptionPlace::Gameplay, 0x1FE6D4},
     {"MANUAL AIM", OptionKind::HoldToggle, OptionPlace::Gameplay, 0x1FE6D3},
-    {"WEAPON AUTO SWITCH", OptionKind::OnOff, OptionPlace::Gameplay, 0x1FE6DA},
     {"FLASHING OBJECTS", OptionKind::OnOff, OptionPlace::Gameplay, 0x1FE6DC},
     {"HUD ALWAYS ON", OptionKind::OnOff, OptionPlace::Gameplay, 0x1FE6DB},
     {"SUBTITLES", OptionKind::OnOff, OptionPlace::Gameplay, 0x1F6614},

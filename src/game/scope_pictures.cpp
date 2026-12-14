@@ -1,5 +1,5 @@
 // Scopes for the guns that shared the sniper rifle's: fine dots on the winter one, a ladder for the bolt's drop on the
-// crossbow, a thin lit arch round a dot on the SG552, a small ring for the grenade launcher, whose ranges
+// crossbow, a tiny lit dot with ticks beside and under it on the SG552, a small ring for the grenade launcher, whose ranges
 // sharp_hud.cpp draws under it, and a screen for the rocket launchers: the Scorpion's green with a cross, the
 // Sentinel's red with the ring its missile's camera has. The AIMS-20's is red, with the console's small sight.
 // Lines are thinnest round the middle. Lengths are in halves
@@ -51,7 +51,7 @@ struct Glass {
 constexpr Glass GlassOf(ScopeStyle style) {
     switch (style) {
         case ScopeStyle::Crossbow: return {0.80f, 0.035f, 0.05f, 0xFF7F4606};
-        case ScopeStyle::Rifle: return {0.86f, 0.07f, 0, 0xFF7F0F08};
+        case ScopeStyle::Rifle: return {0.86f, 0.07f, 0, 0xFF7F0F08, false, 0.72f};
         case ScopeStyle::Grenade: return {0.90f, 0.03f, 0, 0xFF7F4F0A};
         case ScopeStyle::Rocket: return {0.81f, 0.05f, 0.3f, 0xFF2C7F39, true};
         case ScopeStyle::Sentinel: return {0.81f, 0.05f, 0.3f, 0xFF7F1A1C, true};
@@ -272,22 +272,25 @@ void DrawCrossbow(Canvas& c) {
 void DrawRifle(Canvas& c) {
     constexpr Rung kRungs[] = {
         {0.235f, 0.1f, "4"}, {0.32f, 0.075f, "5"}, {0.395f, 0.058f, "6"}, {0.46f, 0.045f, "7"}};
+    constexpr float kRim = 0.89f;  // what is round the glass lets the scene through: the posts end with the glass
     float line = c.Pixels(2);
     for (const Rung& r : kRungs) {
         c.Line(-r.half, r.y, r.half, r.y, line);
         c.Number(r.number, r.half + 0.03f, r.y - 0.018f, 0.036f);
     }
-    c.Line(0, 0.17f, 0, 0.6f, line), c.Line(0, 0.6f, 0, 1, 0.022f);
+    c.Line(0, 0.13f, 0, 0.5f, line), c.Line(0, 0.5f, 0, kRim, 0.022f);
     for (float s : {-1.0f, 1.0f}) {
-        c.Line(s, 0, s * 0.62f, 0, 0.022f), c.Line(s * 0.62f, 0, s * 0.22f, 0, c.Fine());
+        c.Line(s * kRim, 0, s * 0.52f, 0, 0.022f), c.Line(s * 0.52f, 0, s * 0.14f, 0, c.Fine());
         for (int i = 1; i <= 4; i++) {
-            float x = s * (0.22f + float(i) * 0.08f);
+            float x = s * (0.14f + float(i) * 0.075f);
             c.Line(x, -0.016f, x, 0.016f, line);
         }
     }
     c.Light(true);
-    c.Ring(0, 0, 0.135f, 0.005f, 140);
-    c.Dot(0, 0, 0.0065f, 0.0065f);
+    constexpr float kFrom = 0.028f, kTo = 0.06f, kThin = 0.0032f, kDot = 0.0024f;
+    for (float s : {-1.0f, 1.0f}) c.Line(s * kFrom, 0, s * kTo, 0, kThin);
+    c.Line(0, kFrom, 0, kTo, kThin);
+    c.Dot(0, 0, kDot, kDot);
 }
 
 void DrawGrenade(Canvas& c) {
@@ -448,6 +451,16 @@ void game::LeaveMissileView(uint32_t controller) {
     if (!hud) return;
     auto shown = [&](uint32_t panel) -> uint8_t& { return G<uint8_t>(hud + kPanels + panel * kPanelSize + kShown); };
     if (shown(kMissile)) shown(kScope) = 0;
+}
+
+void game::StopAiming(uint32_t controller) {
+    constexpr uint32_t kObjects = 0x1F6654, kPlayerIndex = 0x8DE, kWeapon = 0xB8, kAimBits = 0x50;
+    constexpr uint32_t kZoom = 0x860, kZoomTo = 0x864;
+    uint32_t player = kernel::R32(kObjects + G<int8_t>(controller + kPlayerIndex) * 4);
+    uint32_t weapon = player ? kernel::R32(player + kWeapon) : 0;
+    if (!weapon || !(G<uint8_t>(weapon + kAimBits) & 1)) return;
+    G<uint8_t>(weapon + kAimBits) &= uint8_t(~1);
+    G<float>(controller + kZoom) = G<float>(controller + kZoomTo) = 1;
 }
 
 void game::GiveScopes() {

@@ -7,6 +7,7 @@
 #include "game/tight_movement.h"
 
 #include "common/options.h"
+#include "game/crouch_height.h"
 #include "game/feats.h"
 #include "game/lan_match.h"
 #include "game/match_stats.h"
@@ -93,6 +94,7 @@ X86_FUNC(sub_000A9990) {
 X86_EXTERN_FUNC(__imp__sub_000AB5D0);
 X86_FUNC(sub_000AB5D0) {
     Heavier heavier(Tight() && OnFoot(R32(ctx.esp + 4)));
+    game::SmoothHeight smooth(R32(ctx.esp + 4), true);
     __imp__sub_000AB5D0(ctx, base);
 }
 

@@ -19,6 +19,7 @@
 #include "game/health_bar.h"
 #include "game/lan_match.h"
 #include "game/match_ammo.h"
+#include "game/match_end.h"
 #include "game/name_colours.h"
 #include "game/pause_dancer.h"
 #include "game/pc_guns.h"
@@ -301,6 +302,8 @@ X86_EXTERN_FUNC(__imp__sub_000B4B60);
 X86_FUNC(sub_000B4B60) {
     uint32_t controller = ctx.eax;
     uint32_t item = ctx.esi;
+    // a match's end shows the players from outside, and one who was aiming had the scope over that
+    if (controller && game::MatchEndCamera()) game::StopAiming(controller);
     __imp__sub_000B4B60(ctx, base);
     game::LeaveMissileView(controller);
     if (item) {

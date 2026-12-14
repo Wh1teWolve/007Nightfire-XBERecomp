@@ -172,6 +172,7 @@ struct Options {
     bool gadget_screens = true;  // the phone's and the Decryptor's screens move (src/game/gadget_screens.cpp)
     bool pc_pistol = false;  // the PC version's P99 in place of the console's (src/game/pc_pistol.cpp)
     bool modern_terminals = true;  // the computers, keypads and the Q-Worm's work (src/game/terminal_screens.cpp)
+    bool weapon_auto_switch = false;  // in missions, to a better weapon picked up; a match has its own (src/game/auto_switch.cpp)
     bool laser_blinds = true;  // the laser watch in an enemy's face blinds them a moment (src/game/laser_blind.cpp)
     // the mission in space
     bool space_sky = true;  // sharp stars, a round sun and northern lights (src/d3d/sky.h)

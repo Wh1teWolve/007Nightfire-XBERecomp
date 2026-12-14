@@ -114,7 +114,7 @@ Both are yours to set up, along with the health bars, name colours and score sty
 - **[Counter-Strike map support](#counter-strike-and-custom-maps-optional)** (**`Needs PC files`**): put a `.bsp` map from Counter-Strike: Source, CS:GO, 1.6 or Condition Zero in a folder and play it here. Weapons, computer players and the menu picture are added by themselves. No Counter-Strike maps are included.
 
 > [!WARNING]
-> LAN and online play are untested. They are included for you to try, but expect problems.
+> LAN and online play are untested. They are included for you to try, but expect problems. Everyone needs the same version: 1.2 does not find or join games of 1.1 or 1.0.
 
 | Scoreboard | Split screen | LAN and online |
 |---|---|---|
@@ -223,6 +223,7 @@ Both are yours to set up, along with the health bars, name colours and score sty
 - **Multiplayer Radar Style** - Original, Modern 1 or Modern 2. The last two are see-through with a beam ahead and round dots for the players: Modern 1 has a thin rim and two circles, Modern 2 a rim in four parts over a dial of ticks. Modern 1 by default.
 - **Multiplayer Radar Colour** - Red (the original), green, blue, black or gold (the default), for either style.
 - **Radar Match Setting** - RADAR under Player Mods turns the radar on or off for everyone in a match, split screen or LAN, in place of the choice in each codename.
+- **Weapon Auto Switch** - Whether a better weapon is drawn as you pick it up. Off by default in both: missions have it under Gameplay in the options, and a match has WEAPON AUTO SWITCH under Player Mods, for everyone in it, in place of the choice in each codename.
 - **Multiplayer Radar Size** - From 100% (the original) to 150% in steps of 5%, for every radar. 130% by default.
 - **Multiplayer Radar Dots** - White (the original) or red (the default) for the other players in matches without teams. With teams they keep the team or the friend and enemy colours.
 - **Multiplayer Score Style** - Team Outline (the original) draws your score with an outline in your team's colour. Shadow gives it the dark shadow the ammo has.

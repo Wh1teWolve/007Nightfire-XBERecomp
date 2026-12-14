@@ -42,7 +42,6 @@ constexpr GameOption kOptions[] = {
     {"CROSSHAIRS", OptionKind::OffWhenSet, OptionPlace::Gameplay, kCrosshairsHidden},
     {"CROUCH", OptionKind::HoldToggle, OptionPlace::Gameplay, kCrouch},
     {"MANUAL AIM", OptionKind::HoldToggle, OptionPlace::Gameplay, kManualAim},
-    {"WEAPON AUTO SWITCH", OptionKind::OnOff, OptionPlace::Gameplay, kWeaponAutoSwitch},
     {"FLASHING OBJECTS", OptionKind::OnOff, OptionPlace::Gameplay, kFlashingObjects},
     {"HUD ALWAYS ON", OptionKind::OffWhenSet, OptionPlace::Gameplay, kHudHidden},
     {"SUBTITLES", OptionKind::OnOff, OptionPlace::Gameplay, kSubtitles},
@@ -105,6 +104,7 @@ bool DrivingQueueSubtitle(X86Context&, uint8_t*) { return true; }
 bool DrivingSubtitleHidden(X86Context&, uint8_t*) { return R32(kSubtitles) == 0; }
 
 void game::SaveChangedOptions(X86Context& ctx) {
+    kernel::W32(kWeaponAutoSwitch, Opt().weapon_auto_switch);  // ours, whatever the codename has
     if (g_sound_up) ApplyVoice(ctx);
     if (!g_options_changed) return;
     g_options_changed = false;

@@ -16,6 +16,7 @@
 #include "common/resources.h"
 #include "core/log.h"
 #include "d3d/surfaces.h"
+#include "game/auto_switch.h"
 #include "game/bones.h"
 #include "game/pc_content.h"
 #include "game/pc_guns.h"
@@ -1263,6 +1264,7 @@ X86_FUNC(sub_000BA5E0) {
         uint32_t rounds = ctx.esp + 12, carried = R32(ctx.esp + 4) + kRounds + g_guns[gun].record * 12;
         if (!G<uint8_t>(carried + 2)) W32(rounds, std::max(R32(rounds) & 0xFFFF, g_guns[gun].traits.clip * kMagazines));
     }
+    game::AutoSwitchRule rule(R32(ctx.esp + 4));
     __imp__sub_000BA5E0(ctx, base);
 }
 

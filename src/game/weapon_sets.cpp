@@ -4,8 +4,8 @@
 // word after the set's five, which the game leaves empty; it counts to five everywhere, so what it does with the others
 // is done for it here. The action key (X on a controller) opens the set the page has chosen the same way, whichever it is.
 // Each keeps what is changed in it until the game is closed, as Random to the game, and the reload key (Y) takes it back.
-// While the page shows the mods, the sixth row is one of ours: whether the match has the radar, for
-// everyone in it whatever their own profile says.
+// While the page shows the mods, the sixth row and a seventh are ours: whether the match has the radar, and whether a
+// better weapon picked up is taken out, for everyone in it whatever their own profile says.
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -78,6 +78,7 @@ struct Row {
                               {0x1000008C, 0x260060},
                               {0x1000008D, 0x26005C},
                               {0x10000A60, 0}};  // ours: the radar among the mods
+constexpr uint32_t kSwitchWidget = 0x10000A62;   // ours: the weapon auto switch, not there while weapons are picked
 constexpr uint32_t kKeysWidget = 0x10000A61;     // the line below them: the keys to edit the set and to restore it
 constexpr uint32_t kTitleId = 0x10000001;  // the first label with it; the next is the line of buttons
 
@@ -104,6 +105,8 @@ std::optional<Editing> g_editing;                            // the set whose we
 bool g_pick_next = false;                                    // the next time it opens
 bool g_radar = true;                                         // the match has it
 std::optional<bool> g_given_radar;                           // a LAN host's
+bool g_switch = false;                                       // a better weapon picked up is taken out
+std::optional<bool> g_given_switch;                          // a LAN host's
 uint32_t g_focus_on = 0;                                     // the row it starts on, once drawn
 
 constexpr uint32_t kRonin = 0x52;       // nobody starts with one
@@ -201,24 +204,32 @@ void Relabel(X86Context& ctx, uint32_t page, bool picking) {
     }
 }
 
-void ShowSixthRow(X86Context& ctx, uint32_t page) {
+void ShowOwnRow(X86Context& ctx, uint32_t page, uint32_t id, bool shown) {
     using namespace game::widgets;
-    uint32_t id = kRows[kGamePlaces].widget;
-    Post(ctx, Child(page, id, kLabel), kSetFlags, kStill);
-    Post(ctx, Child(page, id, ::kSelector), kSetFlags, kSelectable);
+    Post(ctx, Child(page, id, kLabel), kSetFlags, shown ? kStill : kAway);
+    Post(ctx, Child(page, id, ::kSelector), kSetFlags, shown ? kSelectable : kAway);
 }
 
-void ShowRadarRow(X86Context& ctx, uint32_t player, uint32_t page) {
+void ShowOnOffRow(X86Context& ctx, uint32_t player, uint32_t page, uint32_t id, std::string_view label, bool chosen) {
     constexpr uint32_t kOn = 0x1B7, kOff = 0x1B6;  // the game's texts
-    uint32_t id = kRows[kGamePlaces].widget;
-    ShowSixthRow(ctx, page);
-    kernel::CallGuest(ctx, kTell, {Child(page, id, kLabel), kSetText, Text("Radar"), 0});
+    ShowOwnRow(ctx, page, id, true);
+    kernel::CallGuest(ctx, kTell, {Child(page, id, kLabel), kSetText, Text(label), 0});
     kernel::CallGuest(ctx, kTellWidget, {player, id, kClearRows, 0, 0});
     for (bool on : {true, false}) {
         uint32_t text = kernel::CallGuest(ctx, kText, {on ? kOn : kOff, 0});
         kernel::CallGuest(ctx, kTellWidget, {player, id, kAddRow, text, on});
     }
-    kernel::CallGuest(ctx, kTellWidget, {player, id, kSelect, g_radar, 0});
+    kernel::CallGuest(ctx, kTellWidget, {player, id, kSelect, chosen, 0});
+}
+
+void ShowModRows(X86Context& ctx, uint32_t player, uint32_t page) {
+    ShowOnOffRow(ctx, player, page, kRows[kGamePlaces].widget, "Radar", g_radar);
+    ShowOnOffRow(ctx, player, page, kSwitchWidget, "Weapon Auto Switch", g_switch);
+}
+
+void KeepModRows(X86Context& ctx, uint32_t player) {
+    g_radar = kernel::CallGuest(ctx, kTellWidget, {player, kRows[kGamePlaces].widget, kSelected, 0, 0}) != 0;
+    g_switch = kernel::CallGuest(ctx, kTellWidget, {player, kSwitchWidget, kSelected, 0, 0}) != 0;
 }
 
 // the keys below the rows, while the set's is the one selected
@@ -236,7 +247,8 @@ void ShowKeys(X86Context& ctx, uint32_t page, bool shown, bool edited) {
 }
 
 void ShowPicks(X86Context& ctx, uint32_t player, uint32_t page) {
-    ShowSixthRow(ctx, page);
+    ShowOwnRow(ctx, page, kRows[kGamePlaces].widget, true);
+    ShowOwnRow(ctx, page, kSwitchWidget, false);
     ShowKeys(ctx, page, false, false);
     for (uint32_t place = 0; place < kPlaces; place++) {
         uint32_t widget = kRows[place].widget;
@@ -400,13 +412,28 @@ void GiveSixth(X86Context& ctx, uint32_t who, uint32_t sixth) {
 
 }  // namespace
 
+constexpr int kRowPitch = 32;  // the page's
+
+// the game's five rows go up by one, for our two below them to end where the line of keys starts
+uint32_t game::ModsRowDefinition(uint32_t record, uint32_t def) {
+    constexpr uint32_t kRecordPage = 0x1BC, kSize = 0x24, kTop = 0x1A;  // the top a short
+    uint32_t page = R32(record + kRecordPage);
+    if (!page || R32(page + kId) != kModsPage) return def;
+    bool row = std::any_of(kRows, kRows + kGamePlaces, [&](const Row& r) { return r.widget == R32(def); });
+    if (!row) return def;
+    static const uint32_t lifted = mem::AllocSystem(kSize);
+    std::memcpy(&G<char>(lifted), &G<char>(def), kSize);
+    G<int16_t>(lifted + kTop) = int16_t(G<int16_t>(lifted + kTop) - kRowPitch);
+    return lifted;
+}
+
 void game::AddSixthRow(X86Context& ctx, uint32_t record, uint32_t finished) {
     using namespace game::widgets;
     constexpr uint32_t kRecordPage = 0x1BC;
     constexpr uint32_t kChosen = 0x73330FC0;  // the colour of the row that is
     // a font, and a selector's are centered
     static constexpr char kRowStyle[] = "\xFF\x03", kChoiceStyle[] = "\xFF\x03\xFE\x03";
-    constexpr Place kLabelAt = {54, 303, 227, 16, 26}, kChoiceAt = {321, 303, 246, 16, 25}, kKeysAt = {54, 335, 513, 21, 26};
+    constexpr Place kLabelAt = {54, 271, 227, 16, 26}, kChoiceAt = {321, 271, 246, 16, 25}, kKeysAt = {54, 335, 513, 21, 26};
     constexpr uint32_t kMoves = 3;  // left and right change it
     const Row& sixth = kRows[kGamePlaces];
     if (R32(finished + kId) != kRows[kGamePlaces - 1].widget || G<uint8_t>(finished + kClass) != ::kSelector) return;
@@ -418,13 +445,17 @@ void game::AddSixthRow(X86Context& ctx, uint32_t record, uint32_t finished) {
         std::memcpy(&G<char>(at + sizeof kRowStyle), kChoiceStyle, sizeof kChoiceStyle);
         return at;
     }();
-    for (bool choice : {false, true}) {
-        uint32_t widget = Make(ctx, record, sixth.widget, choice ? Type::kSelector : Type::kText, choice ? kChoiceAt : kLabelAt, choice ? kMoves : 0);
-        Post(ctx, widget, kSetStyle, choice ? styles + uint32_t(sizeof kRowStyle) : styles);
-        Post(ctx, widget, kTextColour, kSand);
-        Post(ctx, widget, kSelectedColour, kChosen);
-        Post(ctx, widget, kSetFlags, kAway);
-        Finish(ctx, record, widget);
+    for (uint32_t id : {sixth.widget, kSwitchWidget}) {
+        for (bool choice : {false, true}) {
+            Place place = choice ? kChoiceAt : kLabelAt;
+            if (id == kSwitchWidget) place.y += kRowPitch;
+            uint32_t widget = Make(ctx, record, id, choice ? Type::kSelector : Type::kText, place, choice ? kMoves : 0);
+            Post(ctx, widget, kSetStyle, choice ? styles + uint32_t(sizeof kRowStyle) : styles);
+            Post(ctx, widget, kTextColour, kSand);
+            Post(ctx, widget, kSelectedColour, kChosen);
+            Post(ctx, widget, kSetFlags, kAway);
+            Finish(ctx, record, widget);
+        }
     }
     if (uint32_t keys = MakeText(ctx, record, kKeysWidget, kKeysAt, Text(" "), true)) Post(ctx, keys, kSetFlags, kAway);
 }
@@ -582,6 +613,7 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
         if (IsEdited(chosen)) text = Text("The set you changed, kept until you close the game.");
     }
     if (id == kRows[kGamePlaces].widget && !g_picking) text = Text("Choose whether the players have a radar in the match.");
+    if (id == kSwitchWidget) text = Text("Choose whether a better weapon is drawn when picked up.");
     if (text) kernel::CallGuest(ctx, kTell, {line, kSetText, text, 0});
     ctx = before;
     return text != 0;
@@ -599,6 +631,10 @@ uint32_t game::MatchWeaponName(X86Context& ctx, uint32_t weapon) { return NameOf
 bool game::MatchRadar() { return g_radar; }
 void game::SetMatchRadar(std::optional<bool> on) { g_given_radar = on; }
 bool game::RadarShown() { return g_given_radar.value_or(g_radar); }
+
+bool game::OwnMatchAutoSwitch() { return g_switch; }
+void game::SetMatchAutoSwitch(std::optional<bool> on) { g_given_switch = on; }
+bool game::MatchAutoSwitch() { return g_given_switch.value_or(g_switch); }
 
 // an edited set is marked: Custom to those without it, who have its weapons from the host
 constexpr uint32_t kEditedMark = 0x100;
@@ -638,7 +674,7 @@ namespace {
 // the player's Player Mods page again, with the weapons of the set it has chosen
 void OpenPicks(X86Context& ctx, uint32_t player) {
     uint32_t set = kernel::CallGuest(ctx, kTellWidget, {player, kSetWidget, kSelected, 0, 0});
-    g_radar = kernel::CallGuest(ctx, kTellWidget, {player, kRows[kGamePlaces].widget, kSelected, 0, 0}) != 0;
+    KeepModRows(ctx, player);
     for (const Row& row : kRows)
         if (row.value) W32(row.value, kernel::CallGuest(ctx, kTellWidget, {player, row.widget, kSelected, 0, 0}));
     if (set == kRandomSet) set = g_set;
@@ -707,7 +743,7 @@ X86_FUNC(sub_0008A3F0) {
             return kernel::Return(ctx, 1, 0);
         }
         Relabel(ctx, page, false);
-        ShowRadarRow(ctx, player, page);
+        ShowModRows(ctx, player, page);
         ctx = before;
     } else if (message == kConfirmed && g_picking) {
         KeepPicks(ctx, player);
@@ -715,7 +751,7 @@ X86_FUNC(sub_0008A3F0) {
         ctx = before;
         return kernel::Return(ctx, 1, 0);
     } else if (message == kConfirmed) {
-        g_radar = kernel::CallGuest(ctx, kTellWidget, {player, kRows[kGamePlaces].widget, kSelected, 0, 0}) != 0;
+        KeepModRows(ctx, player);
         ctx = before;
     }
     __imp__sub_0008A3F0(ctx, base);

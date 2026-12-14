@@ -494,6 +494,7 @@ const app::GameInfo app::kGame = {
                 {"gadget_screens", &game::Opt().gadget_screens, nullptr},
                 {"modern_terminals", &game::Opt().modern_terminals, nullptr},
                 {"pc_pistol", &game::Opt().pc_pistol, nullptr},
+                {"weapon_auto_switch", &game::Opt().weapon_auto_switch, nullptr},
                 {"laser_blinds", &game::Opt().laser_blinds, nullptr},
                 {"space_sky", &game::Opt().space_sky, nullptr},
                 {"space_flares", &game::Opt().space_flares, nullptr},

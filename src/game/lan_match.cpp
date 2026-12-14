@@ -12,6 +12,7 @@
 #endif
 #include <windows.h>
 
+#include "game/crouch_height.h"
 #include "game/lan_match.h"
 
 #include <algorithm>
@@ -762,6 +763,7 @@ void LeaveSession() {
     Unlock(false);
     game::SetTightMovement(std::nullopt);
     game::SetMatchRadar(std::nullopt);
+    game::SetMatchAutoSwitch(std::nullopt);
 }
 
 }  // namespace
@@ -821,6 +823,7 @@ lan::Rules game::LanRules() {
     rules.weapon_set = MatchWeaponSet();
     rules.tight_movement = Opt().tight_movement;
     rules.radar = MatchRadar();
+    rules.auto_switch = OwnMatchAutoSwitch();
     rules.gun_game = GunGame();
     rules.pc_content = PcContent();
     return rules;
@@ -837,6 +840,7 @@ bool game::TakeLanRules(const lan::Rules& rules) {
     SetMatchWeaponSet(rules.weapon_set);
     SetTightMovement(rules.tight_movement != 0);
     SetMatchRadar(rules.radar != 0);
+    SetMatchAutoSwitch(rules.auto_switch != 0);
     SetGunGame(rules.gun_game != 0);
     return SetPcMapNumber(rules.pc_map);
 }
@@ -961,7 +965,10 @@ X86_FUNC(sub_000341C0) {
 X86_EXTERN_FUNC(__imp__sub_000AB450);
 X86_FUNC(sub_000AB450) {
     uint32_t object = R32(ctx.esp + 4);
-    __imp__sub_000AB450(ctx, base);
+    {
+        game::SmoothHeight smooth(object, false);
+        __imp__sub_000AB450(ctx, base);
+    }
     if (!g_playing) return;
     int count = 0;
     for (uint32_t node = R32(object + kHitList); node && count < kMostHits; node = R32(node + kNextHit), count++)

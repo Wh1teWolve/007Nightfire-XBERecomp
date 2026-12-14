@@ -8,7 +8,7 @@ struct X86Context;
 // and the modern health bar in its place.
 namespace game {
 
-enum class Sharp : uint8_t { No, Crosshair, Scope, GrapplePoint, BarFrame, BarHealth, BarArmour, Radar, RadarTinted, RadarDot, ModernBar,
+enum class Sharp : uint8_t { No, Crosshair, Scope, ScopeSide, GrapplePoint, BarFrame, BarHealth, BarArmour, Radar, RadarTinted, RadarDot, ModernBar,
                              Flight, FlightTarget, Samurai, Sight, CameraFrame, CameraSight, GlassesBattery, Silo, SuitHud, EnergyBar, AmmoRounds, Hidden };
 
 void MarkSharp(uint32_t item, Sharp what);  // a 2D item, until it is made anew
@@ -36,6 +36,7 @@ struct SharpSprite {
 // false when the game's own picture is to be drawn, with the colour and the place as they are then in sprite
 bool DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite);
 void OwnCrosshair(uint32_t item, uint32_t player);  // whose crosshair it is, for a team's colour
+void OwnScopeSides(uint32_t left, uint32_t right, uint32_t player);  // the black beside that scope
 void OwnScope(uint32_t item, uint32_t player);      // whose scope it is, whose turning moves what its glass reflects
 void OwnSight(uint32_t item, uint32_t player);      // whose view through the AIMS-20's sight the item covers
 void EndSharp();  // its sprites are drawn: the next sprite sets its texture again

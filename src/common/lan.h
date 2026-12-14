@@ -41,6 +41,7 @@ struct Rules {
     std::array<uint32_t, 6> weapons;  // for the sets the game keeps as Random, the last 0 but for Custom
     uint32_t tight_movement;
     uint32_t radar;
+    uint32_t auto_switch;
     uint32_t gun_game;    // the mode, which the options have as Arena
     uint32_t pc_content;  // what everyone must have of it, by game::PcContent's bits
 };

@@ -39,6 +39,7 @@ settings.toml
 # weapon wheel icons drawn from the game's own models (its art: never committed)
 /tools/wheel_icons/png_game/
 /src/common/wheel_icons_game.h
+/src/game/gun_game_picture_game.h
 __pycache__/
 
 # the games' files and what the tools make of them, fonts, and the player's own files beside the exe

@@ -62,6 +62,11 @@ X86_FUNC(sub_000B5E80) {
         game::MarkSharp(circle, game::Sharp::Scope);
         game::OwnScope(circle, uint32_t(G<int8_t>(player + kPlayerView)));
     }
+    uint32_t beside[] = {R32(items + kLeftBar * 4), R32(items + kRightBar * 4)};
+    for (uint32_t bar : beside) {
+        if (bar) game::MarkSharp(bar, game::Sharp::ScopeSide);
+    }
+    game::OwnScopeSides(beside[0], beside[1], uint32_t(G<int8_t>(player + kPlayerView)));
     game::PrepareScope();
     game::GiveScopes();
     if (!HalvedHeightOnly(player)) return;

@@ -75,7 +75,7 @@ std::mutex g_lock;
 std::unordered_map<uint32_t, game::Sharp> g_items;
 std::unordered_map<uint32_t, game::BarLevels> g_bars;  // by item
 std::array<uint32_t, 4> g_crosshairs{};  // each view's item
-std::array<uint32_t, 4> g_scope_items{}, g_sights{};
+std::array<uint32_t, 4> g_scope_items{}, g_sights{}, g_left_sides{}, g_right_sides{};
 uint32_t g_glass = 0;  // the marker's texture
 uint32_t g_black = 0;  // a black one
 std::map<std::pair<float, float>, uint32_t> g_surrounds;  // what goes round the scopes, by how dark and lit it is
@@ -515,7 +515,7 @@ struct ScopeToCome {
     std::shared_future<uint32_t> texture;
 };
 std::vector<ScopeToCome> g_scopes;  // by size: two players' are half as high
-save::Keep g_keep{g_items, g_bars, g_crosshairs, g_scope_items, g_sights, g_glass, g_black, g_surrounds, g_made, g_uses, g_scopes};
+save::Keep g_keep{g_items, g_bars, g_crosshairs, g_scope_items, g_sights, g_left_sides, g_right_sides, g_glass, g_black, g_surrounds, g_made, g_uses, g_scopes};
 
 const std::shared_future<uint32_t>& ScopeTexture(uint32_t side, game::ScopeStyle style) {
     for (const ScopeToCome& s : g_scopes) {
@@ -579,6 +579,7 @@ uint32_t ScopeOwner(uint32_t item) {
     std::lock_guard<std::mutex> lock(g_lock);
     for (uint32_t i = 0; i < g_scope_items.size(); i++) {
         if (g_scope_items[i] == item || g_sights[i] == item) return i;
+        if (g_left_sides[i] == item || g_right_sides[i] == item) return i;
     }
     return kNobody;
 }
@@ -832,6 +833,36 @@ bool DrawScopeSprite(X86Context& ctx, const game::SharpSprite& s) {
         if (low && up > 0) Queue(ctx, {p.x, middle_y + q - up, q, up, right, true, 0, -up + 1}, screen, float(std::bit_ceil(side)), s.item, s.colour);
     }
     DrawScopeZoom(ctx, s, style);
+    return true;
+}
+
+// The black from a side of the view to the scope's square, where the scene shows through what is round the glass: as
+// dark as that, and only up to the square, which the game's goes one of its pixels into.
+bool DrawScopeSide(X86Context& ctx, const game::SharpSprite& s) {
+    constexpr uint32_t kSide = 4, kOver = 0;
+    Screen screen = TheScreen();
+    float half = s.h / 2, q = float(ScopeSide(half, screen)), across = screen.w / kFrameWidth;
+    game::ScopeStyle style = StyleInHand(s.item);
+    if (q < 64 || half <= 1 || game::ScopeSurround(style).first >= 1 || !ScopeTexture(uint32_t(q), style).get()) return false;
+    uint32_t surround = SurroundTexture(style);
+    if (!surround) return false;
+    bool left;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        left = std::ranges::find(g_left_sides, s.item) != g_left_sides.end();
+    }
+    float from = s.x * across, to = (s.x + s.w) * across, middle_y = std::round((s.y + half) * screen.h / kFrameHeight);
+    float in = q * (1 - 1 / half);  // the scope's middle from there
+    if (left) to = std::round(to + in) - q;
+    else from = std::round(from - in) + q;
+    if (to <= from) return true;
+    uint32_t blend = R32(kBlendNow);
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {kOver});
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, surround});
+    Queue(ctx, {from, middle_y - q, to - from, 2 * q}, screen, float(kSide), s.item, game::ScopeColour(style));
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {blend});
     return true;
 }
 
@@ -1108,6 +1139,13 @@ void game::OwnScope(uint32_t item, uint32_t player) {
     if (player < g_scope_items.size()) g_scope_items[player] = item;
 }
 
+void game::OwnScopeSides(uint32_t left, uint32_t right, uint32_t player) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    if (player >= g_left_sides.size()) return;
+    g_left_sides[player] = left;
+    g_right_sides[player] = right;
+}
+
 void game::OwnSight(uint32_t item, uint32_t player) {
     std::lock_guard<std::mutex> lock(g_lock);
     if (player < g_sights.size()) g_sights[player] = item;
@@ -1129,6 +1167,7 @@ bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
     switch (what) {
         case Sharp::Crosshair: return DrawCrosshairSprite(ctx, sprite);
         case Sharp::Scope: return DrawScopeSprite(ctx, sprite);
+        case Sharp::ScopeSide: return DrawScopeSide(ctx, sprite);
         case Sharp::GrapplePoint: return DrawGrappleSprite(ctx, sprite);
         case Sharp::Radar: return DrawRadarSprite(ctx, sprite);
         case Sharp::RadarTinted: return DrawRadarTinted(ctx, sprite);

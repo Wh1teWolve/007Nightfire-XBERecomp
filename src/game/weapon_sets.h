@@ -28,6 +28,7 @@ uint32_t WeaponSetText(uint32_t id, uint32_t from);
 // Custom has a weapon more than the game's sets: a row for it on the Player Mods page, made as the loader finishes the
 // page's last (exit_menu.cpp), and places in the level, whose records (pc_gun_places.cpp) are changed while they are read
 void AddSixthRow(X86Context& ctx, uint32_t record, uint32_t finished);
+uint32_t ModsRowDefinition(uint32_t record, uint32_t def);  // what to make a widget from: that page's rows sit higher
 void ShareWeaponPlaces(uint32_t list, uint32_t size);
 void PutBackWeaponPlaces();
 void LayMoreWeapons(X86Context& ctx);  // on spots the level does not have, after it
@@ -42,6 +43,11 @@ uint32_t MatchWeaponName(X86Context& ctx, uint32_t weapon);
 bool MatchRadar();                           // as chosen here
 void SetMatchRadar(std::optional<bool> on);  // the host's, none without
 bool RadarShown();
+
+// and whether they take out a better weapon as they pick it up (auto_switch.cpp), chosen the same way; off at first
+bool OwnMatchAutoSwitch();                        // as chosen here
+void SetMatchAutoSwitch(std::optional<bool> on);  // the host's, none without
+bool MatchAutoSwitch();
 
 // for a LAN match, whose weapons everyone has from the host
 using MatchWeapons = std::array<uint32_t, 6>;  // the last 0 but for Custom

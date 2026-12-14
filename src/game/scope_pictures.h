@@ -30,6 +30,8 @@ bool LooksThroughScope(uint32_t player);
 void GiveScopes();
 // the crosshair was placed, which shows the scope: not while the player flies a guided missile
 void LeaveMissileView(uint32_t controller);
+// its player aims no longer, as the game has it for one who dies: no scope, no zoom
+void StopAiming(uint32_t controller);
 // how many times as large a player's view shows things as a moment ago, while a zoom changes on a mission; else 1
 float ZoomSmear(uint32_t view);
 

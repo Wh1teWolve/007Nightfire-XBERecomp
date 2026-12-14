@@ -1,4 +1,4 @@
-// Sixteen players in a match instead of ten: the arrays of its players go to match_slots.h's places, and what
+// Sixteen players in a match instead of ten, and more widgets in the menus than the game looks through. The arrays of its players go to match_slots.h's places, and what
 // goes through them goes on to the last. Each change names an instruction by its address, which xbe_recomp writes over
 // the line it makes of it; one that is translated into several functions is changed in all.
 #include "common/code_patches.h"
@@ -154,6 +154,10 @@ std::vector<Patch> MakePatches() {
                    "if (!who || who == X86_MEM32(ctx.esp + 0x138u)) continue; float far = 0; for (uint32_t a = 0; a < 12u; a += 4u) { "
                    "float d = X86_MEMF32(who + 0x24u + a) - X86_MEMF32(place + a); far += d * d; } if (far < nearest) nearest = far; } "
                    "if (nearest > best) { best = nearest; ctx.ebx = i; } } ctx.eax = ctx.ebx; goto loc_0009D59C; }"});
+
+    // a message to a menu's widget gives up after 1000 of them on all the pages shown so far, which our own pages go past:
+    // the pages shown after that stayed without their pictures, or the game crashed for want of a widget
+    swap({0x72862, 0x72884, 0x72931, 0x7299A, 0x72A21}, 0x3E8, 0x100000);
 
     // names over the players' heads: no more than the panel has lines for
     all.push_back({0xB59D4, "",
