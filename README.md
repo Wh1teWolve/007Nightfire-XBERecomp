@@ -153,9 +153,9 @@ What can be ticked, all of it made on your PC out of your own games:
 | The PC version's twelve multiplayer maps | the PC version | 15 minutes to an hour |
 | HD textures | a graphics card with Vulkan, 2 GB of space | 20 minutes to 3 hours |
 
-`setup.bat` asks again, for what you left out or if something went wrong. `logs\setup.log` says what did.
+When it is done you can let it delete the compiler files, about 300 MB, which are not needed to play. `setup.bat` asks again, for what you left out or if something went wrong. `logs\setup.log` says what did.
 
-- To update, extract the new zip over the old folder. Your saves and settings stay.
+- To update, extract the new zip over the old folder. Your saves, settings and extras stay. The game tells you as it starts when there is a newer version.
 - All versions are on the [Releases page](https://github.com/Wh1teWolve/007Nightfire-XBERecomp/releases). The original port has [releases of its own](https://github.com/TGP482/007Nightfire-XBERecomp/releases), without this fork's features.
 - Game Settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with <kbd>F10</kbd> by default.
 
@@ -301,6 +301,7 @@ What can be ticked, all of it made on your PC out of your own games:
 
 ### General
 - **Skip Intros** - Skips the intro logos and the intro movie by itself. Off by default: they play, and any key, mouse click or controller button skips the one on screen.
+- **Check For Updates** - As it starts, a release asks GitHub whether there is a newer one and offers to open its page. Nothing about you is sent, and without internet the game simply starts. On by default; a game you built yourself does not look.
 - **Pause On Focus Loss** - Pauses the game and its sound while the window is in the background or minimized.
 - **Audio Output** - Choose between Automatic, which follows your speakers, Mono, 2.0 Stereo and 5.1 Surround. 5.1 Surround places sounds behind you on the rear speakers.
 - **Checkpoints** - The pause menu's OPTIONS tab has a CHECKPOINTS page during a mission. LAST CHECKPOINT goes back to the start of the current part of the mission with the health, armour and weapons you had there, as the retry after dying does. The mission's parts are listed below it, and picking one starts the mission from that part with its starting loadout.

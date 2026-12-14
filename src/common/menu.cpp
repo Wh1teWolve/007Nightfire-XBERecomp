@@ -443,6 +443,12 @@ std::string StepSkipIntros(Settings&, int step) {
     return OnOff(on);
 }
 
+std::string StepCheckUpdates(Settings&, int step) {
+    bool& on = game::Opt().check_updates;
+    if (step) on = !on;
+    return OnOff(on);
+}
+
 constexpr uint32_t kAudioOutputs[] = {audio::kOutputAuto, audio::kOutputMono, audio::kOutputStereo,
                                       audio::kOutputSurround};
 const char* const kAudioOutputNames[] = {"AUTOMATIC", "MONO", "2.0 STEREO", "5.1 SURROUND"};
@@ -865,6 +871,7 @@ enum RowId {
     kMaxFpsRow,
     kAnisoRow,
     kSkipIntrosRow,
+    kCheckUpdatesRow,
     kMouseHorizontalRow,
     kInvertYRow,
     kMonitorRow,
@@ -971,6 +978,7 @@ constexpr StepFn kSteps[] = {
     StepMaxFps,
     StepAniso,
     StepSkipIntros,
+    StepCheckUpdates,
     StepSensitivity<&game::Options::mouse_sensitivity>,
     StepToggle<&game::Options::invert_mouse>,
     StepMonitor,
@@ -1160,6 +1168,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kXrayFilterRow, "X-RAY FILTER"},
     {Kind::Heading, -1, "GENERAL"},
     {Kind::Value, kSkipIntrosRow, "SKIP INTROS"},
+    {Kind::Value, kCheckUpdatesRow, "CHECK FOR UPDATES"},
     {Kind::Value, kPauseOnFocusLossRow, "PAUSE ON FOCUS LOSS"},
     {Kind::Value, kLanguageRow, "LANGUAGE"},
     {Kind::Value, kAudioOutputRow, "AUDIO OUTPUT"},
@@ -1433,6 +1442,7 @@ void RestoreDefaults(int page) {
     s.fps_cap = kFpsCapRefresh;
     s.aniso = game::kDefaultAniso;
     game::Opt().skip_intros = game::Options{}.skip_intros;
+    game::Opt().check_updates = game::Options{}.check_updates;
     game::Opt().fov = game::Options{}.fov;
     game::Opt().viewmodel_fov = game::Options{}.viewmodel_fov;
     game::Opt().crosshair_type = game::Options{}.crosshair_type;

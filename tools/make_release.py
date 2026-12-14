@@ -117,6 +117,8 @@ def main():
         z.writestr(zipfile.ZipInfo("assets/"), "")  # where the game goes
         for name in sorted(files, key=lambda n: ("/" in n, n.lower())):
             z.write(files[name], name)
+    version = re.search(r'kEnhancedVersion\[\] = "(.*)"', (REPO / "src/common/version.h").read_text())[1]
+    print(f"for the tag enhanced-{version}, which the game compares with the newest one")
     print(f"{ZIP.name}: {len(files)} files, {ZIP.stat().st_size / 1e6:.0f} MB, from {git('rev-parse', '--short', 'HEAD')}")
 
 

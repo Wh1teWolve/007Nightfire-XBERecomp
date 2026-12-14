@@ -194,6 +194,7 @@ constexpr Entry kEntries[] = {
     {"DAMAGE DIRECTION MARKER", {u"Indicateur de direction des tirs", u"Trefferrichtung anzeigen", u"Indicatore direzione del danno", u"Indicador de dirección del daño", u"Aanduiding schaderichting", u"Markör för skaderiktning"}},
     {"ANTI ALIASING", {u"Anticrénelage", u"Kantenglättung", u"Antialiasing", u"Antialiasing", u"Anti-aliasing", u"Kantutjämning"}},
     {"ANISOTROPIC FILTERING", {u"Filtrage anisotropique", u"Anisotropische Filterung", u"Filtro anisotropico", u"Filtro anisotrópico", u"Anisotrope filtering", u"Anisotropisk filtrering"}},
+    {"CHECK FOR UPDATES", {u"Rechercher des mises à jour", u"Nach Updates suchen", u"Cerca aggiornamenti", u"Buscar actualizaciones", u"Zoeken naar updates", u"Sök efter uppdateringar"}},
     {"SKIP INTROS", {u"Passer les intros", u"Intros überspringen", u"Salta introduzione", u"Saltar introducción", u"Intro's overslaan", u"Hoppa över intron"}},
     {"PAUSE ON FOCUS LOSS", {u"Pause en arrière-plan", u"Pause im Hintergrund", u"Pausa in background", u"Pausa en segundo plano", u"Pauzeren op achtergrond", u"Pausa i bakgrunden"}},
     {"LANGUAGE", {u"Langue", u"Sprache", u"Lingua", u"Idioma", u"Taal", u"Språk"}},

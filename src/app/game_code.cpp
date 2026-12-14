@@ -814,6 +814,7 @@ bool BuildWithWindow(std::vector<Target>& targets) {
 }  // namespace
 
 bool PrepareGameCode(const GameFiles& game) {
+    if (!setup::OfferUpdate()) return false;
     setup::Ask();
     // one build at a time in a folder: a second copy started from it meanwhile waits, then finds the DLL current
     size_t folder = std::hash<std::wstring>{}(fs::weakly_canonical(ExeDir()).wstring());
@@ -826,7 +827,7 @@ bool PrepareGameCode(const GameFiles& game) {
     bool built = stale.empty() || BuildWithWindow(stale);
     ReleaseMutex(lock);
     CloseHandle(lock);
-    if (!built || !setup::Make()) return false;
+    if (!built || !setup::Make(!stale.empty(), CompilerBytes(), DeleteCompiler)) return false;
     for (const Image& image : images)
         if (image.xbe == IMAGE_XBE && dispatch::Load(CodeDll(image))) return true;
     MessageBoxW(nullptr, L"The game's code could not be loaded, see the log in the logs folder.", kGame.title,

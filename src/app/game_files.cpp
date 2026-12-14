@@ -93,6 +93,7 @@ static void FindIcon(const fs::path& assets, const std::vector<uint8_t>& running
 }
 
 bool FindGame(GameFiles& game) {
+    setup::LookForUpdate();
     fs::path assets = FindAssets();
     std::vector<fs::path> isos;
     std::error_code ec;

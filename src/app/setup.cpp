@@ -25,7 +25,9 @@
 
 #include "app/app.h"
 #include "app/game_icon.h"
+#include "app/update.h"
 #include "common/options.h"
+#include "common/version.h"
 #include "core/log.h"
 #include "image_symbols.h"
 #include "kernel/disc.h"
@@ -37,9 +39,10 @@ namespace {
 namespace fs = std::filesystem;
 
 // as the window that compiles the game's code (game_code.cpp)
-constexpr COLORREF kBackground = RGB(33, 8, 10), kText = RGB(255, 217, 176), kDim = RGB(190, 120, 108);
+constexpr COLORREF kBackground = RGB(33, 8, 10), kText = RGB(255, 217, 176), kDim = RGB(173, 92, 84);
 constexpr COLORREF kBarEmpty = RGB(56, 15, 13), kBarFull = RGB(189, 82, 28);
-constexpr int kWide = 620, kMargin = 20, kLine = 20, kButtonHigh = 30;  // at 96 DPI
+constexpr int kWide = 520, kMargin = 10, kRow = 20;  // at 96 DPI
+constexpr float kFadeMs = 120;
 constexpr UINT kTold = WM_APP + 1, kEnded = WM_APP + 2;
 constexpr int kLeave = -1;  // the page was closed
 
@@ -97,15 +100,18 @@ struct Page {
     std::wstring heading, text;
     std::vector<Check> checks;
     std::vector<std::wstring> buttons;  // left to right; the first is Enter's
-    bool bar = false;
+    bool bar = false, ready = false, times = false;  // ready: nothing is left to wait for
+    Check tick{};  // one beside the buttons
 };
 
 struct Window {
     HWND hwnd = nullptr;
-    HFONT font = nullptr, bold = nullptr;
+    HFONT font = nullptr;
     const Page* page = nullptr;
-    std::vector<RECT> checks, buttons;
-    size_t focus = 0;  // of the checks, then the buttons
+    std::vector<RECT> boxes;  // of the checks, the tick beside the buttons and the buttons
+    std::vector<float> glow;  // how lit each is, fading with the cursor over it
+    ULONGLONG lit = 0;  // when that was last seen to
+    size_t focus = 0;
     bool keys = false;  // the keyboard is in use, so the focus shows
     int picked = kLeave;
     bool done = false;
@@ -126,6 +132,18 @@ std::wstring Minutes(int least, int most) {
     return (most < 60 ? std::to_wstring(least) : one(least)) + L" to " + one(most);
 }
 
+COLORREF Mix(COLORREF from, COLORREF to, float part) {
+    auto channel = [&](int a, int b) { return int(float(a) + float(b - a) * part); };
+    return RGB(channel(GetRValue(from), GetRValue(to)), channel(GetGValue(from), GetGValue(to)), channel(GetBValue(from), GetBValue(to)));
+}
+
+float Glow(size_t box) { return g.keys && g.focus == box ? 1.0f : box < g.glow.size() ? g.glow[box] : 0.0f; }
+
+void Line(HDC dc, RECT row, const std::wstring& text, COLORREF colour, UINT align, bool draw) {
+    SetTextColor(dc, colour);
+    if (draw) DrawTextW(dc, text.c_str(), int(text.size()), &row, align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+}
+
 // draws wrapped text, or only measures it; its height
 int Words(HDC dc, RECT box, const std::wstring& text, COLORREF colour, UINT how, bool draw) {
     SetTextColor(dc, colour);
@@ -138,70 +156,80 @@ int Words(HDC dc, RECT box, const std::wstring& text, COLORREF colour, UINT how,
     return high;
 }
 
+// a box to tick as the compile window has it, and what it says; how high that is
+int Tick(HDC dc, int left, int top, int right, const std::wstring& label, bool on, bool draw) {
+    float glow = Glow(g.boxes.size());
+    int side = Px(10), x = left + Px(15), high = Px(kRow);
+    if (draw) {
+        RECT box{left, top + (high - side) / 2, left + side, top + (high - side) / 2 + side};
+        Fill(dc, box, Mix(kBarEmpty, kBarFull, glow));
+        InflateRect(&box, -side / 4, -side / 4);
+        if (on) Fill(dc, box, Mix(kBarFull, kBackground, glow));
+    }
+    Line(dc, {x, top, right, top + high}, label, kText, DT_LEFT, draw);
+    return high;
+}
+
 // the whole page from top to bottom, drawn or only laid out; its height
 int Lay(HDC dc, int wide, bool draw) {
     const Page& p = *g.page;
-    int m = Px(kMargin), y = m;
-    g.checks.clear();
-    g.buttons.clear();
+    int m = Px(kMargin), y = m, row = Px(kRow);
+    g.boxes.clear();
     SetBkMode(dc, TRANSPARENT);
-    SelectObject(dc, g.bold);
-    y += Words(dc, {m, y, wide - m, y}, p.heading, kText, DT_LEFT, draw) + m / 2;
     SelectObject(dc, g.font);
-    if (!p.text.empty()) y += Words(dc, {m, y, wide - m, y}, p.text, kDim, DT_LEFT, draw) + m * 3 / 4;
-    for (const Check& c : p.checks) {
-        int side = Px(14), x = m + side + Px(10), top = y;
-        if (c.most) Words(dc, {x, y, wide - m, y}, Minutes(c.least, c.most), kText, DT_RIGHT, draw);
-        y += Words(dc, {x, y, wide - m, y}, c.label, kText, DT_LEFT, draw);
-        y += Words(dc, {x, y, wide - m, y}, c.detail, kDim, DT_LEFT, draw);
-        RECT box{m, top + Px(2), m + side, top + Px(2) + side};
-        if (draw) {
-            bool lit = g.keys && g.focus == g.checks.size();
-            Fill(dc, box, lit ? kText : kDim);
-            InflateRect(&box, -Px(1), -Px(1));
-            Fill(dc, box, kBarEmpty);
-            InflateRect(&box, -Px(2), -Px(2));
-            if (*c.on) Fill(dc, box, kBarFull);
-        }
-        g.checks.push_back({m, top, wide - m, y});
-        y += Px(9);
-    }
-    int least = 0, most = 0;
-    for (const Check& c : p.checks)
-        if (*c.on) least += c.least, most += c.most;
-    if (!p.checks.empty()) {
-        y += Px(4);
-        std::wstring all = most ? L"All that is ticked: " + Minutes(least, most) : L"Nothing to make is ticked";
-        y += Words(dc, {m, y, wide - m, y}, all, kText, DT_RIGHT, draw);
-    }
+    Line(dc, {m, y, wide - m, y + row}, p.heading, kText, DT_LEFT, draw);
+    y += row;
     if (p.bar) {
-        RECT bar{m, y, wide - m, y + Px(10)};
+        Line(dc, {m, y, wide - m, y + row}, p.text, kDim, DT_LEFT, draw);
+        y += row + m / 2;
+        RECT bar{m, y, wide - m, y + m};
         if (draw) {
             Fill(dc, bar, kBarEmpty);
             bar.right = bar.left + LONG(float(bar.right - bar.left) * g.part);
             Fill(dc, bar, kBarFull);
         }
-        y += Px(10) + m / 2;
-        Words(dc, {m, y, wide - m, y}, std::to_wstring(int(g.part * 100)) + L"%", kDim, DT_LEFT, draw);
-        Words(dc, {m, y, wide - m, y}, g.left, kDim, DT_RIGHT, draw);
-        y += Px(kLine);
+        y += m + m / 2;
+        if (!p.ready) {
+            Line(dc, {m, y, wide - m, y + row}, std::to_wstring(int(g.part * 100)) + L"%", kDim, DT_LEFT, draw);
+            Line(dc, {m, y, wide - m, y + row}, g.left, kDim, DT_RIGHT, draw);
+            y += row + m / 2;
+        }
+    } else y += Words(dc, {m, y, wide - m, y}, p.text, kDim, DT_LEFT, draw) + m;
+    int least = 0, most = 0;
+    for (const Check& c : p.checks) {
+        int top = y;
+        if (c.most) Line(dc, {m, y, wide - m, y + row}, Minutes(c.least, c.most), kText, DT_RIGHT, draw);
+        y += Tick(dc, m, y, wide - m, c.label, *c.on, draw);
+        if (*c.on) least += c.least, most += c.most;
+        if (!c.detail.empty()) y += Words(dc, {m + Px(15), y, wide - m, y}, c.detail, kDim, DT_LEFT, draw);
+        g.boxes.push_back({m, top, wide - m, y});
+        y += m / 2;
     }
-    y += m / 2;
+    if (p.times) {
+        std::wstring all = most ? L"All that is ticked: " + Minutes(least, most) : L"Nothing to make is ticked";
+        Line(dc, {m, y, wide - m, y + row}, all, kText, DT_RIGHT, draw);
+        y += row + m / 2;
+    }
+    if (p.tick.on) {  // beside the buttons
+        SIZE size;
+        GetTextExtentPoint32W(dc, p.tick.label.c_str(), int(p.tick.label.size()), &size);
+        Tick(dc, m, y, wide - m, p.tick.label, *p.tick.on, draw);
+        g.boxes.push_back({m, y, m + Px(15) + size.cx, y + row});
+    }
+    size_t first = g.boxes.size();
+    g.boxes.resize(first + p.buttons.size());
     int x = wide - m;
-    std::vector<RECT> boxes(p.buttons.size());
     for (size_t i = p.buttons.size(); i--;) {
         SIZE size;
         GetTextExtentPoint32W(dc, p.buttons[i].c_str(), int(p.buttons[i].size()), &size);
-        boxes[i] = {x - size.cx - Px(32), y, x, y + Px(kButtonHigh)};
-        x = boxes[i].left - Px(10);
+        RECT& box = g.boxes[first + i] = {x - std::max(int(size.cx) + Px(24), Px(80)), y, x, y + row};
+        x = box.left - m;
         if (!draw) continue;
-        bool lit = g.keys ? g.focus == p.checks.size() + i : i == 0;
-        Fill(dc, boxes[i], lit ? kBarFull : kBarEmpty);
-        SetTextColor(dc, lit ? kBackground : kText);
-        DrawTextW(dc, p.buttons[i].c_str(), -1, &boxes[i], DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        float glow = Glow(first + i);
+        Fill(dc, box, Mix(kBarEmpty, kBarFull, glow));
+        Line(dc, box, p.buttons[i], Mix(kText, kBackground, glow), DT_CENTER, draw);
     }
-    g.buttons = boxes;
-    return y + Px(kButtonHigh) + m;
+    return y + row + m;
 }
 
 void Paint() {
@@ -228,21 +256,43 @@ void Pick(int button) {
 }
 
 void Press(size_t item) {
-    if (item < g.checks.size()) *g.page->checks[item].on = !*g.page->checks[item].on;
-    else if (item - g.checks.size() < g.buttons.size()) Pick(int(item - g.checks.size()));
+    const Page& p = *g.page;
+    size_t first = g.boxes.size() - p.buttons.size();
+    if (item >= first) return Pick(int(item - first));
+    bool* on = item < p.checks.size() ? p.checks[item].on : p.tick.on;
+    *on = !*on;
 }
 
 void Key(WPARAM key) {
-    size_t count = g.checks.size() + g.buttons.size();
-    if (!count) return;
+    size_t count = g.boxes.size();
+    if (!g.page || !count) return;
+    size_t first = count - g.page->buttons.size();
     bool back = key == VK_UP || key == VK_LEFT || (key == VK_TAB && GetKeyState(VK_SHIFT) < 0);
     if (back || key == VK_DOWN || key == VK_RIGHT || key == VK_TAB) {
         if (g.keys) g.focus = (g.focus + (back ? count - 1 : 1)) % count;
         g.keys = true;
     } else if (key == VK_SPACE && g.keys) Press(g.focus);
-    else if (key == VK_RETURN) Press(g.keys && g.focus >= g.checks.size() ? g.focus : g.checks.size());
+    else if (key == VK_RETURN) Press(g.keys && g.focus >= first ? g.focus : first);
     else if (key == VK_ESCAPE) Pick(kLeave);
     InvalidateRect(g.hwnd, nullptr, FALSE);
+}
+
+// the cursor is read, so leaving the window or another window over it unlights too
+void Light() {
+    ULONGLONG now = GetTickCount64();
+    float step = float(now - g.lit) / kFadeMs;
+    g.lit = now;
+    POINT at;
+    GetCursorPos(&at);
+    bool over = WindowFromPoint(at) == g.hwnd, changed = false;
+    ScreenToClient(g.hwnd, &at);
+    g.glow.resize(g.boxes.size());
+    for (size_t i = 0; i < g.boxes.size(); i++) {
+        float was = g.glow[i];
+        g.glow[i] = std::clamp(was + (over && PtInRect(&g.boxes[i], at) ? step : -step), 0.0f, 1.0f);
+        changed |= was != g.glow[i];
+    }
+    if (changed) InvalidateRect(g.hwnd, nullptr, FALSE);
 }
 
 LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -250,11 +300,12 @@ LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_PAINT: Paint(); return 0;
         case WM_ERASEBKGND: return 1;
         case WM_KEYDOWN: Key(wp); return 0;
+        case WM_TIMER: Light(); return 0;
         case WM_LBUTTONUP: {
             POINT at{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             g.keys = false;
-            for (size_t i = 0; i < g.checks.size() + g.buttons.size(); i++)
-                if (PtInRect(i < g.checks.size() ? &g.checks[i] : &g.buttons[i - g.checks.size()], at)) {
+            for (size_t i = 0; i < g.boxes.size(); i++)
+                if (PtInRect(&g.boxes[i], at)) {
                     Press(i);
                     break;
                 }
@@ -282,9 +333,7 @@ void Open() {
     NONCLIENTMETRICSW metrics{sizeof(metrics)};
     SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi);
     g.font = CreateFontIndirectW(&metrics.lfMessageFont);
-    metrics.lfMessageFont.lfWeight = FW_BOLD;
-    metrics.lfMessageFont.lfHeight = metrics.lfMessageFont.lfHeight * 5 / 4;
-    g.bold = CreateFontIndirectW(&metrics.lfMessageFont);
+    SetTimer(g.hwnd, 1, 16, nullptr);
     app::ShowGameIcon(g.hwnd);
 }
 
@@ -292,7 +341,6 @@ void Close() {
     if (!g.hwnd) return;
     DestroyWindow(g.hwnd);
     DeleteObject(g.font);
-    DeleteObject(g.bold);
     g = {};
 }
 
@@ -300,12 +348,13 @@ void Close() {
 void Put(const Page& page) {
     Open();
     g.page = &page;
-    g.focus = page.checks.size();
+    g.glow.clear();
     g.keys = g.done = false;
     g.picked = kLeave;
     HDC dc = GetDC(g.hwnd);
     RECT r{0, 0, Px(kWide), Lay(dc, Px(kWide), false)};
     ReleaseDC(g.hwnd, dc);
+    g.focus = g.boxes.size() - page.buttons.size();
     AdjustWindowRectExForDpi(&r, DWORD(GetWindowLongPtrW(g.hwnd, GWL_STYLE)), FALSE, 0, GetDpiForWindow(g.hwnd));
     int w = r.right - r.left, h = r.bottom - r.top;
     SetWindowPos(g.hwnd, nullptr, (GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h, SWP_NOZORDER);
@@ -460,6 +509,31 @@ fs::path AskForPcVersion() {
 
 }  // namespace
 
+void LookForUpdate() {
+    if (Here() && game::Opt().check_updates) update::Look();
+}
+
+bool OfferUpdate() {
+    if (!Here() || !game::Opt().check_updates) return true;
+    const fs::path skipped = app::ExeDir() / "resources" / "update_skipped.txt";
+    std::string newer = update::Newer();
+    if (newer.empty() || Value(skipped, "version") == newer) return true;
+    Page page{L"Enhanced " + Wide(newer) + L" is out. You have " + Wide(kEnhancedVersion) + L".",
+              L"Download opens its page on GitHub, with what is new, and closes the game. Extract the new zip over this folder: your "
+              L"saves, settings and extras stay.",
+              {}, {L"Download", L"Not now", L"Skip this version"}};
+    int pick = Show(page);
+    Close();
+    std::error_code ec;
+    if (pick == 2) {
+        fs::create_directories(skipped.parent_path(), ec);
+        std::ofstream(skipped, std::ios::binary) << "version=" << newer << "\n";
+    }
+    if (pick != 0) return true;
+    ShellExecuteW(nullptr, L"open", update::kPage, nullptr, nullptr, SW_SHOWNORMAL);
+    return false;
+}
+
 bool AskForGame() {
     if (!Here()) return false;
     const fs::path assets = app::ExeDir() / "assets";
@@ -519,6 +593,7 @@ void Ask() {
               {{L"Extras from the Xbox version",
                 L"The FAMAS, sharper muzzle flashes, pictures for the dossier, the weapon wheel's icons and the game's icon.", &extras, 2, 5}},
               {L"Start", L"Skip for now"}};
+    page.times = true;
     if (!disc.empty()) {
         page.checks.push_back({L"The PC version's characters, guns and sounds", L"Q and Zoe, the P90, the silenced MAC-10, the minigun and the P99.", &pc, 1, 5});
         page.checks.push_back({L"The PC version's twelve maps", L"For multiplayer, with computer players.", &maps, 15, 60});
@@ -551,16 +626,39 @@ void Ask() {
     LOGR("Setup: asked for%s", parts.empty() ? " nothing" : parts.c_str());
 }
 
-bool Make() {
+namespace {
+
+// the compile window's last page: the game waits for the player, and the compiler can go
+bool Ready(const std::wstring& text, const Check& clean) {
+    Page page{L"The game is ready.", text, {}, {L"Start", L"Exit"}, true, true};
+    page.tick = clean;
+    g.part = 1;
+    bool start = Show(page) == 0;
+    Close();
+    return start;
+}
+
+}  // namespace
+
+bool Make(bool compiled, uint64_t compiler_bytes, const std::function<void()>& delete_compiler) {
     if (!Here()) return true;
+    bool clean = false;
+    Check tick;
+    if (compiler_bytes) tick = {L"Delete the compiler files, " + std::to_wstring(compiler_bytes >> 20) + L" MB", L"", &clean};
+    auto end = [&](bool start) {
+        if (clean) delete_compiler();
+        return start;
+    };
     std::string parts = Value(Answers(), "parts"), pc = Value(Answers(), "pc");
-    if (parts.empty() || (Value(DoneList(), "finished") == Build() && Value(DoneList(), "asked").empty())) return true;
+    if (parts.empty() || (Value(DoneList(), "finished") == Build() && Value(DoneList(), "asked").empty()))
+        return end(!compiled || Ready(L"Its code is compiled.", tick));
     std::wstring arguments = L"--parts" + Wide(parts);
     if (!pc.empty()) arguments += L" --pc " + Quote(Wide(pc));
     Tool tool;
     if (!tool.Start(Command(arguments))) return true;
 
     Page page{L"Making the extras from your games", L"Starting", {}, {L"Play now, finish later"}, true};
+    page.tick = tick;
     struct Said {
         std::mutex lock;
         std::wstring title = L"Starting", left;
@@ -617,8 +715,9 @@ bool Make() {
                  L"setup.bat tries again.");
         else if (!ok) Tell(L"The setup stopped before its end. What went wrong is in logs\\setup.log. The next start tries again.");
     }
+    if (ended) return end(Ready(L"What you picked is made.", tick));
     Close();
-    return !leave;
+    return end(!leave);
 }
 
 }  // namespace setup

@@ -89,6 +89,7 @@ struct Options {
     bool hide_address = false;
     uint32_t host_for = 0;  // who can join the games hosted: everyone online, who has the code, or this network (src/game/lan_screen.cpp)
     bool host_pc_content = true;  // the games hosted have the PC version's maps, characters and guns, and who lacks them stays out
+    bool check_updates = true;  // a release looks on GitHub for a newer one as it starts (src/app/update.cpp)
     bool ask_to_start = false;  // once the game's code is compiled, wait on Start or Exit instead of starting
     bool pause_on_focus_loss = true;  // the game and its sound stop while the window is in the background
     // a shot's hit (src/game/impacts.cpp): dust and smoke on every surface, at this percent of the stock size
