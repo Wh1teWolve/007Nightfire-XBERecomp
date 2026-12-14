@@ -1,6 +1,7 @@
 /* Unpacks the game's archive files: "KXC" files of "EDL" chunks. The unpacking code is the game's own, taken from the
  * user's default.xbe by game_icons.py (code.bin, data.bin, relocs.bin in the folder named first) and run here as it
- * is, in a 32-bit process. The list file names one file to unpack a line: archive, offset, output.
+ * is, in a 32-bit process. The list file, in UTF-8, names one file to unpack a line, with tabs between: archive, offset,
+ * output. For each it prints the offset, the size and 1, or 0 when it did not unpack. It holds nothing of the game.
  *
  *     edl.exe <blob folder> <list file>
  */
@@ -11,13 +12,14 @@
 
 #define CODE_VA 0xD3A30u
 #define DATA_VA 0x18C000u
+#define LONGEST 1024 /* path */
 typedef int(__cdecl* SizeFn)(const void*);
 typedef int(__cdecl* UnpackFn)(void*, const void*);
 
-static unsigned char* ReadAll(const char* path, long* n) {
-    FILE* f = fopen(path, "rb");
+static unsigned char* ReadAll(const wchar_t* path, long* n) {
+    FILE* f = _wfopen(path, L"rb");
     if (!f) {
-        fprintf(stderr, "cannot open %s\n", path);
+        fprintf(stderr, "cannot open %ls\n", path);
         exit(1);
     }
     fseek(f, 0, SEEK_END);
@@ -29,15 +31,23 @@ static unsigned char* ReadAll(const char* path, long* n) {
     return b;
 }
 
-int main(int argc, char** argv) {
+/* a field of a line, up to the next tab or the line's end, as wide characters; where the next one starts */
+static char* Field(char* at, wchar_t* out) {
+    size_t n = strcspn(at, "\t\r\n");
+    int wide = MultiByteToWideChar(CP_UTF8, 0, at, (int)n, out, LONGEST - 1);
+    out[wide] = 0;
+    return at[n] == '\t' ? at + n + 1 : at + n;
+}
+
+int wmain(int argc, wchar_t** argv) {
     if (argc < 3) return 2;
-    char path[MAX_PATH];
+    static wchar_t path[LONGEST];
     long code_n, data_n, reloc_n;
-    snprintf(path, sizeof path, "%s/code.bin", argv[1]);
+    _snwprintf(path, LONGEST - 1, L"%ls/code.bin", argv[1]);
     unsigned char* code_file = ReadAll(path, &code_n);
-    snprintf(path, sizeof path, "%s/data.bin", argv[1]);
+    _snwprintf(path, LONGEST - 1, L"%ls/data.bin", argv[1]);
     unsigned char* data = ReadAll(path, &data_n);
-    snprintf(path, sizeof path, "%s/relocs.bin", argv[1]);
+    _snwprintf(path, LONGEST - 1, L"%ls/relocs.bin", argv[1]);
     unsigned* relocs = (unsigned*)ReadAll(path, &reloc_n);
     unsigned char* code = (unsigned char*)VirtualAlloc(0, code_n, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     memcpy(code, code_file, code_n);
@@ -47,17 +57,19 @@ int main(int argc, char** argv) {
     SizeFn unpacked = (SizeFn)(code + 0xD4B40 - CODE_VA);
     UnpackFn unpack = (UnpackFn)(code + 0xD4BC0 - CODE_VA);
 
-    FILE* list = fopen(argv[2], "r");
+    FILE* list = _wfopen(argv[2], L"rb");
     if (!list) return 1;
-    char in[MAX_PATH], out[MAX_PATH], current[MAX_PATH] = "";
-    unsigned long offset;
+    static char line[LONGEST * 8];
+    static wchar_t in[LONGEST], out[LONGEST], current[LONGEST], number[LONGEST];
     unsigned char* archive = NULL;
     long archive_n = 0;
-    while (fscanf(list, "%259s %lu %259s", in, &offset, out) == 3) {
-        if (strcmp(in, current)) {
+    while (fgets(line, sizeof line, list)) {
+        Field(Field(Field(line, in), number), out);
+        unsigned long offset = wcstoul(number, NULL, 10);
+        if (wcscmp(in, current)) {
             free(archive);
             archive = ReadAll(in, &archive_n);
-            strcpy(current, in);
+            wcscpy(current, in);
         }
         if (offset + 8 > (unsigned long)archive_n) continue;
         const unsigned char* s = archive + offset;
@@ -79,13 +91,13 @@ int main(int argc, char** argv) {
             w += a;
             q += b;
         }
-        FILE* f = fopen(out, "wb");
+        FILE* f = _wfopen(out, L"wb");
         if (f) {
             fwrite(o, 1, total, f);
             fclose(f);
         }
         free(o);
-        printf("%s %ld %d\n", out, total, ok);
+        printf("%lu %ld %d\n", offset, total, ok);
     }
     return 0;
 }

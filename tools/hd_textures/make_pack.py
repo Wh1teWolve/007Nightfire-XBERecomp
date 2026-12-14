@@ -7,7 +7,8 @@ from the PC maps when --maps names their folder. It leaves out the pictures of t
 and the loading screens, text, HUD, blood and effects, and writes the words of some small signs again (signs.py). It enlarges each four times with Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the
 ncnn-vulkan download for Windows, unpacked into DIR), and saves it compressed under the name the game's HD Textures
 setting looks for. Run again it makes only what is missing, and takes out what it no longer makes. The pack is the
-game's art: it stays on your PC and out of git. Needs numpy and Pillow, and Visual Studio's C++ tools for the unpacker.
+game's art: it stays on your PC and out of git. Needs numpy and Pillow, and outside a release Visual Studio's C++ tools
+for the unpacker.
 """
 import argparse
 import os
@@ -47,6 +48,7 @@ DRIVING_EFFECTS = re.compile(r"(btrc|otrc|wtrc|ytrc|emp\w|fd0\d|fl[23]d|fl[GPT]\
 # the driving game's HUD, font, menus and sheets of effects
 DRIVING_2D = re.compile(r"chop|MAIN|NFLG")
 HUD = re.compile(r"HUD$|Bond_icon")  # on foot
+DRAWN_ANEW = {"nightfire_logo"}  # a player may have a sharp one of their own in the folder: it is left there
 
 
 def wanted(t):
@@ -205,7 +207,8 @@ def main():
     found = [t for which in (textures.on_foot(assets, maps), textures.driving(assets)) for t in textures.once(which)]
     keep = {t.stem: t for t in found if wanted(t)}
     path = {t.stem: os.path.join(out, t.stem + ".dds") for t in found}
-    dropped = [p for stem, p in path.items() if stem not in keep and os.path.exists(p)]
+    own = {t.stem for t in found if t.name in DRAWN_ANEW}
+    dropped = [p for stem, p in path.items() if stem not in keep and stem not in own and os.path.exists(p)]
     for p in dropped:
         os.remove(p)
     todo = [t for stem, t in keep.items() if not os.path.exists(path[stem])]

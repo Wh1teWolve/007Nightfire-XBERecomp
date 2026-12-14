@@ -1,0 +1,264 @@
+"""Makes all that the game can have besides the Xbox version's own files, from the player's copies of the games.
+
+    python tools/setup/setup.py [--parts extras pc maps hd] [--pc "PC disc.iso"] [--again]
+
+nightfire.exe runs this on its first start, after asking for the parts (src/app/setup.cpp); setup.bat asks again. It goes
+into resources/. What is done is kept in resources/setup_done.txt, so a setup that was stopped carries on, and a later one
+makes only what is new. One part that fails does not stop the others. What the tools say goes to logs/setup.log.
+
+On its output a line of "@at", how much is done (0 to 1), the minutes left and what it is at, with tabs between; one of "@failed"
+and a part for each that did not work; "@stop" and why when it can't begin.
+"""
+import argparse
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
+TOOLS, LOCAL, RESOURCES = (os.path.join(REPO, n) for n in ("tools", ".local", "resources"))
+DONE = os.path.join(RESOURCES, "setup_done.txt")
+ESRGAN = os.path.join(TOOLS, "realesrgan")
+GAME = os.path.join(LOCAL, "game")  # the files of a disc image, while the tools read them
+KEPT = {"pc_files"}  # of .local: what the player's own maps are made with later
+PARTS = ("extras", "pc", "maps", "hd")
+FREE = {"extras": 1, "pc": 3, "maps": 3, "hd": 3}  # GB, with what is there only meanwhile
+DISC = 2.2  # GB of a disc image's files
+
+
+class Step:
+    """A tool to run: its part, its name for the player, how many minutes it takes or so, a number that goes up when what it makes
+    changes, its command, and which of its lines tell how far it is (done and all, or one of so many)."""
+
+    def __init__(self, key, part, title, minutes, version, command, progress=None, of=0):
+        self.key, self.part, self.title, self.minutes, self.version = key, part, title, minutes, version
+        self.command, self.progress, self.of = command, progress and re.compile(progress), of
+
+
+def tool(*path):
+    return os.path.join(TOOLS, *path)
+
+
+def steps(args, assets):
+    """In the order they need each other: the PC's guns before the pictures of them, the maps before their textures."""
+    pc, maps, xray = args.pc or "", os.path.join(RESOURCES, "maps"), os.path.join(RESOURCES, "xray")
+    done = read_done()
+    has = {p: p in args.parts or "part_" + p in done for p in PARTS}
+    guns = "+pc" if has["pc"] else ""
+    content = [tool("pc_content", "make.py"), pc, "--assets", assets, "--out", RESOURCES]
+    hd = os.path.join(RESOURCES, "textures", "hd")
+    exe = os.path.join(REPO, "nightfire.exe")
+    out = []
+    if os.path.exists(exe):
+        out.append(Step("icon", "extras", "The game's icon", 0.1, "1 %d" % build_of(exe),
+                        [tool("setup", "exe_icon.py"), os.path.join(assets, "default.xbe"), exe]))
+    out += [
+        Step("flashes", "extras", "Muzzle flashes", 1.5, "1", [tool("hd_textures", "flashes.py"), "--assets", assets]),
+        Step("famas", "extras", "The FAMAS", 1, "1", [tool("famas", "make_famas.py"), "--assets", assets]),
+        Step("famas_hands", "extras", "The FAMAS in the missions", 0.2, "1", [tool("famas", "make_hands.py"), "--assets", assets]),
+        Step("pc", "pc", "The PC version's characters, guns and sounds", 3, "1",
+             content + ["--only", "characters", "guns"] + (["--esrgan", ESRGAN] if os.path.isdir(ESRGAN) else [])),
+        Step("dossier", "extras", "Pictures for the dossier", 0.5, "1" + guns, [tool("dossier", "make_pictures.py"), "--assets", assets]),
+        Step("wheel", "extras", "Icons for the weapon wheel", 2, "1" + guns, [tool("wheel_icons", "game", "game_icons.py"), "--assets", assets]),
+        Step("custom", "pc", "What your own maps are made with", 1, "1", [tool("pc_maps", "custom.py"), "--setup", pc, "--assets", assets]),
+        Step("maps", "maps", "The PC version's maps", 20, "1", content + ["--only", "maps", "--missing"], r"^map \w+", 12),
+        Step("hd", "hd", "HD textures", 25, "1" + ("+maps" if has["maps"] else ""),
+             [tool("hd_textures", "make_pack.py"), "--assets", assets, "--esrgan", ESRGAN] + (["--maps", maps] if has["maps"] else []),
+             r"^(\d+) of (\d+) done"),
+        Step("famas_hd", "hd", "HD textures for the FAMAS", 0.5, "1",
+             [tool("famas", "make_famas.py"), "--assets", assets, "--hd", hd]),
+    ]
+    return out
+
+
+def build_of(exe):
+    """Which release it is: a new one has the plain icon again. The runtime's time, as the icon's change is the exe's own."""
+    runtime = os.path.join(os.path.dirname(exe), "nightfireRuntime.dll")
+    return int(os.path.getmtime(runtime)) if os.path.exists(runtime) else 0
+
+
+def read_done():
+    if not os.path.exists(DONE):
+        return {}
+    with open(DONE, encoding="utf-8") as f:
+        return dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
+
+
+def write_done(done):
+    with open(DONE + ".part", "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(f"{k}={v}\n" for k, v in done.items())
+    os.replace(DONE + ".part", DONE)
+
+
+class Teller:
+    """Tells the window how far all of it is, from the minutes each step takes."""
+
+    def __init__(self, minutes):
+        self.all, self.before = max(sum(minutes), 0.01), 0
+        self.lock = threading.Lock()
+
+    def begin(self, title, minutes):
+        self.title, self.minutes, self.part, self.begun = title, minutes, 0.0, time.time()
+        self.tell()
+
+    def tell(self, part=None):
+        """part: how much of the step is done, when it says so."""
+        with self.lock:
+            if part is not None:
+                self.part, self.told = part, time.time()
+            spent = (time.time() - self.begun) / 60
+            if self.part:
+                pace = (self.told - self.begun) / 60 / self.part
+                at, left = self.part, max(pace - spent, 0)
+            else:  # nothing said: it slows down as it nears its time
+                at, left = spent / (spent + self.minutes), max(self.minutes - spent, self.minutes * 0.1)
+            whole = min((self.before + self.minutes * at) / self.all, 1)
+            print(f"@at\t{whole:.4f}\t{left + self.all - self.before - self.minutes:.1f}\t{self.title}", flush=True)
+
+    def end(self):
+        self.before += self.minutes
+
+
+def run(step, teller, log, env):
+    log.write(f"\n== {step.title}\n")
+    log.flush()
+    child = subprocess.Popen([sys.executable, "-u", *step.command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             encoding="utf-8", errors="replace", env=env, cwd=REPO)
+    stop = threading.Event()
+
+    def ticks():
+        while not stop.wait(1):
+            teller.tell()
+
+    threading.Thread(target=ticks, daemon=True).start()
+    count = 0
+    for line in child.stdout:
+        log.write(line)
+        log.flush()
+        found = step.progress and step.progress.match(line)
+        if found:
+            count += 1
+            done, whole = map(int, found.groups()) if found.groups() else (count, step.of)
+            teller.tell(min(done / max(whole, 1), 1))
+    stop.set()
+    return child.wait() == 0
+
+
+def game_files(parts, teller):
+    """The folder with the game's files: assets, or what is copied out of the disc image there."""
+    from xbox_disc import XboxDisc
+    assets = os.path.join(REPO, "assets")
+    if os.path.exists(os.path.join(assets, "default.xbe")):
+        return assets
+    for path in sorted(glob.glob(os.path.join(glob.escape(assets), "*.iso"))):
+        try:
+            disc = XboxDisc(path)
+        except (ValueError, OSError):
+            continue
+        if "default.xbe" not in disc.files:
+            continue
+        want = [k for k in disc.files if k == "default.xbe" or k.startswith("eurocom/") or ("hd" in parts and k.startswith("driving/"))]
+        size, copied = sum(disc.files[k][2] for k in want), 0
+
+        def tell(n):
+            nonlocal copied
+            copied += n
+            teller.tell(copied / size)
+
+        for k in want:
+            disc.copy(k, GAME, tell)
+        return GAME
+    raise ValueError("the Xbox game was not found in the assets folder")
+
+
+def check_pc(path):
+    sys.path.insert(0, tool("xray"))
+    import make_xray
+    try:
+        files = make_xray.archive_files(*make_xray.open_archive(path))
+    except SystemExit as e:
+        print(str(e)[0].upper() + str(e)[1:] + ".")
+        return 1
+    except Exception:
+        print("Its files could not be read.")
+        return 1
+    return 0 if "models/player/mp_q/mp_q.mdl" in files else print("It is not the whole PC version.") or 1
+
+
+def clean():
+    for name in os.listdir(LOCAL) if os.path.isdir(LOCAL) else []:
+        if name not in KEPT:
+            shutil.rmtree(os.path.join(LOCAL, name), ignore_errors=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--parts", nargs="+", choices=PARTS, default=["extras"])
+    ap.add_argument("--pc", help="the PC version's disc image (.iso), its drive or folder, or its assets.007")
+    ap.add_argument("--check-pc", metavar="PC", help="only say whether the PC version is there")
+    ap.add_argument("--again", action="store_true", help="also what is done")
+    ap.add_argument("--keep", action="store_true", help="keep what is unpacked meanwhile in .local")
+    args = ap.parse_args()
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
+    sys.path.insert(0, HERE)
+    if args.check_pc:
+        return check_pc(args.check_pc)
+    if not args.pc:
+        args.parts = [p for p in args.parts if p not in ("pc", "maps")]
+    os.makedirs(RESOURCES, exist_ok=True)
+    os.makedirs(os.path.join(REPO, "logs"), exist_ok=True)
+    done = {} if args.again else read_done()
+    for key in ("finished", "asked"):
+        done.pop(key, None)
+    write_done(done)
+    assets = os.path.join(REPO, "assets")
+    copied = not os.path.exists(os.path.join(assets, "default.xbe"))
+    todo = [s for s in steps(args, GAME if copied else assets) if s.part in args.parts and done.get(s.key) != s.version]
+    if todo:
+        need = max(FREE[s.part] for s in todo) + (DISC if copied else 0)
+        free = shutil.disk_usage(REPO).free / 2 ** 30
+        if free < need:
+            print(f"@stop\tThis needs about {need:.0f} GB free on the drive the game is on, and {free:.1f} GB are.", flush=True)
+            return 1
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
+    env |= {"PYTHONUTF8": "1", "PYTHONNOUSERSITE": "1"}
+    teller = Teller([s.minutes for s in todo] + ([1] if copied and todo else []))
+    failed = []
+    with open(os.path.join(REPO, "logs", "setup.log"), "w", encoding="utf-8") as log:
+        if todo:
+            try:
+                if copied:
+                    teller.begin("Reading your Xbox disc image", 1)
+                game_files(args.parts, teller)
+                teller.end()
+            except (ValueError, OSError) as e:
+                print(f"@stop\t{str(e)[0].upper() + str(e)[1:]}.", flush=True)
+                return 1
+        for step in todo:
+            teller.begin(step.title, step.minutes)
+            if run(step, teller, log, env):
+                done[step.key] = step.version
+                write_done(done)
+            else:
+                failed.append(step)
+                log.write(f"== {step.title}: failed\n")
+                print(f"@failed\t{step.title}", flush=True)
+            teller.end()
+    for part in args.parts:
+        if not any(s.part == part for s in failed):
+            done["part_" + part] = "1"
+    done["finished"] = str(build_of(os.path.join(REPO, "nightfire.exe")))  # a new release looks whether there is more to make
+    write_done(done)
+    if not args.keep:
+        clean()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

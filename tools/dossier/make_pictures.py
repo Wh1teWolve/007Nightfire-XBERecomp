@@ -11,7 +11,6 @@ import argparse
 import io
 import os
 import struct
-import subprocess
 import sys
 
 import numpy as np
@@ -27,7 +26,7 @@ import make_famas  # noqa: E402
 import make_xray  # noqa: E402
 
 MENUS = ("filesys.d03", 0x10B0000)  # the menus' file
-MESH, TEXTURE = 0x0645584B, 0x0654584B
+TEXTURE = 0x0654584B
 PICTURES = [0x30000E6 + i for i in range(0x1F)] + [0x3000191]  # of gadgets and weapons
 EAGLE = 0x30000F0
 SIDE, FINE = 256, 4  # what they are drawn at, and how many times finer the guns are
@@ -42,12 +41,9 @@ PLAIN = (0.5, 0.05)  # where the second is plain metal
 
 
 def menu_pictures(assets):
-    exe = game_icons.build_unpacker()
     out = os.path.join(game_icons.CACHE, "menus.bin")
     if not os.path.exists(out):
-        listing = os.path.join(game_icons.CACHE, "menus.txt")
-        open(listing, "w").write(f"{os.path.join(assets, 'eurocom', MENUS[0])} {MENUS[1]} {out}\n")
-        subprocess.run([exe, game_icons.CACHE, listing], check=True, capture_output=True)
+        game_icons.unpack(os.path.join(assets, "eurocom", MENUS[0]), [(MENUS[1], out)])
     b = open(out, "rb").read()
     found = {}
     for number in PICTURES:
@@ -83,11 +79,11 @@ def empty_dial(pictures):
 
 
 class Gun:
-    """The last model of a .pcg, the one for others' hands: whole, with its pictures."""
+    """The model of a .pcg for others' hands: whole, with its pictures."""
 
     def __init__(self, path):
         b = open(path, "rb").read()
-        o = b.rfind(struct.pack("<I", MESH))
+        o = game_icons.in_others_hands(b)
         size = struct.unpack_from("<I", b, o - 4)[0]
         nv, ni, groups = struct.unpack_from("<3I", b, o + 8)
         raw = np.frombuffer(b, "<u4", nv * 7, o + 0x60).reshape(-1, 7)
@@ -229,7 +225,7 @@ def main():
     ap.add_argument("--xray", default=os.path.join(REPO, "resources", "xray"))
     ap.add_argument("--preview", help="a picture of them all")
     args = ap.parse_args()
-    game_icons.CACHE = os.path.join(REPO, "out", "dossier")
+    game_icons.CACHE = os.path.join(REPO, ".local", "dossier")
     game_icons.make_blob(os.path.join(args.assets, "default.xbe"))
     own = menu_pictures(args.assets)
     dial = empty_dial(own.values())

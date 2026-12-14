@@ -58,6 +58,57 @@ enum Id : int {
     kCount
 };
 
+// as the file of the game's own icons names them
+inline const char* const kNames[kCount] = {
+    "Melee",
+    "Pistol",
+    "Glock",
+    "Magnum",
+    "Smg",
+    "Uzi",
+    "Rifle",
+    "Bullpup",
+    "Sniper",
+    "Shotgun",
+    "Launcher",
+    "Grenade",
+    "Flash",
+    "Explosive",
+    "Camera",
+    "Watch",
+    "CarKey",
+    "Grapple",
+    "Key",
+    "Card",
+    "Lighter",
+    "Phone",
+    "Pen",
+    "PistolSilenced",
+    "P99",
+    "P99Silenced",
+    "GoldenGun",
+    "Dart",
+    "SmgSilenced",
+    "Aims",
+    "Samurai",
+    "Crossbow",
+    "CovertSniper",
+    "Mgl",
+    "Torpedo",
+    "Tripbomb",
+    "P90",
+    "Mp9Silenced",
+    "Minigun",
+    "Famas",
+    "Hat",
+    "Mine",
+    "Suitcase",
+    "Shaver",
+    "Worm",
+    "Specs",
+    "Gear",
+};
+
 inline const uint8_t kMasks[kCount][4096] = {
     // png/Melee.png
     {

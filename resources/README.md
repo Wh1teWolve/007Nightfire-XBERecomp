@@ -2,7 +2,7 @@
 
 Everything you add to the game yourself goes in this folder. All of it is optional, and git ignores it: these files are yours, the games' or a font foundry's, so don't pass them on or commit them.
 
-The game looks for a folder named `resources` beside `nightfire.exe`, or in any folder above it. When you build from source that is this folder. With a release it is the one that comes in the zip.
+The game looks for a folder named `resources` beside `nightfire.exe`, or in any folder above it. When you build from source that is this folder. With a release it is the one that comes in the zip, and the setup of the first start, which `setup.bat` opens again, makes what the table says a tool makes.
 
 | Put here | What it does | Where to get it |
 | --- | --- | --- |
@@ -11,6 +11,7 @@ The game looks for a folder named `resources` beside `nightfire.exe`, or in any 
 | `xray\` and `maps\` | The PC version's characters, guns, P99 and twelve multiplayer maps. | `python tools/pc_content/make.py "PC disc.iso"` makes both from your own PC disc. |
 | `xray\famas.pcg` | The FAMAS one can carry. | `python tools/famas/make_famas.py` makes it from your own game files. `make_hands.py` beside it makes `famas_hands.bin`, for the one in Phoenix Fire. |
 | `xray\dossier_*.xrp` | The dossier's pictures of the added weapons. | `python tools/dossier/make_pictures.py` makes them from your own game files and the guns in `xray`. |
+| `wheel_icons.bin` | The weapon wheel's icons, drawn from the game's own models. Without it they are plain drawings. | `python tools/wheel_icons/game/game_icons.py` makes it from your own game files and the guns in `xray`. |
 | `textures\hd\` | Sharper textures, with HD Textures on. | `python tools/hd_textures/make_pack.py --esrgan FOLDER` makes them from your own game files. |
 | `textures\flashes\` | Sharper muzzle flashes, with Sharp Muzzle Flashes on. | `python tools/hd_textures/flashes.py` makes them from your own game files. |
 | `textures\replacement\` | Your own `.png` or `.dds` pictures in place of the game's, with Texture Replacement on. | Texture Dumping saves the game's to `textures\dumps`, under the names to use. |

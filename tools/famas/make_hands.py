@@ -10,7 +10,6 @@ own build has it. Needs what tools/wheel_icons/game does to unpack the game.
 import argparse
 import os
 import struct
-import subprocess
 import sys
 import zlib
 
@@ -41,7 +40,6 @@ class Archives:
         self.rows = {}
         for at in range(known % ROW, len(self.list) - ROW, ROW):
             self.rows.setdefault(struct.unpack_from("<I", self.list, at)[0], at)
-        self.unpacker = game_icons.build_unpacker()
 
     def read(self, name):
         at = self.rows.get(zlib.crc32(name.encode()))
@@ -54,10 +52,8 @@ class Archives:
             with open(archive, "rb") as f:
                 f.seek(start)
                 return f.read(size)
-        out, listing = (os.path.join(game_icons.CACHE, n) for n in ("hands.tmp", "hands.txt"))
-        with open(listing, "w") as f:
-            f.write(f"{archive} {start} {out}\n")
-        subprocess.run([self.unpacker, game_icons.CACHE, listing], capture_output=True, check=True)
+        out = os.path.join(game_icons.CACHE, "hands.tmp")
+        game_icons.unpack(archive, [(start, out)])
         data = open(out, "rb").read()
         os.remove(out)
         return data
@@ -107,7 +103,7 @@ def main():
     ap.add_argument("--assets", default=os.path.join(REPO, "assets"), help="the game's extracted files")
     ap.add_argument("--out", default=os.path.join(REPO, "resources", "xray"))
     args = ap.parse_args()
-    game_icons.CACHE = os.path.join(REPO, "out", "famas")
+    game_icons.CACHE = os.path.join(REPO, ".local", "famas")
     xbe = os.path.join(args.assets, "default.xbe")
     game_icons.make_blob(xbe)
     archives = Archives(args.assets)

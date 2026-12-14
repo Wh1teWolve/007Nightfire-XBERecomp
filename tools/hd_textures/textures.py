@@ -3,7 +3,6 @@ import glob
 import os
 import re
 import struct
-import subprocess
 import sys
 
 import numpy as np
@@ -144,20 +143,9 @@ def in_file(b):
         yield fmt, width, height, texels, None, name, ident != WORLD, False
 
 
-def unpacked(archive, exe):
+def unpacked(archive):
     """Each file in an archive, unpacked by the game's own code."""
-    lines = []
-    with open(archive, "rb") as f:
-        at = 0
-        while head := f.read(0x800):
-            if head[:4] == b"KXC\x04" and head[8:11] == b"EDL":
-                lines.append(f"{archive} {at} {os.path.join(CACHE, '%08x.bin' % at)}\n")
-            at += 0x800
-    listing = os.path.join(CACHE, "list.txt")
-    open(listing, "w").writelines(lines)
-    out = subprocess.run([exe, CACHE, listing], capture_output=True, text=True, check=True).stdout
-    for line in out.splitlines():
-        path = line.split()[0]
+    for path, _ in game_icons.unpack(archive, [(at, os.path.join(CACHE, "%08x.bin" % at)) for at in game_icons.packed_files(archive)]):
         with open(path, "rb") as f:
             b = f.read()
         os.remove(path)
@@ -168,10 +156,9 @@ def on_foot(assets, maps):
     os.makedirs(CACHE, exist_ok=True)
     game_icons.CACHE = CACHE
     game_icons.make_blob(os.path.join(assets, "default.xbe"))
-    exe = game_icons.build_unpacker()
     for archive in sorted(glob.glob(os.path.join(assets, "eurocom", "filesys.d[0-9][0-9]"))):
         print("reading", os.path.basename(archive), flush=True)
-        for b in unpacked(archive, exe):
+        for b in unpacked(archive):
             yield from in_file(b)
     for path in sorted(glob.glob(os.path.join(maps, "*.bin"))) if maps else []:
         with open(path, "rb") as f:

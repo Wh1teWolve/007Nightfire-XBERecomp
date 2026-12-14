@@ -168,9 +168,9 @@ struct Options {
     bool heat_haze = true;  // the air shimmers over fire and hot barrels
     bool better_goggles = true;  // night vision and infrared have grain, glow and a lens's edge
     bool scope_glass = true;  // a sniper scope's glass reflects (src/d3d/glass_hlsl.h), and the Micro-Camera's new view
-    uint32_t health_bar_multiplayer = 0;  // 0 the game's line, 1 the modern one
+    uint32_t health_bar_multiplayer = 1;  // 0 the game's line, 1 the modern one
     bool gadget_screens = true;  // the phone's and the Decryptor's screens move (src/game/gadget_screens.cpp)
-    bool pc_pistol = false;  // the PC version's P99 in place of the console's (src/game/pc_pistol.cpp)
+    bool pc_pistol = true;  // the PC version's P99 in place of the console's (src/game/pc_pistol.cpp)
     bool modern_terminals = true;  // the computers, keypads and the Q-Worm's work (src/game/terminal_screens.cpp)
     bool weapon_auto_switch = false;  // in missions, to a better weapon picked up; a match has its own (src/game/auto_switch.cpp)
     bool laser_blinds = true;  // the laser watch in an enemy's face blinds them a moment (src/game/laser_blind.cpp)
@@ -186,7 +186,7 @@ struct Options {
     bool sharp_subtitles = true;  // on a soft backing
     uint32_t subtitle_size = 1;   // small, medium, large
     uint32_t ammo_counter = 1;  // in missions: 0 the game's, 1 modern, 2 flat (src/game/ammo_rounds.cpp, energy_bar.cpp)
-    uint32_t ammo_counter_multiplayer = 0;  // 0 the text alone, as the game has it, 1 modern, 2 flat (src/game/match_ammo.cpp)
+    uint32_t ammo_counter_multiplayer = 1;  // 0 the text alone, as the game has it, 1 modern, 2 flat (src/game/match_ammo.cpp)
 };
 Options& Opt();
 // the passes over the scene's depth leave characters out, or shade them less (src/game/fov.cpp marks them)

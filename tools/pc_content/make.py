@@ -6,7 +6,8 @@
 All of it is optional: the game leaves out what it does not find. The Xbox version's files are read from assets/, where
 the build has them; those and the PC's are unpacked into .local/pc_content, which a second run reads again and which can
 be deleted. The results are xray\\ and maps\\ in resources/, where the game looks. They are the games' own material: they stay out of
-git, and are not to be passed on. Needs Python 3 with numpy and Pillow, and clang (as the build does). The maps take
+git, and are not to be passed on. Needs Python 3 with numpy and Pillow, and
+outside a release Visual Studio's C++ tools for the unpacker. The maps take
 most of an hour, the rest a few minutes.
 """
 import argparse
@@ -37,7 +38,7 @@ def run(*arguments):
         sys.exit(f"{' '.join(arguments)}\n{out.stdout}{out.stderr}")
 
 
-def make_maps(disc, xbox, out):
+def make_maps(disc, xbox, out, missing):
     tools = os.path.join(REPO, "tools", "pc_maps")
     print("unpacking the PC's maps and textures", flush=True)
     files = disc.extract(os.path.join(CACHE, "pc"), r"(materials|models|textures)/|maps/(dm|ctf)_")
@@ -48,12 +49,16 @@ def make_maps(disc, xbox, out):
 
     def make_map(picture):
         name = picture.split("_")[1]
+        shown = os.path.join(out, name + ".xrp")  # the last to be made
+        if missing and os.path.exists(shown):
+            return print("map", name, flush=True)
         level = os.path.join(files, "maps", ("dm_" + name) if name in PLAIN else picture)
         made = os.path.join(CACHE, name + ".bin")
         run(os.path.join(tools, "convert.py"), level + ".bsp", level + ".wpt", files, donor, made)
         for ending in (".vis", ".bin"):
             os.replace(made[:-4] + ending, os.path.join(out, name + ending))
-        pictures.make_map(disc, picture, os.path.join(out, name + ".xrp"))
+        pictures.make_map(disc, picture, shown + ".part")
+        os.replace(shown + ".part", shown)
         print("map", name, flush=True)
 
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
@@ -66,6 +71,7 @@ def main():
     ap.add_argument("--assets", default=os.path.join(REPO, "assets"), help="the Xbox version's files")
     ap.add_argument("--out", default=os.path.join(REPO, "resources"), help="the resources folder")
     ap.add_argument("--only", nargs="+", choices=PARTS, default=PARTS)
+    ap.add_argument("--missing", action="store_true", help="only the maps that are not there yet")
     ap.add_argument("--esrgan", help="the folder with realesrgan-ncnn-vulkan.exe, for a sharper P99")
     args = ap.parse_args()
     disc, xbox = PcDisc(args.pc), Xbox(args.assets)
@@ -83,7 +89,7 @@ def main():
         characters.make(disc, xbox, xray)
     if "maps" in args.only:
         os.makedirs(maps, exist_ok=True)
-        make_maps(disc, xbox, maps)
+        make_maps(disc, xbox, maps, args.missing)
     print("written to", args.out)
 
 

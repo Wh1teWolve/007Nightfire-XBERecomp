@@ -4,7 +4,10 @@ import re
 
 import numpy as np
 
-SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "game", "glock.cpp")
+HERE = os.path.dirname(os.path.abspath(__file__))
+SOURCE = os.path.join(HERE, "glock.cpp")  # a release has it here
+if not os.path.exists(SOURCE):
+    SOURCE = os.path.join(HERE, "..", "..", "src", "game", "glock.cpp")
 
 
 def numbers(text):

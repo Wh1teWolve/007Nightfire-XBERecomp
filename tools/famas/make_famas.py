@@ -495,7 +495,7 @@ def grip_parts(m):
 
 
 def find(assets):
-    game_icons.CACHE = os.path.join(REPO, "out", "famas")
+    game_icons.CACHE = os.path.join(REPO, ".local", "famas")
     game_icons.MODELS = {"gun": (*GUN, 1, (), 0), "holder": (*HOLDER, 1, (), 0)}
     found = game_icons.find_models(assets)
     if len(found) < 2:

@@ -10,16 +10,16 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <utility>
 
 #include <imgui.h>
 
-#if __has_include("common/wheel_icons_game.h")  // drawn from the game's models: tools/wheel_icons/game
-#include "common/wheel_icons_game.h"
-#else
+#include "common/resources.h"
 #include "common/wheel_icons.h"
-#endif
 
 // Each ring has a fixed number of slots, the items filling them clockwise from the top and the rest drawn empty, so
 // the wheel keeps its shape however much the player carries; a ring with more items than slots grows to fit.
@@ -239,8 +239,8 @@ const ImU32 kDim = IM_COL32(130, 122, 110, 200);
 const ImU32 kRimStroke = IM_COL32(244, 198, 112, 255);
 const ImU32 kMark = IM_COL32(236, 172, 96, 255);
 
-// Icons: game-icons.net masks (src/common/wheel_icons.h), or ones drawn from the game's models, in the font atlas,
-// so they draw as the text does. The kind comes from the item's name, as the game's text has it.
+// Icons: game-icons.net masks (src/common/wheel_icons.h), or ones drawn from the game's models on the player's PC
+// (resources\wheel_icons.bin, tools/wheel_icons/game), in the font atlas, so they draw as the text does. The kind comes from the item's name, as the game's text has it.
 std::array<int, wheel_icons::kCount> g_rects{};
 bool g_icons = false;
 
@@ -420,14 +420,41 @@ void ReserveIcons(ImFontAtlas* atlas) {
     }
 }
 
+namespace {
+
+// the file's mask of each icon, null where it has none: "NFWI", width, height, count, then names and masks
+struct OwnIcons {
+    std::vector<uint8_t> file;
+    std::array<const uint8_t*, wheel_icons::kCount> masks{};
+
+    OwnIcons() {
+        using namespace wheel_icons;
+        constexpr size_t kHead = 16, kName = 24, kEntry = kName + sizeof(kMasks[0]);
+        std::ifstream f(game::Resource("wheel_icons.bin"), std::ios::binary);
+        file.assign(std::istreambuf_iterator<char>(f), {});
+        uint32_t head[4] = {};
+        if (file.size() < kHead) return;
+        std::memcpy(head, file.data(), kHead);
+        if (std::memcmp(file.data(), "NFWI", 4) || head[1] != kWidth || head[2] != kHeight) return;
+        for (size_t i = 0; i < head[3] && kHead + (i + 1) * kEntry <= file.size(); i++) {
+            const uint8_t* entry = &file[kHead + i * kEntry];
+            for (int k = 0; k < kCount; k++)
+                if (!std::strncmp(reinterpret_cast<const char*>(entry), kNames[k], kName)) masks[size_t(k)] = entry + kName;
+        }
+    }
+};
+
+}  // namespace
+
 void FillIcons(ImFontAtlas* atlas) {
+    static const OwnIcons own;
     unsigned char* pixels = nullptr;
     int width = 0, height = 0;
     atlas->GetTexDataAsAlpha8(&pixels, &width, &height);
     for (int i = 0; i < wheel_icons::kCount; i++) {
         const ImFontAtlasCustomRect* rect = atlas->GetCustomRectByIndex(g_rects[size_t(i)]);
         if (!rect || !rect->IsPacked()) return;
-        const uint8_t* mask = wheel_icons::kMasks[i];
+        const uint8_t* mask = own.masks[size_t(i)] ? own.masks[size_t(i)] : wheel_icons::kMasks[i];
         for (int y = 0; y < wheel_icons::kHeight; y++) {
             for (int x = 0; x < wheel_icons::kWidth; x++) {
                 int at = y * wheel_icons::kWidth + x;

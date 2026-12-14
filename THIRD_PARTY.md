@@ -12,4 +12,13 @@ What this repository holds of others' work, and where each licence is.
 
 The build downloads the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) SDK by TGP482, whose `THIRD_PARTY.txt` covers what the executables get through it: toml++, Dear ImGui with stb_truetype, SDL and the DirectX Shader Compiler.
 
+The release zip also has, for the setup of the first start:
+
+| Work | What for | Licence |
+| --- | --- | --- |
+| [Python](https://www.python.org) | runs the tools | PSF, `tools/python/LICENSE.txt` |
+| [NumPy](https://numpy.org) | the same | BSD 3-Clause, `tools/python/numpy-*.dist-info/LICENSE.txt`, with those of what it holds |
+| [Pillow](https://python-pillow.org) | the same | MIT-CMU, `tools/python/pillow-*.dist-info/LICENSE`, with those of what it holds |
+| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) by Xintao Wang and others, and its [ncnn Vulkan program](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan) | enlarges the textures | BSD 3-Clause and MIT, `tools/realesrgan/LICENSE*.txt` |
+
 Nothing here is the game's. What the tools make from your own copies of it is not covered by any of these licences and is not to be passed on.

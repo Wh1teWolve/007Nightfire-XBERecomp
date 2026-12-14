@@ -1,18 +1,21 @@
 // The PC version's P99 in place of the console's. Both are the same gun in the same parts, so each part of the console's
 // in the player's hands lends its place to the PC's: the arms, the animations, the silencer going on and off and the
 // game's own timing all stay. The laser under the barrel, which the PC's has not, is the console's, as dark as
-// the gun; the gold gun's stays the game's own. The whole guns have none on either, and the magazine's catch is left out.
+// the gun; the gold gun's stays the game's own, and its silencer is the plain one's, gilded here. The whole guns have none on either, and the magazine's catch is left out.
 #include "game/pc_pistol.h"
 
 #define NOMINMAX
 #include <windows.h>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 
 #include "common/options.h"
 #include "common/resources.h"
@@ -54,7 +57,8 @@ constexpr int kHandParts = 5;
 constexpr Part kWhole[] = {{"Handgun_3rd_LOD0", 844, 844, 5}, {"P99s_3rd_LOD0", 914, 914, 6}, {"NIS_P99", 844, 844, 7}};
 constexpr int kMeshCount = 9;
 
-enum Texture { kGun, kSilencer, kGoldGun, kLaserFirst, kTextureCount = kLaserFirst + 4 };
+enum Texture { kGun, kSilencer, kGoldGun, kLaserFirst, kTextureCount = kLaserFirst + 4,
+               kGoldSilencer = kTextureCount };  // made here, after the file's
 
 struct File {
     bool read = false, good = false;
@@ -85,6 +89,46 @@ save::Keep g_keep{g_level};
 
 Model& ModelAt(int i) { return i < kMeshCount ? g_file.meshes[i] : g_file.gold[i - kMeshCount]; }
 
+// A dark DXT1 picture in gold, its light and dark spread out from brown to pale yellow as the gold gun's are: only the
+// two colours of each block change, and with them those between.
+pcmodel::Texture Gilded(pcmodel::Texture t) {
+    constexpr float kWhite = 60;  // as light as the silencer gets, but for its edge
+    constexpr float kAt[] = {0, 0.4f, 0.75f, 1};
+    constexpr float kRamp[][3] = {{40, 24, 4}, {150, 102, 24}, {214, 164, 56}, {255, 226, 140}};
+    auto gild = [&](uint16_t c) {
+        float grey = 0.299f * float(c >> 11) * 255 / 31 + 0.587f * float(c >> 5 & 63) * 255 / 63 + 0.114f * float(c & 31) * 255 / 31;
+        float light = std::pow(std::min(grey / kWhite, 1.0f), 0.7f);
+        int i = light < kAt[1] ? 0 : light < kAt[2] ? 1 : 2;
+        float share = (light - kAt[i]) / (kAt[i + 1] - kAt[i]);
+        auto level = [&](int channel, float most) {
+            float v = kRamp[i][channel] + (kRamp[i + 1][channel] - kRamp[i][channel]) * share;
+            return uint16_t(std::lround(v / 255 * most));
+        };
+        return uint16_t(level(0, 31) << 11 | level(1, 63) << 5 | level(2, 31));
+    };
+    for (size_t at = 0; at + 8 <= t.dxt.size(); at += 8) {
+        uint16_t colours[2];
+        uint32_t picks;
+        std::memcpy(colours, &t.dxt[at], 4);
+        std::memcpy(&picks, &t.dxt[at + 4], 4);
+        bool four = colours[0] > colours[1];  // the order of the two says how many colours the block has
+        for (uint16_t& c : colours) c = gild(c);
+        if (four && colours[0] == colours[1]) {
+            picks = 0;
+        } else if (four != (colours[0] > colours[1])) {
+            std::swap(colours[0], colours[1]);
+            picks ^= four ? 0x55555555 : ~(picks >> 1) & 0x55555555;  // of three colours only the two ends change places
+        }
+        if (!four) {  // the fourth is black then, for which the darker end does: it is the first now
+            uint32_t black = picks & picks >> 1 & 0x55555555;
+            picks &= ~(black * 3);
+        }
+        std::memcpy(&t.dxt[at], colours, 4);
+        std::memcpy(&t.dxt[at + 4], &picks, 4);
+    }
+    return t;
+}
+
 // "PCP1"; the textures: the gun, the silencer, the gun in gold, the laser's four; then the meshes, whose groups name
 // their texture
 void Read() {
@@ -100,12 +144,14 @@ void Read() {
     for (int i = 0; good && i < kMeshCount; i++) good = pcmodel::ReadMesh(r, g_file.meshes[i]);
     g_file.good = good && r.ok;
     if (g_file.good) {
+        g_file.textures.push_back(Gilded(g_file.textures[kSilencer]));
         using gpu::surfaces::Kind;
-        constexpr Kind kKinds[] = {Kind::SteelPcP99, Kind::Steel, Kind::Gold};
-        for (size_t i = 0; i < std::size(kKinds); i++) {
-            const pcmodel::Texture& t = g_file.textures[i];
+        constexpr std::pair<int, Kind> kKinds[] = {
+            {kGun, Kind::SteelPcP99}, {kSilencer, Kind::Steel}, {kGoldGun, Kind::Gold}, {kGoldSilencer, Kind::Gold}};
+        for (auto [i, kind] : kKinds) {
+            const pcmodel::Texture& t = g_file.textures[size_t(i)];
             if (t.dxt.size() >= size_t(t.width) * t.height / 2) {
-                gpu::surfaces::Add(kKinds[i], t.width, t.height, t.dxt.data());
+                gpu::surfaces::Add(kind, t.width, t.height, t.dxt.data());
             }
         }
     }
@@ -163,7 +209,7 @@ uint32_t Built(X86Context& ctx, int i) {
         size_t table = pcmodel::kHeader + size_t(l.count) * pcmodel::kVertexSize + 1 + size_t(l.indices) * 2 + 3;
         for (uint32_t g = 0; g < l.groups; g++) {
             uint32_t texture = m.mesh[table + g * 12];
-            if (texture == kGun && i >= kMeshCount) texture = kGoldGun;
+            if (i >= kMeshCount) texture = texture == kSilencer ? kGoldSilencer : texture == kGun ? kGoldGun : texture;
             if (texture >= level.slots.size()) return 0;
             slots.push_back(level.slots[texture]);
         }

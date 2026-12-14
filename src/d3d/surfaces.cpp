@@ -25,7 +25,7 @@ const std::unordered_map<uint64_t, Kind> kListed = {
 struct Added {
     Kind kind;
     std::atomic<uint64_t> key{0};
-} g_added[] = {{Kind::Gold}, {Kind::Steel}, {Kind::SteelHeldFamas}, {Kind::SteelSight}, {Kind::SteelPcP99}, {Kind::LensP90}};
+} g_added[] = {{Kind::Gold}, {Kind::Gold}, {Kind::Steel}, {Kind::SteelHeldFamas}, {Kind::SteelSight}, {Kind::SteelPcP99}, {Kind::LensP90}};
 
 Kind Look(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette) {
     auto fits = [](uint32_t side) { return side >= kSmallest && side <= kLargest; };
@@ -48,8 +48,11 @@ void Add(Kind kind, uint32_t width, uint32_t height, const uint8_t* dxt) {
     constexpr uint32_t kDxt1 = 0x0C;
     uint32_t shape[] = {kDxt1, width, height};
     uint64_t key = Hash(dxt, width * height / 2, Hash(shape, sizeof(shape)));
-    for (Added& added : g_added)
-        if (added.kind == kind) added.key = key;
+    for (Added& added : g_added) {
+        if (added.kind != kind || (added.key && added.key != key && kind == Kind::Gold)) continue;
+        added.key = key;
+        return;
+    }
 }
 
 Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette) {

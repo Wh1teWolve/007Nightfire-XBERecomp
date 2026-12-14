@@ -5,20 +5,18 @@ src/common/wheel_icons.h: one 64x64 alpha mask per icon, 4 bits a pixel.
 
 Only plain <path> elements are read; the black square behind each icon is left out. A PNG in png/ named as the
 icon (Pistol.png, Grapple.png...) replaces its SVG: white on transparent, or white on black, any square size.
-After those, PNGs in png_game/ (drawn from the game's own models by game/game_icons.py) replace SVGs too: then the
-header written is src/common/wheel_icons_game.h, kept out of git as it holds the game's art, which the wheel uses in
-place of wheel_icons.h.
+game/game_icons.py draws most of them from the game's own models instead, into a file the game reads in place of these.
 """
 import math
 import os
 import re
+import struct
 import sys
 
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "..", "src", "common", "wheel_icons.h")
-OUT_GAME = os.path.join(HERE, "..", "..", "src", "common", "wheel_icons_game.h")
 SIZE = 64  # a mask's height; it is twice as wide, so that a long gun need not be a thin line
 WIDE = SIZE * 2
 DRAWN = 256  # the guns' size before they are fitted
@@ -331,19 +329,19 @@ def read_png(path, size=SIZE):
     return a[:, :, 3] if a[:, :, 3].min() < 1.0 else a[:, :, :3].mean(axis=2)
 
 
-def main():
-    masks = []
-    game = False
+def masks(game=None):
+    """Each icon's name, file and picture; game: a folder of pictures drawn from the game's models, which replace SVGs."""
+    out = []
     for label, name, *more in ICONS:
         gun = label in GUNS
         size = DRAWN if gun else SIZE
         png = os.path.join(HERE, "png", label + ".png")
         if os.path.exists(png):  # a drawn one wins: its alpha, or its brightness where it has none
-            masks.append((label, "png/" + label + ".png", fitted(read_png(png, size), gun)))
+            out.append((label, "png/" + label + ".png", fitted(read_png(png, size), gun)))
             continue
-        png = os.path.join(HERE, "png_game", label + ".png")
-        if os.path.exists(png):
-            img, name, game = read_png(png, size), "png_game/" + label + ".png (the game's model)", True
+        png = os.path.join(game or HERE, label + ".png")
+        if game and os.path.exists(png):
+            img, name = read_png(png, size), "the game's model"
         else:
             img = raster(load(name), size, more[0] if more else 0)
         if len(more) > 1:  # the badge: half size, in the corner, cut clear of the icon under it
@@ -352,10 +350,29 @@ def main():
             corner = img[SIZE - half:, :half]
             grown = np.maximum.reduce([np.roll(np.roll(badge, dy, 0), dx, 1) for dy in (-2, 0, 2) for dx in (-2, 0, 2)])
             img[SIZE - half:, :half] = np.maximum(corner * (1 - grown), badge)
-        masks.append((label, name, fitted(img, gun)))
+        out.append((label, name, fitted(img, gun)))
+    return out
+
+
+def packed(img):
+    q = np.clip(np.round(img * 15), 0, 15).astype(np.uint8).flatten()
+    return (q[0::2] << 4) | q[1::2]
+
+
+def write_file(path, made):
+    """For src/common/weapon_wheel.cpp: "NFWI", width, height and count, then each icon's name in 24 bytes and its mask."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".part", "wb") as f:
+        f.write(b"NFWI" + struct.pack("<3I", WIDE, SIZE, len(made)))
+        for label, _, img in made:
+            f.write(label.encode().ljust(24, b"\0") + packed(img).tobytes())
+    os.replace(path + ".part", path)
+    print("wrote", os.path.normpath(path), len(made), "icons")
+
+
+def write_header(made):
     lines = [
-        "// Made by tools/wheel_icons/make_icons.py from game-icons.net (CC BY 3.0)"
-        + (" and the game's own models: kept out of git" if game else "") + ": do not edit",
+        "// Made by tools/wheel_icons/make_icons.py from game-icons.net (CC BY 3.0): do not edit",
         "#pragma once",
         "#include <cstdint>",
         "",
@@ -366,33 +383,40 @@ def main():
         "",
         "enum Id : int {",
     ]
-    for label, _, _ in masks:
+    for label, _, _ in made:
         lines.append(f"    k{label},")
-    lines += ["    kCount", "};", "", f"inline const uint8_t kMasks[kCount][{WIDE * SIZE // 2}] = {{"]
-    for label, name, img in masks:
-        q = np.clip(np.round(img * 15), 0, 15).astype(np.uint8).flatten()
-        packed = (q[0::2] << 4) | q[1::2]
+    lines += ["    kCount", "};", "", "// as the file of the game's own icons names them", "inline const char* const kNames[kCount] = {"]
+    lines += [f'    "{label}",' for label, _, _ in made]
+    lines += ["};", "", f"inline const uint8_t kMasks[kCount][{WIDE * SIZE // 2}] = {{"]
+    for _, name, img in made:
+        mask = packed(img)
         lines.append(f"    // {name}")
         lines.append("    {")
-        for k in range(0, len(packed), 32):
-            lines.append("        " + ",".join(f"0x{v:02X}" for v in packed[k:k + 32]) + ",")
+        for k in range(0, len(mask), 32):
+            lines.append("        " + ",".join(f"0x{v:02X}" for v in mask[k:k + 32]) + ",")
         lines.append("    },")
     lines += ["};", "", "}  // namespace wheel_icons", ""]
-    out = OUT_GAME if game else OUT
-    with open(out, "w", newline="\r\n", encoding="utf-8") as f:
+    with open(OUT, "w", newline="\r\n", encoding="utf-8") as f:
         f.write("\n".join(lines))
-    if not game and os.path.exists(OUT_GAME):  # no game icons any more: the wheel goes back to wheel_icons.h
-        os.remove(OUT_GAME)
-    print("wrote", os.path.normpath(out), len(masks), "icons")
+    print("wrote", os.path.normpath(OUT), len(made), "icons")
+
+
+def write_sheet(path, made):
+    from PIL import Image
+    cols = 6
+    rows = (len(made) + cols - 1) // cols
+    sheet = Image.new("L", (cols * (WIDE + 8), rows * (SIZE + 8)), 40)
+    for k, (_, _, img) in enumerate(made):
+        tile = Image.fromarray((40 + img * 215).astype(np.uint8))
+        sheet.paste(tile, ((k % cols) * (WIDE + 8) + 4, (k // cols) * (SIZE + 8) + 4))
+    sheet.resize((sheet.width * 2, sheet.height * 2)).save(path)
+
+
+def main():
+    made = masks()
+    write_header(made)
     if len(sys.argv) > 1:
-        from PIL import Image
-        cols = 6
-        rows = (len(masks) + cols - 1) // cols
-        sheet = Image.new("L", (cols * (WIDE + 8), rows * (SIZE + 8)), 40)
-        for k, (_, _, img) in enumerate(masks):
-            tile = Image.fromarray((40 + img * 215).astype(np.uint8))
-            sheet.paste(tile, ((k % cols) * (WIDE + 8) + 4, (k // cols) * (SIZE + 8) + 4))
-        sheet.resize((sheet.width * 2, sheet.height * 2)).save(sys.argv[1])
+        write_sheet(sys.argv[1], made)
 
 
 if __name__ == "__main__":

@@ -20,13 +20,13 @@ or the list, run the script again and rebuild:
 
 `game/game_icons.py` draws most icons from the weapon and gadget models in your copy of the game: it unpacks the
 archives in `assets/eurocom` with the game's own unpacking code (taken from `assets/default.xbe` and built as a small
-32-bit program, `game/edl.c`, with Visual Studio's C++ tools), draws each model side on and shaded into `png_game/`,
-then runs `make_icons.py`, which writes `src/common/wheel_icons_game.h`. The wheel uses that header when it is there.
-Both are the game's art, so git ignores them; delete the header to go back to the drawings above.
+32-bit program, `game/edl.c`, with Visual Studio's C++ tools; a release brings it built), draws each model side on and
+shaded, and writes `resources/wheel_icons.bin`, which the wheel reads as the game starts. It is the game's art, so git
+ignores it; delete it to go back to the drawings above.
 
     python tools/wheel_icons/game/game_icons.py
 
-The PC version's P90, silenced MP9 and minigun and the FAMAS are drawn the same way where `out/build/release/xray` (or
+The PC version's P90, silenced MP9 and minigun and the FAMAS are drawn the same way where `resources/xray` (or
 `--pc-guns`) has their files, and the Glock 17 from the game's Glock with the parts `src/game/glock.cpp` gives it.
 
 The first run unpacks the archives (a few minutes) and keeps the files it needs in `.local/game_icons/`. Its list of

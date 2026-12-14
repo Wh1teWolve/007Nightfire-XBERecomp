@@ -2,7 +2,6 @@
 a map borrows the rest from. Unpacked once into .local/pc_files, which git leaves out."""
 import os
 import struct
-import subprocess
 import sys
 
 REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
@@ -17,8 +16,8 @@ def there(folder):
 
 def pc_files(source, folder):
     import make_xray as disc
-    with open(source, "rb") as f:
-        start = disc.iso_file(f, disc.ARCHIVE)[0] if source.lower().endswith(".iso") else 0
+    f, start = disc.open_archive(source)
+    with f:
         count = 0
         for name, entry in disc.archive_files(f, start).items():
             if not name.startswith(("textures/", "models/")) or ".." in name or ":" in name:
@@ -37,24 +36,12 @@ def borrowed_map(assets, folder):
     game.CACHE = os.path.join(folder, "unpack")
     os.makedirs(game.CACHE, exist_ok=True)
     game.make_blob(os.path.join(assets, "default.xbe"))
-    exe = game.build_unpacker()
     for part in range(100):
         archive = os.path.join(assets, "eurocom", "filesys.d%02d" % part)
         if not os.path.exists(archive):
             break
-        lines = []
-        with open(archive, "rb") as f:
-            for at in range(0, os.path.getsize(archive), 0x800):
-                f.seek(at)
-                head = f.read(12)
-                if head[:4] == b"KXC\x04" and head[8:11] == b"EDL":
-                    lines.append(f"{archive} {at} {os.path.join(game.CACHE, 'f%02d_%08x.bin' % (part, at))}\n")
-        listing = os.path.join(game.CACHE, "list.txt")
-        open(listing, "w").writelines(lines)
-        out = subprocess.run([exe, game.CACHE, listing], capture_output=True, text=True, check=True).stdout
         found = None
-        for line in out.splitlines():
-            path = line.split()[0]
+        for path, _ in game.unpack(archive, [(at, os.path.join(game.CACHE, "f%02d_%08x.bin" % (part, at))) for at in game.packed_files(archive)]):
             found = found or map_in(open(path, "rb").read())
             os.remove(path)
         if found:

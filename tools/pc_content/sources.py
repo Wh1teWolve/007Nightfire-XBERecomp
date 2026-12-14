@@ -4,7 +4,6 @@ import io
 import os
 import re
 import struct
-import subprocess
 import sys
 
 from PIL import Image
@@ -17,8 +16,6 @@ for tool in ("xray", "hd_textures", "pc_maps"):
 import make_xray  # noqa: E402  (the disc and its archive)
 from textures import game_icons  # noqa: E402  (the unpacker)
 
-SECTOR = 0x800
-
 ENTRIES, ENTRY = 0x20, 14  # a package's list: size, kind, name
 MAP = 1  # the kind that is the level itself, a package's last
 
@@ -27,16 +24,7 @@ class PcDisc:
     """The PC version's files by their lower case path, from its disc image, its drive or folder, or its assets.007."""
 
     def __init__(self, source):
-        start = 0
-        if os.path.isdir(source):
-            source = next((p for p in (os.path.join(source, *parts, "assets.007") for parts in (
-                ("Nightfire", "bond"), ("bond",), ())) if os.path.exists(p)), None) or sys.exit(
-                    "no Nightfire\\bond\\assets.007 in that folder")
-            self.file = open(source, "rb")
-        else:
-            self.file = open(source, "rb")
-            if source.lower().endswith(".iso"):
-                start, _ = make_xray.iso_file(self.file, make_xray.ARCHIVE)
+        self.file, start = make_xray.open_archive(source)
         self.files = make_xray.archive_files(self.file, start)
         self.textures = {}
         for path in self.files:
@@ -137,22 +125,11 @@ def unpack(assets, folder):
     os.makedirs(folder, exist_ok=True)
     game_icons.CACHE = folder
     game_icons.make_blob(os.path.join(assets, "default.xbe"))
-    exe = game_icons.build_unpacker()
-    listing = os.path.join(folder, "list.txt")
     for number, archive in enumerate(sorted(glob.glob(os.path.join(assets, "eurocom", "filesys.d[0-9][0-9]")))):
         print("unpacking", os.path.basename(archive), flush=True)
-        lines, at = [], 0
-        with open(archive, "rb") as f:
-            while head := f.read(SECTOR):
-                if head[:4] == b"KXC\x04" and head[8:11] == b"EDL":
-                    lines.append(f"{archive} {at} {os.path.join(folder, f'{number:02}_{at:08x}.bin')}\n")
-                at += SECTOR
-        with open(listing, "w") as f:
-            f.writelines(lines)
-        out = subprocess.run([exe, folder, listing], capture_output=True, text=True, check=True).stdout
-        for line in out.splitlines():
-            path, _, good = line.rsplit(" ", 2)
-            if good != "1":
+        for path, good in game_icons.unpack(archive, [(at, os.path.join(folder, f"{number:02}_{at:08x}.bin"))
+                                                      for at in game_icons.packed_files(archive)]):
+            if not good:
                 sys.exit(f"{os.path.basename(path)} did not unpack: is the game's copy complete?")
             if not Package(path).level:
                 os.remove(path)

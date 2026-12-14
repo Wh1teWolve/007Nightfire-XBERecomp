@@ -62,6 +62,15 @@ def iso_file(f, want):
     return lba * 2048, size
 
 
+def open_archive(source):
+    """The PC's assets.007, open, and where it starts in it: from its disc image, its drive or folder, or itself."""
+    if os.path.isdir(source):
+        there = [os.path.join(source, *parts, "assets.007") for parts in (("Nightfire", "bond"), ("bond",), ())]
+        source = next((p for p in there if os.path.exists(p)), None) or sys.exit("no Nightfire\\bond\\assets.007 in that folder")
+    f = open(source, "rb")
+    return f, iso_file(f, ARCHIVE)[0] if source.lower().endswith(".iso") else 0
+
+
 def archive_files(f, start):
     """The PC's assets.007: a tree of folders, each its files (zlib packed or stored), the data after the tree."""
     f.seek(start)

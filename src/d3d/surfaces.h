@@ -56,7 +56,7 @@ struct Found {
     Kind kind = Kind::None;
 };
 
-// a gun's texture that one of our own files brings (game/pc_pistol.cpp), one of a kind: Gold, Steel, SteelHeldFamas,
+// a gun's texture that one of our own files brings (game/pc_pistol.cpp), one of a kind, two of Gold: Gold, Steel, SteelHeldFamas,
 // SteelSight, SteelPcP99
 // or LensP90. DXT1, the largest level first
 void Add(Kind kind, uint32_t width, uint32_t height, const uint8_t* dxt);

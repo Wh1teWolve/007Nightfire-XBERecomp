@@ -3,10 +3,10 @@
     python tools/wheel_icons/game/game_icons.py [--assets DIR] [--pc-guns DIR] [--sheet sheet.png]
 
 It reads your copy of the game (assets/ by default: default.xbe and eurocom/filesys.d00...), unpacks the archives with
-the game's own unpacking code (edl.c, built for 32-bit with Visual Studio's C++ tools), finds each weapon's model,
-draws it side on and shaded, and saves it as tools/wheel_icons/png_game/<icon>.png. make_icons.py then writes
-src/common/wheel_icons_game.h, which the wheel uses in place of wheel_icons.h. All of these are the game's art: they
-are kept out of git, and only your own build has them. Icons with no model here keep their game-icons.net drawing.
+the game's own unpacking code (edl.c, built for 32-bit, which a release has beside this and a checkout
+builds with Visual Studio's C++ tools), finds each weapon's model,
+draws it side on and shaded, and make_icons.py packs them into resources/wheel_icons.bin, which the game reads as it
+starts. They are the game's art: they are kept out of git. Icons with no model here keep their game-icons.net drawing.
 
 What it keeps between runs is in .local/game_icons/ (the unpacked files that hold the models, about 150 MB).
 """
@@ -25,7 +25,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ICONS_DIR = os.path.dirname(HERE)
 REPO = os.path.normpath(os.path.join(ICONS_DIR, "..", ".."))
 CACHE = os.path.join(REPO, ".local", "game_icons")
-PNG_OUT = os.path.join(ICONS_DIR, "png_game")
 
 # the wheel's icon: the model it is drawn from (its name and vertex count, as one name is used by many), how many
 # records from it make up the whole (its parts follow it in the file), parts left out, and a turn in degrees. The _3rd
@@ -115,6 +114,10 @@ def make_blob(xbe_path):
 
 
 def build_unpacker():
+    """edl.exe: the one that comes with a release, or one built here."""
+    exe = os.path.join(HERE, "edl.exe")
+    if os.path.exists(exe):
+        return exe
     exe = os.path.join(CACHE, "edl.exe")
     if os.path.exists(exe) and os.path.getmtime(exe) >= os.path.getmtime(os.path.join(HERE, "edl.c")):
         return exe
@@ -132,6 +135,27 @@ def build_unpacker():
                 f'@cl /nologo /O2 "{os.path.join(HERE, "edl.c")}" /Fe:"{exe}" /Fo:"{CACHE}\\\\" >nul\n')
     subprocess.run(["cmd", "/c", bat], check=True)
     return exe
+
+
+def unpack(archive, files):
+    """Unpacks files of an archive with the game's own code, which make_blob put in CACHE: each an offset and the path it
+    goes to. Those paths, with whether each unpacked whole."""
+    listing = os.path.join(CACHE, "list.txt")
+    with open(listing, "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(f"{archive}\t{at}\t{path}\n" for at, path in files)
+    said = subprocess.run([build_unpacker(), CACHE, listing], capture_output=True, text=True, check=True).stdout
+    paths = dict(files)
+    return [(paths[int(at)], good == "1") for at, _, good in map(str.split, said.splitlines())]
+
+
+def packed_files(archive):
+    """Where the files that the game's code unpacks start in an archive."""
+    with open(archive, "rb") as f:
+        at = 0
+        while head := f.read(0x800):
+            if head[:4] == b"KXC\x04" and head[8:11] == b"EDL":
+                yield at
+            at += 0x800
 
 
 # --- the archives ---------------------------------------------------------------------------------------------------
@@ -158,7 +182,6 @@ def find_models(assets):
         if all(k in found and found[k][2:] == list(MODELS[k][:2]) and os.path.exists(found[k][0]) for k in MODELS):
             return found
     make_blob(os.path.join(assets, "default.xbe"))
-    exe = build_unpacker()
     want = {(a, n): icon for icon, (a, n, *_) in MODELS.items()}
     found = {}
     keep = set()
@@ -168,21 +191,7 @@ def find_models(assets):
         if not os.path.exists(archive):
             break
         print("unpacking", os.path.basename(archive))
-        lines = []
-        with open(archive, "rb") as f:
-            at = 0
-            while True:
-                head = f.read(0x800)
-                if len(head) < 12:
-                    break
-                if head[:4] == b"KXC\x04" and head[8:11] == b"EDL":
-                    lines.append(f"{archive} {at} {os.path.join(CACHE, 'f%02d_%08x.bin' % (part, at))}\n")
-                at += 0x800
-        listing = os.path.join(CACHE, "list.txt")
-        open(listing, "w").writelines(lines)
-        result = subprocess.run([exe, CACHE, listing], capture_output=True, text=True, check=True).stdout
-        for line in result.splitlines():
-            path = line.split()[0]
+        for path, _ in unpack(archive, [(at, os.path.join(CACHE, "f%02d_%08x.bin" % (part, at))) for at in packed_files(archive)]):
             b = open(path, "rb").read()
             for o, name, nv in records(b):
                 icon = want.get((name, nv))
@@ -239,11 +248,17 @@ def model(path, offset, count, skip):
     return np.vstack(vs), np.vstack(ts)
 
 
+def in_others_hands(b):
+    """Where the model for others' hands starts in a .pcg: the last, but for the FAMAS's moving part after it."""
+    models = [m.start() for m in re.finditer(b"KXE\x06", b)]
+    return models[2] if len(models) > 3 else models[-1]
+
+
 def pc_gun(path, parts):
-    """The gun of a .pcg: its first model (the last for all of it), as the console's but with 28 bytes a vertex, then the
+    """The gun of a .pcg: its first model (the one in others' hands for all of it), as the console's but with 28 bytes a vertex, then the
     indices one byte past."""
     b = open(path, "rb").read()
-    o = b.rfind(b"KXE\x06") if parts is None else 8  # past its name and the model's size
+    o = in_others_hands(b) if parts is None else 8  # past its name and the model's size
     nv, ni, groups = struct.unpack_from("<3I", b, o + 8)
     v = np.frombuffer(b, dtype="<f4", count=nv * 7, offset=o + 0x60).reshape(nv, 7)[:, :3]
     at = o + 0x60 + nv * 28 + 1
@@ -350,10 +365,14 @@ def main():
     ap.add_argument("--assets", default=os.path.join(REPO, "assets"))
     ap.add_argument("--pc-guns", default=os.path.join(REPO, "resources", "xray"),
                     help="where the PC version's guns are (p90.pcg and so on)")
+    ap.add_argument("--out", default=os.path.join(REPO, "resources", "wheel_icons.bin"))
     ap.add_argument("--sheet", help="also save a contact sheet of the icons here")
     args = ap.parse_args()
     found = find_models(args.assets)
-    os.makedirs(PNG_OUT, exist_ok=True)
+    drawn = os.path.join(CACHE, "png")
+    os.makedirs(drawn, exist_ok=True)
+    for old in os.listdir(drawn):
+        os.remove(os.path.join(drawn, old))
     for name, (anchor, nv, count, skip, turn) in MODELS.items():
         if name not in found:
             continue
@@ -362,23 +381,25 @@ def main():
         im = icon(v, t, turn, name in THIN_UP)
         if name in BOLD:
             im.putalpha(im.getchannel("A").filter(ImageFilter.MaxFilter(5)))
-        im.save(os.path.join(PNG_OUT, name + ".png"))
+        im.save(os.path.join(drawn, name + ".png"))
         print("drew", name)
     if "Glock" in found:  # drawn again with what src/game/glock.cpp gives it
         sys.path.insert(0, os.path.join(REPO, "tools", "dossier"))
         import glock
         v, t = model(*found["Glock"][:2], 1, ())
-        icon(*glock.given(v, t), 0).save(os.path.join(PNG_OUT, "Glock.png"))
+        icon(*glock.given(v, t), 0).save(os.path.join(drawn, "Glock.png"))
         print("drew the Glock's own look")
     for name, (file, parts) in PC_GUNS.items():
         path = os.path.join(args.pc_guns, file)
         if os.path.exists(path):
-            icon(*pc_gun(path, parts), 0, other_side=parts is not None).save(os.path.join(PNG_OUT, name + ".png"))
+            icon(*pc_gun(path, parts), 0, other_side=parts is not None).save(os.path.join(drawn, name + ".png"))
             print("drew", name)
     sys.path.insert(0, ICONS_DIR)
     import make_icons
-    sys.argv = [sys.argv[0]] + ([args.sheet] if args.sheet else [])
-    make_icons.main()
+    masks = make_icons.masks(drawn)
+    make_icons.write_file(args.out, masks)
+    if args.sheet:
+        make_icons.write_sheet(args.sheet, masks)
 
 
 if __name__ == "__main__":

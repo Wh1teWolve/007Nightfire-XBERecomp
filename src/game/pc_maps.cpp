@@ -533,8 +533,10 @@ void game::PrepareCustomMaps() {
     si.hStdOutput = si.hStdError = log;
     PROCESS_INFORMATION pi{};
     bool started = false;
-    for (const wchar_t* python : {L"py.exe -3", L"python.exe"}) {
-        std::wstring line = std::wstring(python) + L" \"" + tool.wstring() + L"\" \"" + folder.wstring() + L"\"";
+    // a release brings its own
+    const std::wstring ours = L"\"" + (tool.parent_path().parent_path() / "python" / "python.exe").wstring() + L"\" -E -s";
+    for (const std::wstring& python : {ours, std::wstring(L"py.exe -3"), std::wstring(L"python.exe")}) {
+        std::wstring line = python + L" \"" + tool.wstring() + L"\" \"" + folder.wstring() + L"\"";
         started = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr,
                                  tool.parent_path().c_str(), &si, &pi);
         if (started) break;

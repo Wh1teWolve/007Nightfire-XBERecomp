@@ -1,10 +1,12 @@
 """Packs the release zip from a finished build: python tools/make_release.py
 
 Only what is listed here goes in. It stops when something is not what a fresh clone of the public repository builds:
-changes that are not committed, the player's own icon, or wheel icons drawn from the game's models. It also stops when a file
+changes that are not committed, or the player's own icon. It also stops when a file
 looks like the game's or holds the path or the user name of the PC it was built on.
 
-The game's code is never in the zip. nightfire.dll and driving.dll are made from the player's own copy on the first start.
+The game's code is never in the zip. nightfire.dll and driving.dll are made from the player's own copy on the first start, and
+so is the rest of what the setup offers (tools/setup/setup.py). Its tools are in the zip, with what they need to run: a Python of
+their own and Real-ESRGAN, which tools/get_bundled.py puts in .local/bundled.
 """
 import getpass
 import os
@@ -24,6 +26,10 @@ GAME_ENDINGS = (".xbe", ".iso", ".007", ".bin", ".nav", ".vis", ".otf", ".ttf", 
 GAME_STARTS = (b"XBEH", b"KXC\x04", b"KXE\x06", b"KXT\x06", b"XRM2", b"XRY1", b"XRP1", b"PCG3", b"PCS1", b"NFPM", b"NFRV", b"RIFF",
                b"DDS ", b"OTTO", b"\0\1\0\0\0")
 GAME_CODE = ("nightfire.dll", "driving.dll")
+BUNDLED = REPO / ".local/bundled"
+NOT_FOR_PLAYERS = ("tools/make_release.py", "tools/get_bundled.py", "tools/check_repo.py", "tools/build_info.cmake", "tools/patch_code/",
+                   "tools/exe_icon/make_placeholder.py", "tools/mode_icon/", "tools/surfaces/")
+OURS = {"tools/dossier/glock.cpp", "tools/realesrgan/models/realesrgan-x4plus.bin"}  # end as the game's files do, and are not
 
 
 def stop(why):
@@ -60,6 +66,23 @@ def contents():
     files |= {f"compiler/{name}": crt / name for name in ("msvcp140.dll", "vcruntime140.dll")}
     for folder in ("compiler/config", "compiler/include", "compiler/xdk", "FSR"):
         files |= {p.relative_to(OUT).as_posix(): p for p in (OUT / folder).rglob("*") if p.is_file()}
+    return files | setup_files()
+
+
+def setup_files():
+    """The first start's setup: the repository's tools, and what runs them."""
+    sys.path.insert(0, str(REPO / "tools/wheel_icons/game"))
+    import game_icons
+    os.makedirs(game_icons.CACHE, exist_ok=True)
+    files = {name: REPO / name for name in git("ls-files", "tools").splitlines() if not name.startswith(NOT_FOR_PLAYERS)}
+    files["setup.bat"] = files.pop("tools/setup/setup.bat")
+    files["tools/wheel_icons/game/edl.exe"] = Path(game_icons.build_unpacker())
+    files["tools/dossier/glock.cpp"] = REPO / "src/game/glock.cpp"  # the tools read the gun's shape from it
+    for folder in ("python", "realesrgan"):
+        if not (BUNDLED / folder).is_dir():
+            stop(f"{BUNDLED / folder} is missing: run tools/get_bundled.py")
+        files |= {f"tools/{p.relative_to(BUNDLED).as_posix()}": p for p in (BUNDLED / folder).rglob("*")
+                  if p.is_file() and p.suffix != ".pyc"}
     return files
 
 
@@ -69,9 +92,8 @@ def check(files):
     commit = re.search(r'"(.*)"', (OUT / "build_info.h").read_text())[1]
     if not git("rev-parse", "HEAD").startswith(commit):
         stop(f"the build is of {commit}, not of the commit checked out")
-    for own in ("src/common/wheel_icons_game.h", "resources/icon.ico"):
-        if (REPO / own).exists():
-            stop(f"{own} would be in the build; make the release in a fresh clone")
+    if (REPO / "resources/icon.ico").exists():
+        stop("resources/icon.ico would be in the build; make the release in a fresh clone")
     # paths of the PC it was built on
     private = {str(REPO), REPO.as_posix(), str(Path.home()), Path.home().as_posix()}
     private = [form for text in private for form in (text.lower().encode(), text.lower().encode("utf-16-le"))]
@@ -80,7 +102,7 @@ def check(files):
         if not path.is_file():
             stop(f"{path} is missing")
         data = path.read_bytes()
-        if name.lower().endswith(GAME_ENDINGS) or data.startswith(GAME_STARTS) or name.rsplit("/")[-1].lower() in GAME_CODE:
+        if (name not in OURS and name.lower().endswith(GAME_ENDINGS)) or data.startswith(GAME_STARTS) or name.rsplit("/")[-1].lower() in GAME_CODE:
             stop(f"{name} looks like the game's")
         low = data.lower()
         if any(text in low for text in private) or user.search(low):

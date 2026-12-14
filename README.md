@@ -114,7 +114,7 @@ Both are yours to set up, along with the health bars, name colours and score sty
 - **[Counter-Strike map support](#counter-strike-and-custom-maps-optional)** (**`Needs PC files`**): put a `.bsp` map from Counter-Strike: Source, CS:GO, 1.6 or Condition Zero in a folder and play it here. Weapons, computer players and the menu picture are added by themselves. No Counter-Strike maps are included.
 
 > [!WARNING]
-> LAN and online play are untested. They are included for you to try, but expect problems. Everyone needs the same version: 1.2 does not find or join games of 1.1 or 1.0.
+> LAN and online play are untested. They are included for you to try, but expect problems. Everyone needs 1.2 or later, which do not find or join games of 1.1 or 1.0.
 
 | Scoreboard | Split screen | LAN and online |
 |---|---|---|
@@ -123,7 +123,7 @@ Both are yours to set up, along with the health bars, name colours and score sty
 ![The AI Bots page](docs/screenshots/ai-bots.jpg)
 
 ### From the PC version
-**`Needs PC files`** for everything in this section. [A script](#pc-content-optional) converts it from your own copy of the PC version; none of it is included.
+**`Needs PC files`** for everything in this section. The [first start's setup](#installation) makes it from your own copy of the PC version; none of it is included.
 - **Twelve new multiplayer maps**, with working doors, lifts and computer players.
 - **New weapons**: the P90, the silenced MAC-10 and the minigun, in their own weapon set and in your custom one.
 - **The PC version's characters**, Q and Zoe among them.
@@ -140,8 +140,20 @@ Both are yours to set up, along with the health bars, name colours and score sty
 
 ## Installation
 1. Download [007Nightfire-XBERecomp.zip](https://github.com/Wh1teWolve/007Nightfire-XBERecomp/releases/latest/download/007Nightfire-XBERecomp.zip) and extract all of it to a folder of its own. Nothing needs to be installed.
-2. Place your game files in the `assets` folder. This can be an ISO, or the extracted data files. The USA and Europe releases are supported.
-3. Run `nightfire.exe`. The first start compiles the game's code for your PC, which takes a while and only happens once. The program is not signed, so Windows may ask before it starts it: choose More info, then Run anyway.
+2. Run `nightfire.exe`. The program is not signed, so Windows may ask before it starts it: choose More info, then Run anyway.
+3. The first start asks where your Xbox version is, as a disc image or a folder with its files, whether you have the PC version too, and what to make from them. The USA and Europe releases are supported. You can also place the Xbox files in the `assets` folder yourself.
+4. It then compiles the game's code for your PC and makes what you ticked. That only happens once. With everything ticked that is 40 minutes on a fast PC and a few hours on a slow one, mostly for the PC maps and the HD textures: Play Now leaves the rest for the next start.
+
+What can be ticked, all of it made on your PC out of your own games:
+
+| | Needs | Takes about |
+| --- | --- | --- |
+| The FAMAS, sharper muzzle flashes, the dossier's pictures, the weapon wheel's icons and the game's icon on `nightfire.exe` | the Xbox version | 2 to 5 minutes |
+| The PC version's characters, guns, sounds and P99 | the PC version | 1 to 5 minutes |
+| The PC version's twelve multiplayer maps | the PC version | 15 minutes to an hour |
+| HD textures | a graphics card with Vulkan, 2 GB of space | 20 minutes to 3 hours |
+
+`setup.bat` asks again, for what you left out or if something went wrong. `logs\setup.log` says what did.
 
 - To update, extract the new zip over the old folder. Your saves and settings stay.
 - All versions are on the [Releases page](https://github.com/Wh1teWolve/007Nightfire-XBERecomp/releases). The original port has [releases of its own](https://github.com/TGP482/007Nightfire-XBERecomp/releases), without this fork's features.
@@ -353,7 +365,11 @@ Install [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) and 
 - When it finishes, run `out\build\release\nightfire.exe`.
 
 ## Optional Extras
-None of these are needed to build or play. The scripts are not in the release zip: with a release, download the source code of the same version and put its `tools` folder beside `nightfire.exe`. Everything you add goes in one folder, `resources`; [its README](resources/README.md) lists what goes where. They are your own files or made from them, and are not to be passed on.
+None of these are needed to build or play. With a release, the first start's setup makes them for you ([Installation](#installation)), except for the menu font and an icon of your own. When you build from source, this makes them all, with [Python 3](https://www.python.org/downloads/), `pip install numpy pillow` and Real-ESRGAN in `tools\realesrgan`:
+```
+python tools/setup/setup.py --parts extras pc maps hd --pc "D:\path\to\the PC disc.iso"
+```
+The sections below are for making one of them by hand. Everything you add goes in one folder, `resources`; [its README](resources/README.md) lists what goes where. They are your own files or made from them, and are not to be passed on.
 
 ### PC Content (optional)
 The PC version's twelve multiplayer maps, its P90, silenced MAC-10 and minigun, its P99, its characters, Q and Zoe among them, and the x-ray view are converted from your own PC disc. It needs [Python 3](https://www.python.org/downloads/) with two packages, the build tools above, and the extracted Xbox files in `assets`:

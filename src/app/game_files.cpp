@@ -16,6 +16,7 @@
 
 #include "app/app.h"
 #include "app/game_icon.h"
+#include "app/setup.h"
 #include "core/log.h"
 #include "image_symbols.h"
 #include "kernel/crypto.h"
@@ -143,6 +144,7 @@ bool FindGame(GameFiles& game) {
     }
 
     if (other_name.empty()) {
+        if (setup::AskForGame()) return FindGame(game);
         MessageBoxW(nullptr, kGame.missing, kGame.short_title, MB_ICONERROR);
         return false;
     }
