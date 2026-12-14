@@ -19,6 +19,7 @@
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/cas_shader.h"
+#include "d3d/dynamic_lights.h"
 #include "d3d/glass.h"
 #include "d3d/gold.h"
 #include "d3d/haze_hlsl.h"
@@ -60,6 +61,7 @@ constexpr uint64_t kGoldSalt = 0x601D0000601Dull;
 constexpr uint64_t kGlassSalt = 0x61A5500061A55ull;
 constexpr uint64_t kLensSalt = 0x1E45000001E45ull;
 constexpr uint64_t kSkySalt = 0x5C1E0005C1E1ull;
+constexpr uint64_t kLightsSalt = 0x11640000116400ull;
 constexpr uint64_t kPaintSalt = 0x9A1270000009A127ull;
 constexpr uint32_t kFormatYuy2 = 0x24;
 constexpr uint64_t kSceneOutputSalt = 0xA5A50000;  // pixel shaders by SceneOutput
@@ -613,6 +615,7 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
     if (sh.output == SceneOutput::Motion) vkey ^= kMotionSalt;
     if (sh.metal || sh.lens) vkey ^= kGoldSalt;
     if (sh.sky) vkey ^= kSkySalt;
+    if (sh.lights) vkey ^= kLightsSalt;
     if (!sh.prog) vkey = Hash(&sh.fk, sizeof(sh.fk), vkey);
     return vkey;
 }
@@ -622,6 +625,7 @@ std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh
         std::string src = VertexProgramHlsl(s.vs->program, a.regs, a.decode);
         if (sh.metal || sh.lens) src = gold::VertexHlsl(std::move(src));
         if (sh.sky) src = sky::VertexHlsl(std::move(src));
+        if (sh.lights) src = lights::VertexHlsl(std::move(src), sh.lights);
         if (sh.output == SceneOutput::Motion) return MotionVertexHlsl(std::move(src));
         return sh.sprite ? SpriteSizeHlsl(std::move(src)) : src;
     }
@@ -714,13 +718,14 @@ std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
     if (sh.paint) src = paint::PixelHlsl(std::move(src), paint::Look(sh.paint));
     if (sh.lens) src = glass::LensPixelHlsl(std::move(src), sh.lens);
     if (sh.sky) src = sky::PixelHlsl(std::move(src), sh.sky);
+    if (sh.lights) src = lights::PixelHlsl(std::move(src));
     return ScenePixelHlsl(std::move(src), sh.output);
 }
 
 uint64_t PixelShaderKey(const PixelKey& pk, const DrawShaders& sh) {
     return Hash(&pk, sizeof(pk)) ^ kSceneOutputSalt * uint64_t(sh.output) ^ (sh.film ? kFilmSalt : 0) ^
            kGoldSalt * sh.metal ^ (sh.glass ? kGlassSalt : 0) ^ sh.lens * kLensSalt ^
-           sh.paint * kPaintSalt ^ sh.sky * kSkySalt;
+           sh.paint * kPaintSalt ^ sh.sky * kSkySalt ^ (sh.lights ? kLightsSalt : 0);
 }
 
 std::string InsertReversedClip(std::string s) {

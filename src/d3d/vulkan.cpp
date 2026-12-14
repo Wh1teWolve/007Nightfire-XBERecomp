@@ -44,6 +44,7 @@
 #include "d3d/glass.h"
 #include "d3d/sky.h"
 #include "d3d/gold.h"
+#include "d3d/dynamic_lights.h"
 #include "d3d/paint.h"
 #include "d3d/surfaces.h"
 #include "d3d/wide_box.h"
@@ -2775,6 +2776,7 @@ bool VulkanBackend::UploadConstants(const State& s, const DrawShaders& sh, const
         FillTransformConstants(s, size, c);
         FillLightConstants(s, sh.fk, c);
     }
+    if (sh.lights) lights::FillConstants(s, sh.lights, &c.lt[0][0]);
     // a motion draw's take last frame's after them
     constexpr size_t kBank = sizeof(s.vsc);
     bool motion = sh.output == SceneOutput::Motion;
@@ -3002,7 +3004,8 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     sh.lens = bound_rt_ ? glass::Lens(s, a, stages.surface) : 0;
     if ((sh.metal || sh.glass || sh.lens) && !BindRoom(s, stages)) return;
     sh.sky = bound_rt_ ? sky::Part(s, a, stages.surface) : 0;
-    if (sh.metal || sh.lens || sh.sky) {
+    sh.lights = bound_rt_ ? lights::Lit(s, a, bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_) : 0;
+    if (sh.metal || sh.lens || sh.sky || sh.lights) {
         sh.vkey = VertexKey(s, a, sh);
         EnsureVertexShader(s, a, sh);
     }

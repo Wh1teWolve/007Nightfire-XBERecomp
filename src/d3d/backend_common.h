@@ -177,6 +177,7 @@ struct DrawShaders {
     bool glass = false;            // what a scope's glass reflects (glass.h)
     uint32_t lens = 0;             // a gun with the glass of its scope, the kind of its texture (glass.h)
     uint32_t sky = 0;              // a part of the space mission's sky: sky::Part's (sky.h)
+    uint32_t lights = 0;           // moving lights at each pixel: lights::Lit's (dynamic_lights.h)
     bool film = false;             // reads a film's picture, enlarged by FilmHlsl
     SceneOutput output = SceneOutput::None;
     const float* last = nullptr;  // SceneOutput::Motion: last frame's vertex constants of the draw it matched

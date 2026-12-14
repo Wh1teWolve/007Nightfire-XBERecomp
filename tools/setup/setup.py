@@ -67,7 +67,7 @@ def steps(args, assets):
         Step("wheel", "extras", "Icons for the weapon wheel", 2, "1" + guns, [tool("wheel_icons", "game", "game_icons.py"), "--assets", assets]),
         Step("custom", "pc", "What your own maps are made with", 1, "1", [tool("pc_maps", "custom.py"), "--setup", pc, "--assets", assets]),
         Step("maps", "maps", "The PC version's maps", 20, "1", content + ["--only", "maps", "--missing"], r"^map \w+", 12),
-        Step("hd", "hd", "HD textures", 25, "2" + ("+maps" if has["maps"] else ""),
+        Step("hd", "hd", "HD textures", 25, "3" + ("+maps" if has["maps"] else ""),
              [tool("hd_textures", "make_pack.py"), "--assets", assets, "--esrgan", ESRGAN] + (["--maps", maps] if has["maps"] else []),
              r"^(\d+) of (\d+) done"),
         Step("famas_hd", "hd", "HD textures for the FAMAS", 0.5, "1",

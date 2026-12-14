@@ -1,11 +1,15 @@
 // Reflections on ice, ambient occlusion and contact shadows go in once a view's opaque passes are drawn (0x8CFA0): the
 // sky, the world's opaque lists, the cars and the people are lit and in the depth buffer, and the world's alpha list
 // (0xC8370), the effects and the HUD land on top.
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 
 #include "common/heat_haze.h"
 #include "common/options.h"
+#include "d3d/dynamic_lights.h"
 #include "d3d/occlusion.h"
 #include "xdk/hle.h"
 
@@ -33,6 +37,24 @@ constexpr uint32_t kFogTableMode = 0x17579C;
 constexpr uint32_t kFogStart = 0x1757A0;
 constexpr uint32_t kFogEnd = 0x1757A4;
 constexpr uint32_t kFogLinear = 3;  // D3DFOG_LINEAR
+
+constexpr uint32_t kMissionName = 0x244084;
+constexpr char kAlpineEscape[] = "snow1a_mis3";
+constexpr uint32_t kVehicles = 0x234E40;  // pointers to the first and past the last of a list, the player's first
+constexpr uint32_t kVehiclesEnd = 0x234E44;
+constexpr uint32_t kVehicleBody = 0x4A;  // its number
+constexpr uint32_t kVehicleDrawn = 0x4C;
+constexpr uint32_t kVehicleDriven = 0x3FF;  // byte: 0 once its driver is gone or it is a wreck
+constexpr uint32_t kDrawnHeadlights = 0x26C;  // of its switches, a float: its lamps and their glare show
+constexpr uint32_t kBodies = 0x233FF0;
+constexpr uint32_t kBodiesMoved = 4;
+constexpr uint32_t kBodiesBefore = 0x1C;
+constexpr uint32_t kBodiesNow = 0x28;
+constexpr uint32_t kBodySize = 0x80;
+constexpr uint32_t kBodyPlace = 0x10;
+constexpr uint32_t kBodyTurn = 0x5C;  // pointer to its matrix
+constexpr uint32_t kTurnAhead = 0x20;
+constexpr uint32_t kGlowDistance = 0x191B58;  // 14
 
 using Params = std::array<float, gpu::kOcclusionMostParams>;
 
@@ -127,6 +149,64 @@ void ApplyIce(uint32_t camera) {
     d3d::Occlusion(p.data(), gpu::kOcclusionRects + 3);
 }
 
+// a beam from a vehicle's front, where it is in the game's list of bodies
+bool BeamOf(uint32_t vehicle, gpu::lights::Beam& beam, float place[3]) {
+    constexpr float kFront = 1.5f;
+    uint32_t bodies = R32(kBodies + (G<uint8_t>(kBodies + kBodiesMoved) ? kBodiesNow : kBodiesBefore));  // as 0xB2700
+    uint32_t body = bodies + uint32_t(int32_t(G<int16_t>(vehicle + kVehicleBody))) * kBodySize;
+    uint32_t turn = R32(body + kBodyTurn);
+    if (!turn) return false;
+    for (uint32_t i = 0; i < 3; i++) {
+        place[i] = G<float>(body + kBodyPlace + i * 4);
+        beam.ahead[i] = G<float>(turn + kTurnAhead + i * 4);
+        beam.at[i] = place[i] + beam.ahead[i] * kFront;
+    }
+    return true;
+}
+
+bool HeadlightsOn(uint32_t vehicle) {
+    uint32_t drawn = R32(vehicle + kVehicleDrawn);
+    return drawn && G<uint8_t>(vehicle + kVehicleDriven) && G<float>(drawn + kDrawnHeadlights) > 0;
+}
+
+// The game ends each view by setting next frame's glow for the headlights of the player's vehicle (0x8CE50), and gives
+// the others' headlights a glare alone: the renderer is told of a beam for the player's and for the nearest of the
+// others. In Alpine Escape alone: the beams were made for its dark forest, the other missions keep the glow.
+void ShowHeadlights() {
+    using gpu::lights::Beam;
+    constexpr float kFades = 110, kGone = 150;  // meters from the player
+    constexpr uint32_t kMostVehicles = 64;
+    gpu::lights::InVehicle();
+    uint32_t list = R32(kVehicles), end = R32(kVehiclesEnd);
+    if (!list || end <= list || !R32(list) || std::strcmp(&G<char>(kMissionName), kAlpineEscape) != 0) return;
+    Beam own{.strength = 1};
+    float at[3], glow[3];
+    if (!BeamOf(R32(list), own, at)) return;
+    for (int i = 0; i < 3; i++) glow[i] = own.ahead[i] * G<float>(kGlowDistance) + at[i];
+
+    struct Other {
+        float away;
+        Beam beam;
+    };
+    std::array<Other, kMostVehicles> others;
+    size_t count = 0;
+    for (uint32_t v = list + 4; v < end && count < others.size(); v += 4) {
+        Other& o = others[count];
+        o.beam = {.cold = 1};
+        float place[3];
+        if (!R32(v) || !HeadlightsOn(R32(v)) || !BeamOf(R32(v), o.beam, place)) continue;
+        o.away = std::hypot(place[0] - at[0], place[1] - at[1], place[2] - at[2]);
+        o.beam.strength = std::clamp((kGone - o.away) / (kGone - kFades), 0.0f, 1.0f);
+        if (o.beam.strength > 0) count++;
+    }
+    std::sort(others.begin(), others.begin() + count, [](const Other& a, const Other& b) { return a.away < b.away; });
+
+    std::array<Beam, gpu::lights::kBeams> beams{own};
+    count = std::min(count, beams.size() - 1);
+    for (size_t i = 0; i < count; i++) beams[i + 1] = others[i].beam;
+    gpu::lights::Headlights(glow, beams.data(), int(count) + 1);
+}
+
 }  // namespace
 
 // an explosion goes off, thiscall with seven arguments: its kind first, its place's address fourth
@@ -140,6 +220,7 @@ X86_FUNC(sub_000B5D50) {
 
 // at 0x8D04A, after the cars and people and before the world's alpha list; the view in esi
 void DrivingAmbientOcclusion(X86Context& ctx, uint8_t*) {
+    ShowHeadlights();
     uint32_t camera = R32(ctx.esi + kViewCamera);
     if (!camera) return;
     if (LooksBack(camera) || Perspective(camera)) {

@@ -976,6 +976,7 @@ enum RowId {
     kVehicleHudRow,
     kWeaponAutoSwitchRow,
     kSurfaceQualityRow,
+    kDynamicLightingRow,
 };
 
 // in RowId order
@@ -1084,6 +1085,7 @@ constexpr StepFn kSteps[] = {
     StepGroup<game::kVehicleHud>,
     StepToggle<&game::Options::weapon_auto_switch>,
     StepSurfaceQuality,
+    StepToggle<&game::Options::dynamic_lighting>,
 };
 
 bool Held(int id) { return id == kMonitorRow || id == kDisplayModeRow || id == kResolutionRow; }
@@ -1134,6 +1136,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kAoRow, "AMBIENT OCCLUSION"},
     {Kind::Value, kContactShadowsRow, "CONTACT SHADOWS"},
     {Kind::Value, kShotLightsRow, "SHOT AND EXPLOSION LIGHTS"},
+    {Kind::Value, kDynamicLightingRow, "DYNAMIC VEHICLE LIGHTING"},
     {Kind::Value, kBloomRow, "BLOOM"},
     {Kind::Value, kSurfacesRow, "SURFACE EFFECTS"},
     {Kind::Value, kSurfaceQualityRow, "SURFACE QUALITY"},
@@ -1505,6 +1508,7 @@ void RestoreDefaults(int page) {
     game::Opt().steel_shine = game::Options{}.steel_shine;
     game::Opt().glass_shine = game::Options{}.glass_shine;
     game::Opt().shiny_cars = game::Options{}.shiny_cars;
+    game::Opt().dynamic_lighting = game::Options{}.dynamic_lighting;
     game::Opt().heat_haze = game::Options{}.heat_haze;
     game::Opt().better_goggles = game::Options{}.better_goggles;
     game::Opt().gadget_screens = game::Options{}.gadget_screens;

@@ -35,6 +35,13 @@ GRAIN = 0.7
 MISREAD = 24.0  # how far off, out of 255, means it did not see what the picture is
 FRAME = 0xd96d1a591120da72  # the pause menu's frame on foot
 MARGIN = 16  # texels of the picture's other side around it, so that tiles still meet
+# The faces of the box or dome that is the sky. Each is laid once beside a different one, so with its own other side
+# around it the upscaler draws a line along its edges, and the sky shows where its faces meet.
+SKY = re.compile(r"(newsky\d{4}|jsky$|sky\d$|[Mm]oon(_|$))")
+SAME = 4.0  # the most, out of 255, by which the two sides of a picture that goes round differ
+RIM = 3  # texels at such an edge over which the picture becomes the game's own, the same on both faces
+RIM_MARK = b"RIM1"  # in the file, so that skies made before this are made again
+RIM_AT = 32  # where: the first of the header's unused bytes
 
 # blood, flashes, explosions, smoke, sparks and bullet holes: soft shapes seen for a moment, which look wrong sharpened
 EFFECTS = re.compile(r"(Blood|Ruger_Muzz|Laser_muz|muz_quad|n2muz|flash_1|Flash1|burst|Smoke_grenade|Smoke_fire|"
@@ -91,20 +98,55 @@ def spread(rgb, seen, steps):
     return rgb
 
 
-def padded(a):
-    return np.pad(a, ((MARGIN, MARGIN), (MARGIN, MARGIN), (0, 0)), "wrap")
+def ends(t, px):
+    """For the rows and the columns: whether the picture ends at its edges there, or goes on at its other side."""
+    if not SKY.match(t.name):
+        return False, False
+    px = px.astype(np.float32)
+    return np.abs(px[0] - px[-1]).mean() > SAME, np.abs(px[:, 0] - px[:, -1]).mean() > SAME
+
+
+def padded(a, ended):
+    for axis, end in enumerate(ended):
+        around = [(0, 0)] * 3
+        around[axis] = MARGIN, MARGIN
+        a = np.pad(a, around, "edge" if end else "wrap")
+    return a
+
+
+def rimmed(big, small, ended):
+    """The enlarged picture with the game's own colours along the edges it ends at, fading into it."""
+    h, w = big.shape[:2]
+    edge = MARGIN * SCALE
+    own = resized(padded(small, ended), w + 2 * edge, h + 2 * edge, Image.BILINEAR)[edge:edge + h, edge:edge + w]
+    share = np.zeros((h, w, 1), np.float32)
+    for axis, side in enumerate((h, w)):
+        if ended[axis]:
+            at = np.arange(side)
+            fade = np.clip(1 - np.minimum(at, side - 1 - at) / (RIM * SCALE), 0, 1)
+            share = np.maximum(share, fade.reshape((-1, 1, 1) if axis == 0 else (1, -1, 1)))
+    return big + (own - big) * share
+
+
+def older(t, path):
+    """Whether a file of a sky is from before its edges were kept."""
+    if not any(ends(t, textures.picture(t))):
+        return False
+    with open(path, "rb") as f:
+        return f.read(RIM_AT + len(RIM_MARK))[RIM_AT:] != RIM_MARK
 
 
 def prepare(t, folder):
     """The pictures the upscaler reads: the colours, and alpha as a grey one when there is any."""
     px = textures.picture(t)
     rgb, alpha = px[..., :3], px[..., 3]
+    ended = ends(t, px)
     if t.fmt == textures.DXT1 and alpha.min() == 0 and alpha.max():
         rgb = spread(rgb, alpha > 0, 8)
-    Image.fromarray(padded(np.rint(rgb).astype(np.uint8))).save(os.path.join(folder, t.stem + ".png"))
+    Image.fromarray(padded(np.rint(rgb).astype(np.uint8), ended)).save(os.path.join(folder, t.stem + ".png"))
     if alpha.min() < 255 and alpha.max() > alpha.min():
         grey = np.repeat(alpha[..., None], 3, -1)
-        Image.fromarray(padded(grey)).save(os.path.join(folder, t.stem + "_a.png"))
+        Image.fromarray(padded(grey, ended)).save(os.path.join(folder, t.stem + "_a.png"))
 
 
 def faithful(big, small):
@@ -139,6 +181,9 @@ def enlarged(t, folder):
         out[..., 3:] = faithful(read("_a.png")[..., :1], px[..., 3:])
     else:
         out[..., 3] = px[0, 0, 3]
+    ended = ends(t, px)
+    if any(ended):
+        out = rimmed(out, np.dstack([rgb, px[..., 3:]]), ended)
     out = signs.redraw(t.stem, px, out)
     h, w = out.shape[:2]
     if max(w, h) > MAX_SIDE:
@@ -147,7 +192,7 @@ def enlarged(t, folder):
     return np.clip(np.rint(out), 0, 255).astype(np.uint8)
 
 
-def dds(rgba):
+def dds(rgba, mark=b""):
     """A BC7 file with every smaller size in it."""
     h, w = rgba.shape[:2]
     levels = []
@@ -159,7 +204,7 @@ def dds(rgba):
             break
         level = resized(level, max(lw // 2, 1), max(lh // 2, 1), Image.BOX)
     flags = 0x1007 | 0x20000 | 0x80000  # caps, sizes, pixel format; mipmap count; bytes in level 0
-    head = struct.pack("<4s7I44x", b"DDS ", 124, flags, h, w, len(levels[0]), 0, len(levels))
+    head = struct.pack("<4s7I44s", b"DDS ", 124, flags, h, w, len(levels[0]), 0, len(levels), mark)
     head += struct.pack("<2I4s5I", 32, 4, b"DX10", 0, 0, 0, 0, 0)
     head += struct.pack("<5I", 0x1000 | 0x400000 | 8, 0, 0, 0, 0)
     head += struct.pack("<5I", 98, 3, 0, 1, 0)  # BC7_UNORM, a 2D texture
@@ -168,7 +213,7 @@ def dds(rgba):
 
 def finish(job):
     t, folder, path = job
-    data = dds(enlarged(t, folder))
+    data = dds(enlarged(t, folder), RIM_MARK if any(ends(t, textures.picture(t))) else b"")
     with open(path + ".part", "wb") as f:  # the game never sees half a file
         f.write(data)
     os.replace(path + ".part", path)
@@ -241,7 +286,7 @@ def main():
     dropped = [p for stem, p in path.items() if stem not in keep and stem not in own and os.path.exists(p)]
     for p in dropped:
         os.remove(p)
-    todo = [t for stem, t in keep.items() if not os.path.exists(path[stem])]
+    todo = [t for stem, t in keep.items() if not os.path.exists(path[stem]) or older(t, path[stem])]
     print(f"{len(found)} textures, {len(todo)} to make, {len(dropped)} taken out")
     with ProcessPoolExecutor(args.jobs) as pool:
         make(todo, os.path.abspath(args.esrgan), path, pool)

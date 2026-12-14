@@ -47,6 +47,11 @@ constexpr float kRightSide = 1.0f;
 // the HUD (0x23F44C), its pieces' layouts as 0xDAB50 moves them out on a widescreen display: x first
 constexpr uint32_t kHud = 0x23F44C;
 constexpr uint32_t kRightPieces[] = {0x24, 0x28, 0x84, 0x88, 0x8C, 0x90, 0x94, 0x98, 0x9C};  // ammo panel, gadgets
+// the box of a gadget just used, a layout for each of the six: y second
+constexpr uint32_t kGadgetFirst = 0x88;
+constexpr uint32_t kGadgetEnd = 0xA0;
+constexpr uint32_t kLayoutY = 0x4;
+constexpr float kGadgetRaise = 12.0f;  // of the HUD's 480 lines: clear of the missiles drawn over the ammo (DrawVehicleAmmo)
 constexpr uint32_t kLeftFirst = 0x2C;  // the health ring's pieces and border
 constexpr uint32_t kLeftEnd = 0x6C;
 constexpr uint32_t kStatusFirst = 0xAC;  // the status message's backs, widened both ways
@@ -128,7 +133,11 @@ void game::FollowOutputAspect() {
 X86_EXTERN_FUNC(__imp__sub_000DAB50);
 X86_FUNC(sub_000DAB50) {
     game::FollowOutputAspect();
+    uint32_t hud = ctx.ecx;
     __imp__sub_000DAB50(ctx, base);
+    for (uint32_t piece = kGadgetFirst; piece < kGadgetEnd; piece += 4) {
+        if (uint32_t layout = R32(hud + piece)) G<float>(layout + kLayoutY) -= kGadgetRaise;
+    }
     uint32_t display = R32(kDisplay);
     if (display) LatchHudLayout(display);
 }

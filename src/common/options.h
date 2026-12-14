@@ -170,6 +170,7 @@ struct Options {
     bool steel_shine = true;  // the other guns' steel mirrors it faintly
     bool glass_shine = true;  // a level's windows and glass walls mirror the room faintly
     bool shiny_cars = true;  // the driving missions' cars and ice mirror what is round them (src/d3d/paint.h)
+    bool dynamic_lighting = true;  // the driving missions' moving lights, at each pixel (src/d3d/dynamic_lights.h)
     bool heat_haze = true;  // the air shimmers over fire and hot barrels
     bool better_goggles = true;  // night vision and infrared have grain, glow and a lens's edge
     bool scope_glass = true;  // a sniper scope's glass reflects (src/d3d/glass_hlsl.h), and the Micro-Camera's new view

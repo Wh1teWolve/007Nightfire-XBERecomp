@@ -8,6 +8,7 @@
 #include <map>
 #include <utility>
 
+#include "driving/crosshair.h"
 #include "driving/picture.h"
 #include "driving/prompts.h"
 #include "kernel/memory.h"
@@ -38,6 +39,7 @@ constexpr uint32_t kImageSheet = 0x4C;
 constexpr float kMiddleRoom = 1;  // texels: the game's middle ring is cut off by its image's sides, ours has room
 constexpr float kImageInset = 1.0f / 512;  // 0x193E34: what the draw leaves out of each side
 constexpr float kSheet = 256;
+constexpr uint32_t kArguments = 4;  // the image draw's
 
 struct Area {
     float x0, y0, x1, y1;  // texels of the sheet
@@ -94,6 +96,7 @@ X86_EXTERN_FUNC(__imp__sub_000D69A0);
 X86_FUNC(sub_000D69A0) {
     if (driving::DrawKeyPicture(ctx, base)) return;
     uint32_t renderer = ctx.ecx, hud = R32(kHud), image = R32(ctx.esp + 12);
+    if (driving::DrawCrosshair(ctx, renderer, image)) return kernel::Return(ctx, 0, kArguments);
     uint32_t kind = 0;
     for (uint32_t k : {kDialMark, kRingQuarter, kMiddleRing}) {
         if (hud && image && R32(hud + k) == image) kind = k;

@@ -490,6 +490,7 @@ const app::GameInfo app::kGame = {
                 {"steel_shine", &game::Opt().steel_shine, nullptr},
                 {"glass_shine", &game::Opt().glass_shine, nullptr},
                 {"shiny_cars", &game::Opt().shiny_cars, nullptr},
+                {"dynamic_lighting", &game::Opt().dynamic_lighting, nullptr},
                 {"heat_haze", &game::Opt().heat_haze, nullptr},
                 {"better_goggles", &game::Opt().better_goggles, nullptr},
                 {"scope_glass", &game::Opt().scope_glass, nullptr},

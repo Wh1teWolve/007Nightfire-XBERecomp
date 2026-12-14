@@ -4,7 +4,7 @@
 // or be a race, and all five take the armour, shots and speed that the game has as button cheats in their pause menu.
 // Here a page asks, each time the menus start one: from the mission list (0x86708) and for a new codename (0x7CD50).
 // The start waits for the answer and then goes on as the game has it, at the difficulty it has.
-// src/driving/paris_drive.cpp and cheats.cpp put the answer to use. The mission list tells which missions have more.
+// src/driving/paris_drive.cpp and cheats.cpp put the answer to use.
 // The page has a row for each version, and one that opens the modifiers below it. It is made as cheats_screen.cpp makes
 // its: its list holds no text, only which row is selected, and each row's texts are widgets of their own over it.
 #include "common/save_keep.h"
@@ -34,7 +34,6 @@ using kernel::R32;
 using namespace game::widgets;
 
 constexpr uint32_t kPageId = 0x40000074;  // past the game's own, the achievements', the cheats', the LAN's and the bots'
-constexpr uint32_t kMissionPage = 0x4000001C;
 
 // menu records, one a player
 constexpr uint32_t kRecords = 0x25F1D0;
@@ -93,7 +92,6 @@ constexpr uint32_t kCodenameState = 0x17D544;
 constexpr uint32_t kStartsMission = 2;
 
 constexpr uint32_t kListId = 0x10000A50;
-constexpr uint32_t kHintId = 0x10000A51;  // on the mission list's page
 constexpr uint32_t kLogo = 0x0300016D;
 constexpr uint32_t kCorner = 0x0300014C;
 constexpr uint32_t kSuvPicture = 0x03000193, kArmourPicture = 0x0300009E;
@@ -112,10 +110,8 @@ constexpr int kTextTall = 17;
 constexpr int kValueX = 212, kValueWide = 160;  // a row's value, for a modifier between its arrows
 constexpr int kArrow = 10;
 constexpr int kSideX = 450, kBig = 140;
-// the mission list's hint, between the missions and the text on the one chosen
-constexpr int kHintX = 306, kHintY = 291, kHintWide = 284, kHintTall = 21;
 
-constexpr uint32_t kWhite = 0x7F7F7FFF, kGold = 0x7F6234FF, kDim = 0x4C4238FF;
+constexpr uint32_t kWhite = 0x7F7F7FFF, kDim = 0x4C4238FF;
 
 // a version of a mission
 struct Way {
@@ -139,15 +135,14 @@ struct Mission {
     uint32_t level;  // its low byte the number Driving.xbe knows it by
     const Way* ways;
     int count;
-    const char* hint;
 };
 constexpr uint32_t kParis = 0x09000001;
 constexpr Mission kDriven[] = {
-    {kParis, kParisWays, int(std::size(kParisWays)), "Assisted or manual, and modifiers"},
-    {0x09000005, kAsItIs, 1, "Modifiers to choose from"},
-    {0x09000006, kVanquishWays, int(std::size(kVanquishWays)), "SUV, bonus race and modifiers"},
-    {0x09000002, kAsItIs, 1, "Modifiers to choose from"},
-    {0x09000003, kAsItIs, 1, "Modifiers to choose from"},
+    {kParis, kParisWays, int(std::size(kParisWays))},
+    {0x09000005, kAsItIs, 1},
+    {0x09000006, kVanquishWays, int(std::size(kVanquishWays))},
+    {0x09000002, kAsItIs, 1},
+    {0x09000003, kAsItIs, 1},
 };
 
 struct Modifier {
@@ -192,7 +187,6 @@ Waiting g_waiting;
 bool g_answered = false;  // the start runs, with nothing more to ask
 
 enum Slot { kTitle, kSubtitle, kLegend, kNote, kNames, kValues = kNames + kRows, kSlots = kValues + kRows };
-constexpr int kHintText = kSlots;
 struct Text {
     uint32_t widget = 0;
     uint32_t colour = 0;
@@ -212,18 +206,12 @@ struct Screen {
     bool stale = true;
 };
 Screen g_screen;
-struct Hint {
-    uint32_t page = 0, wheel = 0, wheel_id = 0;  // the wheel of missions, which tells of each change
-    uint32_t text = 0, card = 0;
-    const char* shown = nullptr;
-};
-Hint g_hint;
-save::Keep g_keep{g_waiting, g_screen, g_hint};
+save::Keep g_keep{g_waiting, g_screen};
 
 constexpr uint32_t kMaxText = 200;
 
 uint32_t PutText(int slot, const std::string& text) {
-    static const uint32_t base = mem::AllocSystem(kMaxText * uint32_t(kSlots + 1));
+    static const uint32_t base = mem::AllocSystem(kMaxText * uint32_t(kSlots));
     uint32_t at = base + uint32_t(slot) * kMaxText;
     size_t length = std::min<size_t>(text.size(), kMaxText - 1);
     std::memcpy(kernel::HostPtr(at), text.data(), length);
@@ -530,25 +518,6 @@ void KeepColours(X86Context& ctx) {
         if (t.widget) Colour(ctx, t.widget, t.colour);
 }
 
-// on the mission list, which ways to play the chosen mission has
-void ShowHint(X86Context& ctx, uint32_t record, uint32_t page) {
-    Hint& h = g_hint;
-    if (h.page != page || !h.text || R32(h.text + kId) != kHintId) {
-        h = {page, h.wheel, h.wheel_id};
-        h.card = MakeImage(ctx, record, kPlainId, {kHintX, kHintY, kHintWide, kHintTall, 27}, nullptr);
-        h.text = MakeText(ctx, record, kHintId, {kHintX, kHintY + 2, kHintWide, kTextTall, 26}, PutText(kHintText, " "), true);
-        Colour(ctx, h.text, kGold);
-    }
-    uint32_t wheel = h.wheel;
-    uint32_t row = wheel && R32(wheel + kId) == h.wheel_id ? Post(ctx, wheel, kPickedRow) & 0xFF : kMissionCount;
-    const Mission* mission = DrivenAt(row);
-    const char* hint = mission && MissionOpen(row) ? mission->hint : nullptr;
-    if (hint == h.shown) return;
-    h.shown = hint;
-    Post(ctx, h.text, kSetLabel, PutText(kHintText, hint ? game::GameText(hint) : " "));
-    ShowPicture(ctx, h.card, hint ? game::RowCard(kHintWide, kHintTall, false) : nullptr);
-}
-
 bool Up(uint32_t page) { return page && page == g_screen.page && R32(page + kId) == kPageId; }
 
 }  // namespace
@@ -567,7 +536,6 @@ int game::DrivingRowAt(uint32_t list, int y) { return DrivingStartList(list) ? R
 
 void game::UpdateDrivingStart(X86Context& ctx, uint32_t record, bool input) {
     uint32_t page = R32(record + kRecordPage);
-    if (page && R32(page + kId) == kMissionPage) ShowHint(ctx, record, page);
     if (!input || g_waiting.start == Start::None || record != kRecords + g_waiting.player * kRecordSize) return;
     if (!g_waiting.shown) {
         if (!Open(ctx, record)) Go(ctx);
@@ -620,8 +588,6 @@ void game::PickDrivingStart(X86Context& ctx, uint32_t page, uint32_t widget) {
 X86_EXTERN_FUNC(__imp__sub_00086690);
 X86_FUNC(sub_00086690) {
     auto arg = [&](uint32_t i) { return R32(ctx.esp + 4 + i * 4); };
-    g_hint.wheel = arg(1);
-    g_hint.wheel_id = arg(2);
     if (arg(3) == kPressed && !g_answered) {
         uint32_t row = Post(ctx, arg(1), kPickedRow) & 0xFF;
         if (DrivenAt(row) && MissionOpen(row)) {
