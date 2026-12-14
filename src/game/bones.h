@@ -80,6 +80,10 @@ struct Hit {
 inline constexpr uint32_t kFloorPasses = 0x0C;  // a player's floor
 inline constexpr uint32_t kLevelOnly = 0x90;    // past objects and the rooms' furnishings
 Hit Ray(X86Context& ctx, uint32_t object, V a, V b, uint32_t passes = kFloorPasses);
+// the same from a room of the level, past no object
+Hit RayFrom(X86Context& ctx, uint32_t room, V a, V b, uint32_t passes);
+// the room of the level a place is in, 0 for none
+uint32_t RoomAt(X86Context& ctx, V at);
 
 // true for an instance with the human skeleton; parents has a byte a bone, kNoParent in its low 7 bits for none
 bool Human(uint32_t instance, uint32_t& parents);

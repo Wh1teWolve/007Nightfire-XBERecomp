@@ -1,3 +1,4 @@
+#include "game/cutscene_fade.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -60,6 +61,9 @@ void HideWaiting(uint32_t cutscene) {
 X86_EXTERN_FUNC(__imp__sub_000C36D0);
 X86_FUNC(sub_000C36D0) {
     uint32_t cutscene = R32(ctx.esp + 4);
+    bool fading = game::CutsceneCameraFades();
     __imp__sub_000C36D0(ctx, base);
-    if (cutscene) HideWaiting(cutscene);
+    if (!cutscene) return;
+    HideWaiting(cutscene);
+    game::FadeCutscene(cutscene, fading);
 }

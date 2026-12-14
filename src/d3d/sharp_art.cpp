@@ -24,6 +24,7 @@
 #include "d3d/button_art.h"
 #include "d3d/icon_art.h"
 #include "d3d/menu_font.h"
+#include "d3d/menu_frame.h"
 #include "gpu/shaders.h"
 
 namespace gpu::sharp {
@@ -745,15 +746,21 @@ bool ReadSheet(uint64_t key, uint32_t width, uint32_t height, Image& out) {
 Image Make(const Job& job) {
     Image out;
     Picture texels;
-    if (MenuPicture(job.d, job.menus) && !ButtonAtlas(job.d, job.bytes)) return out;
+    // the one menu picture that has a sharp copy, in a mission: the frame round the pause menu
+    bool frame = job.enlarge && !job.menus && FrameSize(job.d);
+    if (!frame && MenuPicture(job.d, job.menus) && !ButtonAtlas(job.d, job.bytes)) return out;
     if (AmmoSheet(job) || !Decode(job, texels)) return out;
     bool titles = Letters(job.d) && TitleLetters(texels.px);
-    uint32_t scale = titles ? kFontScale : Scale(job.d);
+    uint32_t scale = titles ? kFontScale : frame ? kPictureScale : Scale(job.d);
     Picture p;
-    if (job.enlarge) {
+    if (frame) {
+        p = {texels.w * scale, texels.h * scale, std::vector<uint32_t>(texels.px.size() * scale * scale)};
+        if (!DrawFrame(job.d, job.bytes, scale, p.px)) return out;
+    } else if (job.enlarge) {
         p = Font(job.d) || titles ? EnlargeFont(texels, scale) : Enlarge(texels, scale);
         if (Letters(job.d)) DrawLetters(texels.px, texels.w, scale, p.px);
         DrawIcon(job.d, job.bytes, texels.px, scale, p.px);
+        DrawFrame(job.d, job.bytes, scale, p.px);
         if (WheelSheet(job)) {
             DrawWheel(texels, scale, p);
             Keep(texels, kRounds, scale, p);
@@ -837,7 +844,8 @@ bool Wanted(const State& s, const TextureDesc& d, const FormatInfo& fi, const Co
     // letters don't wait: no film is drawn from a sheet of that shape
     if (copy.settled || (!Letters(d) && frame < copy.changed + kStillFrames)) return false;
     if (!game::Opt().sharp_art && !(game::Opt().xbox_buttons && ButtonAtlasSize(d))) return false;
-    if (MenuPicture(d, g_menus) && !ButtonAtlasSize(d)) return false;
+    bool menu_frame = game::Opt().sharp_art && !g_menus && FrameSize(d);
+    if (!menu_frame && MenuPicture(d, g_menus) && !ButtonAtlasSize(d)) return false;
     if (d.cube || d.depth > 1 || fi.depth || (d.linear && d.format != kLinA8)) return false;
     if (std::min(d.width, d.height) < kSmallest || std::max(d.width, d.height) > kLargest) return false;
     if (fi.host != Host::BGRA8 && fi.host != Host::BC1 && fi.host != Host::BC2 && fi.host != Host::BC3) return false;

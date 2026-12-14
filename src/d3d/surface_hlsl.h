@@ -6,10 +6,12 @@
 // more[0..2]: the view to the world, rows; [3]: seconds, then water, reflections and bumps on or off; [4]: none
 // without snow, else 1 and how far off the flakes start, then flakes, wetness, prints; [5]: how far the flakes have come (metres), their brightness; [6] on: kSurfaceLights
 // lights, two each (place in the view and reach, colour). prints: the footprints as occlusion.h has them
+// Each quality (SURFACE QUALITY, kSurfaceEntries) is an entry of its own, so that its loops are as short as they can be.
 namespace gpu {
 
 inline constexpr const char* kSurfaceHlsl = R"(
 static const int kWater = 1, kIce = 2, kPolished = 3, kSnow = 4, kGround = 5, kStone = 6, kMetal = 7;
+static const int kLow = 0, kMedium = 1, kHigh = 2;
 static const int kLightsAt = 6, kLights = 6, kPrintCells = 32;
 float Luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 int2 Within(float2 px) { return clamp(int2(px), int2(vp.xy), int2(vp.xy + vp.zw) - 1); }
@@ -41,40 +43,45 @@ float Noise(float2 x) {
 // a pixel's dither, apart from its neighbours'
 float Dither(float2 px) { return frac(52.9829189 * frac(dot(px, float2(0.06711056, 0.00583715)))); }
 
-// the scene where a ray from c along r meets it, and how surely: 0 missed, 1 met
-float March(float3 c, float3 r, float2 px, int steps, out float3 hit) {
+// the scene where a ray from c along r meets it, and how surely: 0 missed, 1 met. most: the steps at high quality; with
+// fewer, longer ones each pixel starts its own way along the first, else the steps show as bands
+float March(float3 c, float3 r, float2 px, int q, int most, out float3 hit) {
+    static const int kShare[3] = {4, 2, 1}, kHalvings[3] = {4, 4, 5};
     hit = 0;
-    float len = max(c.z, 1.5) * 1.6 / steps, t = len * 0.9;
+    int steps = most / kShare[q];
+    float grow = q == kHigh ? 1.07 : q == kMedium ? 1.145 : 1.31;  // the same reach
+    float len = max(c.z, 1.5) * 1.6 / most * (q == kHigh ? 1 : q == kMedium ? 2.07 : 4.45);
+    float t = len * (q == kHigh ? 0.9 : 0.4 + 0.6 * Dither(px));
     for (int i = 0; i < steps; i++) {
         float3 at = c + r * t;
         if (at.z < c.z * 0.02) return 0;
-        float2 q = ToPixel(at);
-        if (Outside(q)) return 0;
-        float over = at.z - View(q).z;
+        float2 p = ToPixel(at);
+        if (Outside(p)) return 0;
+        float over = at.z - View(p).z;
         if (over > 0.01 * t && over < at.z * 0.05 + len) {
             float a = t - len, b = t;
-            for (int k = 0; k < 5; k++) {
+            for (int k = 0; k < kHalvings[q]; k++) {
                 float mid = (a + b) * 0.5;
                 float3 m = c + r * mid;
                 if (m.z - View(ToPixel(m)).z > 0) b = mid;
                 else a = mid;
             }
-            q = ToPixel(c + r * b);
-            float there = View(q).z;
+            p = ToPixel(c + r * b);
+            float there = View(p).z;
             // the gun and hands are not in the room
             if (there < 0.7) return 0;
             // the edge of something the ray goes on behind
             if ((c + r * b).z - there > 0.02 * there) {
                 t += len;
-                len *= 1.07;
+                len *= grow;
                 continue;
             }
-            float2 edge = min(ToUv(q), 1 - ToUv(q));
-            hit = SceneAt(q);
+            float2 edge = min(ToUv(p), 1 - ToUv(p));
+            hit = SceneAt(p);
             return saturate(min(edge.x, edge.y) * 10) * (1 - 0.6 * float(i) / steps);
         }
         t += len;
-        len *= 1.07;
+        len *= grow;
     }
     return 0;
 }
@@ -103,7 +110,7 @@ float Edge(float2 px, float3 c) {
 }
 
 // waves, the ground under it bent and darkened with depth, the room's reflection, the lamps' glints and foam
-float3 Water(float2 px, float3 c, float3 col, float3 up) {
+float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
     static const float kTurn = 0.0104719755;  // a whole cycle over the clock's 600 seconds
     static const float2 kWay[8] = {float2(0.96, 0.28), float2(-0.37, 0.93), float2(0.71, -0.71), float2(-0.98, -0.2),
                                    float2(0.24, -0.97), float2(0.53, 0.85), float2(-0.8, 0.6), float2(0.9, -0.44)};
@@ -114,7 +121,7 @@ float3 Water(float2 px, float3 c, float3 col, float3 up) {
     float3 v = normalize(c);
     float facing = saturate(dot(-v, up)), time = more[3].x;
     float2 slope = 0;
-    for (int k = 0; k < 8; k++) {
+    for (int k = 0; k < (quality == kLow ? 5 : 8); k++) {
         slope += kWay[k] * kOften[k] * kHigh[k] * cos(dot(q, kWay[k]) * kOften[k] + time * kTurn * kFast[k] + k * 1.7);
     }
     slope *= lerp(0.45, 1, facing) / (1 + c.z * 0.02);
@@ -137,7 +144,7 @@ float3 Water(float2 px, float3 c, float3 col, float3 up) {
     body = lerp(body, max(col, body), 0.45);
 
     float3 r = reflect(v, n), hit;
-    float met = March(c, r, px, 40, hit);
+    float met = March(c, r, px, quality, 40, hit);
     float3 sky = (SceneAt(vp.xy + vp.zw * float2(0.5, 0.08)) + SceneAt(vp.xy + vp.zw * float2(0.2, 0.15)) +
                   SceneAt(vp.xy + vp.zw * float2(0.8, 0.15))) * 0.2 + deep * 0.5;
     float fresnel = saturate(0.1 + 0.9 * pow(1 - saturate(dot(-v, n)), 3));
@@ -146,10 +153,14 @@ float3 Water(float2 px, float3 c, float3 col, float3 up) {
     sum /= 1 + max(Luma(sum) - 0.85, 0);
 
     float wide = 0.4 * vp.w * 0.5 / (proj.y * c.z), nearest = 1, turn = Dither(px) * 0.785;
-    for (int i = 0; i < 8; i++) {
-        float2 way = float2(cos(i * 0.785398 + turn), sin(i * 0.785398 + turn) * max(facing, 0.3)) * wide;
-        for (int j = 1; j <= 5; j++) {
-            if (j / 5.0 < nearest && Edge(px + way * (j / 5.0), c) > 0) nearest = j / 5.0 - 0.1;
+    static const int kWays[3] = {4, 8, 8};
+    static const float kOut[3] = {2, 3, 5};
+    float apart = 6.2831853 / kWays[quality], out_in = kOut[quality];
+    turn *= apart / 0.785398;
+    for (int i = 0; i < kWays[quality]; i++) {
+        float2 way = float2(cos(i * apart + turn), sin(i * apart + turn) * max(facing, 0.3)) * wide;
+        for (int j = 1; j <= kOut[quality]; j++) {
+            if (j / out_in < nearest && Edge(px + way * (j / out_in), c) > 0) nearest = j / out_in - 0.5 / out_in;
         }
     }
     float band = 1 - smoothstep(0, 1, nearest);
@@ -160,24 +171,22 @@ float3 Water(float2 px, float3 c, float3 col, float3 up) {
 }
 
 // the surface's slope changed by its own picture, darker parts lower, and a fine grain up close
-float3 Bumped(float2 px, float3 c, float3 n, int kind, float3 col) {
-    float3 x = View(px + float2(1, 0)) - View(px - float2(1, 0));
-    float3 y = View(px + float2(0, 1)) - View(px - float2(0, 1));
+float3 Bumped(float2 px, float3 c, float3 n, float3 x, float3 y, int kind, int q) {
     float most = 0.04 * c.z;
     if (abs(x.z) > most * 4 || abs(y.z) > most * 4) return n;
     static const float kRise[8] = {0, 0, 0.0006, 0.0008, 0.002, 0.004, 0.005, 0.0025};
     float2 rise = float2(log(Luma(SceneAt(px + float2(1, 0))) + 0.03) - log(Luma(SceneAt(px - float2(1, 0))) + 0.03),
                          log(Luma(SceneAt(px + float2(0, 1))) + 0.03) - log(Luma(SceneAt(px - float2(0, 1))) + 0.03));
     rise = clamp(rise, -0.5, 0.5) * kRise[kind];
-    if (kind >= kSnow && kind != kMetal && c.z < 6) {
+    if (q != kLow && kind >= kSnow && kind != kMetal && c.z < 6) {
         float3 w = World(c), wn = abs(float3(dot(more[0].xyz, n), dot(more[1].xyz, n), dot(more[2].xyz, n)));
         float3 wx = World(c + x) - w, wy = World(c + y) - w;
         int skip = wn.y > 0.6 ? 1 : wn.x > wn.z ? 0 : 2;
         float2 at = skip == 1 ? w.xz : skip == 0 ? w.yz : w.xy;
         float2 ax = skip == 1 ? wx.xz : skip == 0 ? wx.yz : wx.xy, ay = skip == 1 ? wy.xz : skip == 0 ? wy.yz : wy.xy;
-        float here = Noise(at * 90) + Noise(at * 37) * 1.5;
-        rise += (float2(Noise((at + ax) * 90) + Noise((at + ax) * 37) * 1.5,
-                        Noise((at + ay) * 90) + Noise((at + ay) * 37) * 1.5) - here) * 0.0016 * saturate(2 - c.z / 3);
+        float3 grain = float3(Noise(at * 90), Noise((at + ax) * 90), Noise((at + ay) * 90));
+        if (q == kHigh) grain += float3(Noise(at * 37), Noise((at + ax) * 37), Noise((at + ay) * 37)) * 1.5;
+        rise += (grain.yz - grain.x) * 0.0016 * saturate(2 - c.z / 3);
     }
     float3 a = cross(y, n), b = cross(n, x);
     float size = dot(x, a);
@@ -187,14 +196,19 @@ float3 Bumped(float2 px, float3 c, float3 n, int kind, float3 col) {
     return normalize(n - tilt);
 }
 
-float3 Lit(float3 c, float3 flat_n, float3 n, int kind, float3 col) {
+// the share of a metal's shine it keeps: floors, steps and gratings are trodden dull, walls and pipes keep all of it
+float Shiny(int kind, float3 n, float3 up) { return kind == kMetal ? 1 - smoothstep(0.5, 0.7, dot(n, up)) : 1; }
+
+float3 Lit(float3 c, float3 flat_n, float3 n, int kind, float shiny, float3 col) {
+    static const float kDullShine = 10, kDullGloss = 0.08;  // of a metal floor: broad and faint
     static const float kShine[8] = {0, 0, 60, 70, 12, 10, 18, 45}, kGloss[8] = {0, 0, 0.5, 0.45, 0.12, 0.1, 0.22, 0.6};
     float3 l = ToView(kSun), v = normalize(-c);
+    float tight = lerp(kDullShine, kShine[kind], shiny), gloss = lerp(kDullGloss, kGloss[kind], shiny);
     float was = 0.6 * saturate(dot(flat_n, l)) + 0.4 * saturate(dot(flat_n, v)) + 0.15;
     float now = 0.6 * saturate(dot(n, l)) + 0.4 * saturate(dot(n, v)) + 0.15;
-    float shine = pow(saturate(dot(n, normalize(l + v))), kShine[kind]) + 0.5 * pow(saturate(dot(n, v)), kShine[kind] * 2);
-    float flat_shine = 0.5 * pow(saturate(dot(flat_n, v)), kShine[kind] * 2);
-    return col * clamp(now / was, 0.45, 1.8) + col * max(shine - flat_shine * 0.6, 0) * kGloss[kind];
+    float shine = pow(saturate(dot(n, normalize(l + v))), tight) + 0.5 * pow(saturate(dot(n, v)), tight * 2);
+    float flat_shine = 0.5 * pow(saturate(dot(flat_n, v)), tight * 2);
+    return col * clamp(now / was, 0.45, 1.8) + col * max(shine - flat_shine * 0.6, 0) * gloss;
 }
 
 // from a print's place to w along one side, both in 1/256 m, the print's in 18 bits
@@ -248,15 +262,18 @@ float Sparkle(float3 w, float3 view_way, float z, float far) {
 }
 
 // the flakes between the eye and the scene: its ray walked through two layers of cells, a flake in each while it snows
-float Flakes(float3 c) {
-    static const float kSide[2] = {1.05, 2.6}, kFrom[2] = {0.4, 7}, kTo[2] = {7, 20};
+float Flakes(float3 c, int q) {
+    static const float kFrom[2] = {0.4, 7};
+    // by quality, then layer: the cells' size, and how far the flakes go
+    static const float kSide[6] = {1.5, 0, 1.3, 3.4, 1.05, 2.6}, kTo[6] = {5, 0, 7, 14, 7, 20};
     float3 eye = float3(more[0].w, more[1].w, more[2].w);
     float far = length(c), clear = 1;
     float3 way = World(c / far) - eye;
     way += (abs(way) < 1e-5) * 2e-5;
     float pixel = 2 * proj.y / vp.w;
-    for (int layer = 0; layer < 2; layer++) {
-        float side = kSide[layer], start = max(kFrom[layer], more[4].x - 1), end = min(far, kTo[layer]);
+    for (int layer = 0; layer < (q == kLow ? 1 : 2); layer++) {
+        float side = kSide[q * 2 + layer], to = kTo[q * 2 + layer];
+        float start = max(kFrom[layer], more[4].x - 1), end = min(far, to);
         if (start >= end) continue;
         float3 from = eye - more[5].xyz * (1 + 0.15 * layer) + float3(17.3, 5.1, 9.7) * layer * side;
         float3 at = from + way * start, cell = floor(at / side);
@@ -274,12 +291,15 @@ float Flakes(float3 c) {
                     float size = 0.01 + 0.01 * own, seen = max(size, along * pixel * 1.5);
                     float a = saturate(1.2 - length(from + way * along - flake) / seen);
                     a *= a * min(1, size * size / (seen * seen) * 4) * saturate(1.15 - along / 20);
+                    if (q != kHigh && layer == (q == kLow ? 0 : 1)) a *= saturate(to - along);
                     clear *= 1 - a * saturate((along - 0.4) * 2);
                 }
             }
-            if (next.x < next.y && next.x < next.z) { t = next.x; next.x += across.x; cell.x += go.x; }
-            else if (next.y < next.z) { t = next.y; next.y += across.y; cell.y += go.y; }
-            else { t = next.z; next.z += across.z; cell.z += go.z; }
+            // on into the nearest cell beside this one, with no branch: pixels side by side go different ways
+            t = min(next.x, min(next.y, next.z));
+            float3 on = next.x < next.y && next.x < next.z ? float3(1, 0, 0) : next.y < next.z ? float3(0, 1, 0) : float3(0, 0, 1);
+            next += across * on;
+            cell += go * on;
         }
     }
     return 1 - clear;
@@ -290,35 +310,40 @@ float4 beneath(float4 pos : SV_Position) : SV_Target {
     return float4(scene.Load(int3(pos.xy, 0)).rgb, Raw(int2(pos.xy)));
 }
 
-float3 Reflected(float2 px, float3 c, float3 n, float3 up, int kind, float wet, float3 col) {
+float3 Reflected(float2 px, float3 c, float3 n, float3 up, int kind, float shiny, float wet, float3 col,
+                 int q) {
     static const float kMirror[8] = {0, 0, 0.6, 0.8, 0, 0.5, 0.5, 0.45};
     if (dot(n, up) < 0.75 && kind != kMetal) return col;
-    float share = kMirror[kind] * (kind == kGround || kind == kStone ? wet : 1);
+    float share = kMirror[kind] * shiny * (kind == kGround || kind == kStone ? wet : 1);
     if (share < 0.01) return col;
     float3 v = normalize(c), hit;
-    float met = March(c, reflect(v, n), px, 32, hit);
+    float met = March(c, reflect(v, n), px, q, 32, hit);
     float fresnel = 0.35 + 0.65 * pow(1 - saturate(dot(-v, n)), 3);
     return lerp(col, hit, saturate(share * fresnel * met));
 }
 
-float4 surface(float4 pos : SV_Position) : SV_Target {
+float4 Surface(float4 pos, int q) {
     float4 was = scene.Load(int3(pos.xy, 0));
     int kind = KindAt(int2(pos.xy));
     float3 c = View(pos.xy), up = more[1].xyz, col = was.rgb;
+    float fogged = fog.z * saturate(fog.x * c.z + fog.y);
+    if (fogged >= 1) kind = 0;
     bool near_view = c.z < 0.75;
     bool late = fog.w > 0;  // only the water drawn since
     if (kind == kWater && more[3].y > 0) {
         // a fall, or water's light on a wall, stays the game's
-        if (dot(Normal(pos.xy, c), up) > 0.9) col = Water(pos.xy, c, col, up);
+        if (dot(Normal(pos.xy, c), up) > 0.9) col = Water(pos.xy, c, col, up, q);
     } else if (!late && kind > kWater && !near_view && !Character(pos.xy)) {
-        float3 n = Normal(pos.xy, c), bump = n, w = World(c);
+        float3 x, y, n = NormalAcross(pos.xy, c, x, y), bump = n, w = World(c);
+        float shiny = Shiny(kind, n, up);
         float close = saturate((c.z - 0.75) * 3) * saturate(1.6 - c.z / 12);
         if (more[3].w > 0 && close > 0) {
-            bump = Bumped(pos.xy, c, n, kind, col);
-            col = lerp(col, Lit(c, n, bump, kind, col), close);
+            bump = Bumped(pos.xy, c, n, x, y, kind, q);
+            col = lerp(col, Lit(c, n, bump, kind, shiny, col), close);
         }
-        float wet = more[4].z * smoothstep(0.4, 0.65, Noise(w.xz * 0.7) * 0.7 + Noise(w.xz * 2.3) * 0.3);
-        if (more[3].z > 0) col = Reflected(pos.xy, c, normalize(lerp(n, bump, 0.4)), up, kind, wet, col);
+        float wet = more[4].z;
+        if (wet > 0) wet *= smoothstep(0.4, 0.65, Noise(w.xz * 0.7) * 0.7 + Noise(w.xz * 2.3) * 0.3);
+        if (more[3].z > 0) col = Reflected(pos.xy, c, normalize(lerp(n, bump, 0.4)), up, kind, shiny, wet, col, q);
         if (more[4].x > 0 && kind == kSnow && dot(n, up) > 0.6) {
             float across = 2 * proj.y * c.z / vp.w;  // a pixel's width there, longer on ground seen from the side
             float2 print = Prints(w, across / sqrt(max(dot(n, normalize(-c)), 0.02)));
@@ -327,15 +352,17 @@ float4 surface(float4 pos : SV_Position) : SV_Target {
             col += Sparkle(w, normalize(eye - w), c.z, length(c)) * (1 + 4 * Luma(was.rgb)) * Luma(was.rgb) * float3(0.9, 0.95, 1);
         }
     }
-    float fogged = fog.z * saturate(fog.x * c.z + fog.y);
     col = lerp(col, was.rgb, fogged);
     if (more[4].y > 0 && !near_view && !late) {
-        float a = Flakes(c);
+        float a = Flakes(c, q);
         col = lerp(col, max(more[5].www * float3(0.95, 0.98, 1), col * 1.05), a);
     }
     if (all(col == was.rgb)) discard;
     return float4(col, was.a);
 }
+float4 surface(float4 pos : SV_Position) : SV_Target { return Surface(pos, kHigh); }
+float4 surface_medium(float4 pos : SV_Position) : SV_Target { return Surface(pos, kMedium); }
+float4 surface_low(float4 pos : SV_Position) : SV_Target { return Surface(pos, kLow); }
 )";
 
 }  // namespace gpu

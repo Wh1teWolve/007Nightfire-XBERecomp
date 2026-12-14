@@ -412,6 +412,14 @@ std::string StepAo(Settings&, int step) {
     return kAoNames[StepTable(kAoValues, game::Opt().ambient_occlusion, step)];
 }
 
+// in kSurfaceLow's order
+std::string StepSurfaceQuality(Settings&, int step) {
+    constexpr const char* kNames[] = {"LOW", "MEDIUM", "HIGH"};
+    uint32_t quality = game::SurfaceQuality();
+    if (step) game::Opt().surface_quality = quality = uint32_t(StepIndex(int(quality), step, int(std::size(kNames))));
+    return kNames[quality];
+}
+
 std::string StepAniso(Settings& s, int step) { return kAnisoNames[StepTable(kAnisoValues, s.aniso, step)]; }
 
 std::string StepHdTextures(Settings&, int step) {
@@ -967,6 +975,7 @@ enum RowId {
     kModernNoticesRow,
     kVehicleHudRow,
     kWeaponAutoSwitchRow,
+    kSurfaceQualityRow,
 };
 
 // in RowId order
@@ -1074,6 +1083,7 @@ constexpr StepFn kSteps[] = {
     StepGroup<game::kModernNotices>,
     StepGroup<game::kVehicleHud>,
     StepToggle<&game::Options::weapon_auto_switch>,
+    StepSurfaceQuality,
 };
 
 bool Held(int id) { return id == kMonitorRow || id == kDisplayModeRow || id == kResolutionRow; }
@@ -1126,6 +1136,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kShotLightsRow, "SHOT AND EXPLOSION LIGHTS"},
     {Kind::Value, kBloomRow, "BLOOM"},
     {Kind::Value, kSurfacesRow, "SURFACE EFFECTS"},
+    {Kind::Value, kSurfaceQualityRow, "SURFACE QUALITY"},
     {Kind::Value, kReflectionsGroupRow, "REFLECTIONS"},
     {Kind::Value, kScopesRow, "SCOPES"},
     {Kind::Value, kHazeGogglesSpaceRow, "HEAT HAZE, GOGGLES AND SPACE"},
@@ -1488,6 +1499,7 @@ void RestoreDefaults(int page) {
     game::Opt().reflections = game::Options{}.reflections;
     game::Opt().snow = game::Options{}.snow;
     game::Opt().bumps = game::Options{}.bumps;
+    game::Opt().surface_quality = game::Options{}.surface_quality;
     game::Opt().gold_shine = game::Options{}.gold_shine;
     game::Opt().scope_glass = game::Options{}.scope_glass;
     game::Opt().steel_shine = game::Options{}.steel_shine;
@@ -1918,6 +1930,7 @@ struct PanelStyle {
 
 constexpr float kPhotoScale = 1.2f;
 constexpr float kPhotoValueAt = 16.0f;  // ems across
+constexpr double kTexturesNoticeFor = 3;  // seconds
 constexpr float kNoticeScale = 1.5f;  // the panel's text is small to glance at
 
 // a line of its own over the game, which takes no input: at is the part of the frame across and down it hangs from
@@ -1937,9 +1950,16 @@ void DrawNotice(const char* id, ImVec2 at, const std::string& text) {
     ImGui::End();
 }
 
+std::atomic<bool> g_textures_toggled{false};  // by the key, on the window's thread
+double g_textures_notice_until = 0;
+
 void DrawNotices() {
     if (const char* state = game::StateNotice()) DrawNotice("##state", ImVec2(0, 0), game::PanelText(state));
     if (game::ScreenshotJustSaved()) DrawNotice("##screenshot", ImVec2(0.5f, 0), game::PanelText("SCREENSHOT SAVED"));
+    if (g_textures_toggled.exchange(false)) g_textures_notice_until = ImGui::GetTime() + kTexturesNoticeFor;
+    if (ImGui::GetTime() < g_textures_notice_until) {
+        DrawNotice("##textures", ImVec2(0.5f, 0), game::PanelText("HD TEXTURES") + ": " + OnOff(game::Opt().hd_textures));
+    }
 }
 
 // photo mode's, at the bottom left: no picture has it
@@ -2059,6 +2079,7 @@ void ToggleMenu() {
 
 void ToggleHdTextures() {
     game::Opt().hd_textures = !game::Opt().hd_textures;
+    g_textures_toggled = true;
     Save();
 }
 

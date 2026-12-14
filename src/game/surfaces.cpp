@@ -42,7 +42,8 @@ constexpr float kFall[3] = {0.5f, -1.1f, 0.25f};  // metres a second
 // under a roof the flakes start this far off: what is seen through a door or a window
 constexpr float kFlakesFrom = 0.4f;
 constexpr float kFlakesFromInside = 14;
-constexpr float kRoof = 15;
+constexpr float kNoFlakes = 1000;
+constexpr float kRoof = 15, kHallRoof = 30;  // a cutscene shows halls from high up or far off
 constexpr uint32_t kFirstThing = 0x1DF34C;
 constexpr uint32_t kNextThing = 0x14;
 
@@ -126,28 +127,46 @@ uint32_t PlayerAt(const float (&eye)[3]) {
     return best;
 }
 
+// whether most rays up from the eye, and a little to the sides, meet a roof; from no player in a cutscene
+bool Roofed(X86Context& ctx, uint32_t player, uint32_t room, const bones::V& from) {
+    constexpr float kAside = 0.6f;
+    constexpr int kMostOfThem = 4;
+    int roofs = 0;
+    for (auto [x, z] : {std::pair{0.0f, 0.0f}, {kAside, 0.0f}, {-kAside, 0.0f}, {0.0f, kAside}, {0.0f, -kAside}}) {
+        bones::V to = from + bones::V{x, 1, z} * (player ? kRoof : kHallRoof);
+        roofs += (player ? bones::Ray(ctx, player, from, to, bones::kLevelOnly)
+                         : bones::RayFrom(ctx, room, from, to, bones::kLevelOnly)).met;
+    }
+    return roofs >= kMostOfThem;
+}
+
 // how far from the eye the flakes start, eased as the player goes in or out
 float FlakesFrom(X86Context& ctx, const float (&eye)[3], float now) {
+    constexpr uint32_t kCutscene = 0x1F6678;
     struct Cover {
         float inside = 0;
         float when = 0;
+        bool roofed = false;
+        float looked = 0;  // up, the last time
     };
     static std::unordered_map<uint32_t, Cover> covers;
-    uint32_t player = PlayerAt(eye);
-    if (!player) return kFlakesFrom;
     const bones::V from{eye[0], eye[1], eye[2]};
-    constexpr float kAside = 0.6f;
-    int roofs = 0;
-    for (auto [x, z] : {std::pair{0.0f, 0.0f}, {kAside, 0.0f}, {-kAside, 0.0f}, {0.0f, kAside}, {0.0f, -kAside}}) {
-        roofs += bones::Ray(ctx, player, from, from + bones::V{x, 1, z} * kRoof, bones::kLevelOnly).met;
-    }
-    constexpr int kMostOfThem = 4;
-    constexpr float kEase = 0.6f;  // seconds
+    // a cutscene's camera is in no player, who may be elsewhere or out of the level
+    uint32_t player = R32(kCutscene) ? 0 : PlayerAt(eye);
+    uint32_t room = player ? R32(player + bones::kRoom) : bones::RoomAt(ctx, from);
+    if (!room) return kFlakesFrom;
+    // a cutscene cuts from one place to another: nothing to ease
+    if (!player) return Roofed(ctx, player, room, from) ? kNoFlakes : kFlakesFrom;
+    constexpr float kEase = 0.6f;       // seconds
+    constexpr float kLookEvery = 0.1f;  // not every frame: the rays take a slow processor a while
     auto [it, fresh] = covers.try_emplace(player);
     Cover& c = it->second;
-    float way = roofs >= kMostOfThem ? 1.0f : -1.0f;
+    if (fresh || now - c.looked > kLookEvery) {
+        c.roofed = Roofed(ctx, player, room, from);
+        c.looked = now;
+    }
     float step = fresh || now - c.when > kEase ? 1.0f : (now - c.when) / kEase;
-    c.inside = std::clamp(c.inside + way * step, 0.0f, 1.0f);
+    c.inside = std::clamp(c.inside + (c.roofed ? step : -step), 0.0f, 1.0f);
     c.when = now;
     return kFlakesFrom + (kFlakesFromInside - kFlakesFrom) * c.inside;
 }
@@ -218,8 +237,9 @@ void game::ApplySurfaces(X86Context& ctx, bool late) {
     on[3] = o.bumps;
     // the renderer takes the flakes and the wetness down while the game draws no snow or rain
     float* weather = more + 4 * 4;
-    weather[0] = o.snow ? 1 + FlakesFrom(ctx, eye, now) : 0;
-    weather[1] = o.snow ? kFlakes : 0;
+    bool snow = o.snow && !late;
+    weather[0] = snow ? 1 + FlakesFrom(ctx, eye, now) : 0;
+    weather[1] = snow ? kFlakes : 0;
     weather[2] = o.reflections;
     float* flakes = more + 5 * 4;
     for (int i = 0; i < 3; i++) flakes[i] = kFall[i] * std::fmod(now, kClock);
@@ -227,6 +247,6 @@ void game::ApplySurfaces(X86Context& ctx, bool late) {
     if (o.water) AddNearLights(eye, more + gpu::kSurfaceLightsAt * 4);
     static std::vector<float> all;
     all.assign(p.begin(), p.end());
-    if (o.snow && !late) all[size_t(weather + 3 - p.data())] = float(AddPrints(all));
+    if (snow) all[size_t(weather + 3 - p.data())] = float(AddPrints(all));
     d3d::Occlusion(all.data(), uint32_t(all.size() / 4));
 }

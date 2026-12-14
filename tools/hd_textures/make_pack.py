@@ -4,7 +4,7 @@
 
 It reads the textures of the world and all in it from the game's files (assets/ by default), on foot and driving, and
 from the PC maps when --maps names their folder. It leaves out the pictures of the menus
-and the loading screens, text, HUD, blood and effects, and writes the words of some small signs again (signs.py). It enlarges each four times with Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the
+and the loading screens, but for the frame round the pause menu, text, HUD, blood and effects, and writes the words of some small signs again (signs.py). It enlarges each four times with Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the
 ncnn-vulkan download for Windows, unpacked into DIR), and saves it compressed under the name the game's HD Textures
 setting looks for. Run again it makes only what is missing, and takes out what it no longer makes. The pack is the
 game's art: it stays on your PC and out of git. Needs numpy and Pillow, and outside a release Visual Studio's C++ tools
@@ -33,6 +33,7 @@ SMALLEST = 16  # a side below this has nothing to bring out
 BATCH = 400  # pictures the upscaler is given at once
 GRAIN = 0.7
 MISREAD = 24.0  # how far off, out of 255, means it did not see what the picture is
+FRAME = 0xd96d1a591120da72  # the pause menu's frame on foot
 MARGIN = 16  # texels of the picture's other side around it, so that tiles still meet
 
 # blood, flashes, explosions, smoke, sparks and bullet holes: soft shapes seen for a moment, which look wrong sharpened
@@ -51,11 +52,16 @@ HUD = re.compile(r"HUD$|Bond_icon")  # on foot
 DRAWN_ANEW = {"nightfire_logo"}  # a player may have a sharp one of their own in the folder: it is left there
 
 
+# soft shadows and glows, which enlarging gives hard outlines; the game leaves them out too
+with open(os.path.join(textures.REPO, "src", "gpu", "soft_pictures.inc")) as soft:
+    SOFT = {int(k, 16) for k in re.findall(r"0x[0-9a-f]{16}", soft.read())}
+
+
 def wanted(t):
     """The world, the people and the things in it. Text and HUD are SHARP TEXT AND HUD's."""
     if t.flat:  # the menus and the loading screens stay the game's own, always: the game leaves these out too
         return False
-    if min(t.width, t.height) < SMALLEST:
+    if min(t.width, t.height) < SMALLEST or t.key in SOFT:
         return False
     if any(names.match(t.name) for names in ((DRIVING_2D, DRIVING_EFFECTS) if t.driving else (HUD, EFFECTS))):
         return False
@@ -193,6 +199,30 @@ def make(todo, esrgan, path, pool):
     shutil.rmtree(work, ignore_errors=True)
 
 
+def make_frame(found, esrgan, out):
+    """The frame round the pause and failure menus, the one menu picture made: in a file of its own, which SHARP TEXT AND
+    HUD draws on foot and, cut to their sheets, in the driving missions (src/d3d/menu_frame.cpp)."""
+    path = os.path.join(out, "pause-frame.dds")
+    frame = next((t for t in found if t.key == FRAME), None)
+    if not frame or os.path.exists(path):
+        return
+    work = os.path.join(textures.CACHE, "work")
+    shutil.rmtree(work, ignore_errors=True)
+    source, target = os.path.join(work, "in"), os.path.join(work, "out")
+    os.makedirs(source)
+    os.makedirs(target)
+    prepare(frame, source)
+    upscale(esrgan, source, target)
+    px = enlarged(frame, target)
+    h, w = px.shape[:2]
+    head = struct.pack("<4s7I44x", b"DDS ", 124, 0x100F, h, w, w * 4, 0, 0)
+    head += struct.pack("<8I", 32, 0x41, 0, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000) + struct.pack("<5I", 0x1000, 0, 0, 0, 0)
+    with open(path + ".part", "wb") as f:
+        f.write(head + px[..., [2, 1, 0, 3]].tobytes())
+    os.replace(path + ".part", path)
+    shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--assets", default=os.path.join(textures.REPO, "assets"))
@@ -215,6 +245,7 @@ def main():
     print(f"{len(found)} textures, {len(todo)} to make, {len(dropped)} taken out")
     with ProcessPoolExecutor(args.jobs) as pool:
         make(todo, os.path.abspath(args.esrgan), path, pool)
+    make_frame(found, os.path.abspath(args.esrgan), out)
 
 
 if __name__ == "__main__":

@@ -39,6 +39,7 @@
 #include "game/feats.h"
 #include "game/impacts.h"
 #include "game/match_stats.h"
+#include "game/pc_guns.h"
 #include "game/pc_maps.h"
 #include "game/stains.h"
 #include "common/options.h"
@@ -382,12 +383,23 @@ bool ShotByPlayer1(uint32_t shot) {
     return player && data && R32(data + kShooter) == player;
 }
 
-// a gadget's shot, as the stunner's: its weapon record (+0x38 in the shot's data) is past the weapons
-bool GadgetShot(uint32_t shot) {
-    uint32_t data = shot ? R32(shot + kObjectData) : 0;
-    uint32_t record = data ? R32(data + kShotRecord) : 0;
-    return record && G<uint8_t>(record + kRecordBase) >= kFirstGadget;
+// a gadget's, as the stunner's: the weapon record is past the weapons
+bool GadgetRecord(uint32_t record) { return record && G<uint8_t>(record + kRecordBase) >= kFirstGadget; }
+
+// draws no blood: a gadget, or the Korsakov K5 with its sleeping darts, whose second record a PC gun may have
+bool Bloodless(uint32_t record) {
+    constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C, kKorsakov[] = {0x43, 0x44};
+    for (uint32_t dart : kKorsakov)
+        if (record == kRecords + dart * kRecordSize) return game::PcGunAt(dart) < 0;
+    return GadgetRecord(record);
 }
+
+uint32_t RecordOf(uint32_t shot) {
+    uint32_t data = shot ? R32(shot + kObjectData) : 0;
+    return data ? R32(data + kShotRecord) : 0;
+}
+
+bool GadgetShot(uint32_t shot) { return GadgetRecord(RecordOf(shot)); }
 
 }  // namespace
 
@@ -399,7 +411,7 @@ void game::PrepareHitSound() {
 // over the blood
 X86_EXTERN_FUNC(__imp__sub_00036430);
 X86_FUNC(sub_00036430) {
-    if (game::Opt().blood) {
+    if (game::Opt().blood && !Bloodless(R32(ctx.eax + kShotRecord))) {
         kernel::Return(ctx, ctx.eax, 0);
         return;
     }
@@ -417,16 +429,18 @@ X86_FUNC(sub_00070430) {
     ApplyTable();
     const game::Options& o = game::Opt();
     bool character = contact && HitsCharacter(contact);
-    bool bleeds = character && o.blood && (flags & kBullet);
+    // only a bullet's shot is one: a footstep has the character who took it there
+    bool blood = o.blood && (flags & kBullet) && !Bloodless(RecordOf(shot));
+    bool bleeds = character && blood;
     // a body the shot passed through on its way to what it hit: the game gives bodies no contacts, so the hit is
     // moved onto the body, where it enters, and bleeds there instead of marking what was behind
     game::Wound wound{};
     uint32_t struck = character ? R32(contact + kContactObject) : 0;
     bool ragdolls = o.ragdolls != 0;
-    bool through = !character && contact && (o.blood || ragdolls) && (flags & kBullet) &&
+    bool through = !character && contact && (blood || ragdolls) && (flags & kBullet) &&
                    game::ShotThroughBody(ctx, shot, contact, wound, struck);
     if (through && ragdolls) game::ShoveBody(struck, wound.at, wound.shot);
-    through = through && o.blood;
+    through = through && blood;
     Vec position{}, normal{};
     if (through) {
         position = G<Vec>(contact + kContactPosition);

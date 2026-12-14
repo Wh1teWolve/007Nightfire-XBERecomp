@@ -138,7 +138,7 @@ constexpr Target kActions[] = {
     {{"photo_mode", "PHOTO MODE", "F9"}, kHostKey, 0},
     {{"quick_save", "QUICK SAVE", "F4"}, kHostKey, 0},
     {{"quick_load", "QUICK LOAD", "F5"}, kHostKey, 0},
-    {{"toggle_textures", "TOGGLE HD TEXTURES", ""}, kHostKey, 0},
+    {{"toggle_textures", "TOGGLE HD TEXTURES", "F7"}, kHostKey, 0},
     {{"noclip", "NOCLIP KEY", "F1"}, kHostKey, 0},  // on the debug page
     {{"look_up", "LOOK UP", "Up"}, kPitch, 1},
     {{"look_down", "LOOK DOWN", "Down"}, kPitch, -1},

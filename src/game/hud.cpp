@@ -18,6 +18,7 @@
 #include "game/gadget_screens.h"
 #include "game/health_bar.h"
 #include "game/lan_match.h"
+#include "game/loading_hints.h"
 #include "game/match_ammo.h"
 #include "game/match_end.h"
 #include "game/name_colours.h"
@@ -51,6 +52,7 @@ constexpr uint32_t kMenuView = 7;  // the menus' items, built by 0x72D10
 constexpr uint32_t kLoadingView = 10;  // the loading screen's picture and hint (0xBF9F0)
 // byte: a level is loading, 0xBFA60 to 0xDFF90; the frames between file reads (0xDC8A0) draw its dots by themselves
 constexpr uint32_t kLoading = 0x2ADF50;
+constexpr uint32_t kDotDrawn = 0xDC94D;  // where a dot's sprite returns to
 // view: its rectangle on the frame, floats
 constexpr uint32_t kViewLeft = 0xDC;
 constexpr uint32_t kViewRight = 0xE0;
@@ -791,6 +793,9 @@ static bool DrawnSharp(X86Context& ctx) {
 X86_EXTERN_FUNC(__imp__sub_000E6790);
 X86_FUNC(sub_000E6790) {
     if (g_placed) return __imp__sub_000E6790(ctx, base);
+    if (kernel::R32(ctx.esp) == kDotDrawn)
+        game::PlaceLoadingDot(kernel::G<float>(ctx.esp + kSpriteX), kernel::G<float>(ctx.esp + kSpriteY), kernel::G<float>(ctx.esp + kSpriteW),
+                              kernel::G<float>(ctx.esp + kSpriteH));
     if (g_film) PlaceFilm(ctx);
     // the menus and the loading screen stay 4:3, so their full screen picture does too
     if (!g_film && game::Wide() && Background(ctx)) {

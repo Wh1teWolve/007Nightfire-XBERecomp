@@ -9,7 +9,7 @@ constexpr uint32_t kOcclusionRects = 3;  // and what kAoContact and kAoLights ad
 // 1 / the projection's x and y scale, its x and y centre, view z = [4] / (depth - [5]), then the fog
 // (slope, offset and amount over view z), the AoKind, view z per clip w unit of a w buffer, and how many lights
 constexpr uint32_t kOcclusionParams = kOcclusionRects * 4;
-enum AoKind : int { kAoSsao, kAoGtao, kAoContact, kAoLights, kAoSurface, kAoHaze, kAoVisor };
+enum AoKind : int { kAoSsao, kAoGtao, kAoContact, kAoLights, kAoSurface, kAoHaze, kAoVisor, kAoIce };
 // after them, in the view (x right, y up, z ahead): for kAoContact the world's up, and 1 if only what CastsShadows marked
 // casts them, 0 if everything does; for kAoLights a place and reach, then a colour and 0, for each light
 constexpr uint32_t kMostLights = 8;
@@ -20,7 +20,7 @@ constexpr uint32_t kSurfaceLightsAt = 6;
 constexpr uint32_t kSurfaceLights = 6;
 // for kAoHaze what haze_hlsl.h lists: a vector, then two for each hot place
 constexpr uint32_t kMostHaze = 8;
-// for kAoVisor the two vectors visor_hlsl.h lists
+// for kAoVisor the two vectors visor_hlsl.h lists; for kAoIce the view to the world as kAoSurface has it
 constexpr uint32_t kOcclusionMoreRects = kSurfaceLightsAt + 2 * kSurfaceLights;
 constexpr uint32_t kOcclusionMostParams = (kOcclusionRects + kOcclusionMoreRects) * 4;
 // All the level's footprints, whatever their distance, so that none comes into view as the player nears it. The ground

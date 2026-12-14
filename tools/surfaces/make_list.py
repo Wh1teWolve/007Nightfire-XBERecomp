@@ -36,6 +36,7 @@ SEEN = {
              "d96c5ace29d4f750", "223911228cff4f27", "b0b04a359c5380de", "f155c16a816a5902", "3808958720bd1b86",
              "85b4c108d9198eed", "745ea1cdab38ded9", "652e5ec311ed1665", "aa4bdafb9cef7cd6", "d3e3422ccf28ace3",
              "dbdcd1c3c9c43625", "dce6a33ffb1d188c"],
+    "LakeIce": ["91d72f933398200c", "87732eb9d06462a0"],  # Enemies Vanquished: trvr, trv1
     # the space mission's sky: Starfield, Sun and the Earth's quarters
     "SkyStars": ["ed7523e75285478b"],
     "SkySun": ["7835558b64513d08"],
@@ -71,7 +72,7 @@ NONE = re.compile(r"_bmp|shadow|light|lite|lamp|sign|glass|text|logo|arrow|lines
 SNOW = re.compile(r"^(?!.*(wall|column|arch|vent|gutter|_hit|flake|troop|head|hat|trouser)).*snow", re.I)
 RULES = [(kind, re.compile(names, re.I)) for kind, names in (
     ("Polished", r"marb|polish|granite|ceramicth|floortile|tile_?floor|tileflr|woodfloor|wood_floor|black_?tiles|"
-                 r"kitchentiles|subtletiles|helifloor|floorsilver"),
+                 r"kitchentiles|subtletiles"),
     ("Metal", r"metalth|^metal_(?!.*(grip|tile))|^metal|steel|treadplate"),
     ("Ground", r"grass|gravel|dirt|mud|^earth|ground(?!_crete|_tile)|^grnd|pebbles|^path|^road|asphalt|tarmac"),
     ("Stone", r"stone|concrete|conc\d|conc_|concfloor|brick|cobble|rock|plaster|^wall_|ground_|cliff|pavement"),

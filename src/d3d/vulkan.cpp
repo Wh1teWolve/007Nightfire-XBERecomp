@@ -754,6 +754,7 @@ private:
     void DrawLights(Target& rt, Target& ds, const AoFrame& f);
     void DrawSurfaces(Target& rt, Target& ds, const AoFrame& f);
     void KeepBeneath();
+    bool KeepBeneath(Target& rt, Target& ds, const AoFrame& f, const char* entry);  // what entry draws, in beneath_
     bool DrawAoPass(const AoFrame& f, const AoPass& pass);
     VkImageView StencilView(Image& img);
 
@@ -797,8 +798,9 @@ private:
     void UpscaleDepth(Target& ds, Target& out);
 
     // visibility tests
-    uint32_t BeginCountedDraw(const State& s);
-    void EndCountedDraw(uint32_t query);
+    uint32_t BeginCountedDraw(const State& s, bool water);
+    void EndCountedDraw(const State& s, uint32_t query, bool water);
+    bool WaterInSight();
     float SamplesPerPixel() const;
     void DeliverReports();
 
@@ -1022,6 +1024,8 @@ private:
     uint32_t query_next_ = 0;
     std::vector<Query> counted_;  // since the last ClearReport
     std::deque<Report> reports_;
+    std::deque<uint32_t> water_;  // queries of the water draws, for water_sight_
+    surfaces::WaterSight water_sight_;
 
     CaptureLog cap_;
     // a texture a captured draw read, by its textures_ key: saved as the frame ends
@@ -1244,6 +1248,7 @@ bool VulkanBackend::PickDevice() {
         return false;
     }
     LOGR("Vulkan adapter: %s, driver %08X", props_.deviceName, props_.driverVersion);
+    game::g_weak_gpu = props_.vendorID == kIntel && props_.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     ubo_align_ = std::max<VkDeviceSize>(props_.limits.minUniformBufferOffsetAlignment, 16);
     VkFormatProperties fp;
     vkGetPhysicalDeviceFormatProperties(physical_, kDepthVk, &fp);
@@ -2993,7 +2998,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (DrawTextures before; bound_rt_ && gold_.StartsGun(s, presents_) && !BindRoom(s, before)) return;
     sh.metal = bound_rt_ ? gold_.Metal(s, a, stages.surface, count, presents_) : 0;
     sh.glass = bound_rt_ && glass::Glass(s, stages.surface);
-    sh.paint = bound_rt_ ? paint::Mirrors(s, stages) : paint::kNone;
+    sh.paint = bound_rt_ ? paint::Mirrors(s, stages, bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_) : paint::kNone;
     sh.lens = bound_rt_ ? glass::Lens(s, a, stages.surface) : 0;
     if ((sh.metal || sh.glass || sh.lens) && !BindRoom(s, stages)) return;
     sh.sky = bound_rt_ ? sky::Part(s, a, stages.surface) : 0;
@@ -3010,6 +3015,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     // pipeline
     PsoKey k;
     BuildPipelineKey(s, a, sh.vh, sh.ph, k, stages.surface);
+    paint::KeyIce(k, paint::Look(sh.paint));
     k.sprite = sh.sprite;
     VkPipeline pipeline = EnsurePipeline(k, sh.vs_code, sh.ps_code);
     if (!pipeline) return;
@@ -3034,16 +3040,17 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     SetViewportScissor(s, size.w);
     SetBlendFactorStencilRef(s, k, stages.surface);
 
-    // geometry, counted while the title runs a visibility test
-    uint32_t query = BeginCountedDraw(s);
+    // geometry, counted while the title runs a visibility test or LOW and MEDIUM surface effects look for water
+    bool water = surfaces::CountsWater(stages.surface);
+    uint32_t query = BeginCountedDraw(s, water);
     DrawGeometry(a);
-    EndCountedDraw(query);
+    EndCountedDraw(s, query, water);
 }
 
 // a draw while the title counts visible pixels gets an occlusion query of its own, kNoQuery otherwise; a query
 // the GPU has not run since its last use leaves the draw uncounted
-uint32_t VulkanBackend::BeginCountedDraw(const State& s) {
-    if (!s.simple[kMCountEnable >> 2] || !query_pool_) return kNoQuery;
+uint32_t VulkanBackend::BeginCountedDraw(const State& s, bool water) {
+    if ((!s.simple[kMCountEnable >> 2] && !water) || !query_pool_) return kNoQuery;
     uint32_t query = query_next_ % kQueries;
     if (query_value_[query] > Completed()) return kNoQuery;
     query_next_++;
@@ -3054,10 +3061,29 @@ uint32_t VulkanBackend::BeginCountedDraw(const State& s) {
     return query;
 }
 
-void VulkanBackend::EndCountedDraw(uint32_t query) {
-    if (query == kNoQuery) return;
+void VulkanBackend::EndCountedDraw(const State& s, uint32_t query, bool water) {
+    if (query == kNoQuery) {
+        if (water) water_sight_.Counted(true);  // not known, so as if seen
+        return;
+    }
     vkCmdEndQuery(Cmd(), query_pool_, query);
-    counted_.push_back({query, SamplesPerPixel()});
+    if (s.simple[kMCountEnable >> 2]) counted_.push_back({query, SamplesPerPixel()});
+    if (water) water_.push_back(query);
+}
+
+// whether the water about to be drawn gets its passes; always at the highest quality
+bool VulkanBackend::WaterInSight() {
+    uint64_t done = Completed();
+    while (!water_.empty()) {
+        uint64_t n = 0;
+        if (query_value_[water_.front()] > done) break;
+        VkResult got = vkGetQueryPoolResults(device_, query_pool_, water_.front(), 1, sizeof(n), &n, sizeof(n),
+                                             VK_QUERY_RESULT_64_BIT);
+        if (got != VK_SUCCESS) break;
+        water_sight_.Counted(n != 0);
+        water_.pop_front();
+    }
+    return water_sight_.Drawn(presents_) || game::SurfaceQuality() == game::kSurfaceHigh;
 }
 
 // the console counts its own pixels: the bound target's scale and multisampling come out
@@ -3275,7 +3301,7 @@ void VulkanBackend::DrawLights(Target& rt, Target& ds, const AoFrame& f) {
 void VulkanBackend::DrawSurfaces(Target& rt, Target& ds, const AoFrame& f) {
     VkImageView scene = Feedback(rt);
     if (!scene) return;
-    AoPass surfaces{.entry = kAoEntries[f.kind], .out = &rt.img, .depth = &ds,
+    AoPass surfaces{.entry = SurfaceEntry(f.kind), .out = &rt.img, .depth = &ds,
                     .src = beneath_kept_ ? &beneath_ : nullptr, .scene = scene};
     DrawAoPass(f, surfaces);
     beneath_kept_ = false;
@@ -3286,16 +3312,21 @@ void VulkanBackend::DrawSurfaces(Target& rt, Target& ds, const AoFrame& f) {
 // the scene so far and its depth, before the view's first water is drawn over them
 void VulkanBackend::KeepBeneath() {
     if (beneath_kept_ || !game::Opt().water) return;
+    if (!WaterInSight()) return;
     Target* rt = bound_rt_;
     Target* ds = bound_ds_;
     if (!rt || !ds || rt->gw != guest_w_ || rt->gh != guest_h_ || ds->w != rt->w || ds->h != rt->h) return;
-    VkImageView scene = Feedback(*rt);
-    if (!scene) return;
-    bool fits = beneath_.image && beneath_.w == rt->w && beneath_.h == rt->h;
-    if (!fits && !CreatePassImage(beneath_, kBeneathFormat, rt->w, rt->h)) return;
     AoFrame f{.rect = {0, 0, LONG(rt->w), LONG(rt->h)}, .depth_samples = ds->samples};
-    AoPass copy{.entry = "beneath", .out = &beneath_, .depth = ds, .scene = scene};
-    beneath_kept_ = DrawAoPass(f, copy);
+    beneath_kept_ = KeepBeneath(*rt, *ds, f, "beneath");
+}
+
+bool VulkanBackend::KeepBeneath(Target& rt, Target& ds, const AoFrame& f, const char* entry) {
+    VkImageView scene = Feedback(rt);
+    if (!scene) return false;
+    bool fits = beneath_.image && beneath_.w == rt.w && beneath_.h == rt.h;
+    if (!fits && !CreatePassImage(beneath_, kBeneathFormat, rt.w, rt.h)) return false;
+    AoPass pass{.entry = entry, .out = &beneath_, .depth = &ds, .scene = scene};
+    return DrawAoPass(f, pass);
 }
 
 void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionMostParams], uint32_t count, const uint8_t* rects) {
@@ -3345,7 +3376,15 @@ void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionMostParams
         if (late ? !beneath_kept_ : !work) return;
         return DrawSurfaces(*rt, *ds, f);
     }
-    if (f.kind == kAoHaze || f.kind == kAoVisor) return DrawSurfaces(*rt, *ds, f);
+    if (f.kind == kAoIce) {
+        if (!seen_surfaces_.Drew(surfaces::Kind::LakeIce)) return;
+        // what it mirrors, at half the size, which the pass then softens
+        AoFrame half = f;
+        half.rect = {f.rect.left / 2, f.rect.top / 2, (f.rect.right + 1) / 2, (f.rect.bottom + 1) / 2};
+        beneath_kept_ = KeepBeneath(*rt, *ds, half, "ice_found");
+        if (!beneath_kept_) return;
+    }
+    if (f.kind == kAoHaze || f.kind == kAoVisor || f.kind == kAoIce) return DrawSurfaces(*rt, *ds, f);
     DrawOcclusionPasses(*rt, *ds, f);
 }
 

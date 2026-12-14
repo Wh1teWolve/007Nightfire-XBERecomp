@@ -49,6 +49,10 @@ constexpr uint64_t kMenuPictures[] = {  // sorted
 #include "gpu/menu_pictures.inc"
 };
 static_assert(std::ranges::is_sorted(kMenuPictures));
+constexpr uint64_t kSoftPictures[] = {
+#include "gpu/soft_pictures.inc"
+};
+static_assert(std::ranges::is_sorted(kSoftPictures));
 
 constexpr size_t kKeyDigits = 16;
 constexpr uint32_t kMaxSide = 16384;  // D3D12's 2D texture limit
@@ -207,6 +211,7 @@ void ListPack(Folder& folder) {
             menus++;
             continue;
         }
+        if (key && folder.on == &Latched::hd && std::ranges::binary_search(kSoftPictures, key)) continue;
         if (key) folder.files.emplace(key, p);
     }
     LOGR("texture pack: %zu images in %s", folder.files.size(), Utf8(dir).c_str());

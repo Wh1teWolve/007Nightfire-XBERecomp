@@ -55,6 +55,9 @@ enum Language : uint32_t {
     kSwedish = 8,
 };
 
+// surface_quality
+inline constexpr uint32_t kSurfaceLow = 0, kSurfaceMedium = 1, kSurfaceHigh = 2, kSurfaceNotChosen = 3;
+
 struct Options {
     bool skip_intros = false;  // the EA GAMES and MGM INTERACTIVE logos at boot and the intro film
     uint32_t fov = 80;  // first person play, horizontal degrees on a 4:3 frame
@@ -73,6 +76,7 @@ struct Options {
     bool snow = true;  // more flakes where it snows, footprints, and snow that sparkles
     uint32_t footprint_seconds = 600;  // how long a footprint stays, only in the settings file
     bool bumps = true;  // ground and walls lit as if their textures were raised
+    uint32_t surface_quality = kSurfaceNotChosen;  // of these four: kSurfaceLow and on
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     uint32_t fmv_scale = 0;  // the full screen films on a wider screen: 0 fill it, 1 in a 4:3 frame
@@ -165,7 +169,7 @@ struct Options {
     bool gold_shine = true;  // gold guns are metal that mirrors the scene (src/d3d/gold_hlsl.h)
     bool steel_shine = true;  // the other guns' steel mirrors it faintly
     bool glass_shine = true;  // a level's windows and glass walls mirror the room faintly
-    bool shiny_cars = true;  // the driving missions' cars mirror what is round them (src/d3d/paint.h)
+    bool shiny_cars = true;  // the driving missions' cars and ice mirror what is round them (src/d3d/paint.h)
     bool heat_haze = true;  // the air shimmers over fire and hot barrels
     bool better_goggles = true;  // night vision and infrared have grain, glow and a lens's edge
     bool scope_glass = true;  // a sniper scope's glass reflects (src/d3d/glass_hlsl.h), and the Micro-Camera's new view
@@ -208,6 +212,12 @@ uint32_t GameLanguage();  // each image's language.cpp: the language the game ru
 bool PalDisc();  // pal_disc.cpp: the Europe disc, whose films are only those for 50 Hz
 inline std::atomic<float> g_fps{0};  // from the host, for the game's own counter
 inline std::atomic<bool> g_hdr_display{false};  // the renderer's: the window's display has Windows HDR on
+inline std::atomic<bool> g_weak_gpu{false};  // the renderer's: it draws with an Intel processor's own graphics
+// until one is chosen, all of the effects, or on weak graphics the least
+inline uint32_t SurfaceQuality() {
+    uint32_t quality = Opt().surface_quality;
+    return quality < kSurfaceNotChosen ? quality : g_weak_gpu ? kSurfaceLow : kSurfaceHigh;
+}
 inline std::atomic<bool> g_hud_hidden{false};  // the toggle HUD key's, not saved
 void WaitWhileUnfocused();  // focus_pause.cpp: game thread, before the present
 uint64_t GuestTicks();  // focus_pause.cpp: rdtsc ticks less the focus pauses, held while one lasts

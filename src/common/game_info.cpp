@@ -485,6 +485,7 @@ const app::GameInfo app::kGame = {
                 {"snow", &game::Opt().snow, nullptr},
                 {"footprint_seconds", nullptr, &game::Opt().footprint_seconds},
                 {"bumps", &game::Opt().bumps, nullptr},
+                {"surface_quality", nullptr, &game::Opt().surface_quality},
                 {"gold_shine", &game::Opt().gold_shine, nullptr},
                 {"steel_shine", &game::Opt().steel_shine, nullptr},
                 {"glass_shine", &game::Opt().glass_shine, nullptr},

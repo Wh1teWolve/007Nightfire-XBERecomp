@@ -48,6 +48,7 @@ enum class Kind : uint8_t {
     SkyStars,  // of the space mission (sky.h)
     SkySun,
     SkyEarth,
+    LakeIce,  // of the driving missions: mirrors the scene (ice_hlsl.h)
 };
 
 // a texture's, kept beside it and emptied with its new bytes
@@ -70,6 +71,7 @@ public:
     // the pass's settings (surface_hlsl.h's more) with the flakes and the wetness brought down to how much it snows and
     // rains; whether it has anything to draw
     bool Work(float* more, uint64_t present);
+    bool Drew(Kind kind);  // whether it was drawn since this was last asked
 
 private:
     float Share(int which, uint64_t present);
@@ -77,6 +79,21 @@ private:
     uint64_t seen_[2] = {};
     uint64_t eased_[2] = {};
     float share_[2] = {};
+};
+
+// whether a draw of this kind is counted for WaterSight
+bool CountsWater(uint32_t kind);
+
+// Whether any of the water a level draws can be seen, from a count of its pixels a few frames old: a level draws the
+// water behind its walls too, and its passes cost the same for none of it.
+class WaterSight {
+public:
+    bool Drawn(uint64_t present);  // at each water draw: whether it gets its passes
+    void Counted(bool any);        // a water draw's pixels, once the GPU has them
+
+private:
+    uint64_t drawn_ = 0;
+    uint64_t seen_ = 0;
 };
 
 }  // namespace gpu::surfaces

@@ -74,7 +74,7 @@ M TurnAbout(V a, V b, V pivot) {
     return q;
 }
 
-Hit Ray(X86Context& ctx, uint32_t object, V a, V b, uint32_t passes) {
+static Hit Cast(X86Context& ctx, uint32_t room, uint32_t object, V a, V b, uint32_t passes) {
     static const uint32_t scratch = mem::AllocSystem(sizeof(V) * 2 + 4);
     constexpr uint32_t kTo = sizeof(V);
     constexpr uint32_t kOut = sizeof(V) * 2;
@@ -83,7 +83,7 @@ Hit Ray(X86Context& ctx, uint32_t object, V a, V b, uint32_t passes) {
     kernel::W32(scratch + kOut, 0);
     Hit hit;
     uint32_t met = kernel::CallGuest(
-        ctx, kRay, {scratch, scratch + kTo, R32(object + kRoom), object, 0, scratch + kOut, 0, passes, kFloorWay});
+        ctx, kRay, {scratch, scratch + kTo, room, object, 0, scratch + kOut, 0, passes, kFloorWay});
     uint32_t contact = R32(scratch + kOut);
     if (!contact) return hit;
     if (met & 0xFF) {
@@ -95,6 +95,21 @@ Hit Ray(X86Context& ctx, uint32_t object, V a, V b, uint32_t passes) {
     }
     kernel::CallGuest(ctx, kFreeContacts, {scratch + kOut});
     return hit;
+}
+
+Hit Ray(X86Context& ctx, uint32_t object, V a, V b, uint32_t passes) {
+    return Cast(ctx, R32(object + kRoom), object, a, b, passes);
+}
+
+Hit RayFrom(X86Context& ctx, uint32_t room, V a, V b, uint32_t passes) { return Cast(ctx, room, 0, a, b, passes); }
+
+uint32_t RoomAt(X86Context& ctx, V at) {
+    constexpr uint32_t kFindRoom = 0x20C30, kRooms = 0x1F6674;  // cdecl (place, the level's rooms)
+    static const uint32_t place = mem::AllocSystem(sizeof(V));
+    uint32_t rooms = R32(kRooms);
+    if (!rooms) return 0;
+    G<V>(place) = at;
+    return kernel::CallGuest(ctx, kFindRoom, {place, rooms});
 }
 
 bool Human(uint32_t instance, uint32_t& parents) {

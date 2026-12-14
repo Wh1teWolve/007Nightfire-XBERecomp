@@ -4,6 +4,7 @@
 #include "common/save_keep.h"
 #include "common/save_state.h"
 #include "game/checkpoints.h"
+#include "game/cutscene_fade.h"
 #include "game/fpsfixes/animated_textures.h"
 #include "game/fpsfixes/step.h"
 #include "game/gadget_screens.h"
@@ -76,6 +77,7 @@ X86_FUNC(sub_0006ACA0) {
     __imp__sub_0006ACA0(ctx, base);
     UpdateTextureTime();
     game::UpdateMissionTime();
+    game::UpdateCutsceneFade();
     game::UpdateGadgetScreens();
     game::UpdateTerminalScreens();
     bool photo = game::PhotoActive();

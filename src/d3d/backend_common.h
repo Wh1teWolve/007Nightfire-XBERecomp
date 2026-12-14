@@ -173,7 +173,7 @@ struct DrawShaders {
     bool fixed_transform = false;  // fixed function on untransformed vertices: the shader reads matrices and lights
     bool sprite = false;           // a program's points drawn as point sprites (SpriteHlsl)
     uint32_t metal = 0;            // a gun's gold or steel: gold::Guns::Metal's
-    uint32_t paint = 0;            // a car's paint or window: its paint::Look (paint.h)
+    uint32_t paint = 0;            // a car's paint or window, or the lakes' ice: its paint::Look (paint.h)
     bool glass = false;            // what a scope's glass reflects (glass.h)
     uint32_t lens = 0;             // a gun with the glass of its scope, the kind of its texture (glass.h)
     uint32_t sky = 0;              // a part of the space mission's sky: sky::Part's (sky.h)
@@ -246,6 +246,8 @@ constexpr uint32_t kAoCharacterBit = 0x40;
 constexpr uint32_t kSurfaceShift = 3;
 constexpr uint32_t kSurfaceBits = 7 << kSurfaceShift;
 
+constexpr uint32_t kIntel = 0x8086;  // the vendor id
+
 struct GuestRect {
     int32_t left;
     int32_t top;
@@ -304,7 +306,12 @@ constexpr DXGI_FORMAT kAoViewFormats[3] = {kDepthRead, kAoFormat, DXGI_FORMAT_X3
 constexpr int kAoStencilView = 2;
 constexpr float kAoMaxSpan = 0.15f;  // most pixels the radius may span, as a share of the viewport height
 constexpr float kAoRadius = 0.8f;    // world units, the engine's are metres
-constexpr const char* kAoEntries[] = {"occlusion", "gtao", "contact", "lights", "surface", "haze", "visor"};  // by AoKind
+constexpr const char* kAoEntries[] = {"occlusion", "gtao", "contact", "lights", "surface", "haze", "visor", "ice"};  // by AoKind
+// surface_hlsl.h's, by game::SurfaceQuality
+constexpr const char* kSurfaceEntries[] = {"surface_low", "surface_medium", "surface"};
+const char* SurfaceEntry(int kind);  // of a pass that DrawSurfaces draws
+// an Intel processor's own graphics, not one of their cards
+bool WeakGpu(const DXGI_ADAPTER_DESC1& d);
 constexpr DXGI_FORMAT kBeneathFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;  // the scene under the water and its depth
 // kAoHlsl's, floats: what every pass has, and with the footprints
 constexpr uint32_t kAoFewConstants = 20 + kOcclusionMoreRects * 4;
@@ -380,7 +387,7 @@ void KeyDepthStencil(const State& s, const Assembled& a, const TargetBase* ds, P
 void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_h, uint32_t surface);
 // what a marked draw writes: a character's mark, or else its surface
 uint32_t MarkRef(bool character, bool casts, uint32_t surface);
-// kAoHlsl, kSurfaceHlsl, kHazeHlsl and kVisorHlsl, for a multisampled depth or not
+// kAoHlsl, kSurfaceHlsl, kHazeHlsl, kVisorHlsl and kIceHlsl, for a multisampled depth or not
 const std::string& AoHlsl(bool ms);
 void KeyRasterizer(const State& s, const Assembled& a, PsoKey& k);
 bool UnitTexcoords(const Assembled& a);

@@ -21,6 +21,8 @@ Running the Xbox game on a PC at all, with its renderers, widescreen, mouse and 
 - **Ways to play the driving missions**: the assisted or the manual Paris drive, an SUV or a bonus race in Enemies Vanquished, and modifiers such as super bullets and double speed for all of them.
 - **The laser watch blinds enemies** for a moment when its beam hits their face.
 - **Breath in the cold**, Bond's in cutscenes too.
+- **Loading screens with the mission's objective and a hint**, as on the PS2 and GameCube.
+- **Small things put right**: the laser watch shows its hands, which tell the mission's time, and a cutscene's closing fade goes all the way to black.
 
 | Checkpoints | Achievements |
 |---|---|
@@ -39,7 +41,7 @@ The computers, keypads and gadgets have sharp, moving screens in the original's 
 ![The Decryptor with a door's code](docs/screenshots/decryptor.jpg)
 
 ### Driving missions
-A new HUD shows your speed, a radar in the cars, the weapon you have chosen and its ammunition. The submarine has a depth scale, the remote torpedo's camera a full set of readouts, and the armoured jeep a compass.
+A new HUD shows your speed, a radar in the cars, the weapon you have chosen and its ammunition. The submarine has a depth scale, the remote torpedo's camera a full set of readouts, and the armoured jeep a compass. The frozen river and lake of Enemies Vanquished mirror the mountains, the trees and the cars.
 
 | A car | The submarine |
 |---|---|
@@ -175,7 +177,7 @@ When it is done you can let it delete the compiler files, about 300 MB, which ar
 - **FPS Counter** - Displays the frame rate on screen.
 - **FMV Scale** - Choose between Fill, which makes the FMVs fill widescreen displays, and 4:3, which shows them in a 4:3 frame as on the original Xbox.
 - **Sharp Movies** - Enlarges the FMVs with a sharper filter than the original's soft stretch.
-- **Sharp Text And HUD** - Enlarges the text and the HUD with smooth, sharp edges, the dancer of the pause menu too. The magazines' rounds and the menus' pictures stay the game's own, and so do the health meters, with their circles drawn anew. The menus' letters get crisper still with a font file of your own: see [Menu Font](#menu-font-optional).
+- **Sharp Text And HUD** - Enlarges the text and the HUD with smooth, sharp edges, the dancer of the pause menus on foot and driving too. With the HD texture pack the frame of those menus is sharp as well. The magazines' rounds and the menus' other pictures stay the game's own, and so do the health meters, with their circles drawn anew. The menus' letters get crisper still with a font file of your own: see [Menu Font](#menu-font-optional).
 - **End of mission screen** - The medal settles into place with a glint of light across it, and the score counts up.
 - **Modern Button Pictures** - Shows the buttons of today's Xbox controllers in prompts and menus: LB and RB for White and Black, Menu and View for Start and Back.
 - **Keyboard and Mouse Pictures** - Prompts and menus show the keys and mouse buttons themselves while you play with them, and the controller's buttons while you play with one, on foot and driving.
@@ -190,15 +192,16 @@ When it is done you can let it delete the compiler files, about 300 MB, which ar
 - **Contact Shadows** - Adds small shadows right under and beside people, bodies, dropped weapons and other loose things. Walls and the rest of the level cast none.
 - **Shot and Explosion Lights** - Muzzle flashes and explosions light up the walls and floor around them, on foot.
 - **Bloom** - Bright lights, flashes and skies glow softly. The HUD is left alone.
-- **Surface Effects** - One setting for all of these. On by default; turn this off first on a slow graphics card, then the three above it.
+- **Surface Effects** - One setting for all of these. On by default. On a slow graphics card set Surface Quality lower first, then turn this off, then the three above it.
   - **Water Effects** - Waves, reflections, depth, glints and foam on water, on foot.
-  - **Floor Reflections** - Marble, polished floors and metal mirror the room, and so does wet ground in the rain, on foot.
+  - **Floor Reflections** - Marble, polished floors and metal walls and fittings mirror the room, and so does wet ground in the rain, on foot. Metal floors, steps and gratings stay dull.
   - **Snow Effects** - More flakes where it snows, footprints that stay for ten minutes (`footprint_seconds` in settings.toml), and snow that sparkles, on foot.
   - **Bumpy Surfaces** - Stone, metal, ground and snow are lit as if their textures were raised, on foot.
+  - **Surface Quality** - High by default. Medium and Low draw all four with less work: coarser reflections, fewer and nearer snowflakes, and simpler waves, foam and grain. Low is for graphics built into the processor, and what a PC with Intel's starts with.
 - **Reflections** - One setting for all of these. On by default.
   - **Reflective Gold Guns** - The gold PPK, the gold P99 and the Golden Gun are polished metal that mirrors the scene, in your hand and on others.
   - **Reflective Steel Guns** - The metal of the ordinary guns, PC guns included, faintly mirrors the scene. Grips, wood and plastic, such as all of the P90 and the AIMS-20, stay as they were.
-  - **Shiny Cars and Glass** - In the driving missions, paint, chrome and windows mirror a little more of the road and the sky than in the original.
+  - **Shiny Cars and Glass** - In the driving missions, paint, chrome and windows mirror a little more of the road and the sky than in the original. The frozen river and lake of Enemies Vanquished mirror the mountains, the trees and the cars, in place of a picture that slid over the ice.
   - **Glass Reflections** - The windows and glass walls of the levels, PC maps included, faintly mirror the room, more as you look along them.
 - **Scopes** - On by default. The scopes on the guns have glass that mirrors what is around you, and a zoomed sniper scope catches gleams near its edge, on the side the map's lamps or sky light it from, which go round the glass as you turn. The Micro-Camera's new view goes with them: the PC version's black frame, a sharper ring, a compass, and scales for tilt and range beside the original marks. Off brings back the Xbox's frame and view.
 - **Heat Haze, Goggles and Space** - One setting for all of these. On by default.
@@ -246,6 +249,7 @@ When it is done you can let it delete the compiler files, about 300 MB, which ar
 - The last mission's panel of the station's missiles is drawn at the screen's own resolution, with bright edges on a dark ground, so it reads before the white station too.
 - The view from a guided missile keeps the original's red picture, static, glowing ring and lines, redrawn at the screen's own resolution, with its speed, height, heading and remaining range set between and under those lines.
 - The views from the small helicopters and tanks driven by remote are drawn anew: a light tint in place of the strong blue, a thin sight, and a compass, speed and height scales, coordinates and the distance to you, all moving as the vehicle does. The Phoenix Ronin's has the same, with its band and eight-sided sight drawn sharp, and shows how far it is turned and raised, its rounds and what it can still take.
+- The loading screens, on foot and driving, show the mission's objective and a hint, as the PS2 and GameCube versions do, and those of matches a multiplayer hint. The texts are the Xbox version's own, which it picked but never showed. LOADING and its dots sit in the same place on all of them.
 - The crosshair, the mark on grapple points and the sniper scopes, the opening mission's among them, are drawn at the screen's own resolution instead of being stretched from the Xbox's, so their lines stay sharp, and the whole picture is rendered at the full width of a widescreen display.
 
 ### Scoreboard, Chat and Notices
@@ -292,7 +296,7 @@ When it is done you can let it delete the compiler files, about 300 MB, which ar
 - **Texture Replacement** - Replaces the game's textures with your own `.dds` or `.png` images in the `textures\replacement` folder in [resources](resources/README.md). They go before HD Textures where both have one.
 - **Texture Dumping** - Saves every texture the game uses into the `textures\dumps` folder in `resources` as you play.
 - **Dump Format** - Choose between PNG or DDS, which keeps the original compression and mipmaps.
-- **HD texture pack** - [tools/hd_textures](tools/hd_textures/make_pack.py) makes a pack for HD Textures out of your own copy of the game: the world, people and things on foot, driving and in the PC maps, four times as large through [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN). The pictures of the menus and the loading screens always stay the game's own. Text and the HUD have their own setting, and blood and effects stay as they are.
+- **HD texture pack** - [tools/hd_textures](tools/hd_textures/make_pack.py) makes a pack for HD Textures out of your own copy of the game: the world, people and things on foot, driving and in the PC maps, four times as large through [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN). The pictures of the menus and the loading screens stay the game's own, all but the pause menus' frame, and so do the soft shadows and glows listed in [soft_pictures.inc](src/gpu/soft_pictures.inc), which enlarging would spoil; [prune.py](tools/hd_textures/prune.py) deletes copies of them from a pack made earlier. <kbd>F7</kbd> (rebindable) turns HD Textures on and off during play. Text and the HUD have their own setting, and blood and effects stay as they are.
 
 ### Input
 - **Mouse and Keyboard** - Full keyboard and mouse support with raw input.
@@ -300,7 +304,7 @@ When it is done you can let it delete the compiler files, about 300 MB, which ar
 - **Gyro Aiming** - Adds gyro aiming for controllers with motion sensors, such as the DualSense, DualShock 4 and Switch Pro Controller. Works together with the right stick.
 
 ### General
-- **Skip Intros** - Skips the intro logos and the intro movie by itself. Off by default: they play, and any key, mouse click or controller button skips the one on screen.
+- **Skip Intros** - Skips the intro logos and the intro movie by itself. Off by default: they play, and any key, mouse click or controller button skips the one on screen. The title screen with the copyright text takes any of them at once, whatever this is set to.
 - **Check For Updates** - As it starts, a release asks GitHub whether there is a newer one and offers to open its page. Nothing about you is sent, and without internet the game simply starts. On by default; a game you built yourself does not look.
 - **Pause On Focus Loss** - Pauses the game and its sound while the window is in the background or minimized.
 - **Audio Output** - Choose between Automatic, which follows your speakers, Mono, 2.0 Stereo and 5.1 Surround. 5.1 Surround places sounds behind you on the rear speakers.

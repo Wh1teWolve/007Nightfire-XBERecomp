@@ -13,6 +13,7 @@
 #include "game/cheats_screen.h"
 #include "game/code_page.h"
 #include "game/driving_start.h"
+#include "game/intros.h"
 #include "game/lan_screen.h"
 #include "game/main_menu.h"
 #include "game/name_entry.h"
@@ -197,8 +198,7 @@ uint32_t CarouselRowAt(uint32_t page, int px, int py) {
 }
 
 // one frame of an action, as if the keyboard's player pressed it; the page's widgets read it next
-void Tap(uint32_t value) {
-    int player = input::KeyboardPlayer();
+void Tap(uint32_t value, int player = input::KeyboardPlayer()) {
     if (player < 0) return;
     uint32_t block = uint32_t(player) * kPlayerBlock;
     G<float>(kPlayer1Actions + block + value * 4) = 1.0f;
@@ -360,6 +360,7 @@ X86_FUNC(sub_00095A80) {
     if (current) game::UpdateOptionsLabel(ctx, page);
     if (input && current) {
         Point(ctx, record, page);
+        if (game::TitlePressed(page)) Tap(kAccept, std::max(input::KeyboardPlayer(), 0));
         game::UpdateNameEntry(ctx, page);
         game::UpdateAchievementsScreen(ctx, page);
     }

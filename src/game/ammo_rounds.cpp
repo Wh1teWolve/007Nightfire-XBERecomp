@@ -43,7 +43,7 @@ struct Stack {
 };
 constexpr Stack kStacks[] = {{26, 14, 0, 4, kPistol},   {42, 22, 0, 4, kRifle},    {0, 25, 0, 8, kShotgun},
                              {0, 24, 111, 5, kSniper},  {0, 24, 162, 5, kSniperRed}, {32, 17, 179, 6, kGrenade},
-                             {0, 38, 223, 8, kRocket},  {39, 25, 222, 4, kDart},   {45, 19, 222, 4, kDart}};
+                             {0, 38, 223, 8, kRocket},  {39, 25, 222, 4, kBolt},   {45, 19, 222, 4, kDart}};
 
 struct Rounds {
     Kind kind = kPistol;
@@ -225,7 +225,8 @@ int game::RoundsOf(uint8_t ammo) {
         case 0x09: return kShotgun;
         case 0x0C: case 0x0D: return kGrenade;
         case 0x0E: return kRocket;
-        case 0x0F: case 0x12: return kDart;
+        case 0x0F: return kBolt;
+        case 0x12: return kDart;
         default: return -1;
     }
 }

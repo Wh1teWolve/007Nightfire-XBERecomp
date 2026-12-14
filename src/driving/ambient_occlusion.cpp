@@ -1,6 +1,6 @@
-// Ambient occlusion and contact shadows go in once a view's opaque passes are drawn (0x8CFA0): the sky, the world's opaque lists, the
-// cars and the people are lit and in the depth buffer, and the world's alpha list (0xC8370), the effects and the HUD
-// land on top.
+// Reflections on ice, ambient occlusion and contact shadows go in once a view's opaque passes are drawn (0x8CFA0): the
+// sky, the world's opaque lists, the cars and the people are lit and in the depth buffer, and the world's alpha list
+// (0xC8370), the effects and the HUD land on top.
 #include <array>
 #include <cstdint>
 
@@ -95,15 +95,36 @@ void ToView(const float (&world)[3], float* out) {
     if (LooksBack(g_camera)) out[2] = -out[2];
 }
 
-void ApplyHeat(uint32_t camera) {
-    bool back = LooksBack(camera);
-    if (!back && !Perspective(camera)) return;
+// for the passes that take either camera
+Params EitherParams(uint32_t camera) {
     Params p = BaseParams(camera);
-    if (back) {
+    if (LooksBack(camera)) {
         for (uint32_t i : {2, 3, 5}) p[i] = -p[i];  // the centre and the depth scale go with view z
     }
+    return p;
+}
+
+void ApplyHeat(uint32_t camera) {
     g_camera = camera;
-    game::ApplyHaze(p, -1, ToView);
+    game::ApplyHaze(EitherParams(camera), -1, ToView);
+}
+
+// the lakes' and rivers' ice mirrors the scene
+void ApplyIce(uint32_t camera) {
+    Params p = EitherParams(camera);
+    p[9] = gpu::kAoIce;
+    // the view to the world: each row a world axis in the view, then the eye's place along it
+    float ahead = LooksBack(camera) ? -1.0f : 1.0f;
+    for (uint32_t axis = 0; axis < 3; axis++) {
+        float* row = &p[gpu::kOcclusionParams + axis * 4];
+        row[3] = 0;
+        for (uint32_t c = 0; c < 3; c++) {
+            float turn = G<float>(camera + kCameraView + (axis * 4 + c) * 4);
+            row[c] = c == 2 ? turn * ahead : turn;
+            row[3] -= turn * G<float>(camera + kCameraView + (12 + c) * 4);
+        }
+    }
+    d3d::Occlusion(p.data(), gpu::kOcclusionRects + 3);
 }
 
 }  // namespace
@@ -121,7 +142,10 @@ X86_FUNC(sub_000B5D50) {
 void DrivingAmbientOcclusion(X86Context& ctx, uint8_t*) {
     uint32_t camera = R32(ctx.esi + kViewCamera);
     if (!camera) return;
-    if (game::Opt().heat_haze) ApplyHeat(camera);
+    if (LooksBack(camera) || Perspective(camera)) {
+        if (game::Opt().shiny_cars) ApplyIce(camera);
+        if (game::Opt().heat_haze) ApplyHeat(camera);
+    }
     if (!Perspective(camera)) return;
     if (game::Opt().ambient_occlusion) ApplyOcclusion(camera);
     if (game::Opt().contact_shadows) ApplyContactShadows(camera);

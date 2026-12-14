@@ -22,6 +22,7 @@
 #include "d3d/glass.h"
 #include "d3d/gold.h"
 #include "d3d/haze_hlsl.h"
+#include "d3d/ice_hlsl.h"
 #include "d3d/paint.h"
 #include "d3d/sky.h"
 #include "d3d/surface_hlsl.h"
@@ -805,13 +806,23 @@ void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_
 }
 
 uint32_t MarkRef(bool character, bool casts, uint32_t surface) {
+    if (surface == uint32_t(surfaces::Kind::LakeIce)) surface = uint32_t(surfaces::Kind::Ice);
     if (surface > uint32_t(surfaces::Kind::Metal)) surface = 0;  // no bits for these
     uint32_t mark = character ? kAoCharacterBit : (surface << kSurfaceShift) & kSurfaceBits;
     return casts ? mark | kCastsBit : mark;
 }
 
+const char* SurfaceEntry(int kind) {
+    return kind == kAoSurface ? kSurfaceEntries[game::SurfaceQuality()] : kAoEntries[kind];
+}
+
+bool WeakGpu(const DXGI_ADAPTER_DESC1& d) {
+    constexpr SIZE_T kOwnMemory = SIZE_T(1) << 30;  // a card has more
+    return d.VendorId == kIntel && d.DedicatedVideoMemory < kOwnMemory;
+}
+
 const std::string& AoHlsl(bool ms) {
-    static const std::string one = std::string(kAoHlsl) + kSurfaceHlsl + kHazeHlsl + kVisorHlsl;
+    static const std::string one = std::string(kAoHlsl) + kSurfaceHlsl + kHazeHlsl + kVisorHlsl + kIceHlsl;
     static const std::string many = "#define MS 1\n" + one;
     return ms ? many : one;
 }

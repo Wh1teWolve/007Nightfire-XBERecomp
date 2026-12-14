@@ -8,6 +8,7 @@ struct TimeOfDay {
     int hour = 0, minute = 0;
 };
 TimeOfDay ShownTime();
+double ShownSeconds();  // the same since midnight, with the seconds and their parts; game thread
 
 void UpdateMissionTime();  // game thread, once a frame
 

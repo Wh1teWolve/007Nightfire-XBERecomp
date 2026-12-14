@@ -452,6 +452,7 @@ private:
     void DrawLights(Target& rt, Target& ds, const AoFrame& f);
     void DrawSurfaces(Target& rt, Target& ds, const AoFrame& f);
     void KeepBeneath();
+    bool KeepBeneath(Target& rt, Target& ds, const AoFrame& f, const char* entry);  // what entry draws, in beneath_
     bool EnsureBeneath(uint32_t w, uint32_t h);
     bool DrawAoPass(const AoFrame& f, const AoPass& pass);
     ID3D12PipelineState* EnsureAoPipeline(const AoPass& pass, bool ms);
@@ -556,8 +557,9 @@ private:
     void UploadVertexBuffers(const Assembled& a);
     // visibility tests
     bool EnsureQueries();
-    uint32_t BeginCountedDraw(const State& s);
-    void EndCountedDraw(uint32_t query);
+    uint32_t BeginCountedDraw(const State& s, bool water);
+    void EndCountedDraw(const State& s, uint32_t query, bool water);
+    bool WaterInSight();
     float SamplesPerPixel() const;
     void DeliverReports();
     // shaders by source hash: Compile returns the bytecode and sets hash
@@ -846,6 +848,12 @@ private:
     uint32_t query_next_ = 0;
     std::vector<Query> counted_;  // since the last ClearReport
     std::deque<Report> reports_;
+    struct WaterQuery {
+        uint32_t index;
+        uint64_t fence;
+    };
+    std::deque<WaterQuery> water_;  // water draws counted for water_sight_
+    surfaces::WaterSight water_sight_;
     bool tearing_ = false;
     uint64_t presents_ = 0;
     double fps_ = 0;
@@ -910,6 +918,7 @@ bool D3D12Backend::CreateDevice() {
     DXGI_ADAPTER_DESC1 ad{};
     if (adapter) adapter->GetDesc1(&ad);
     LOGR("D3D12 adapter: %ls", adapter ? ad.Description : L"default");
+    game::g_weak_gpu = WeakGpu(ad);
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     dev_->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue_));
@@ -2457,19 +2466,35 @@ bool D3D12Backend::EnsureQueries() {
 }
 
 // a draw while the title counts visible pixels gets an occlusion query of its own, kNoQuery otherwise
-uint32_t D3D12Backend::BeginCountedDraw(const State& s) {
-    if (!s.simple[kMCountEnable >> 2] || !EnsureQueries()) return kNoQuery;
+uint32_t D3D12Backend::BeginCountedDraw(const State& s, bool water) {
+    if ((!s.simple[kMCountEnable >> 2] && !water) || !EnsureQueries()) return kNoQuery;
     uint32_t query = query_next_++ % kQueries;
     cl_->BeginQuery(query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, query);
     return query;
 }
 
-void D3D12Backend::EndCountedDraw(uint32_t query) {
-    if (query == kNoQuery) return;
+void D3D12Backend::EndCountedDraw(const State& s, uint32_t query, bool water) {
+    if (query == kNoQuery) {
+        if (water) water_sight_.Counted(true);  // not known, so as if seen
+        return;
+    }
     cl_->EndQuery(query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, query);
     uint64_t at = uint64_t(query) * sizeof(uint64_t);
     cl_->ResolveQueryData(query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, query, 1, query_rb_.Get(), at);
-    counted_.push_back({query, SamplesPerPixel()});
+    if (s.simple[kMCountEnable >> 2]) counted_.push_back({query, SamplesPerPixel()});
+    if (water) water_.push_back({query, fence_value_ + 1});
+}
+
+// whether the water about to be drawn gets its passes; always at the highest quality
+bool D3D12Backend::WaterInSight() {
+    uint64_t done = fence_->GetCompletedValue();
+    while (!water_.empty()) {
+        if (water_.front().fence > done) break;
+        uint64_t n = query_counts_[water_.front().index];
+        water_sight_.Counted(n != 0);
+        water_.pop_front();
+    }
+    return water_sight_.Drawn(presents_) || game::SurfaceQuality() == game::kSurfaceHigh;
 }
 
 // the console counts its own pixels: the bound target's scale and multisampling come out
@@ -2537,7 +2562,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     if (DrawTextures before; bound_rt_ && gold_.StartsGun(s, presents_) && !BindRoom(s, before)) return;
     sh.metal = bound_rt_ ? gold_.Metal(s, a, stages.surface, count, presents_) : 0;
     sh.glass = bound_rt_ && glass::Glass(s, stages.surface);
-    sh.paint = bound_rt_ ? paint::Mirrors(s, stages) : paint::kNone;
+    sh.paint = bound_rt_ ? paint::Mirrors(s, stages, bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_) : paint::kNone;
     sh.lens = bound_rt_ ? glass::Lens(s, a, stages.surface) : 0;
     if ((sh.metal || sh.glass || sh.lens) && !BindRoom(s, stages)) return;
     sh.sky = bound_rt_ ? sky::Part(s, a, stages.surface) : 0;
@@ -2554,6 +2579,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     // pipeline
     PsoKey k;
     BuildPipelineKey(s, a, sh.vh, sh.ph, k, stages.surface);
+    paint::KeyIce(k, paint::Look(sh.paint));
     k.sprite = sh.sprite;
     ID3D12PipelineState* pso = EnsurePipeline(k, sh.vs_code, sh.ps_code);
     if (!pso) return;
@@ -2578,10 +2604,11 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     SetViewportScissor(s, size.w);
     SetBlendFactorStencilRef(s, k, stages.surface);
 
-    // geometry, counted while the title runs a visibility test
-    uint32_t query = BeginCountedDraw(s);
+    // geometry, counted while the title runs a visibility test or LOW and MEDIUM surface effects look for water
+    bool water = surfaces::CountsWater(stages.surface);
+    uint32_t query = BeginCountedDraw(s, water);
     DrawGeometry(a);
-    EndCountedDraw(query);
+    EndCountedDraw(s, query, water);
 }
 
 // rs: the rects buffer, reused across targets
@@ -3142,7 +3169,7 @@ void D3D12Backend::DrawSurfaces(Target& rt, Target& ds, const AoFrame& f) {
     Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     if (beneath_kept_) Transition(beneath_.Get(), beneath_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     Transition(rt.res.Get(), rt.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    AoPass surfaces{.entry = kAoEntries[f.kind], .out = rt.fmt, .samples = SampleCount(rt),
+    AoPass surfaces{.entry = SurfaceEntry(f.kind), .out = rt.fmt, .samples = SampleCount(rt),
                     .rtv = Cpu(rtv_heap_.Get(), rt.view, rtv_inc_), .depth = ds.res.Get(),
                     .src = beneath_kept_ ? beneath_.Get() : nullptr, .src_format = kBeneathFormat, .scene = scene,
                     .scene_format = rt.fmt};
@@ -3179,21 +3206,26 @@ bool D3D12Backend::EnsureBeneath(uint32_t w, uint32_t h) {
 // the scene so far and its depth, before the view's first water is drawn over them
 void D3D12Backend::KeepBeneath() {
     if (beneath_kept_ || !game::Opt().water) return;
+    if (!WaterInSight()) return;
     Target* rt = bound_rt_;
     Target* ds = bound_ds_;
     if (!rt || !ds || rt->gw != guest_w_ || rt->gh != guest_h_ || ds->w != rt->w || ds->h != rt->h) return;
-    ID3D12Resource* scene = Feedback(*rt);
-    if (!scene || !EnsureBeneath(rt->w, rt->h)) return;
-    bound_rt_ = bound_ds_ = nullptr;
-    Transition(scene, rt->fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    Transition(ds->res.Get(), ds->state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    Transition(beneath_.Get(), beneath_state_, D3D12_RESOURCE_STATE_RENDER_TARGET);
     AoFrame f{.rect = {0, 0, LONG(rt->w), LONG(rt->h)},
               .vp = {0, 0, float(rt->w), float(rt->h), 0, 1},
               .depth_samples = SampleCount(*ds)};
-    AoPass copy{.entry = "beneath", .out = kBeneathFormat, .rtv = Cpu(rtv_heap_.Get(), beneath_rtv_, rtv_inc_),
-                .depth = ds->res.Get(), .scene = scene, .scene_format = rt->fmt};
-    beneath_kept_ = DrawAoPass(f, copy);
+    beneath_kept_ = KeepBeneath(*rt, *ds, f, "beneath");
+}
+
+bool D3D12Backend::KeepBeneath(Target& rt, Target& ds, const AoFrame& f, const char* entry) {
+    ID3D12Resource* scene = Feedback(rt);
+    if (!scene || !EnsureBeneath(rt.w, rt.h)) return false;
+    bound_rt_ = bound_ds_ = nullptr;
+    Transition(scene, rt.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Transition(beneath_.Get(), beneath_state_, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    AoPass pass{.entry = entry, .out = kBeneathFormat, .rtv = Cpu(rtv_heap_.Get(), beneath_rtv_, rtv_inc_),
+                .depth = ds.res.Get(), .scene = scene, .scene_format = rt.fmt};
+    return DrawAoPass(f, pass);
 }
 
 void D3D12Backend::Occlusion(const State& s, const float p[kOcclusionMostParams], uint32_t count, const uint8_t* rects) {
@@ -3244,7 +3276,16 @@ void D3D12Backend::Occlusion(const State& s, const float p[kOcclusionMostParams]
         if (late ? !beneath_kept_ : !work) return;
         return DrawSurfaces(*rt, *ds, f);
     }
-    if (f.kind == kAoHaze || f.kind == kAoVisor) return DrawSurfaces(*rt, *ds, f);
+    if (f.kind == kAoIce) {
+        if (!seen_surfaces_.Drew(surfaces::Kind::LakeIce)) return;
+        // what it mirrors, at half the size, which the pass then softens
+        AoFrame half = f;
+        half.rect = {f.rect.left / 2, f.rect.top / 2, (f.rect.right + 1) / 2, (f.rect.bottom + 1) / 2};
+        half.vp = {0, 0, float(rt->w), float(rt->h), 0, 1};
+        beneath_kept_ = KeepBeneath(*rt, *ds, half, "ice_found");
+        if (!beneath_kept_) return;
+    }
+    if (f.kind == kAoHaze || f.kind == kAoVisor || f.kind == kAoIce) return DrawSurfaces(*rt, *ds, f);
     DrawOcclusionPasses(*rt, *ds, f);
 }
 

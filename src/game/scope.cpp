@@ -31,12 +31,26 @@ constexpr uint32_t kCircle = 0;
 constexpr uint32_t kLeftBar = 1;
 constexpr uint32_t kRightBar = 2;
 // 2D item: frame pixels, shorts
+constexpr uint32_t kItemTexture = 0x0C;
 constexpr uint32_t kItemX = 0x24;
+constexpr uint32_t kItemTextureSize = 0x28;  // two shorts
 constexpr uint32_t kItemW = 0x2C;
+constexpr uint32_t kItemTexels = 0x34;       // two shorts, less one: what is shown of it
 
 bool HalvedHeightOnly(uint32_t player) {
     uint32_t view = R32(kViews + G<int8_t>(player + kPlayerView) * 4);
     return view && G<float>(view + kViewHeight) < kFullHeight && G<float>(view + kViewWidth) >= kFullWidth;
+}
+
+// A mission without a sniper rifle has no picture of its scope, and the game leaves an item without one out: the other
+// guns had only the bars beside it. The scopes drawn in its place need one there, if only the bars' white.
+void StandIn(uint32_t circle, uint32_t bar) {
+    if (R32(circle + kItemTexture) || !R32(bar + kItemTexture)) return;
+    kernel::W32(circle + kItemTexture, R32(bar + kItemTexture));
+    kernel::W32(circle + kItemTextureSize, R32(bar + kItemTextureSize));
+    // twice the texture each way, as of its own picture: the game draws it in four
+    for (uint32_t side : {0u, 2u})
+        G<int16_t>(circle + kItemTexels + side) = int16_t(G<uint16_t>(bar + kItemTextureSize + side) * 2 - 1);
 }
 
 }  // namespace
@@ -66,6 +80,7 @@ X86_FUNC(sub_000B5E80) {
     for (uint32_t bar : beside) {
         if (bar) game::MarkSharp(bar, game::Sharp::ScopeSide);
     }
+    if (circle && beside[0]) StandIn(circle, beside[0]);
     game::OwnScopeSides(beside[0], beside[1], uint32_t(G<int8_t>(player + kPlayerView)));
     game::PrepareScope();
     game::GiveScopes();

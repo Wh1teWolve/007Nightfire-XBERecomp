@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "common/options.h"
 #include "d3d/occlusion.h"
 #include "gpu/shaders.h"
 #include "kernel/kernel.h"
@@ -88,6 +89,13 @@ bool Seen::Work(float* more, uint64_t present) {
     return (std::exchange(kinds_, 0) & wanted) || weather[1] > 0;
 }
 
+bool Seen::Drew(Kind kind) {
+    uint64_t bit = 1ull << uint32_t(kind);
+    bool drawn = kinds_ & bit;
+    kinds_ &= ~bit;
+    return drawn;
+}
+
 float Seen::Share(int which, uint64_t present) {
     constexpr uint64_t kLately = 30;  // presents
     constexpr float kEase = 0.02f;    // of the way, a present
@@ -95,6 +103,22 @@ float Seen::Share(int which, uint64_t present) {
     if (eased_[which] != present) share_[which] += (float(on) - share_[which]) * kEase;
     eased_[which] = present;
     return share_[which];
+}
+
+bool CountsWater(uint32_t kind) {
+    return kind == uint32_t(Kind::Water) && game::Opt().water && game::SurfaceQuality() != game::kSurfaceHigh;
+}
+
+bool WaterSight::Drawn(uint64_t present) {
+    constexpr uint64_t kGap = 2;    // frames without any: water that comes back is taken as seen until it is counted
+    constexpr uint64_t kHold = 30;  // more than the counts are late by
+    if (present > drawn_ + kGap) seen_ = present;
+    drawn_ = present;
+    return present - seen_ < kHold;
+}
+
+void WaterSight::Counted(bool any) {
+    if (any) seen_ = drawn_;
 }
 
 }  // namespace gpu::surfaces

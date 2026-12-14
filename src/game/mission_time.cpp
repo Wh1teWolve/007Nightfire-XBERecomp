@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <ctime>
 
@@ -97,6 +98,16 @@ void game::UpdateMissionTime() {
     t.part = part;
     t.frames = frames;
     t.last = now;
+}
+
+double game::ShownSeconds() {
+    if (g_time.part) return std::fmod(g_time.seconds, kDay);
+    auto now = std::chrono::system_clock::now();
+    std::time_t clock = std::chrono::system_clock::to_time_t(now);
+    std::tm local{};
+    if (localtime_s(&local, &clock)) return 0;
+    double part = std::chrono::duration<double>(now - std::chrono::floor<std::chrono::seconds>(now)).count();
+    return local.tm_hour * kHour + local.tm_min * kMinute + local.tm_sec + part;
 }
 
 game::TimeOfDay game::ShownTime() {
