@@ -78,6 +78,17 @@ uint32_t MissionGunMesh(size_t gun);       // its mesh's resource
 int MissionGunInHand();                    // the one the player has, -1 if none
 // the ammo panel was updated: its column of rounds is as long as that gun's clip
 void ShowPcGunRounds(X86Context& ctx, uint32_t panel, uint32_t player);
+// Where a round reaches a character (0x364F0) the game knows some weapons by their number: the Korsakov K5's 0x43 and
+// 0x44 put the one hit to sleep, and a round of 0x46 hurts no one. A mission gun in one of those records (the P90 in 0x44,
+// the silenced MP9 and the minigun in 0x46) has its round taken there for the console gun it is like, while this lives.
+struct ShotAsLender {
+    explicit ShotAsLender(uint32_t contact);  // what the character touched
+    ~ShotAsLender();
+    ShotAsLender(const ShotAsLender&) = delete;
+    ShotAsLender& operator=(const ShotAsLender&) = delete;
+    uint32_t record = 0;  // whose number is the lender's now
+    uint16_t own = 0;
+};
 
 // the figure's bones have just been posed for its draw: its arms go where the PC's hands are
 bool PosesHeldArms(uint32_t object);

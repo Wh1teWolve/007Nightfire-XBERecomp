@@ -410,8 +410,11 @@ Places PlacesOf(uint32_t vertices, uint32_t count, uint32_t palette) {
     return p;
 }
 
-// the mission's bones that the multiplayer mesh doesn't use put to the nearest of its own
-void FitBones(uint32_t record, uint32_t original) {
+// the mission's bones that the multiplayer mesh doesn't use put to the nearest of its own. The first-person arms' left
+// sleeve has a bone of its own in the missions, hinged on the forearm, whose vertices lie nearest the hand on average: put
+// to the hand, the cuff turned with the wrist and tore from the arm in a reload. It goes with the forearm.
+void FitBones(uint32_t record, uint32_t original, bool arms) {
+    constexpr uint8_t kLeftForearm = 2, kLeftSleeve = 37;
     uint32_t palette = R32(record + kPalettesAt), theirs = R32(original + kPalettesAt);
     std::vector<uint8_t> own;
     for (uint32_t k = 0; k < kPaletteSize && G<uint8_t>(theirs + k) != kNoBone; k++) own.push_back(G<uint8_t>(theirs + k));
@@ -422,6 +425,10 @@ void FitBones(uint32_t record, uint32_t original) {
         uint8_t& bone = G<uint8_t>(palette + k);
         if (bone == kNoBone) break;
         if (std::find(own.begin(), own.end(), bone) != own.end()) continue;
+        if (arms && bone == kLeftSleeve && std::find(own.begin(), own.end(), kLeftForearm) != own.end()) {
+            bone = kLeftForearm;
+            continue;
+        }
         uint8_t best = own[0];
         float nearest = INFINITY;
         for (uint8_t o : own) {
@@ -465,7 +472,7 @@ void Build(X86Context& ctx, Body& body) {
     W32(r + kShapesAt, 0);  // the multiplayer skeleton has no face to move
     W32(r + kShapeCount, 0);
     W32(r + kShapeVertices, 0);
-    FitBones(r, body.original);
+    FitBones(r, body.original, c.outfit >= 0);
     body.vertex_buffer = kernel::CallGuest(ctx, kMakeVertexBuffer, {count, r + kHead, 1, 0});
     body.index_buffer = kernel::CallGuest(ctx, kMakeIndexBuffer, {indices, r + index_at});
     if (!body.vertex_buffer || !body.index_buffer) {

@@ -413,6 +413,14 @@ void Build(X86Context& ctx, Loaded& l, Use use) {
         if (t >= int32_t(slots.size()) || (t < 0 && g >= table_groups)) return;
         G<uint16_t>(mine + g * 12) = t < 0 ? G<uint16_t>(table + g * 12) : slots[size_t(t)];
         G<uint16_t>(mine + g * 12 + 2) = t < 0 ? G<uint16_t>(table + g * 12 + 2) : uint16_t(0xFFFF);
+        // a group the file marks as cycling pictures (0x04 in its flags) takes them from the texture its second word
+        // names (0xDD4C0 divides the clock by its +0x28); with a picture of ours, or a texture that is not there,
+        // there is none, and the game read the empty slot 0xFFFF (Dominique's party dress, The Exchange)
+        constexpr uint32_t kGroupFlags = 10;
+        constexpr uint8_t kCycles = 0x04;
+        uint8_t& flags = G<uint8_t>(mine + g * 12 + kGroupFlags);
+        uint32_t cycle = G<uint16_t>(mine + g * 12 + 2);
+        if ((flags & kCycles) && (cycle >= kTableSize || !R32(kTextures + cycle * 4))) flags &= uint8_t(~kCycles);
     }
     b.record = r;
 }
@@ -588,6 +596,7 @@ namespace {
 // read when it is drawn, from the glows' record of it, and not from the glows' last update.
 struct Warm {
     uint32_t object = 0, data = 0, frame = 0, glows = 0;
+    std::array<uint32_t, 16> bones{};  // the glows' record as it was then: its bones' glows, the first word aside
 };
 constexpr float kWarmReach = 80;
 constexpr uint32_t kWarmth = 0x40;  // in the glows' record (+0xBC of their object), whose first word is the character
@@ -695,6 +704,7 @@ void PlaceGlows(uint32_t first, uint32_t data, uint32_t object, float heat) {
         if (frame - w.frame > frame - oldest->frame) oldest = &w;
     }
     *oldest = {object, data, frame, first};
+    for (uint32_t i = 1; i < kGlows; i++) oldest->bones[i] = R32(data + i * 4);
 }
 
 }  // namespace
@@ -736,16 +746,25 @@ namespace {
 // Glows the game no longer brings up to date (their room out of sight, or their character gone) keep the light they
 // last had where they last were, which the scope's and the glasses' infrared show far further off than the game's 10
 // meters: at a body that was taken away, or where a player was before coming back. Out with them; once a frame.
+// A character taken away (a guard gone to a ragdoll) can leave its glows' record freed with its first words still
+// there and the heap's own words after them (0x110 once: a write to 0x1F2 that crashed the game), so the record must
+// hold the very glows it held when they were last lit, each in the game's memory.
 void ColdGlows() {
     static uint32_t swept = 0;
     uint32_t frame = R32(kGameFrame);
     if (frame == swept) return;
     swept = frame;
+    auto there = [](uint32_t at) { return at - 0x80000000u < 0x3FFF000u; };
     for (Warm& w : g_warm) {
         if (!w.glows || frame - w.frame < 2) continue;
-        if (R32(w.glows + kHolds) == w.data && R32(w.data) == w.object) {
+        bool same = there(w.glows) && there(w.data) && R32(w.glows + kHolds) == w.data && R32(w.data) == w.object;
+        for (uint32_t i = 1; same && i < kGlows; i++) {
+            uint32_t glow = R32(w.data + i * 4);
+            same = glow == w.bones[i] && (!glow || there(glow));
+        }
+        if (same) {
             for (uint32_t i = 0; i < kGlows; i++)
-                if (uint32_t glow = i ? R32(w.data + i * 4) : w.glows) G<uint8_t>(glow + kGlowAlpha) = 0;
+                if (uint32_t glow = i ? w.bones[i] : w.glows) G<uint8_t>(glow + kGlowAlpha) = 0;
         }
         w.glows = 0;  // until it is brought up to date again
     }

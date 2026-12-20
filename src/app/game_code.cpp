@@ -813,6 +813,30 @@ bool BuildWithWindow(std::vector<Target>& targets) {
 
 }  // namespace
 
+// a DLL that was just written can be held for a while by an antivirus that scans it on first use, and then
+// LoadLibrary fails once though the file is good; try again for a while before giving up, and say why it failed
+namespace {
+bool LoadCode(const fs::path& dll) {
+    constexpr int kTries = 60;  // half a second apart: half a minute
+    for (int i = 1;; i++) {
+        HMODULE held = LoadLibraryW(dll.c_str());  // dispatch::Load's own call then finds it loaded
+        DWORD error = held ? 0 : GetLastError();
+        if (held && dispatch::Load(dll)) {
+            if (i > 1) LOGR("Game code: %ls loaded on try %d", dll.filename().c_str(), i);
+            return true;
+        }
+        if (held) {
+            LOGE("Game code: %ls lacks the game's entry points", dll.filename().c_str());
+            return false;
+        }
+        bool passing = error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION || error == ERROR_ACCESS_DENIED;
+        LOGE("Game code: loading %ls failed, error %lu (try %d)", dll.filename().c_str(), error, i);
+        if (!passing || i == kTries) return false;
+        Sleep(500);
+    }
+}
+}  // namespace
+
 bool PrepareGameCode(const GameFiles& game) {
     if (!setup::OfferUpdate()) return false;
     setup::Ask();
@@ -829,7 +853,7 @@ bool PrepareGameCode(const GameFiles& game) {
     CloseHandle(lock);
     if (!built || !setup::Make(!stale.empty(), CompilerBytes(), DeleteCompiler)) return false;
     for (const Image& image : images)
-        if (image.xbe == IMAGE_XBE && dispatch::Load(CodeDll(image))) return true;
+        if (image.xbe == IMAGE_XBE && LoadCode(CodeDll(image))) return true;
     MessageBoxW(nullptr, L"The game's code could not be loaded, see the log in the logs folder.", kGame.title,
                 MB_ICONERROR);
     return false;

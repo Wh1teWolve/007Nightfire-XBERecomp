@@ -1166,9 +1166,10 @@ void game::DrawWheelRim(X86Context& ctx, uint32_t item, float x, float y, float 
     constexpr uint32_t kOpaque = 0xE0;
     auto part = [&](int shift) { return uint32_t(std::min(255.0f, float((rgba >> shift) & 0xFF) * kLighter / 2)); };
     uint32_t colour = kOpaque << 24 | part(24) << 16 | part(16) << 8 | part(8);  // the sprite's ARGB, 0x80 whole
-    constexpr float kLine = 0.03f;            // of the radius, and at least a pixel and a quarter
+    constexpr float kLine = 0.02f;  // of the radius, and at least a pixel and a quarter
+    constexpr float kFit = 0.96f;   // the pieces' box is wider than the wheel's picture: the ring's outer edge on its rim
     Screen screen = TheScreen();
-    float down = screen.h / kFrameHeight, r = radius * down, line = std::max(r * kLine, 1.25f);
+    float down = screen.h / kFrameHeight, r = radius * down * kFit, line = std::max(r * kLine, 1.25f);
     int side = int(std::ceil(2 * r)) + 4;
     Made* made = Find({9, int(std::lround(r * 8)), 0, 0, false}, [&] {
         Picture p = Blank(uint32_t(side));
@@ -1187,7 +1188,9 @@ void game::DrawWheelRim(X86Context& ctx, uint32_t item, float x, float y, float 
     kernel::CallGuest(ctx, kBlend, {0});
     kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
     // the ring's middle on the middle of a pixel's corner, as the wheel's own is drawn
-    Pixels p{std::round(x * screen.w / kFrameWidth) - float(side) / 2, std::round(y * down) - float(side) / 2, float(side),
+    // the wheel's picture sits a little higher than its pieces' box says: the ring touched its top and left a gap below
+    constexpr float kRaise = 0.015f;  // of the radius
+    Pixels p{std::round(x * screen.w / kFrameWidth) - float(side) / 2, std::round(y * down - r * kRaise) - float(side) / 2, float(side),
              float(side)};
     Queue(ctx, p, screen, float(made->side), item, colour);
     kernel::CallGuest(ctx, kFlush, {});

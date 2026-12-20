@@ -203,14 +203,27 @@ X86_FUNC(sub_000DD290) {
     bool arms = !inner && instance && game::PosesHeldArms(object);
     bool knife = !inner && instance && !arms && game::PosesKnifeArms(object);
     if (arms || knife) {
-        // paused, the game keeps the bones it made: the arms' pose is on them still, and not put on again
-        const bool made = G<uint32_t>(instance + bones::kMade) & bones::kWorldMade;
+        // Paused, the game keeps the bones it made: the arms' pose is on them still, and not put on again. The game
+        // may make them earlier in the frame without drawing them (the gun's points), so bones made already that are
+        // not as the arms' pose left them are the game's own, and posed.
+        static std::unordered_map<uint32_t, bones::M> left;  // by instance: its upper arm as last posed
+        constexpr uint32_t kUpperArm = 1;
         X86Context saved = ctx;
         inner = true;
         kernel::CallGuest(ctx, kPose, {object, instance, 0});
         inner = false;
-        if (!made && arms) game::PoseHeldArms(instance);
-        if (!made && knife) game::PoseKnifeArms(instance);
+        uint32_t world = R32(instance + bones::kWorld);
+        if (world) {
+            const uint32_t arm = world + kUpperArm * bones::kMatrixSize;
+            auto was = left.find(instance);
+            const bones::M now = bones::Load(arm);
+            auto same = [](bones::V a, bones::V b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+            const bool posed = was != left.end() && same(was->second.t, now.t) && same(was->second.r[0], now.r[0]) &&
+                               same(was->second.r[1], now.r[1]) && same(was->second.r[2], now.r[2]);
+            if (!posed && arms) game::PoseHeldArms(instance);
+            if (!posed && knife) game::PoseKnifeArms(instance);
+            left[instance] = bones::Load(arm);
+        }
         ctx = saved;
     }
     if (changes) {

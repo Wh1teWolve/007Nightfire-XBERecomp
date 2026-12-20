@@ -15,6 +15,7 @@
 #include "game/bones.h"
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
+#include "game/pc_guns.h"
 
 namespace {
 
@@ -128,7 +129,10 @@ uint32_t MessageOf(X86Context& ctx) { return R32(R32(ctx.esp + 0x10)); }
 X86_EXTERN_FUNC(__imp__sub_000364F0);
 X86_FUNC(sub_000364F0) {
     uint32_t data = ctx.eax, object = R32(ctx.esp + 4), contact = R32(ctx.esp + 8);
-    __imp__sub_000364F0(ctx, base);
+    {
+        game::ShotAsLender as_lender(contact);  // a mission P90 does not put to sleep, its MP9 and minigun do hurt
+        __imp__sub_000364F0(ctx, base);
+    }
     float seconds = game::Opt().laser_blinds && !R32(kMultiplayer) && contact ? FromWatch(contact) : 0;
     if (!seconds || !CanBeBlinded(object, data)) return;
     X86Context before = ctx;

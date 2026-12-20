@@ -10,7 +10,6 @@ import json
 import os
 import re
 import struct
-import subprocess
 
 import numpy as np
 
@@ -52,28 +51,16 @@ def unpacked(assets, cache):
     game_icons.CACHE = cache
     os.makedirs(cache, exist_ok=True)
     game_icons.make_blob(os.path.join(assets, "default.xbe"))
-    exe = game_icons.build_unpacker()
     found = {name: [] for name in MODELS}
     for part in range(3):
         archive = os.path.join(assets, "eurocom", "filesys.d%02d" % part)
         if not os.path.exists(archive):
             break
         print("unpacking", os.path.basename(archive), flush=True)
-        lines = []
-        with open(archive, "rb") as f:
-            at = 0
-            while True:
-                head = f.read(0x800)
-                if len(head) < 12:
-                    break
-                if head[:4] == b"KXC\x04" and head[8:11] == b"EDL":
-                    lines.append(f"{archive} {at} {os.path.join(cache, 'g%02d_%08x.bin' % (part, at))}\n")
-                at += 0x800
-        listing = os.path.join(cache, "list.txt")
-        open(listing, "w").writelines(lines)
-        out = subprocess.run([exe, cache, listing], capture_output=True, text=True, check=True).stdout
-        for line in out.splitlines():
-            path, keep = line.split()[0], False
+        # the unpacker's own list format (tabs, UTF-8), so paths with spaces or other letters work
+        files = [(at, os.path.join(cache, "g%02d_%08x.bin" % (part, at))) for at in game_icons.packed_files(archive)]
+        for path, _ in game_icons.unpack(archive, files):
+            keep = False
             for o, name, nv in game_icons.records(open(path, "rb").read()):
                 if MODELS.get(name, (None,))[0] == nv:
                     found[name].append((path, o))

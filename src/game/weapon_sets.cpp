@@ -191,6 +191,7 @@ bool IsOffered(uint32_t weapon, uint32_t place) {
 
 uint32_t Choice(uint32_t place) {
     uint32_t weapon = game::Opt().custom_weapons[place];
+    if (!weapon && place == kGamePlaces) return 0;  // the sixth may be none (it fell back to the frag grenade)
     return IsOffered(weapon, place) ? weapon : game::Options{}.custom_weapons[place];
 }
 
@@ -468,7 +469,7 @@ void ShowPicks(X86Context& ctx, uint32_t player, uint32_t page) {
     for (uint32_t place = 0; place < kPlaces; place++) {
         uint32_t widget = kRows[place].widget;
         kernel::CallGuest(ctx, kTellWidget, {player, widget, kClearRows, 0, 0});
-        if (g_editing && place == kGamePlaces)  // the game's sets have five
+        if (place == kGamePlaces)  // the game's sets have five, and Custom's sixth may be none too
             kernel::CallGuest(ctx, kTellWidget, {player, widget, kAddRow, Text("None"), 0});
         for (uint32_t weapon : kChoices)
             if (IsOffered(weapon, place))

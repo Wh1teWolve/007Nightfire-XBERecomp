@@ -29,7 +29,7 @@ constexpr uint32_t kAimsThroughScope = 0x40;
 bool LooksThroughScope(uint32_t player);
 // the scoped SG552 and the launchers are aimed with as the sniper rifles are, through their scopes
 void GiveScopes();
-// the crosshair was placed, which shows the scope: not while the player flies a guided missile
+// the crosshair was placed, which shows the scope: not while the player flies a guided missile, nor its zoom
 void LeaveMissileView(uint32_t controller);
 // its player aims no longer, as the game has it for one who dies: no scope, no zoom
 void StopAiming(uint32_t controller);

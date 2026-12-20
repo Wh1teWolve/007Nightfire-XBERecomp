@@ -261,46 +261,7 @@ void ApplyTable() {
     }
 }
 
-// Hit sound: a 50 ms tick, or resources\hitmarker.wav.
-
-constexpr uint32_t kRate = 44100;
-constexpr double kTickSeconds = 0.05;
-constexpr double kTickHz = 1900.0;
-constexpr double kDecaySeconds = 0.012;
-constexpr double kTickVolume = 0.45;
-
-void PutU32(std::vector<uint8_t>& out, uint32_t v) {
-    for (int i = 0; i < 4; i++) out.push_back(uint8_t(v >> (i * 8)));
-}
-void PutU16(std::vector<uint8_t>& out, uint16_t v) {
-    out.push_back(uint8_t(v));
-    out.push_back(uint8_t(v >> 8));
-}
-
-std::vector<uint8_t> Tick() {
-    uint32_t frames = uint32_t(kRate * kTickSeconds);
-    std::vector<uint8_t> wav;
-    wav.insert(wav.end(), {'R', 'I', 'F', 'F'});
-    PutU32(wav, 36 + frames * 2);
-    wav.insert(wav.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
-    PutU32(wav, 16);
-    PutU16(wav, 1);  // PCM
-    PutU16(wav, 1);  // mono
-    PutU32(wav, kRate);
-    PutU32(wav, kRate * 2);
-    PutU16(wav, 2);
-    PutU16(wav, 16);
-    wav.insert(wav.end(), {'d', 'a', 't', 'a'});
-    PutU32(wav, frames * 2);
-    constexpr double kTwoPi = 6.283185307179586;
-    for (uint32_t i = 0; i < frames; i++) {
-        double t = double(i) / kRate;
-        double tone = std::sin(kTwoPi * kTickHz * t) + 0.35 * std::sin(kTwoPi * kTickHz * 2.0 * t);
-        double v = tone / 1.35 * std::exp(-t / kDecaySeconds) * kTickVolume;
-        PutU16(wav, uint16_t(int16_t(std::lround(std::clamp(v, -1.0, 1.0) * 32767.0))));
-    }
-    return wav;
-}
+// Hit sound: the player's own hitmarker.wav; none comes with the game, so without one there is no sound.
 
 std::vector<uint8_t> LoadHitSound() {
     std::ifstream in(game::Resource("hitmarker.wav"), std::ios::binary);
@@ -311,7 +272,7 @@ std::vector<uint8_t> LoadHitSound() {
             return bytes;
         }
     }
-    return Tick();
+    return {};
 }
 
 constexpr float kHitVolume = 2.5f;  // over the game's gunfire
@@ -354,10 +315,10 @@ bool ParseWav(HitVoice& v) {
 HitVoice* OpenHitVoice() {
     static HitVoice v;
     v.wav = LoadHitSound();
+    if (v.wav.empty()) return nullptr;  // no file, no sound
     if (!ParseWav(v)) {
-        LOGR("impacts: hit sound file is not 16 bit PCM, using the tick");
-        v.wav = Tick();
-        if (!ParseWav(v)) return nullptr;
+        LOGR("impacts: hitmarker.wav is not 16 bit PCM, no hit sound");
+        return nullptr;
     }
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IXAudio2MasteringVoice* master = nullptr;

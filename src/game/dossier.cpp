@@ -1196,13 +1196,27 @@ int game::PointAtDossier(uint32_t page, int x, int y) {
 
 void game::DossierPointerGone() { pages::g_tilt.pointed = false; }
 
-// the dossier's page handler, cdecl (player, page, ?, message, a, from): opened from the codename page or the
-// achievements, it is as if from the mission select, whose way the wheel comes in with the rows' names
+// the dossier's page handler, cdecl (player, page, ?, message, a, from). The game's opens it from the mission select
+// (and two other pages of the game's, 0x40000036 and 38): then the wheel comes in and its list (0x1000010C) is refreshed, so the
+// rows have their names at once. From any other page it only sets the wheel still and leaves the list as the page file
+// has it, every row "1", until the list is next told to show its rows. Opened from a page of ours (the codename page,
+// the achievements, the Select Codename page that loads a codename for the achievements' Dossier) it is as if from the
+// mission select; come back to from its own Records, Rewards, Gadgets or Weapons, the wheel stays still as the game has
+// it, and the list is refreshed as from the mission select.
 X86_EXTERN_FUNC(__imp__sub_00086810);
 X86_FUNC(sub_00086810) {
-    constexpr uint32_t kOpened = 0x4C, kCodenamePage = 0x4000001D, kMissionSelect = 0x4000001C;
-    constexpr uint32_t kAchievementsPage = 0x40000070;  // game/achievements_screen.cpp
-    uint32_t from = R32(ctx.esp + 24);
-    if (R32(ctx.esp + 16) == kOpened && (from == kCodenamePage || from == kAchievementsPage)) W32(ctx.esp + 24, kMissionSelect);
+    constexpr uint32_t kOpened = 0x4C, kMissionSelect = 0x4000001C;
+    constexpr uint32_t kList = 0x1000010C, kRefresh = 0x2E, kTellPage = 0x72820;  // (player, id, message, a, b)
+    constexpr uint32_t kOwnFirst = 0x4000003A, kOwnLast = 0x4000003D;  // Records, Rewards, Gadgets, Weapons
+    uint32_t player = R32(ctx.esp + 4), from = R32(ctx.esp + 24);
+    bool opened = R32(ctx.esp + 16) == kOpened;
+    bool back = from >= kOwnFirst && from <= kOwnLast;
+    if (opened && !back && from != kMissionSelect && from != 0x40000036 && from != 0x40000038)
+        W32(ctx.esp + 24, kMissionSelect);
     __imp__sub_00086810(ctx, base);
+    if (opened && back) {
+        const X86Context after = ctx;
+        kernel::CallGuest(ctx, kTellPage, {player, kList, kRefresh, 0, 0});
+        ctx = after;
+    }
 }

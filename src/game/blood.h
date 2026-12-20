@@ -23,6 +23,7 @@ void SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound, uint32_t of)
 
 // someone's splats: they go, or are another's from now on
 void ClearBlood(uint32_t of);
+void ClearAllBlood();  // every splat on the ground fades, as a new round starts
 void MoveBlood(uint32_t from, uint32_t to);
 
 // once a frame, after the objects: the new splats find their places

@@ -28,7 +28,10 @@ constexpr float kNever = 0.0f, kClose = 1.0f, kStay = 1.5f;
 
 std::array<uint32_t, 16> g_rushing{};  // own data of those made to run at it
 
+// record 0x46 is the knife only in a match that has it: the missions lend it to a PC gun (the silenced MP9 or MAC-10),
+// whose guards must neither rush nor have their distances put back from a brain a dead one no longer has
 bool KnifeInHand(uint32_t object) {
+    if (!game::KnifeInPlay()) return false;
     uint32_t hand = R32(object + kHand);
     return hand && G<uint8_t>(hand + kInHand) == game::kKnifeRecord;
 }
@@ -42,6 +45,7 @@ void Rush(uint32_t own) {
 }  // namespace
 
 void game::KnifeRush(X86Context& ctx, uint32_t object) {
+    if (!game::KnifeInPlay()) return g_rushing.fill(0);  // none left from a match for a later level's addresses
     if (!object || G<uint8_t>(object + kType) != kComputer || LanPuppet(object)) return;
     uint32_t own = R32(object + kOwn);
     if (!own) return;
@@ -54,6 +58,7 @@ void game::KnifeRush(X86Context& ctx, uint32_t object) {
     }
     if (marked == g_rushing.end()) return;
     *marked = 0;
+    if (!R32(own + kBrain)) return;  // a dead one's brain is gone: 0x1C6C0 would read through nothing
     const X86Context before = ctx;
     kernel::CallGuest(ctx, kOwnDistances, {own});
     ctx = before;
@@ -70,7 +75,7 @@ X86_EXTERN_FUNC(__imp__sub_0001C6C0);
 X86_FUNC(sub_0001C6C0) {
     uint32_t own = R32(ctx.esp + 4);
     uint32_t brain = own ? R32(own + kBrain) : 0;
-    if (brain && G<uint8_t>(brain + kWeaponInUse) == game::kKnifeRecord) {
+    if (brain && game::KnifeInPlay() && G<uint8_t>(brain + kWeaponInUse) == game::kKnifeRecord) {
         Rush(own);
         return kernel::Return(ctx, 0, 0);
     }

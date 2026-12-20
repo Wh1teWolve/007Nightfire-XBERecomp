@@ -2,6 +2,29 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.6.1
+
+A fix release. It plays LAN and online matches with 1.6.
+
+### Fixed
+- **A crash when shooting enemies**: a guard turning into a ragdoll could crash the game a moment later, in any mission. The infrared and x-ray views' heat glows were put out through a character's record after the game had already freed it.
+- **A crash with x-ray on**: in The Exchange, Dominique's party dress (and four other x-ray bodies) crashed the game when it came into view.
+- **A crash with the knife**: in Infection and One in the Chamber the game could crash while posing a player's hand round the knife, when that hand's bones had no proper place for a frame.
+- **"The game's code could not be loaded" on the first start**: when Windows or an antivirus held the newly made game code for a moment, the game gave up at once. It now tries again for up to half a minute, and the log says why if it still fails.
+- **"These could not be made: Pictures for the dossier"** on the first start's setup: its step unpacked the game's files with an old list format the unpacker no longer reads. The dossier's pictures are made again; run `setup.bat` once if 1.6 showed this message.
+- **Custom weapon set**: choosing None for the sixth weapon gave the frag grenade instead.
+- **AT-420 Sentinel**: its red scope with the ring, lost in 1.6, is back.
+- **Infection and One in the Chamber**: each new round starts clean; last round's blood stayed on the ground and on the players.
+- **Crash in Double Cross after killing a guard who carried the silenced MP9**: the match knife's code took those guards for knife bots (they also sprinted at Bond).
+- **FAMAS**: bots firing it played the game's own laser-like shot; they now sound like the FAMAS.
+- **Hit sound**: no built-in tick any more; it only plays a `hitmarker.wav` you put in `resources`.
+- **PC guns' arms**: the P90, silenced MP9, minigun and FAMAS played the borrowed gun's arm animations, so reloads came apart; the SPAS-12 and FAMAS reloads tore the sleeve from the arm; bots ran with the FAMAS like a pistol.
+- **Knife bots** (Infection, One in the Chamber, matches with the knife) could hardly ever strike, so they circled their targets into walls; on PC maps the pause menu no longer moves stuck bots on.
+- **PC guns in missions**: the P90 put guards to sleep like the tranquilizer pistol, and the silenced MP9 and the minigun did no damage.
+- **Knife in others' hands**: it turns with the hand and sits in the fist, is no longer stretched, and bots no longer run with it like a pistol.
+- **Dossier**: its list no longer shows "1" in place of Records, Rewards, Gadgets and Weapons for its first frames, and Back from it returns to the achievements when it was opened from there, also after visiting Gadgets or Weapons.
+- **Health wheel**: the thin ring round it sits on the wheel's rim at the bottom as well as the top.
+
 ## 1.6
 
 **Everyone in a LAN or online match needs 1.6.** The lobby's messages changed, so it does not find or join games of earlier versions.

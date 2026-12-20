@@ -1157,8 +1157,9 @@ X86_EXTERN_FUNC(__imp__sub_0001EDB0);
 X86_FUNC(sub_0001EDB0) {
     const uint32_t arg = ctx.esp + 4;
     const uint32_t weapon = kernel::R32(arg);
-    const auto gun = std::ranges::find_if(g_guns, [&](const Gun& g) { return g.record && g.record == uint16_t(weapon); });
-    if (gun != std::end(g_guns) && g_active) W32(arg, (weapon & 0xFFFF0000u) | gun->lender);
+    // the FAMAS's second mode too, the record after its own, which the game would hold as that record's own weapon
+    const int gun = game::PcGunAt(uint16_t(weapon));
+    if (gun >= 0 && g_active) W32(arg, (weapon & 0xFFFF0000u) | g_guns[gun].lender);
     if (uint16_t(weapon) == game::kKnifeRecord && game::KnifeInPlay()) W32(arg, (weapon & 0xFFFF0000u) | 1);  // the fists'
     __imp__sub_0001EDB0(ctx, base);
     W32(arg, weapon);
@@ -1268,6 +1269,25 @@ uint32_t game::MissionRecord(size_t gun) { return kMissions[gun].record; }
 uint32_t game::MissionGunLender(size_t gun) { return g_mission[gun].lender; }
 
 uint32_t game::MissionGunMesh(size_t gun) { return g_mission[gun].resource; }
+
+game::ShotAsLender::ShotAsLender(uint32_t contact) {
+    constexpr uint32_t kContactObject = 0x4C, kObjectType = 0xDB, kObjectData = 0xBC, kShotRecord = 0x38;
+    constexpr uint8_t kShot = 5;
+    if (!contact || R32(kMultiplayer) || !MissionGuns()) return;
+    uint32_t shot = R32(contact + kContactObject);
+    if (!shot || G<uint8_t>(shot + kObjectType) != kShot) return;
+    uint32_t data = R32(shot + kObjectData), r = data ? R32(data + kShotRecord) : 0;
+    if (r < kRecords || (r - kRecords) % kRecordSize) return;
+    int gun = PcGunAt((r - kRecords) / kRecordSize);
+    if (gun < 0 || !g_mission[gun].lender) return;
+    record = r;
+    own = G<uint16_t>(r);
+    G<uint16_t>(r) = uint16_t(g_mission[gun].lender);
+}
+
+game::ShotAsLender::~ShotAsLender() {
+    if (record) G<uint16_t>(record) = own;
+}
 
 int game::MissionGunInHand() {
     uint32_t player = MissionGuns() ? R32(kPlayers) : 0, character = player ? R32(player + kPlayerCharacter) : 0;

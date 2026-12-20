@@ -272,8 +272,10 @@ uint32_t MissionSound(uint32_t id, uint32_t place) {
 X86_EXTERN_FUNC(__imp__sub_000CB8C0);
 X86_FUNC(sub_000CB8C0) {
     constexpr uint32_t kOfRound = 0x215F5;  // the call by who makes the rounds of carried guns; a stand's gun has its own
+    constexpr uint32_t kOfComputer = 0x67BC4;  // a computer player's shot (0x677F0), whose rounds are made without one
+    const uint32_t from = R32(ctx.esp);
     if (game::MissionGuns()) W32(ctx.esp + 4, MissionSound(R32(ctx.esp + 4), R32(ctx.esp + 8)));
-    else if (uint32_t id = R32(ctx.esp + 4); id == kFamasShot && R32(ctx.esp) == kOfRound && game::PcGunInPlay(game::kFamas)) FamasShot();
+    else if (uint32_t id = R32(ctx.esp + 4); id == kFamasShot && (from == kOfRound || from == kOfComputer) && game::PcGunInPlay(game::kFamas)) FamasShot();
     else if (game::FamasAt(R32(ctx.esp + 8))) W32(ctx.esp + 4, id == kAimsShot ? FamasShot() : FamasClick(id));
     __imp__sub_000CB8C0(ctx, base);
 }

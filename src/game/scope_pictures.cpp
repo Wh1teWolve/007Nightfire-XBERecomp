@@ -1,8 +1,7 @@
 // Scopes for the guns that shared the sniper rifle's: fine dots on the winter one, a ladder for the bolt's drop on the
 // crossbow, a tiny lit dot with ticks beside and under it on the SG552, a small ring for the grenade launcher, whose ranges
-// sharp_hud.cpp draws under it, and a screen for the Scorpion, green with a cross. The Sentinel, the guided one, has
-// none, as on the console: its aim leaves the view as it is (its red screen, the ring its missile's camera has, stays
-// below for when it had). The AIMS-20's is red, with the console's small sight.
+// sharp_hud.cpp draws under it, and a screen for the rocket launchers: the Scorpion's green with a cross, the
+// Sentinel's red with the ring its missile's camera has. The AIMS-20's is red, with the console's small sight.
 // Lines are thinnest round the middle. Lengths are in halves
 // of the view's height, from the middle, down positive.
 #include "game/scope_pictures.h"
@@ -453,7 +452,9 @@ void game::LeaveMissileView(uint32_t controller) {
     uint32_t hud = kernel::R32(controller + kHud);
     if (!hud) return;
     auto shown = [&](uint32_t panel) -> uint8_t& { return G<uint8_t>(hud + kPanels + panel * kPanelSize + kShown); };
-    if (shown(kMissile)) shown(kScope) = 0;
+    if (!shown(kMissile)) return;
+    shown(kScope) = 0;
+    StopAiming(controller);  // nor any zoom: aim pressed while guiding the Sentinel's missile zoomed its camera
 }
 
 void game::StopAiming(uint32_t controller) {
@@ -474,7 +475,6 @@ void game::GiveScopes() {
         for (uint32_t at : kHeldForward) G<float>(Record(weapon) + at) = kAimsForward;
     for (uint32_t weapon : kGrenadeLaunchers) Flags(weapon) |= kAimsThroughScope;
     for (uint32_t weapon = kRocketFirst; weapon <= kRocketLast; weapon++) {
-        if (std::ranges::find(kSentinel, weapon) != std::end(kSentinel)) continue;
         Flags(weapon) |= kAimsThroughScope;
         G<float>(Record(weapon) + kRecordZoom) = kRocketZoom;
     }

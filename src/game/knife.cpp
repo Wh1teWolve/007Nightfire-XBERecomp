@@ -100,7 +100,13 @@ struct Tune {
     float motion = 1.3f;                // the strikes' moves made this much larger, from their arms to ours
     float lunge_at = 0.3f;              // the part of the slash a lunge holds, drawn back, until it cuts
     float thrust = 0.2f;                // how much further ahead while lunging
-    float held_lean = 0.35f;            // in others' hands the blade is up, leaning ahead this much
+    // in others' hands, the knife turned in the hand's own space (degrees about its x, y, z: the gun's left, up and
+    // ahead, which it would hold along the barrel): the blade up out of the fist, leaning ahead about 20 degrees
+    float held_turn[3] = {-70.0f, 0, 0};
+    // and moved, in metres of the hand's space: the gun's place is ahead of the knuckles, the handle goes back and a
+    // little down into the closed fist (his word: it floated in front of the fist)
+    float held_at[3] = {0, -0.03f, -0.08f};
+    uint16_t run = 0x545;  // others' run with it (see RunWithKnife)
     float draw_drop = 0.9f;             // taking it out: the fist starts this far below where it rests, out of view
     float draw_back = 0.2f;             // and this much nearer
     float draw_blade[3] = {0.25f, 0.35f, 1.0f};  // with the blade leading, ahead, as it comes up
@@ -230,6 +236,8 @@ bool FistOf(uint32_t parents, At at, M& fist) {
         if (d > furthest) furthest = d, little = a;
         for (uint32_t b : fingers[a]) middle = middle + at(b) * (1.0f / 12);
     }
+    // bones out of place (not numbers) leave no nearest and no furthest: there is no fist to find
+    if (first == 5 || little == 5 || first == little) return false;
     const V along = bones::Unit(at(fingers[first][0]) - at(fingers[little][0]));
     V edge = middle - hand;
     edge = bones::Unit(edge - along * bones::Dot(edge, along));
@@ -270,10 +278,30 @@ M Onto(const M& from, const M& to, V pivot) {
 }
 
 
+// A computer player's animation is picked from a table by what it does (a row) and how it holds its weapon (a column,
+// 0x1EDB0 by the weapon: pc_guns.cpp has the knife held as the fists, column 0x18). The fists, and the thrown weapons,
+// run as a pistol does, the arm held out ahead: holding the knife, in the matches that have it, they run as the rifles'
+// column does: the fists close at the chest, the knife upright in the right. Only the run and the sprint: walking, standing
+// and striking stay the fists'.
+constexpr uint32_t kAnimationTable = 0x169338, kTableColumns = 0x1B, kFistsColumn = 0x18;
+constexpr uint32_t kRunRows[] = {0xDC, 0xE8};  // running, sprinting
+std::array<uint16_t, std::size(kRunRows)> g_fists_run{};
+
+uint32_t RunEntry(uint32_t row) { return kAnimationTable + (row * kTableColumns + kFistsColumn) * 4; }
+
+void RunWithKnife(bool knife) {
+    for (size_t i = 0; i < std::size(kRunRows); i++) {
+        uint16_t& entry = G<uint16_t>(RunEntry(kRunRows[i]));
+        if (knife && !g_fists_run[i]) g_fists_run[i] = entry, entry = g_tune.run;
+        if (!knife && g_fists_run[i]) entry = g_fists_run[i], g_fists_run[i] = 0;
+    }
+}
+
 void Restore() {
     if (g_own.size() == kRecordSize) std::memcpy(&G<uint8_t>(Record(game::kKnifeRecord)), g_own.data(), kRecordSize);
     g_own.clear();
     g_in_play = false;
+    RunWithKnife(false);
 }
 
 }  // namespace
@@ -310,6 +338,7 @@ void game::LendKnife(std::span<uint32_t> weapons) {
     W32(r + kPause, kKnifePause);
     if (model) W32(r + kWorldMesh, kMeshResource);
     g_in_play = true;
+    RunWithKnife(true);
     LOGR("knife: in play as weapon %X%s", kKnifeRecord, model ? "" : ", drawn as the fists for its model is missing");
 }
 
@@ -632,8 +661,9 @@ void game::DrawKnife(X86Context& ctx, uint32_t item) {
 }
 
 // Others' hands hold a weapon's figure as a gun, along its length: the knife pointed ahead, or down with the arm. It is
-// stood up in the fist instead, whatever the arm does: the blade up and leaning ahead, the edge the way its holder faces.
-// One lying about is left as it lies: a held one is by someone.
+// turned in the hand's own space instead, so that it is upright in the fist and turns with the hand: the blade up out of
+// the fist and leaning ahead, the edge the way the barrel would point. The hand's axes are made square and of one length
+// first, so the knife is never stretched or sheared. One lying about is left as it lies: a held one is by someone.
 uint32_t game::KnifeWorldMatrix(uint32_t item, uint32_t matrix) {
     constexpr float kBeside = 0.9f, kAbove = 2.2f;  // a hand from its holder's position, across and up or down
     uint32_t mesh = item && matrix ? R32(item + 4) : 0;
@@ -647,23 +677,28 @@ uint32_t game::KnifeWorldMatrix(uint32_t item, uint32_t matrix) {
         if (std::sqrt(d.x * d.x + d.z * d.z) < kBeside && std::abs(d.y) < kAbove) holder = who;
     }
     if (!holder) return matrix;
-    const M own{{Row(matrix, 0), Row(matrix, 1), Row(matrix, 2)}, at};
-    const float size = bones::Length(own.r[0]);
-    V ahead = Row(holder + kObjectMatrix, 2);
-    ahead.y = 0;
-    if (bones::Length(ahead) < 1e-3f || size <= 0) return matrix;
-    ahead = bones::Unit(ahead);
-    const V blade = bones::Unit(V{0, 1, 0} + ahead * g_tune.held_lean);
-    const V back = bones::Unit(blade * bones::Dot(ahead, blade) - ahead);  // the back of the blade, away from the edge
-    V across = bones::Cross(back, blade);
-    if (bones::Dot(bones::Cross(own.r[0], own.r[1]), own.r[2]) < 0) across = across * -1.0f;  // as the game's hand has it
+    const V row[3] = {Row(matrix, 0), Row(matrix, 1), Row(matrix, 2)};
+    const float size = (bones::Length(row[0]) + bones::Length(row[1]) + bones::Length(row[2])) / 3;
+    if (!(size > 0) || !bones::Finite(row[0]) || !bones::Finite(row[1]) || !bones::Finite(row[2])) return matrix;
+    // the hand's axes squared: ahead as it is, up made square to it, left square to both on the side the game has it
+    const V ahead = bones::Unit(row[2]);
+    V up = row[1] - ahead * bones::Dot(row[1], ahead);
+    if (!(bones::Length(up) > 1e-4f)) return matrix;
+    up = bones::Unit(up);
+    V left = bones::Cross(up, ahead);
+    if (bones::Dot(left, row[0]) < 0) left = left * -1.0f;  // a mirrored hand stays mirrored, as the game draws its guns
+    const M hand{{left, up, ahead}, at};
+    const M turn = bones::Then(bones::Then(Turn({0, 0, 1}, g_tune.held_turn[2], {}), Turn({0, 1, 0}, g_tune.held_turn[1], {})),
+                               Turn({1, 0, 0}, g_tune.held_turn[0], {}));
+    M local = turn;
+    local.t = V{g_tune.held_at[0], g_tune.held_at[1], g_tune.held_at[2]};
+    const M held = bones::Then(local, hand);
     constexpr uint32_t kRing = 16;
     static const uint32_t ring = mem::AllocSystem(0x40 * kRing);
     static uint32_t next = 0;
     uint32_t out = ring + (next++ % kRing) * 0x40;
     for (uint32_t b = 0; b < 0x40; b += 4) G<uint32_t>(out + b) = G<uint32_t>(matrix + b);
-    G<V>(out + 0) = across * size;
-    G<V>(out + 16) = back * size;
-    G<V>(out + 32) = blade * size;
+    for (uint32_t i = 0; i < 3; i++) G<V>(out + i * 16) = held.r[i] * size;
+    G<V>(out + 48) = held.t;
     return out;
 }

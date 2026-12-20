@@ -16,7 +16,8 @@ namespace {
 using kernel::G;
 using kernel::R32;
 
-constexpr uint32_t kMatch = 0x260018, kPaused = 0x1F65A8;
+constexpr uint32_t kMatch = 0x260018;
+constexpr uint32_t kGameState = 0x1F662C, kPaused = 0x29;  // byte, in the game state: the pause menu is open
 constexpr uint32_t kBots = match_slots::kComputerObjects, kBotSize = match_slots::kSize, kBotCount = match_slots::kComputerCount;
 constexpr uint32_t kPlace = 0x24, kOwn = 0xBC, kRemoved = 0xCC, kHealth = 0x90, kEnemy = 0x148;
 constexpr uint32_t kRate = 0x17C0F4;  // frames a second
@@ -117,10 +118,16 @@ bool SeesEnemy(uint32_t own, uint32_t brain) {
 
 bool Ours() { return R32(kMatch) && (game::PcMapNumber() || game::OnRavine()); }
 
+// paused, everyone stands still: none of it is being stuck
+bool Paused() {
+    uint32_t state = R32(kGameState);
+    return state && G<uint8_t>(state + kPaused);
+}
+
 }  // namespace
 
 void game::BotRoutesFrame(X86Context& ctx) {
-    if (!Ours()) return;
+    if (!Ours() || Paused()) return;
     for (uint32_t i = 0; i < (std::min)(R32(kBotCount), uint32_t(g_ways.size())); i++) {
         uint32_t t = R32(kBots + i * kBotSize);
         Way& w = g_ways[i];

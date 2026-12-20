@@ -642,6 +642,7 @@ void ShowList(X86Context& ctx, int count, int selected, float dt) {
 constexpr uint32_t kSaveList = 0x2251B8, kSaveEntry = 32, kFirstSave = 2, kMostSaves = 16;
 constexpr uint32_t kLoadedRow = 0x17D550, kLoadedName = 0x17D558;
 constexpr uint32_t kCodenamesPage = 0x40000025, kDifficultyPage = 0x40000023;
+constexpr uint32_t kDossierFirst = 0x4000003A, kDossierLast = 0x4000003D;  // its Records, Rewards, Gadgets, Weapons
 int g_codename_to_load = -1;   // its row, as the page opens
 bool g_load_for_dossier = false;  // from its press until the page after it, which is the Dossier then
 bool g_back_to_list = false;      // the Dossier so opened: Back to the page goes on to the achievements
@@ -880,8 +881,8 @@ X86_FUNC(sub_0007F320) {
     if (g_load_for_dossier && to == kDifficultyPage) {
         kernel::W32(ctx.esp + 4, kDossierId);
         g_back_to_list = true;
-    } else if (to != kDossierId && to != kCodenamesPage) {
-        g_back_to_list = false;
+    } else if (to != kDossierId && to != kCodenamesPage && (to < kDossierFirst || to > kDossierLast)) {
+        g_back_to_list = false;  // the Dossier's own Gadgets and Weapons come this way too: Back still goes on
     }
     if (to != kCodenamesPage) g_load_for_dossier = false;
     __imp__sub_0007F320(ctx, base);

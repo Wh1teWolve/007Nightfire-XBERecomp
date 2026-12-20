@@ -113,7 +113,7 @@ Every setting and feature of this fork, by the group it has in the game's settin
 - **Explosion Shake** - The view shakes very slightly for half a second when an explosion goes off near you, on foot and driving; more the nearer and bigger it is, never enough to throw your aim. On by default.
 - **Ragdolls** - A character who dies goes limp once the death animation has played, and settles on steps, railings and against walls. Bodies move when they are shot or walked into. Explosions throw them. The bodies of multiplayer players keep the animations.
 - **Blood** - A bullet's hit on a character sprays blood, splashes the floor and walls and stains the character where it went in and out. The oldest splashes fade as new ones land. In multiplayer players bleed too, and a body and its blood stay until the same player or bot dies again. Turning it off also removes the blood already there. Off by default.
-- **Hit Sound** - Plays a short tick when your shot hits a character. Place a `hitmarker.wav` in `resources` to replace it.
+- **Hit Sound** - Plays your own `hitmarker.wav`, placed in `resources`, when your shot hits a character. None comes with the game.
 
 ## Characters
 - **Character Models** - **`Needs PC files`** Xbox or PC. PC draws the PC version's characters, with their heads and clothes, where `resources\xray` has them.

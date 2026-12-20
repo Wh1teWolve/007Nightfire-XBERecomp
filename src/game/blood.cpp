@@ -462,6 +462,12 @@ void game::ClearBlood(uint32_t of) {
     });
 }
 
+void game::ClearAllBlood() {
+    g_throws.clear();
+    for (uint32_t splat : g_splats) Leave(splat);
+    g_splats.clear();
+}
+
 void game::MoveBlood(uint32_t from, uint32_t to) {
     for (Throw& t : g_throws) {
         if (t.of == from) t.of = to;

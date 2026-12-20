@@ -22,6 +22,7 @@
 #include "common/match_slots.h"
 #include "common/translations.h"
 #include "core/log.h"
+#include "game/blood.h"
 #include "game/chamber_picture.h"
 #include "game/drawn_texture.h"
 #include "game/infection_picture.h"
@@ -30,6 +31,7 @@
 #include "game/level_start.h"
 #include "game/pc_guns.h"
 #include "game/scoreboard.h"
+#include "game/stains.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -442,7 +444,11 @@ void StartRound(X86Context& ctx, int round) {
     G<float>(kPlayed) = 0;
     G<uint8_t>(kTimeUp) = 0;
     G<uint8_t>(kReached) = 0;
-    if (round > 1) BringEveryoneBack(ctx);
+    if (round > 1) {  // a clean map: last round's blood on the ground and on everyone goes
+        game::ClearAllBlood();
+        game::ForgetAllStains();
+        BringEveryoneBack(ctx);
+    }
     for (uint32_t slot : InTheMatch()) g.deaths[slot] = R32(ScoreOf(slot) + kDeaths);
     Say(ctx, RoundLine(), kBetween);
 }
@@ -758,8 +764,8 @@ uint32_t game::RoundModeAboutText(RoundMode mode) { return RoundModeNameText(mod
 
 bool game::RoundModePicture(const char* name, XrayPicture& picture) {
     std::string_view n = name;
-    if (n == kInfectionPictureName) picture = Picture<InfectionPicture>();
-    else if (n == kChamberPictureName) picture = Picture<ChamberPicture>();
+    if (n == kInfectionPictureName) picture = ::Picture<InfectionPicture>();
+    else if (n == kChamberPictureName) picture = ::Picture<ChamberPicture>();
     else return false;
     return true;
 }

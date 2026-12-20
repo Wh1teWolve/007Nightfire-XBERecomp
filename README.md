@@ -64,7 +64,7 @@ Equinox has sharp stars, northern lights round the Earth and softer lens flares,
 ### Combat
 - **Sniper shots that hit**: in the original port, a scoped shot could pass straight through its target at some frame rates. This fork fixes it.
 - **Deaths without a delay**: enemies fall the moment they are killed. In the original there was a pause before the animation started.
-- **Better bullet hits**: dust and smoke in the colour of the surface, a hit sound, and lights from shots and explosions.
+- **Better bullet hits**: dust and smoke in the colour of the surface, an optional hit sound of your own, and lights from shots and explosions.
 - **Ragdolls**: bodies go limp, settle on steps and against walls, and move when shot or walked into.
 - **Blood**: spray, splashes on floors and walls, and stains on characters. It is off until you turn on BLOOD in the EFFECTS settings.
 

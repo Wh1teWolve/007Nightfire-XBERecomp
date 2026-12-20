@@ -196,14 +196,20 @@ Lunge* NewLunge(uint32_t object) {
     return nullptr;
 }
 
-// someone else than these two in the way of the next step
-// a character's middle: a player's place is there, a computer player's at its feet
+// a character's middle, for the rays between two: a player's place, a computer player's this much above its own. A
+// computer player's place is no lower than a player's (as high above the floor, standing or running), so this middle is
+// about its head: a floor below it is up to kHips + kLedge down, and two characters' heights are compared by their
+// places.
+constexpr float kHips = 0.8f;
 V Middle(uint32_t object) {
-    constexpr float kHips = 0.8f;
     const V at = G<V>(object + kPosition);
     return G<uint8_t>(object + kObjectType) == kPlayer ? at : at + kUp * kHips;
 }
 
+// how far below its middle a floor is looked for: kLedge below its place
+float FloorDepth(uint32_t object) { return kLedge + (G<uint8_t>(object + kObjectType) == kPlayer ? 0 : kHips); }
+
+// someone else than these two in the way of the next step
 bool InTheWay(uint32_t object, uint32_t target, V next) {
     for (uint32_t other = R32(kObjects); other; other = R32(other + kNextObject)) {
         if (other == object || other == target || !Fair(other, object)) continue;
@@ -223,7 +229,7 @@ bool OnFoot(uint32_t object) {
 // the way there is clear and level enough: no wall, no drop
 bool MayLunge(X86Context& ctx, uint32_t shooter, uint32_t target) {
     const V from = Middle(shooter), to = Middle(target);
-    if (std::fabs(to.y - from.y) > kLungeRise) return false;
+    if (std::fabs(G<V>(target + kPosition).y - G<V>(shooter + kPosition).y) > kLungeRise) return false;
     if (G<uint8_t>(shooter + kObjectType) == kPlayer && !OnFoot(shooter)) return false;
     const X86Context before = ctx;
     bool clear = !RayOf(ctx, shooter, from, to, kLevelOnly).met;
@@ -232,7 +238,7 @@ bool MayLunge(X86Context& ctx, uint32_t shooter, uint32_t target) {
     const float far = Length(flat);
     for (float part = 0.5f; clear && far > 1e-3f && part < 1.0f; part += 0.5f) {  // floors on the way
         const V at = from + flat * part;
-        clear = RayOf(ctx, shooter, at, at - kUp * kLedge, kFloorPasses).met;
+        clear = RayOf(ctx, shooter, at, at - kUp * FloorDepth(shooter), kFloorPasses).met;
     }
     ctx = before;
     return clear;
@@ -383,7 +389,7 @@ void game::KnifeLunged(X86Context& ctx, uint32_t object) {
     const X86Context before = ctx;
     const bool wall = RayOf(ctx, object, mid, middle_next + way * kBodyRadius, kLevelOnly).met;
     const bool crowd = !wall && InTheWay(object, l.target, middle_next);
-    const bool floor = !wall && !crowd && RayOf(ctx, object, middle_next, middle_next - kUp * kLedge, kFloorPasses).met;
+    const bool floor = !wall && !crowd && RayOf(ctx, object, middle_next, middle_next - kUp * FloorDepth(object), kFloorPasses).met;
     const uint32_t room = floor ? RoomAt(ctx, middle_next) : 0;
     ctx = before;
     if (!floor) return Strike(ctx, object, l);
@@ -396,6 +402,7 @@ void game::KnifeLunged(X86Context& ctx, uint32_t object) {
 void game::KnifeBot(X86Context& ctx, uint32_t object) {
     constexpr uint32_t kHand = 0xB8, kHandWeapon = 0x52;  // the object's weapon in hand, and its number
     constexpr float kChest = 0.5f;                        // its strike starts this far above its middle
+    if (!game::KnifeInPlay()) return;  // 0x46 is a mission's PC gun then, not the knife
     if (!object || IsPlayer(object) || game::LanPuppet(object) || LungeOf(object) || !Fair(object, 0)) return;
     const uint32_t hand = R32(object + kHand);
     if (!hand || G<uint8_t>(hand + kHandWeapon) != game::kKnifeRecord || !Ready(object)) return;
