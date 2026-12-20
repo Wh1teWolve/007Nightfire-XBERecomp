@@ -2,28 +2,37 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <climits>
 #include <cmath>
+#include <cstring>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 
 #include "common/aspect.h"
 #include "common/match_slots.h"
 #include "common/options.h"
 #include "common/save_keep.h"
+#include "game/spectate.h"
 #include "game/ammo_rounds.h"
 #include "game/bones.h"
 #include "game/damage_marker.h"
+#include "game/knife_slash.h"
+#include "game/dossier.h"
 #include "game/energy_bar.h"
 #include "game/fpsfixes/animated_textures.h"
 #include "game/gadget_screens.h"
 #include "game/health_bar.h"
+#include "game/hud_corner.h"
 #include "game/lan_match.h"
 #include "game/loading_hints.h"
 #include "game/match_ammo.h"
+#include "game/match_clock.h"
 #include "game/match_end.h"
 #include "game/name_colours.h"
 #include "game/pause_dancer.h"
 #include "game/pc_guns.h"
+#include "game/pc_water.h"
 #include "game/photo_mode.h"
 #include "game/flight_view.h"
 #include "game/results_screen.h"
@@ -120,6 +129,7 @@ struct Panel {
     float anchor;
 };
 constexpr uint32_t kHealthRing = 0x17FDE8;
+constexpr uint32_t kRadarPanel = 0x1806D8;
 constexpr uint32_t kActionIcon = 18;  // the ring's item 0xB2B50 shows at the top right: grapple, hang...
 constexpr uint32_t kGrappleMarker = 7;  // the ammo panel's item 0xB1F90 puts on the nearest grapple point
 constexpr Panel kPanels[] = {{kHealthRing, kLeft},  // health ring
@@ -128,7 +138,7 @@ constexpr Panel kPanels[] = {{kHealthRing, kLeft},  // health ring
                              {0x181138, kAuto},   // multiplayer health bar
                              {0x181180, kAuto},
                              {0x1812D4, kAuto},
-                             {0x1806D8, kRight},  // multiplayer radar
+                             {kRadarPanel, kRight},  // multiplayer radar
                              {0x180EC4, kRight}};  // Equinox's missile silos
 
 uint32_t g_view = 0;  // while its 2D layer draws
@@ -147,12 +157,16 @@ std::mutex g_lock;
 std::unordered_map<uint32_t, float> g_anchors;  // 2D item -> its panel's anchor
 // 2D items placed on the world -> the anchor their place was moved out by, which places them in place of their panel's
 std::unordered_map<uint32_t, float> g_markers;
-save::Keep g_keep{g_anchors, g_markers};
+// the radar's items -> the anchor of their view's left side, which they take on the left with its setting
+std::unordered_map<uint32_t, float> g_radar_left;
+save::Keep g_keep{g_anchors, g_markers, g_radar_left};
 
 float AnchorOf(uint32_t item) {
     std::lock_guard<std::mutex> lock(g_lock);
     auto marker = g_markers.find(item);
     if (marker != g_markers.end()) return marker->second;
+    if (game::Opt().radar_left)
+        if (auto left = g_radar_left.find(item); left != g_radar_left.end()) return left->second;
     auto it = g_anchors.find(item);
     return it == g_anchors.end() ? kCenter : it->second;
 }
@@ -467,6 +481,77 @@ constexpr float kOffLine = 10;
 
 }  // namespace
 
+namespace {
+
+// The score's panel and the one under it that tells of a kill (0x181180) stand on the right with the radar on the
+// left, each item as far from the view's right side as it was from its left. The game places their items each frame,
+// in 0xB2750 or by itself in split screen; a text's width is that of the sprites it last drew.
+constexpr uint32_t kScorePanel = 0x1812D4, kNoticePanel = 0x181180;
+constexpr uint32_t kItemW = 0x2C, kItemH = 0x2E, kItemLayer = 0x38;
+constexpr uint8_t kHidden = 0xFF;
+constexpr float kTextWidth = 40;  // until it has drawn
+struct Mirrored {
+    float width = kTextWidth;  // a text's
+    int16_t x = INT16_MIN;     // as it was put, not to be put again
+};
+std::unordered_map<uint32_t, Mirrored> g_mirrored;  // by item
+std::array<uint32_t, kPlayerViews> g_score_slots{}, g_notice_slots{};  // each player's, as they were last placed
+
+// one of those, while it is still in the player's HUD: a HUD is freed with its level, and the next one's built later
+uint32_t Current(const std::array<uint32_t, kPlayerViews>& slots, uint32_t player) {
+    constexpr uint32_t kPeople = 0x1F6654, kOwn = 0xBC;
+    uint32_t slot = player < kPlayerViews ? slots[player] : 0, person = slot ? kernel::R32(kPeople + player * 4) : 0;
+    uint32_t own = person ? kernel::R32(person + kOwn) : 0, hud = own ? kernel::R32(own + kPlayerHud) : 0;
+    return hud && slot >= hud + kHudSlots && slot < hud + kHudSlots + kSlotCount * kSlotSize ? slot : 0;
+}
+
+void MirrorItem(uint32_t item, uint32_t view) {
+    if (!item || !view) return;
+    std::lock_guard<std::mutex> lock(g_lock);
+    Mirrored& m = g_mirrored[item];
+    int16_t& x = kernel::G<int16_t>(item + kItemX);
+    if (x == m.x) return;
+    float w = kernel::R16(item + kItemW);
+    if (!kernel::R32(item + 0x18)) m.width = w;
+    float left = kernel::G<float>(view + kViewLeft), right = kernel::G<float>(view + kViewRight);
+    x = int16_t(std::lround(left + right - float(x) - m.width));
+    m.x = x;
+}
+
+void MirrorSlot(uint32_t slot, uint32_t view) {
+    uint32_t items = slot ? kernel::R32(slot + kSlotItems) : 0;
+    for (uint32_t i = 0; items && i < kernel::R16(slot + kSlotItemCount); i++) MirrorItem(kernel::R32(items + i * 4), view);
+}
+
+// the names the kill feed has, a view's, for the game's notices of kills it hides (QuietKillNotices)
+std::array<std::vector<std::string>, kPlayerViews> g_feed_names;
+
+// not drawn, its text and fields left as they are: a notice's text can be the game's own name of a character
+std::unordered_map<uint32_t, bool> g_quieted;  // the notices' items this hides
+void Quiet(uint32_t index, uint32_t item) {
+    constexpr uint32_t kItemText = 0x18;
+    constexpr size_t kLongest = 80;
+    uint32_t text = kernel::R32(item + kItemText);
+    bool kill = false;
+    if (text && kernel::G<char>(text)) {
+        std::string said(&kernel::G<char>(text), strnlen(&kernel::G<char>(text), kLongest));
+        std::lock_guard<std::mutex> lock(g_lock);
+        for (const std::string& name : g_feed_names[index]) kill = kill || (name.size() > 1 && said.find(name) != std::string::npos);
+    }
+    bool was = g_quieted.contains(item);
+    if (kill && !was) game::MarkSharp(item, game::Sharp::Hidden), g_quieted[item] = true;
+    if (!kill && was) game::ForgetSharp(item), g_quieted.erase(item);
+}
+
+bool InSlot(uint32_t slot, uint32_t item) {
+    uint32_t items = slot ? kernel::R32(slot + kSlotItems) : 0;
+    for (uint32_t i = 0; items && i < kernel::R16(slot + kSlotItemCount); i++)
+        if (kernel::R32(items + i * 4) == item) return true;
+    return false;
+}
+
+}  // namespace
+
 X86_EXTERN_FUNC(__imp__sub_000B2750);
 X86_FUNC(sub_000B2750) {
     uint32_t index = kernel::G<uint16_t>(ctx.esp + 8);
@@ -488,24 +573,94 @@ X86_FUNC(sub_000B2750) {
     }
     __imp__sub_000B2750(ctx, base);
     for (int i = 0; i < 4; i++) kernel::G<float>(view + kSides[i].at) = was[i];
+    uint32_t item = kernel::R32(ctx.esp + 4);
+    bool notice = InSlot(Current(g_notice_slots, index), item);
+    if (constexpr uint32_t kMatch = 0x260018; notice && kernel::R32(kMatch)) Quiet(index, item);
+    if (game::Opt().radar_left && (InSlot(Current(g_score_slots, index), item) || notice)) MirrorItem(item, view);
 }
 
 // The multiplayer score, cdecl (controller, slot, from). Its text is the first item, which the game outlines in its
-// team's colour, or black without teams; the ammo's has a shadow in place of that.
+// team's colour, or black without teams; it is always the black one here.
 X86_EXTERN_FUNC(__imp__sub_000B5190);
 X86_FUNC(sub_000B5190) {
     constexpr uint32_t kItemEdge = 0x14;  // the outline's or the shadow's colour
     constexpr uint32_t kItemFlags = 0x22;
     constexpr uint16_t kOutlined = 0x2000, kShadowed = 0x0020;
+    uint32_t controller = kernel::R32(ctx.esp + 4);
     uint32_t slot = kernel::R32(ctx.esp + 8);
     __imp__sub_000B5190(ctx, base);
+    uint32_t index = controller ? uint32_t(kernel::G<int8_t>(controller + kControllerPlayer)) : kPlayerViews;
+    uint32_t view = index < kPlayerViews ? kernel::R32(kViews + index * 4) : 0;
+    uint32_t hud = controller ? kernel::R32(controller + kPlayerHud) : 0;
+    if (view && hud) {
+        g_score_slots[index] = slot;
+        for (uint32_t s = 0; s < kSlotCount; s++)
+            if (kernel::R32(hud + kHudSlots + s * kSlotSize) == kNoticePanel) g_notice_slots[index] = hud + kHudSlots + s * kSlotSize;
+        if (game::Opt().radar_left) {
+            MirrorSlot(slot, view);
+            MirrorSlot(g_notice_slots[index], view);
+        }
+    }
     uint32_t items = slot ? kernel::R32(slot + kSlotItems) : 0;
     uint32_t text = items ? kernel::R32(items) : 0;
     if (!text) return;
-    bool shadow = game::Opt().score_edge != 0;
     uint16_t& flags = kernel::G<uint16_t>(text + kItemFlags);
-    flags = uint16_t((flags & ~(kOutlined | kShadowed)) | (shadow ? kShadowed : kOutlined));
-    if (shadow) kernel::W32(text + kItemEdge, 0x000000FF);
+    flags = uint16_t((flags & ~kShadowed) | kOutlined);
+    kernel::W32(text + kItemEdge, 0x000000FF);  // black
+}
+
+game::Corner game::ScoreCorner(uint32_t player) {
+    Corner corner;
+    corner.right = Opt().radar_left != 0;
+    uint32_t slot = Current(g_score_slots, player);
+    uint32_t view = player < kPlayerViews ? kernel::R32(kViews + player * 4) : 0;
+    uint32_t items = slot ? kernel::R32(slot + kSlotItems) : 0;
+    if (!view || !items) return corner;
+    float left = kernel::G<float>(view + kViewLeft), right = kernel::G<float>(view + kViewRight);
+    // the score's own place is the view's top; a mode's things the panel holds lower down (Industrial Espionage's) are not
+    float half = (kernel::G<float>(view + kViewTop) + kernel::G<float>(view + kViewBottom)) / 2;
+    float lo = 1e9f, hi = -1e9f, foot = -1e9f;
+    std::lock_guard<std::mutex> lock(g_lock);
+    for (uint32_t i = 0; i < kernel::R16(slot + kSlotItemCount); i++) {
+        uint32_t item = kernel::R32(items + i * 4);
+        if (!item || kernel::G<uint8_t>(item + kItemLayer) == kHidden) continue;
+        float x = kernel::G<int16_t>(item + kItemX), y = kernel::G<int16_t>(item + kItemY);
+        if (y > half || g_quieted.contains(item)) continue;
+        float w = kernel::R16(item + kItemW), h = kernel::R16(item + kItemH);
+        if (auto m = g_mirrored.find(item); !w && m != g_mirrored.end()) w = m->second.width;
+        lo = std::min(lo, x);
+        hi = std::max(hi, x + w);
+        foot = std::max(foot, y + (h > 0 && h < 120 ? h : 16));
+    }
+    if (foot < 0) return corner;
+    // below the game's notice under the score, while it shows
+    constexpr float kNoticeHigh = 14;
+    uint32_t notice_slot = Current(g_notice_slots, player);
+    uint32_t notices = notice_slot ? kernel::R32(notice_slot + kSlotItems) : 0;
+    uint32_t notice = notices ? kernel::R32(notices) : 0;
+    // only while it says something the feed does not: its kills' and deaths' are hidden (QuietKillNotices)
+    constexpr uint32_t kItemText = 0x18;
+    uint32_t said = notice ? kernel::R32(notice + kItemText) : 0;
+    if (!said || !kernel::G<char>(said) || g_quieted.contains(notice)) notice = 0;
+    float notice_y = notice ? kernel::G<int16_t>(notice + kItemY) : 0;
+    if (notice && notice_y > foot - 40 && notice_y < foot + 60) foot = std::max(foot, notice_y + kNoticeHigh);
+    float edge = corner.right ? hi : lo;
+    if (game::Wide()) edge = Placed(edge, corner.right ? kRight : kLeft, left, right);
+    corner.found = true;
+    corner.x = edge / kFrameWidth;
+    corner.y = (foot + 6) / kFrameHeight;
+    return corner;
+}
+
+void game::QuietKillNotices(uint32_t player, const std::vector<std::string>& names) {
+    if (player >= kPlayerViews) return;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        g_feed_names[player] = names;
+    }
+    uint32_t slot = Current(g_notice_slots, player), items = slot ? kernel::R32(slot + kSlotItems) : 0;
+    for (uint32_t i = 0; items && i < kernel::R16(slot + kSlotItemCount); i++)
+        if (uint32_t item = kernel::R32(items + i * 4)) Quiet(player, item);
 }
 
 // the multiplayer ammo, cdecl (player, slot, descriptor): the one panel there that does not go through 0xB2750
@@ -536,12 +691,10 @@ struct RadarPlace {
 };
 std::unordered_map<uint32_t, RadarPlace> g_radars;  // by item
 
-constexpr uint32_t kItemW = 0x2C;
-constexpr uint32_t kItemH = 0x2E;
-
 int RadarPercent() { return int(std::clamp(game::Opt().radar_size, game::kMinRadar, game::kMaxRadar)); }
 
-void SizeRadar(uint32_t slot) {
+// on the left with its setting, as far from the view's left side as it was from its right
+void SizeRadar(uint32_t slot, uint32_t view) {
     uint32_t items = slot ? kernel::R32(slot + kSlotItems) : 0;
     uint32_t radar = items ? kernel::R32(items) : 0;
     if (!radar) return;
@@ -553,11 +706,15 @@ void SizeRadar(uint32_t slot) {
     w = int16_t(own.w * RadarPercent() / 100);
     h = int16_t(own.h * RadarPercent() / 100);
     x = int16_t(own.x + own.w - w);
+    if (game::Opt().radar_left && view) {
+        float left = kernel::G<float>(view + kViewLeft), right = kernel::G<float>(view + kViewRight);
+        x = int16_t(std::lround(left + (right - float(own.x + own.w))));
+    }
 }
 
 // The radar is the slot's own item. The first half of the added ones are the others on it, by kind from 0x1819A0: the
 // objectives keep their icons, 8 texels wide, and the players' 4 wide squares become dots.
-void MarkRadar(uint32_t slot, uint32_t added, uint32_t count) {
+void MarkRadar(uint32_t slot, uint32_t added, uint32_t count, uint32_t seen_by) {
     constexpr uint32_t kItemUw = 0x34;
     constexpr uint32_t kItemVh = 0x36;
     constexpr int16_t kPlayerSquare = 4;
@@ -580,7 +737,7 @@ void MarkRadar(uint32_t slot, uint32_t added, uint32_t count) {
         }
         bool someone = kernel::G<int16_t>(item + kItemUw) == kPlayerSquare;
         mark(item, modern && someone, game::Sharp::RadarDot);
-        if (someone) game::ColourBlip(uint32_t(g_names_view), item);
+        if (someone) game::ColourBlip(seen_by, item);
     }
 }
 
@@ -599,18 +756,24 @@ X86_FUNC(sub_000B54D0) {
         for (uint32_t i = 0; i < count; i++) g_markers.erase(kernel::R32(added + i * 4));
     }
     g_names_view = controller ? kernel::G<int8_t>(controller + kControllerPlayer) : 0;
-    SizeRadar(slot);
+    SizeRadar(slot, uint32_t(g_names_view) < kPlayerViews ? kernel::R32(kViews + uint32_t(g_names_view) * 4) : 0);
     // each profile has its own setting, 0 for no radar; the match's stands in for it
     constexpr uint32_t kOwnRadar = match_slots::kRadars, kProfileSize = match_slots::kSize;
     uint32_t setting = kOwnRadar + uint32_t(g_names_view) * kProfileSize;
     uint32_t own = kernel::R32(setting);
     kernel::W32(setting, game::RadarShown());
     g_names.clear();
+    // one who watches the others has the radar and the names as the one watched sees them
+    const bool watching = game::SpectateCamera(uint32_t(g_names_view), true);
     __imp__sub_000B54D0(ctx, base);
     NamesOverHeads(ctx);
+    if (watching) game::SpectateCamera(uint32_t(g_names_view), false);
     kernel::W32(setting, own);
-    game::ColourNames(uint32_t(g_names_view), added, count);
-    MarkRadar(slot, added, count);
+    // the colours as the one watched has them
+    const int watched = watching ? game::SpectatedSlot(uint32_t(g_names_view)) : -1;
+    const int seen_by = watched >= 0 ? watched : g_names_view;
+    game::ColourNames(uint32_t(seen_by), added, count);
+    MarkRadar(slot, added, count, uint32_t(seen_by));
 }
 
 // edi: its player's slot, as the arrays' offset
@@ -650,6 +813,9 @@ X86_FUNC(sub_000B6AA0) {
     uint32_t player = kernel::R32(ctx.esp + 4);
     uint32_t from = kernel::R32(ctx.esp + 8);
     game::OfferHealthBar();
+    // the slots kept from the HUD this one replaces are freed with it: the next level's panels, placed while it is built
+    // (0xB2750), looked in them and crashed (Sub Pen, then Phoenix Base)
+    if (uint32_t index = uint32_t(kernel::G<int8_t>(player + kControllerPlayer)); index < kPlayerViews) g_score_slots[index] = g_notice_slots[index] = 0;
     __imp__sub_000B6AA0(ctx, base);
     uint8_t kind = from ? kernel::G<uint8_t>(from + kFromKind) : 0;
     uint32_t hud = kind == 0x02 || kind == 0x11 ? 0 : kernel::R32(player + kPlayerHud);
@@ -660,6 +826,7 @@ X86_FUNC(sub_000B6AA0) {
     uint32_t index = uint32_t(kernel::G<int8_t>(player + kControllerPlayer));
     uint32_t view = kernel::R32(kMultiplayer) && index < kPlayerViews ? kernel::R32(kViews + index * 4) : 0;
     float view_right = view ? kernel::G<float>(view + kViewRight) / kFrameWidth : kRight;
+    float view_left = view ? kernel::G<float>(view + kViewLeft) / kFrameWidth : kLeft;
     std::lock_guard<std::mutex> lock(g_lock);
     for (uint32_t s = 0; s < kSlotCount; s++) {
         uint32_t slot = hud + kHudSlots + s * kSlotSize;
@@ -674,6 +841,7 @@ X86_FUNC(sub_000B6AA0) {
                 if (!item) continue;
                 bool icon = descriptor == kHealthRing && i == kActionIcon;
                 g_anchors[item] = icon || panel.anchor == kRight ? view_right : panel.anchor;
+                if (descriptor == kRadarPanel) g_radar_left[item] = view_left;
             }
         }
     }
@@ -686,14 +854,27 @@ X86_FUNC(sub_000CEC90) {
     std::lock_guard<std::mutex> lock(g_lock);
     g_anchors.erase(ctx.eax);
     g_markers.erase(ctx.eax);
+    g_radar_left.erase(ctx.eax);
+    g_mirrored.erase(ctx.eax);
     g_radars.erase(ctx.eax);
+    g_quieted.erase(ctx.eax);
     game::ForgetSharp(ctx.eax);
 }
 
 // what goes over a player's view or over the HUD once a layer's own items are drawn
 static void EndLayer(X86Context& ctx, uint32_t index, uint32_t view, uint32_t items, uint32_t first, uint32_t end) {
+    game::DrawUnderwater(ctx, index);
     game::DrawDamageMarker(ctx, index);
+    game::DrawKnifeSlash(ctx, index);
     if (index != kHudView) return;
+    for (const game::WheelRim& rim : game::WheelRims()) {
+        bool here = false;
+        for (uint32_t i = first; i < end && !here; i++) here = std::ranges::find(rim.pieces, kernel::R32(items + i * 4)) != rim.pieces.end();
+        if (!here) continue;
+        float x = rim.x;
+        if (game::Wide()) x = Placed(x, AnchorOf(rim.item), kernel::G<float>(view + kViewLeft), kernel::G<float>(view + kViewRight));
+        game::DrawWheelRim(ctx, rim.item, x, rim.y, rim.radius, rim.colour);
+    }
     for (uint32_t player = 0; player < 4; player++) {
         uint32_t text = game::MatchAmmoText(player), i = first;
         if (!text) continue;
@@ -702,6 +883,14 @@ static void EndLayer(X86Context& ctx, uint32_t index, uint32_t view, uint32_t it
         float x = kernel::G<int16_t>(text + kItemX);
         if (game::Wide()) x = Placed(x, AnchorOf(text), kernel::G<float>(view + kViewLeft), kernel::G<float>(view + kViewRight));
         game::DrawMatchAmmo(ctx, player, x);
+    }
+    if (uint32_t clock = game::MatchClockItem()) {
+        uint32_t i = first;
+        while (i < end && kernel::R32(items + i * 4) != clock) i++;
+        if (i >= end) return;
+        float x = kernel::G<int16_t>(clock + kItemX);
+        if (game::Wide()) x = Placed(x, AnchorOf(clock), kernel::G<float>(view + kViewLeft), kernel::G<float>(view + kViewRight));
+        game::DrawMatchClock(ctx, view, x);
     }
 }
 
@@ -762,11 +951,26 @@ X86_FUNC(sub_000D9410) {
     EndLayer(ctx, index, args[kArgView], args[kArgItems], first, end);
 }
 
+// the score's text and the notice's, drawn in runs of their own as their panels' anchor is auto
+static void MeasureScore(uint32_t item, uint32_t records, int32_t count) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    auto known = g_mirrored.find(item);
+    if (known == g_mirrored.end() || !kernel::R32(item + 0x18) || count <= 0) return;
+    float lo = 1e9f, hi = -1e9f;
+    for (int32_t i = 0; i < count; i++) {
+        float x = kernel::G<float>(records + i * kRecordSize + kRecordX);
+        lo = std::min(lo, x);
+        hi = std::max(hi, x + kernel::G<float>(records + i * kRecordSize + kRecordW));
+    }
+    if (hi > lo) known->second.width = hi - lo;
+}
+
 // an auto item takes its side from the first sprites it flushes; the sprites' animated textures read their own clock
 X86_EXTERN_FUNC(__imp__sub_000DE3D0);
 X86_FUNC(sub_000DE3D0) {
     game::TextureClock clock;
     if (g_view && g_anchor == kAuto) g_anchor = AnchorAt(kernel::R32(ctx.esp + 4), kernel::G<int16_t>(ctx.esp + 8));
+    if (g_view && g_sharp_item) MeasureScore(g_sharp_item, kernel::R32(ctx.esp + 4), kernel::G<int16_t>(ctx.esp + 8));
     __imp__sub_000DE3D0(ctx, base);
 }
 
@@ -806,7 +1010,7 @@ X86_FUNC(sub_000E6790) {
         Narrow(ctx);
         return __imp__sub_000E6790(ctx, base);
     }
-    if (game::AnimateResults(ctx) || game::DrawDancer(ctx)) return;
+    if (game::AnimateResults(ctx) || game::DrawDancer(ctx) || game::DrawRewardCard(ctx)) return;
     if (!g_view) return __imp__sub_000E6790(ctx, base);
     float left = kernel::G<float>(g_view + kViewLeft);
     float right = kernel::G<float>(g_view + kViewRight);

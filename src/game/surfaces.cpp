@@ -13,6 +13,9 @@
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "game/bones.h"
+#include "game/explosions.h"
+#include "game/pc_maps.h"
+#include "game/pc_water.h"
 #include "game/fpsfixes/step.h"
 #include "game/scene_pass.h"
 #include "kernel/memory.h"
@@ -45,6 +48,11 @@ constexpr float kFlakesFromInside = 14;
 constexpr float kNoFlakes = 1000;
 constexpr float kRoof = 15, kHallRoof = 30;  // a cutscene shows halls from high up or far off
 constexpr uint32_t kFirstThing = 0x1DF34C;
+constexpr uint32_t kLevel = 0x1F658C;
+constexpr uint32_t kAtlantis = 0x07000023;  // its floors and walls mirror nothing (his ask): water stays water
+constexpr uint32_t kPhoenixBase = 0x07000026;  // its pool (d3d/surfaces.cpp)
+constexpr uint32_t kSubPen = 0x07000025;       // its pens
+constexpr uint32_t kFortKnox = 0x07000027;  // marble and steel all over: at full strength a hall of mirrors (his ask)
 constexpr uint32_t kNextThing = 0x14;
 
 // The footprints go by their age alone, wherever the player is: nearing an old track must not bring it back.
@@ -96,6 +104,7 @@ void AddNearLights(const float (&eye)[3], float* out) {
         if (!G<uint8_t>(light + kLightOn) || R16(light + kLightFrames) || reach <= 0) continue;
         float at[3];
         for (uint32_t c = 0; c < 3; c++) at[c] = G<float>(light + kLightAt + c * 4);
+        if (game::UnderWaterBlastLight(at)) continue;
         near.push_back({Squared(at, eye), light});
     }
     size_t count = std::min<size_t>(near.size(), gpu::kSurfaceLights);
@@ -127,8 +136,15 @@ uint32_t PlayerAt(const float (&eye)[3]) {
     return best;
 }
 
-// whether most rays up from the eye, and a little to the sides, meet a roof; from no player in a cutscene
-bool Roofed(X86Context& ctx, uint32_t player, uint32_t room, const bones::V& from) {
+// Out in the open, under something a ray meets, or in a room the level marks indoors (the game's own breath goes by
+// it); from no player in a cutscene. The flag comes first: many ceilings, The Exchange's halls and library among them,
+// have no collision for a ray to meet. Under a roof the flakes start a way off, for those seen through a door; a room
+// marked indoors has none at all, as The Exchange's library is longer than that way.
+enum class Cover { kOpen, kRoofed, kIndoors };
+Cover Roofed(X86Context& ctx, uint32_t player, uint32_t room, const bones::V& from) {
+    constexpr uint32_t kRoomFlags = 0x3C;
+    constexpr uint32_t kIndoors = 0x10000000;
+    if (R32(room + kRoomFlags) & kIndoors) return Cover::kIndoors;
     constexpr float kAside = 0.6f;
     constexpr int kMostOfThem = 4;
     int roofs = 0;
@@ -137,38 +153,39 @@ bool Roofed(X86Context& ctx, uint32_t player, uint32_t room, const bones::V& fro
         roofs += (player ? bones::Ray(ctx, player, from, to, bones::kLevelOnly)
                          : bones::RayFrom(ctx, room, from, to, bones::kLevelOnly)).met;
     }
-    return roofs >= kMostOfThem;
+    return roofs >= kMostOfThem ? Cover::kRoofed : Cover::kOpen;
 }
 
 // how far from the eye the flakes start, eased as the player goes in or out
 float FlakesFrom(X86Context& ctx, const float (&eye)[3], float now) {
     constexpr uint32_t kCutscene = 0x1F6678;
-    struct Cover {
+    struct Covered {
         float inside = 0;
         float when = 0;
-        bool roofed = false;
+        Cover cover = Cover::kOpen;
         float looked = 0;  // up, the last time
     };
-    static std::unordered_map<uint32_t, Cover> covers;
+    static std::unordered_map<uint32_t, Covered> covers;
     const bones::V from{eye[0], eye[1], eye[2]};
     // a cutscene's camera is in no player, who may be elsewhere or out of the level
     uint32_t player = R32(kCutscene) ? 0 : PlayerAt(eye);
     uint32_t room = player ? R32(player + bones::kRoom) : bones::RoomAt(ctx, from);
     if (!room) return kFlakesFrom;
     // a cutscene cuts from one place to another: nothing to ease
-    if (!player) return Roofed(ctx, player, room, from) ? kNoFlakes : kFlakesFrom;
+    if (!player) return Roofed(ctx, player, room, from) != Cover::kOpen ? kNoFlakes : kFlakesFrom;
     constexpr float kEase = 0.6f;       // seconds
     constexpr float kLookEvery = 0.1f;  // not every frame: the rays take a slow processor a while
     auto [it, fresh] = covers.try_emplace(player);
-    Cover& c = it->second;
+    Covered& c = it->second;
     if (fresh || now - c.looked > kLookEvery) {
-        c.roofed = Roofed(ctx, player, room, from);
+        c.cover = Roofed(ctx, player, room, from);
         c.looked = now;
     }
     float step = fresh || now - c.when > kEase ? 1.0f : (now - c.when) / kEase;
-    c.inside = std::clamp(c.inside + (c.roofed ? step : -step), 0.0f, 1.0f);
+    c.inside = std::clamp(c.inside + (c.cover != Cover::kOpen ? step : -step), 0.0f, 1.0f);
     c.when = now;
-    return kFlakesFrom + (kFlakesFromInside - kFlakesFrom) * c.inside;
+    float inside = c.cover == Cover::kIndoors ? kNoFlakes : kFlakesFromInside;
+    return kFlakesFrom + (inside - kFlakesFrom) * c.inside;
 }
 
 void CountPlayed() {
@@ -232,15 +249,20 @@ void game::ApplySurfaces(X86Context& ctx, bool late) {
     float now = Seconds();
     float* on = more + 3 * 4;
     on[0] = std::fmod(now, kClock);
-    on[1] = o.water;
-    on[2] = o.reflections;
+    // Caviar's pods: 2, or its water's level and 1000 once one has swum in it (the renderer lays caustics under it);
+    // Phoenix Base's pool and Sub Pen's pens: 3, Caviar's dark mirror without the fish pens
+    float level = PcMapPods() ? PcMapWaterLevel() : kNoPcWater;
+    uint32_t here = R32(kLevel);
+    on[1] = !o.water ? 0.0f : PcMapPods() ? level > kNoPcWater ? 1000 + level : 2.0f : here == kPhoenixBase || here == kSubPen ? 3.0f : 1.0f;
+    bool mirrors = o.reflections && here != kAtlantis;
+    on[2] = !mirrors ? 0.0f : here == kFortKnox ? 0.5f : 1.0f;  // and how strongly
     on[3] = o.bumps;
     // the renderer takes the flakes and the wetness down while the game draws no snow or rain
     float* weather = more + 4 * 4;
     bool snow = o.snow && !late;
     weather[0] = snow ? 1 + FlakesFrom(ctx, eye, now) : 0;
     weather[1] = snow ? kFlakes : 0;
-    weather[2] = o.reflections;
+    weather[2] = mirrors;
     float* flakes = more + 5 * 4;
     for (int i = 0; i < 3; i++) flakes[i] = kFall[i] * std::fmod(now, kClock);
     flakes[3] = kFlakesLit;

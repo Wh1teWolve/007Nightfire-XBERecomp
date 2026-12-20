@@ -20,7 +20,7 @@ PlayerStats StatsOf(uint32_t slot);    // in the match, or the last one
 
 // from the hooks on rounds and blasts
 void StatsRound(uint32_t round, uint32_t shooter, uint32_t record);  // one was made
-void StatsContact(uint32_t round, uint32_t character);               // it touched a living character
+void StatsContact(uint32_t round, uint32_t character, uint32_t contact);  // it touched a living character, there
 void StatsBurst(uint32_t what);                                      // something went off
 void StatsBlast(uint32_t shooter, uint32_t character);               // and reached a character
 

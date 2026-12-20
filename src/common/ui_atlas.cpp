@@ -32,6 +32,7 @@ constexpr ImWchar kPlain[] = {0x20, 0x7E, 0};
 std::atomic<bool> g_wanted{false}, g_new_faces{false};
 std::mutex g_lock;
 std::vector<Face> g_faces;  // as the game has them
+std::vector<Picture> g_pictures;
 
 // the renderer's
 uint32_t g_height = 0;  // the atlas is made for, 0 while it has only ImGui's letters
@@ -40,6 +41,7 @@ int g_asked_for = 0;
 float g_subtitles = 0;  // the size of theirs
 std::array<ImFont*, kSizes.size()> g_fonts{};
 std::map<uint32_t, int> g_rects;  // by character
+std::map<std::string, int> g_picture_rects;  // by name
 int g_face_side = 0;
 
 // the menus' own typeface where it is, else one of Windows'
@@ -68,7 +70,7 @@ void AddLetters(ImFontAtlas* atlas, float unit) {
 }
 
 // the mean of what a pixel covers, or between the nearest where it is enlarged; weighed by alpha
-uint32_t Sample(const Face& face, float x, float y, float step) {
+uint32_t Sample(const uint32_t* bgra, int w, int h, float x, float y, float step) {
     float sum[4] = {};
     float all = 0;
     float reach = std::max(step, 1.0f) / 2;
@@ -79,8 +81,7 @@ uint32_t Sample(const Face& face, float x, float y, float step) {
     for (int v = int(std::floor(y - reach)); float(v) < y + reach; v++)
         for (int u = int(std::floor(x - reach)); float(u) < x + reach; u++) {
             float weight = part(x, u) * part(y, v);
-            int last = int(face.side) - 1;
-            uint32_t c = face.bgra[size_t(std::clamp(v, 0, last)) * face.side + size_t(std::clamp(u, 0, last))];
+            uint32_t c = bgra[size_t(std::clamp(v, 0, h - 1)) * size_t(w) + size_t(std::clamp(u, 0, w - 1))];
             float alpha = float(c >> 24) / 255 * weight;
             all += weight;
             sum[3] += alpha;
@@ -105,7 +106,17 @@ void FillFaces(ImFontAtlas* atlas) {
         for (int y = 0; y < rect->Height; y++)
             for (int x = 0; x < rect->Width; x++)
                 pixels[(rect->Y + y) * width + rect->X + x] =
-                    Sample(face, (float(x) + 0.5f) * step, (float(y) + 0.5f) * step, step);
+                    Sample(face.bgra.data(), int(face.side), int(face.side), (float(x) + 0.5f) * step, (float(y) + 0.5f) * step, step);
+    }
+    for (const Picture& picture : g_pictures) {
+        auto found = g_picture_rects.find(picture.name);
+        const ImFontAtlasCustomRect* rect = found == g_picture_rects.end() ? nullptr : atlas->GetCustomRectByIndex(found->second);
+        if (!rect || !rect->IsPacked()) continue;
+        float step = float(picture.height) / float(rect->Height);
+        for (int y = 0; y < rect->Height; y++)
+            for (int x = 0; x < rect->Width; x++)
+                pixels[(rect->Y + y) * width + rect->X + x] =
+                    Sample(picture.bgra.data(), picture.width, picture.height, (float(x) + 0.5f) * step, (float(y) + 0.5f) * step, step);
     }
 }
 
@@ -119,6 +130,21 @@ void SetFaces(std::vector<Face> faces) {
     g_faces = std::move(faces);
     g_new_faces = true;
     g_wanted = true;
+}
+
+void AddPicture(Picture picture) {
+    if (picture.width <= 0 || picture.height <= 0 || picture.bgra.size() != size_t(picture.width) * size_t(picture.height)) return;
+    std::lock_guard lock(g_lock);
+    for (const Picture& p : g_pictures)
+        if (p.name == picture.name) return;
+    g_pictures.push_back(std::move(picture));
+    g_new_faces = true;
+    g_wanted = true;
+}
+
+bool HasPicture(const std::string& name) {
+    std::lock_guard lock(g_lock);
+    return std::any_of(g_pictures.begin(), g_pictures.end(), [&](const Picture& p) { return p.name == name; });
 }
 
 bool HasFaces() {
@@ -159,6 +185,12 @@ void Remake(uint32_t height) {
         for (const Face& face : g_faces) {
             int side = int(std::lround(face.shown * unit));
             g_rects[face.character] = atlas->AddCustomRectRegular(side, side);
+        }
+        g_picture_rects.clear();
+        for (const Picture& picture : g_pictures) {
+            int tall = int(std::lround(picture.high * unit));
+            int wide = int(std::lround(float(tall) * float(picture.width) / float(picture.height)));
+            g_picture_rects[picture.name] = atlas->AddCustomRectRegular((std::max)(wide, 1), (std::max)(tall, 1));
         }
     }
     g_height = g_asked = height;
@@ -217,6 +249,33 @@ bool DrawFace(ImDrawList* list, uint32_t character, float x, float y, uint32_t t
     atlas->CalcCustomRectUV(rect, &from, &to);
     ImVec2 at{std::round(x), std::round(y)};
     list->AddImage(atlas->TexID, at, {at.x + std::round(side), at.y + std::round(side)}, from, to, tint);
+    return true;
+}
+
+bool DrawPicture(ImDrawList* list, const std::string& name, float x, float y, float wide, float tall, uint32_t tint) {
+    auto found = g_picture_rects.find(name);
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    const ImFontAtlasCustomRect* rect = found == g_picture_rects.end() ? nullptr : atlas->GetCustomRectByIndex(found->second);
+    if (!rect || !rect->IsPacked()) return false;
+    ImVec2 from, to;
+    atlas->CalcCustomRectUV(rect, &from, &to);
+    list->AddImage(atlas->TexID, {x, y}, {x + wide, y + tall}, from, to, tint);
+    return true;
+}
+
+bool DrawFaceMiddle(ImDrawList* list, uint32_t character, float x, float y, float wide, float tall, uint32_t tint, float part) {
+    auto found = g_rects.find(character);
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    const ImFontAtlasCustomRect* rect = found == g_rects.end() ? nullptr : atlas->GetCustomRectByIndex(found->second);
+    if (!rect || !rect->IsPacked() || wide <= 0 || tall <= 0) return false;
+    ImVec2 from, to;
+    atlas->CalcCustomRectUV(rect, &from, &to);
+    // part of the face's side across the box's longer side, the other side in the box's proportion
+    float across = part * std::min(1.0f, wide / tall), down = part * std::min(1.0f, tall / wide);
+    ImVec2 middle{(from.x + to.x) / 2, (from.y + to.y) / 2}, half{(to.x - from.x) * across / 2, (to.y - from.y) * down / 2};
+    ImVec2 at{std::round(x), std::round(y)};
+    list->AddImage(atlas->TexID, at, {at.x + std::round(wide), at.y + std::round(tall)}, {middle.x - half.x, middle.y - half.y},
+                   {middle.x + half.x, middle.y + half.y}, tint);
     return true;
 }
 

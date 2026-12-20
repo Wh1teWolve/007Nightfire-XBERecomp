@@ -26,9 +26,12 @@
 #include "game/achievements_screen.h"
 #include "game/bots_screen.h"
 #include "game/cheats_screen.h"
+#include "game/dossier.h"
 #include "game/driving_start.h"
 #include "game/lan_lobby.h"
 #include "game/lan_screen.h"
+#include "game/av_films.h"
+#include "game/match_music.h"
 #include "game/main_menu.h"
 #include "game/options_label.h"
 #include "game/options_menu.h"
@@ -222,6 +225,8 @@ X86_FUNC(sub_00092C40) {
     if (opens && game::ShowCheatsInstead(ctx, record, a)) return kernel::Return(ctx, 0, 0);
     if (message == kShowPage && game::ShowBotsInstead(ctx, record, a, R32(ctx.esp + 16))) return kernel::Return(ctx, 0, 0);
     if (message == kGoBack && game::LeaveBot(ctx, record)) return kernel::Return(ctx, 0, 0);
+    if (message == kGoBack && game::AchievementsBackToMenu(ctx, record)) return kernel::Return(ctx, 0, 0);
+    if (message == kGoBack) game::RulesPageMessage(ctx, record, message, a, R32(ctx.esp));
     bool finished = message == kFinishWidget && a && a == g_codenames.widget;
     if (finished) {
         __imp__sub_00092C40(ctx, base);
@@ -240,6 +245,7 @@ X86_FUNC(sub_00092C40) {
         if (message == kMakeWidget && a) game::LatchScoreTab(record, a, ctx.eax);
         if (message == kFinishWidget && a) game::EnsureRecompTab(ctx, record, a);
         if (message == kFinishWidget && a) game::AddSixthRow(ctx, record, a);
+        if (message == kOpened) game::RulesPageMessage(ctx, record, message, a, 0);
         return;
     }
     uint32_t id = R32(a + kDefId);
@@ -266,11 +272,13 @@ X86_FUNC(sub_00072630) {
                    R32(widget + kId) == kMainMenuId;
     uint32_t id = pressed ? R32(a + kId) : 0;
     __imp__sub_00072630(ctx, base);
+    game::ShiftCodenameRow(widget, message, ctx.eax);
     if (message == kPressed && b == 0 && widget && a) {
         game::PickCheat(ctx, widget, a);
         game::PickLanGame(ctx, widget, a);
         game::PickBotRow(ctx, widget, a);
         game::PickDrivingStart(ctx, widget, a);
+        game::PickMatchSong(ctx, widget, a);
     }
     if (id == kQuitId && !g_asking) AskToQuit(ctx, widget);
     if (id == kAchievementsId && !g_asking && !app::MenuOpen()) game::OpenAchievementsScreen(ctx, 0);
@@ -281,7 +289,7 @@ X86_EXTERN_FUNC(__imp__sub_000959E0);
 X86_FUNC(sub_000959E0) {
     uint32_t page = R32(ctx.esp + 4);
     __imp__sub_000959E0(ctx, base);
-    if (game::ExplainWeaponSet(ctx, page)) return;
+    if (game::ExplainWeaponSet(ctx, page) || game::ExplainMatchMusic(ctx, page) || game::ExplainFilms(ctx, page)) return;
     uint32_t focus = R32(page + kPageFocus);
     uint32_t box = R32(kDescriptionBox);
     if (!box || !focus) return;

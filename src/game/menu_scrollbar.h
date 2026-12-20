@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 
 #include "xdk/hle.h"
 
@@ -15,6 +16,8 @@ public:
     // the mouse at x, y of the page, its button down or just pressed: true while it is on the bar or its arrows, or
     // drags it; an arrow goes a row, and on while it is held
     bool Point(X86Context& ctx, uint32_t list, int x, int y, bool down, bool click);
+    // the same for rows of another kind, top of last_top the first shown: to is told the first to show
+    bool Point(int x, int y, bool down, bool click, int top, int last_top, const std::function<void(int)>& to);
     bool Moves() const { return dragged_ || arrow_; }  // the list, by the mouse
 
 private:

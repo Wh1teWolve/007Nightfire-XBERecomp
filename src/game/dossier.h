@@ -11,4 +11,16 @@ uint32_t DossierText(uint32_t id);  // the text by one of our ids, 0 for the gam
 const char* DossierPicture(uint32_t id);
 uint32_t DossierHostPicture(uint32_t id);
 
+// The codename page's list has the Dossier right after Secret Unlocks: while the game's own handler of that list runs,
+// the row it reads past ours is one less (exit_menu.cpp's widget message hook)
+void ShiftCodenameRow(uint32_t widget, uint32_t message, uint32_t& row);
+bool CodenameListPlace(X86Context& ctx);  // 0x759D0 is to put that list on a row: our rows given in place of the game's
+
+// Records and Rewards laid over the game's pages: made and kept up each frame one of them takes input
+void UpdateDossierPages(X86Context& ctx, uint32_t record, uint32_t page);
+bool DrawRewardCard(X86Context& ctx);  // a sprite about to be queued (hud.cpp): the reward card's is drawn tilted
+// the mouse at x, y of the page, for the card to lean toward: -1 or 1 over the mission row's left or right arrow
+int PointAtDossier(uint32_t page, int x, int y);
+void DossierPointerGone();
+
 }  // namespace game

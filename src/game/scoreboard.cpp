@@ -18,6 +18,7 @@
 #include "core/log.h"
 #include "d3d/icon_art.h"
 #include "game/gun_game.h"
+#include "game/round_modes.h"
 #include "game/lan_lobby.h"
 #include "game/lan_match.h"
 #include "game/match_stats.h"
@@ -136,11 +137,8 @@ scoreboard::Row RowOf(X86Context& ctx, uint32_t slot, bool sides) {
     uint32_t at = slot * slots::kSize;
     scoreboard::Row row;
     row.character = R32(slots::kCharacters + at);
-    row.name = ui::Utf8({&G<char>(slots::kRecords + at), strnlen(&G<char>(slots::kRecords + at), kNameSize)});
-    // a computer player goes by its character, whole, where the record has room for 15 letters
-    std::string character = Guest(kernel::CallGuest(ctx, kBotName, {row.character}));
+    row.name = game::MatchName(ctx, slot);
     bool person = slot < slots::kPeople || game::LanPerson(int(slot));
-    if (row.name.empty() || (!person && character.starts_with(row.name))) row.name = character;
     uint32_t team = R32(slots::kTeams + at);
     row.team = sides && team < 2 ? int(team) : -1;
     row.score = int(kernel::CallGuest(ctx, kTotal, {slot}));
@@ -148,7 +146,15 @@ scoreboard::Row RowOf(X86Context& ctx, uint32_t slot, bool sides) {
     row.deaths = int(R32(kDeaths + at));
     uint32_t mode = R32(kMode), lives = R32(kMostDeaths);
     row.mark = MarkOf(slot, mode);
+    // what is carried, or the hill, as an icon in place of its words
+    using Carry = scoreboard::Row::Carry;
+    constexpr std::pair<uint16_t, Carry> kCarried[] = {
+        {1, Carry::Flag}, {2, Carry::Drive}, {4, Carry::Key}, {8, Carry::Crystal}, {0x10, Carry::Hill}};
+    for (const auto& [bit, carry] : kCarried)
+        if (row.carry == Carry::None && (G<uint16_t>(kDoes + at) & bit)) row.carry = carry;
+    if (row.carry != Carry::None && mode != kAssassination) row.mark.clear();
     if (game::GunGame() && R32(kLevel) != kMenusLevel) row.mark = game::GunGameWeapon(ctx, slot);
+    if (std::string mark = game::RoundModeMark(slot); !mark.empty()) row.mark = mark;
     if (mode == kTopAgent && int32_t(lives) > 0) {
         row.score = std::max(0, int(lives) - row.deaths);
         if (!row.score) row.mark = game::PanelText("OUT");
@@ -159,6 +165,22 @@ scoreboard::Row RowOf(X86Context& ctx, uint32_t slot, bool sides) {
     return row;
 }
 
+}  // namespace
+
+// a computer player goes by its character, whole, where the record has room for 15 letters
+std::string game::MatchName(X86Context& ctx, uint32_t slot) {
+    uint32_t at = slot * slots::kSize;
+    std::string name = ui::Utf8({&G<char>(slots::kRecords + at), strnlen(&G<char>(slots::kRecords + at), kNameSize)});
+    const X86Context before = ctx;
+    std::string character = Guest(kernel::CallGuest(ctx, kBotName, {R32(slots::kCharacters + at)}));
+    ctx = before;
+    bool person = slot < slots::kPeople || game::LanPerson(int(slot));
+    if (name.empty() || (!person && character.starts_with(name))) name = character;
+    return name;
+}
+
+namespace {
+
 scoreboard::Board Standing(X86Context& ctx) {
     scoreboard::Board board;
     uint32_t mode = R32(kMode);
@@ -168,9 +190,11 @@ scoreboard::Board Standing(X86Context& ctx) {
     board.teams = R32(kTeamPlay) != 0;
     for (uint32_t t = 0; t < 2 && board.teams; t++)
         board.team[t] = {Text(ctx, kTeamNames[t]), int(std::lround(G<float>(kTeamScores + t * 4))), NoteOf(int(t), mode)};
+    for (uint32_t t = 0; t < 2 && board.teams; t++)
+        if (std::string name = game::RoundModeTeamName(t); !name.empty()) board.team[t].name = name;
     if (auto other = std::ranges::find(kOthers, mode, &Mode::number); other != std::end(kOthers))
         board.points = game::PanelText(other->counts);
-    if (game::GunGame()) board.points = game::PanelText("POINTS");
+    if (game::GunGame() || game::RoundModeOn()) board.points = game::PanelText("POINTS");
     bool sides = board.teams || mode == kAssassination;
     for (uint32_t s = 0; s < std::min(R32(kHumans), slots::kPeople); s++) board.rows.push_back(RowOf(ctx, s, sides));
     uint32_t others = game::LanOthers() ? game::LanOthers() : R32(kBots);
@@ -222,12 +246,12 @@ std::optional<ui::Face> Emblem(int team) {
     return face;
 }
 
-std::vector<scoreboard::Own> OwnStats() {
+std::vector<scoreboard::Own> OwnStats(X86Context& ctx) {
     std::vector<scoreboard::Own> all;
     for (uint32_t s = 0; s < std::min(R32(kHumans), slots::kPeople); s++) {
         game::PlayerStats stats = game::StatsOf(s);
         scoreboard::Own own{.streak = stats.streak, .weapon = std::move(stats.weapon)};
-        own.name = ui::Utf8({&G<char>(slots::kRecords + s * slots::kSize), strnlen(&G<char>(slots::kRecords + s * slots::kSize), kNameSize)});
+        own.name = game::MatchName(ctx, s);  // the codename for the first, as everywhere its name shows
         if (stats.shots) own.accuracy = int(std::lround(100.0f * float(stats.hits) / float(stats.shots)));
         all.push_back(std::move(own));
     }
@@ -261,6 +285,7 @@ void game::LoadFaces(X86Context& ctx) {
     constexpr float kIconShown = 26;
     faces.push_back({scoreboard::kKillsIcon, kIconSide, gpu::sharp::KillsIcon(kIconSide), kIconShown});
     faces.push_back({scoreboard::kDeathsIcon, kIconSide, gpu::sharp::DeathsIcon(kIconSide), kIconShown});
+    faces.push_back({scoreboard::kDriveIcon, kIconSide, gpu::sharp::DriveIcon(kIconSide), kIconShown});
     ui::SetFaces(std::move(faces));
 }
 
@@ -280,7 +305,7 @@ void game::ScoreboardFrame(X86Context& ctx, bool menu) {
     if (results) {
         board.results = true;
         board.time.clear();
-        board.own = OwnStats();
+        board.own = OwnStats(ctx);
         ClearColumns(page);
     }
     scoreboard::Show(std::move(board));

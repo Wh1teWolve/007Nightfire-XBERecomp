@@ -28,6 +28,7 @@ constexpr uint32_t kMissionState = 0x17E544;
 constexpr uint32_t kSuccess = 6;
 constexpr uint32_t kMissionDone = 0x25FE20;  // its first level; 0x1F65C8 keeps the furthest mission instead
 constexpr uint32_t kDifficulty = 0x1F65A8;
+constexpr uint32_t kMultiplayer = 0x260018;  // not 0 in a match
 constexpr uint32_t k00Agent = 3;
 
 // a mission's score record: the medals' targets, the best total and this run's
@@ -125,24 +126,24 @@ constexpr Feat kFeats[] = {
     {"high_wire", "High Wire Act", "Cross the wire along the castle wall, hand over hand, in The Exchange.", 10, nullptr,
      0x030000E2},
     {"ducts", "The Quiet Way In", "Reach the security office through the air ducts in Night Shift.", 10, nullptr,
-     0x0300008F},
+     0x030000A0},
     {"two_wheels", "On Two Wheels", "Tip the car onto two wheels and slip between the roadblock's cars in Paris Prelude.", 10,
-     nullptr, 0x03000085},
-    {"gondola", "Out of Order", "Drop the gondola on the guards below it in Alpine Escape.", 10, nullptr, 0x030000B0},
+     nullptr, 0x030000FB},
+    {"gondola", "Out of Order", "Drop the gondola on the guards below it in Alpine Escape.", 10, nullptr, 0x030000B5},
     {"stairs", "Taking the Stairs", "Drive up the stairs and jump into the village square in Enemies Vanquished.", 10,
-     nullptr, 0x030000B2},
+     nullptr, 0x03000103},
     {"bath_house", "You Only Live Twice", "Swim into the bath house by its underwater entrance in Double Cross.", 10,
-     nullptr, 0x0300008C},
-    {"crane", "Going Up", "Grapple up and drop onto the moving crane in Chain Reaction.", 10, nullptr, 0x0300008D},
+     nullptr, 0x030000A2},
+    {"crane", "Going Up", "Grapple up and drop onto the moving crane in Chain Reaction.", 10, nullptr, 0x030000B6},
     {"no_fly_zone", "No-Fly Zone", "Shoot down the helicopter outside the sky bridge in Phoenix Fire.", 10, nullptr,
-     0x0300008F},
+     0x030000F5},
     {"air_tanks", "Under Pressure", "Destroy a mini-sub by blowing up the air tanks beside it in Deep Descent.", 10,
-     nullptr, 0x030000AE},
-    {"chasm", "Leap of Faith", "Find the secret route and jump the chasm in Island Infiltration.", 10, nullptr, 0x030000AF},
+     nullptr, 0x030000EB},
+    {"chasm", "Leap of Faith", "Find the secret route and jump the chasm in Island Infiltration.", 10, nullptr, 0x0300009C},
     {"green_boards", "Off the Grid", "Cut the green circuit board in all three security panels in Countdown.", 10, nullptr,
-     0x03000151},
+     0x030000B7},
     {"furious_q", "Q Will Be Furious", "Crash the Aston Martin 10 times.", 5, nullptr, 0x03000190, 0, 10},
-    {"mind_the_gap", "Mind the Gap", "Fall to your death.", 5, nullptr, 0x030000C3},
+    {"mind_the_gap", "Mind the Gap", "Fall to your death.", 5, nullptr, 0x030000A3},
     {"expect_you_to_die", "No, Mr. Bond, I Expect You to Die", "Die 25 times, in missions or matches.", 10, nullptr,
      0x030000A5, 0, 25},
     {"decryptor", "Cracking the Code", "Open 5 locks with the Decryptor.", 15, nullptr, 0x030000F4, 0, 5},
@@ -175,9 +176,11 @@ constexpr float kShownFor = 6;  // seconds
 
 std::mutex g_lock;
 bool g_loaded = false;
+std::string g_codename;  // the last one played, for the Dossier opened from the main menu
 std::array<std::string, kCount> g_when;  // empty while locked
 std::array<uint32_t, kCount> g_progress{};  // towards a feat's goal
 std::array<std::vector<uint32_t>, kCount> g_things;  // what counted, where each counts once
+std::array<MissionRuns, kMissionCount> g_runs{};
 std::deque<Unlock> g_shown;  // the notice's, the first on screen
 Clock::time_point g_shown_since;
 
@@ -199,12 +202,19 @@ void Load() {
     if (!std::filesystem::exists(File(), ec)) return;
     try {
         toml::table t = toml::parse_file(File().string());
+        g_codename = t["last_codename"].value_or(std::string());
         for (size_t i = 0; i < kCount; i++) g_when[i] = t["unlocked"][IdOf(i)].value_or(std::string());
         for (size_t i = 0; i < kCount; i++) {
             g_progress[i] = t["progress"][IdOf(i)].value_or(0u);
             const toml::array* things = t["counted"][IdOf(i)].as_array();
             if (!things) continue;
             for (const toml::node& thing : *things) g_things[i].push_back(thing.value_or(0u));
+        }
+        for (size_t i = 0; i < kMissionCount; i++) {
+            auto m = t["missions"][kMissions[i].id];
+            g_runs[i] = {m["completed"].value_or(0u), m["deaths"].value_or(0u), m["best_time"].value_or(0u),
+                         m["accuracy"].value_or(0u), m["kills"].value_or(0u), m["subdued"].value_or(0u),
+                         m["health"].value_or(0u), m["crashes"].value_or(0u)};
         }
     } catch (const std::exception& e) {
         LOGE("achievements: the file could not be read: %s", e.what());
@@ -221,7 +231,18 @@ void Save() {
         for (uint32_t thing : g_things[i]) things.push_back(int64_t(thing));
         counted.insert(IdOf(i), things);
     }
-    std::ofstream(File()) << toml::table{{"unlocked", unlocked}, {"progress", progress}, {"counted", counted}} << "\n";
+    toml::table missions;
+    for (size_t i = 0; i < kMissionCount; i++) {
+        const MissionRuns& r = g_runs[i];
+        if (!r.completed && !r.deaths && !r.crashes) continue;
+        missions.insert(kMissions[i].id, toml::table{{"completed", int64_t(r.completed)}, {"deaths", int64_t(r.deaths)},
+                                                     {"best_time", int64_t(r.best_time)}, {"accuracy", int64_t(r.accuracy)},
+                                                     {"kills", int64_t(r.kills)}, {"subdued", int64_t(r.subdued)},
+                                                     {"health", int64_t(r.health)}, {"crashes", int64_t(r.crashes)}});
+    }
+    toml::table all{{"unlocked", unlocked}, {"progress", progress}, {"counted", counted}, {"missions", missions}};
+    if (!g_codename.empty()) all.insert("last_codename", g_codename);
+    std::ofstream(File()) << all << "\n";
 }
 
 std::string Today() {
@@ -229,6 +250,36 @@ std::string Today() {
     char text[32];
     std::strftime(text, sizeof(text), "%Y-%m-%d", std::localtime(&now));
     return text;
+}
+
+// the run's results, as the Results page reads them from its categories: dispatched, subdued, accuracy, health left
+// and time, each its value 8 past its start
+constexpr uint32_t kKills = 0x1C, kSubdued = 0x30, kAccuracy = 0x6C, kHealthLeft = 0x80, kTime = 0x94;
+
+// each frame the page is up, as the scores may be written after it opens: the bests only grow
+bool KeepRun(int mission, bool first) {
+    MissionRuns& r = g_runs[size_t(mission)];
+    uint32_t stats = kStats + kStatsSize * uint32_t(mission);
+    bool changed = first;
+    if (first) r.completed++;
+    auto most = [&](uint32_t& kept, uint32_t value) {
+        if (value <= kept) return;
+        kept = value;
+        changed = true;
+    };
+    most(r.kills, R32(stats + kKills));
+    most(r.subdued, R32(stats + kSubdued));
+    most(r.accuracy, std::min(R32(stats + kAccuracy), 100u));
+    most(r.health, std::min(R32(stats + kHealthLeft), 100u));
+    uint32_t time = R32(stats + kTime);
+    if (time && (!r.best_time || time < r.best_time)) {
+        r.best_time = time;
+        changed = true;
+    }
+    if (first)
+        LOGR("achievements: run of %s: time %u, accuracy %u, dispatched %u, subdued %u, health %u", kMissions[size_t(mission)].id,
+             time, R32(stats + kAccuracy), R32(stats + kKills), R32(stats + kSubdued), R32(stats + kHealthLeft));
+    return changed;
 }
 
 int MissionDone() {
@@ -288,6 +339,17 @@ void CountOnce(std::string_view id, uint32_t thing) {
 void WatchForDeath(uint32_t player, float health) {
     static bool alive = false;
     if (player && alive && health <= 0) CountTowards("expect_you_to_die");
+    // a mission's, not a match's: default.xbe keeps which mission it is
+    if (player && alive && health <= 0 && ScoresMissions() && !R32(kMultiplayer)) {
+        std::lock_guard<std::mutex> lock(g_lock);
+        Load();
+        int mission = MissionDone();
+        if (mission >= 0) {
+            g_runs[size_t(mission)].deaths++;
+            Save();
+        }
+        LOGR("achievements: a death in %08X", R32(kMissionDone));
+    }
     alive = player && health > 0;
 }
 
@@ -298,6 +360,7 @@ void AchievementsFrame() {
         logged = false;
         return;
     }
+    bool first = !logged;
     if (!logged) LOGR("achievements: a mission done, %08X", R32(kMissionDone));
     logged = true;
     int mission = MissionDone();
@@ -306,7 +369,7 @@ void AchievementsFrame() {
     if (AllBondMoves(mission)) CountOnce("every_bond_move", kMissions[size_t(mission)].level);
     std::lock_guard<std::mutex> lock(g_lock);
     Load();
-    bool awarded = false;
+    bool awarded = KeepRun(mission, first);
     for (size_t i = 0; i < kCount; i++) {
         if (!g_when[i].empty()) continue;
         bool met = i < kMissionCount ? int(i) == mission : kFeats[i - kMissionCount].met && kFeats[i - kMissionCount].met(mission);
@@ -315,6 +378,46 @@ void AchievementsFrame() {
         awarded = true;
     }
     if (awarded) Save();
+}
+
+void CountCrash(uint32_t level) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    Load();
+    for (size_t i = 0; i < kMissionCount; i++) {
+        if (kMissions[i].level != level) continue;
+        g_runs[i].crashes++;
+        Save();
+    }
+}
+
+// the feats won in one mission, by their id
+constexpr std::pair<const char*, uint32_t> kPlayedIn[] = {
+    {"licensed_to_thrill", 0x0700001B}, {"trojan_horse", 0x07000005}, {"lights_out", 0x07000005},
+    {"high_wire", 0x07000005},          {"photo_evidence", 0x07000005}, {"ducts", 0x07000009},
+    {"two_wheels", 0x09000001},         {"gondola", 0x09000005},       {"stairs", 0x09000006},
+    {"bath_house", 0x07000001},         {"crane", 0x0700000C},         {"no_fly_zone", 0x07000011},
+    {"air_tanks", 0x09000002},          {"chasm", 0x09000003},         {"green_boards", 0x07000014}};
+
+std::string LastCodename() {
+    std::lock_guard<std::mutex> lock(g_lock);
+    Load();
+    return g_codename;
+}
+
+void NoteCodename(const std::string& name) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    Load();
+    if (name.empty() || name == g_codename) return;
+    g_codename = name;
+    Save();
+}
+
+MissionRuns MissionRunsOf(uint32_t level) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    Load();
+    for (size_t i = 0; i < kMissionCount; i++)
+        if (kMissions[i].level == level) return g_runs[i];
+    return {};
 }
 
 std::vector<Achievement> Achievements() {
@@ -329,6 +432,9 @@ std::vector<Achievement> Achievements() {
         a.points = PointsOf(i);
         a.image = ImageOf(i);
         a.mission = mission ? kMissions[i].level : 0;
+        a.played_in = a.mission;
+        for (auto [id, level] : kPlayedIn)
+            if (!mission && std::string_view(id) == IdOf(i)) a.played_in = level;
         a.when = g_when[i];
         a.unlocked = !a.when.empty();
         uint32_t medal = mission ? 0 : kFeats[i - kMissionCount].medal;

@@ -53,6 +53,8 @@ struct Flight {
     float turn = 0, climb = 0;               // degrees a second
     float away = 0;                          // meters from its player
     float left = -1, range = 0;              // of a missile's flight, of 1 and in meters
+    float seconds = -1;                      // and as time at the rate it flies
+    float flown = -1, rate = 0;              // meters, and meters a second
     int rounds = 0;                          // a Ronin's
     bool aimed = false;                      // through the laser rifle
     float heat = -1;                         // the laser rifle's
@@ -202,7 +204,7 @@ Sight MakeSight(int half_wide, int half_high) {
     light(glow, made.ring.y + glow, side - glow - 2, middle + side - glow - 2, soft, kShine, [&](float x, float y) {
         return half - std::fabs(std::hypot(x - side, y - middle) - kRingRadius * unit);
     });
-    made.texture = MakeGreyTexture(std::move(p));
+    made.texture = game::KeepOutOfSaves(MakeGreyTexture(std::move(p)));
     return made;
 }
 save::Keep g_keep_sights{g_sights};
@@ -338,7 +340,14 @@ void DrawMissile(Painter& p, const Flight& f, float now) {
     }
     p.Text(Format("SPD %d", Whole(f.speed)), -inner, kUnder, 1);
     p.Text(Format("ALT %d", Whole(f.at.y)), inner, kUnder, -1);
-    if (f.left >= 0) p.Text(Format("%dM", Whole(f.range)), 0, kRingRadius + 0.05f, 0, true, dim ? 0.3f : 1.0f);
+    if (f.left < 0) return;
+    // it breaks up once it has flown its range: what is left as meters, and as seconds
+    float below = kRingRadius + 0.05f, alpha = dim ? 0.3f : 1.0f;
+    p.Text(Format("%dM", Whole(f.range)), 0, below, 0, true, alpha);
+    if (f.seconds >= 0) {
+        int tenths = int(f.seconds * 10);
+        p.Text(Format("T-%d.%d", tenths / 10, tenths % 10), 0, below + p.Small() * 1.3f, 0, true, alpha);
+    }
 }
 
 float ReadoutsWide(const Painter& p) { return std::min(1.0f, p.HalfWide() - 0.1f); }
@@ -473,8 +482,16 @@ void Track(Flight& f, uint32_t index, uint32_t view, uint32_t object, bool missi
     float flies = record ? G<float>(record + kFlies) : 0;
     f.left = -1;
     if (flies <= 0) return;
-    f.range = std::max(flies - G<float>(data + kFlown), 0.0f);
+    float flown = G<float>(data + kFlown);
+    f.range = std::max(flies - flown, 0.0f);
     f.left = std::min(f.range / flies, 1.0f);
+    constexpr float kRateEase = 0.3f;  // seconds
+    if (f.flown >= 0 && passed > 0 && passed < longest) {
+        float rate = (flown - f.flown) / passed;
+        f.rate = f.rate > 0 ? f.rate + (rate - f.rate) * (1 - std::exp(-passed / kRateEase)) : rate;
+    }
+    f.flown = flown;
+    f.seconds = f.rate > 1 ? f.range / f.rate : -1;
 }
 
 uint32_t PlayerOf(uint32_t item) {
@@ -612,7 +629,7 @@ bool game::DrawCameraSight(X86Context& ctx, const SharpSprite& s) {
     int unit = int(std::lround(p.Unit()));
     uint32_t side = std::max(kRingSide, std::bit_ceil(uint32_t(std::ceil(float(unit) * kRingReach * 2))));
     uint32_t& ring = g_rings[unit];
-    if (!ring) ring = MakeGreyTexture(MakeRing(float(unit), side));
+    if (!ring) ring = game::KeepOutOfSaves(MakeGreyTexture(MakeRing(float(unit), side)));
     if (!ring) return false;
 
     Flight& f = g_flights[index];
@@ -724,7 +741,7 @@ bool game::DrawFlightView(X86Context& ctx, const SharpSprite& s) {
         DrawCompass(p, f);
         return true;
     }
-    if (!g_shade) g_shade = MakeGreyTexture(MakeShade());
+    if (!g_shade) g_shade = game::KeepOutOfSaves(MakeGreyTexture(MakeShade()));
     if (g_shade) p.Use(g_shade), p.Cover(kShadeSide, look.tint);
     p.UseMarks();
     p.Tint(look.tint, look.tinted);

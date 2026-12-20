@@ -1,32 +1,45 @@
-// PC Weapons and Custom among the multiplayer weapon sets. The game keeps either as Random, whose five weapons it picks
+﻿// PC Weapons and Custom among the multiplayer weapon sets. The game keeps either as Random, whose five weapons it picks
 // anew for each match and which are ours instead. Custom's are picked on the Player Mods page itself: confirmed with
 // Custom chosen, it opens again with a weapon in each of its five rows and in a sixth of ours. The sixth weapon is the
 // word after the set's five, which the game leaves empty; it counts to five everywhere, so what it does with the others
 // is done for it here. The action key (X on a controller) opens the set the page has chosen the same way, whichever it is.
 // Each keeps what is changed in it until the game is closed, as Random to the game, and the reload key (Y) takes it back.
-// While the page shows the mods, the sixth row and a seventh are ours: whether the match has the radar, and whether a
-// better weapon picked up is taken out, for everyone in it whatever their own profile says.
+// The page is named Weapons and Loadout. While it shows the mods it has two parts: the map's weapons (whether they lie
+// about, the set, and the set's weapons as cards, each changed with left and right once opened) and the loadouts
+// (loadouts.cpp: whether they are on, Professional Mode, a bar for each loadout and a button for one more). The game's
+// other three rows stay there, hidden, for the weapons to be picked in: a loadout's two are picked on the page again. Those three, Friendly Fire, Location Damage and
+// Team ID, are on the Game Rules page instead, as rows of ours, with two more: whether the match has the radar, and
+// whether a better weapon picked up is taken out, for everyone in it whatever their own profile says.
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <iterator>
 #include <map>
 #include <optional>
+#include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "app/app.h"
+#include "common/loadouts_ui.h"
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "common/translations.h"
+#include "common/ui_atlas.h"
 #include "core/log.h"
 #include "game/gun_game.h"
+#include "game/spawn_weapons.h"
+#include "game/knife.h"
+#include "game/loadouts.h"
 #include "game/menu_widgets.h"
 #include "game/pc_guns.h"
 #include "game/pc_maps.h"
+#include "game/round_modes.h"
 #include "game/weapon_places.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
@@ -81,6 +94,41 @@ struct Row {
 constexpr uint32_t kSwitchWidget = 0x10000A62;   // ours: the weapon auto switch, not there while weapons are picked
 constexpr uint32_t kKeysWidget = 0x10000A61;     // the line below them: the keys to edit the set and to restore it
 constexpr uint32_t kTitleId = 0x10000001;  // the first label with it; the next is the line of buttons
+constexpr uint32_t kProWidget = 0x10000080;  // Professional Mode, the other row the mods show
+constexpr int kModsTop = 111, kModsPitch = 32;  // where the page's rows begin, as they are lifted below
+// ours: the map's weapons on or off, the set's weapons as cards, loadouts on or off, a bar for each loadout and a button
+// for one more. loadouts_ui draws the cards and the bars; their widgets are blank texts, there to be chosen.
+constexpr uint32_t kSpawnsWidget = 0x10000A90, kLoadoutsWidget = 0x10000A91, kCardsWidget = 0x10000A92;
+constexpr uint32_t kBarWidgets = 0x10000A93, kAddWidget = 0x10000A98;  // a bar each, five
+// where the mods' rows are, page units: the headings, then each row's top
+constexpr int kMapHeading = 99, kSpawnsY = 106, kSetY = 128, kCardsY = 151, kCardsHigh = 40;
+constexpr int kLoadoutsHeading = 201, kLoadoutsY = 208, kProY = 230, kBarsY = 254, kBarPitch = 20, kBarHigh = 17;
+constexpr int kPartLeft = 54, kPartRight = 567;
+constexpr int kLockedY = 135, kLockedHigh = 64;  // a locked page's notice
+constexpr int kBarsRight = 400;  // the selected bar's keys after it
+
+// the Game Rules page: the game's two rows, Duration and Points, then ours
+constexpr uint32_t kRulesPage = 0x40000014;
+constexpr uint32_t kDurationWidget = 0x10000008, kPointsWidget = 0x100000F6;
+constexpr int kRulesLift = 80;  // the game's two rows go up to where the mods' begin
+// closer than the game's 32: its two, our five and match music's two (match_music.cpp, below the lowest) fit above the
+// line that says what the row does
+constexpr int kRulesPitch = 28;
+struct RuleRow {
+    uint32_t widget;
+    std::string_view label;
+    uint32_t name;             // the game's text for it, 0 for ours
+    uint32_t value;            // where the game keeps it, 0 for ours
+    uint32_t said_on, said_off;  // the game's texts for what it does
+};
+enum RuleRows { kFriendlyFire, kLocationDamage, kTeamId, kRadarRule, kSwitchRule, kRuleCount };
+constexpr RuleRow kRules[kRuleCount] = {
+    {0x10000A63, "Friendly Fire", 0x1AE, 0x260030, 0x409, 0x40A},
+    {0x10000A64, "Location Damage", 0x24E, 0x260060, 0x414, 0x413},
+    {0x10000A65, "Team ID", 0x1E5, 0x26005C, 0x415, 0x416},
+    {0x10000A66, "Radar", 0, 0, 0, 0},
+    {0x10000A67, "Weapon Auto Switch", 0, 0, 0, 0},
+};
 
 // widgets
 constexpr uint32_t kParent = 0x0C;
@@ -94,6 +142,7 @@ constexpr uint32_t kFocused = 0xAC;
 enum Set : uint32_t { kRandom = kRandomSet, kPc, kCustom };  // the rows' values: the game's, then ours
 uint32_t g_set = kRandom;                                    // while the game has Random: one of ours or an edited one
 std::optional<game::MatchWeapons> g_given;                   // a LAN host's
+std::optional<game::MatchWeapons> g_drawn;                   // Random's last, the PC guns by their own numbers
 bool g_picking = false;                                      // the page shows a set's weapons
 std::map<uint32_t, game::MatchWeapons> g_edits;              // the sets changed here, by their rows' values
 std::map<uint32_t, std::string> g_set_names;                 // as the page lists them
@@ -107,7 +156,15 @@ bool g_radar = true;                                         // the match has it
 std::optional<bool> g_given_radar;                           // a LAN host's
 bool g_switch = false;                                       // a better weapon picked up is taken out
 std::optional<bool> g_given_switch;                          // a LAN host's
+uint32_t g_last_row = 0;  // of the two Weapons and Loadout shows, the one chosen last
 uint32_t g_focus_on = 0;                                     // the row it starts on, once drawn
+// the cards of the set's weapons: the one chosen, whether it is open to be changed and what it had then
+int g_card = 0;
+bool g_card_open = false;
+uint32_t g_card_was = 0;
+int g_card_hovered = -1;  // by the mouse
+std::optional<size_t> g_loadout;  // the loadout whose two weapons the page shows
+bool g_reading = false;           // our own read of the menu's keys, which the page's hold lets through
 
 constexpr uint32_t kRonin = 0x52;       // nobody starts with one
 constexpr uint32_t kScopedSg552 = 0x19;  // named as the one without
@@ -122,11 +179,13 @@ constexpr uint32_t kChoices[] = {
     0x1E, 0x24, 0x11, game::kPcGun + 2, 0x33,        // sniper rifles, the crossbow, the heavy ones
     0x2A, 0x2C, 0x2E,                                // launchers
     0x34, 0x35, 0x36, 0x37, 0x3A, 0x3B, kRonin,      // thrown and placed
+    game::kKnife,                                    // ours
 };
 
 bool IsOffered(uint32_t weapon, uint32_t place) {
     if (std::ranges::find(kChoices, weapon) == std::end(kChoices)) return false;
     if (weapon >= game::kPcGun && !game::PcGunOffered(weapon - game::kPcGun)) return false;
+    if (weapon == game::kKnife && !game::KnifeOffered()) return false;
     return weapon != kRonin || place;
 }
 
@@ -147,6 +206,7 @@ uint32_t Text(std::string_view english) {
 
 uint32_t NameOf(X86Context& ctx, uint32_t weapon) {
     if (weapon >= game::kPcGun) return game::PcGunName(weapon - game::kPcGun);
+    if (weapon == game::kKnife) return game::KnifeText(game::KnifeName());
     uint32_t name = kernel::CallGuest(ctx, kText, {game::OwnWeaponWord(weapon, kRecordName), 0});
     if (weapon != kScopedSg552 || !name) return name;
     return Text(std::string(&G<char>(name)) + " Scoped");
@@ -194,11 +254,13 @@ void Relabel(X86Context& ctx, uint32_t page, bool picking) {
                                           "Weapon 3",       "Weapon 4",        "Weapon 5",
                                           "Weapon 6"};
     static_assert(std::size(kOurs) == kPlaces + 1);
+    std::string loadout = g_loadout ? game::GameText("Loadout") + " " + std::to_string(*g_loadout + 1) : "";
     for (uint32_t i = 0; i <= kPlaces; i++) {
         uint32_t label = Child(page, i ? kRows[i - 1].widget : kTitleId, kLabel);
         if (!label) continue;
         if (picking && !g_own_labels[i]) g_own_labels[i] = R32(label + kLabelText);
         uint32_t text = picking ? Text(kOurs[i]) : g_own_labels[i];
+        if (picking && g_loadout && i <= 2) text = i == 0 ? Text(loadout) : Text(i == 1 ? "Weapon 1" : "Weapon 2");
         if (text) kernel::CallGuest(ctx, kTell, {label, kSetText, text, 0});
         if (!picking) g_own_labels[i] = 0;
     }
@@ -210,10 +272,10 @@ void ShowOwnRow(X86Context& ctx, uint32_t page, uint32_t id, bool shown) {
     Post(ctx, Child(page, id, ::kSelector), kSetFlags, shown ? kSelectable : kAway);
 }
 
-void ShowOnOffRow(X86Context& ctx, uint32_t player, uint32_t page, uint32_t id, std::string_view label, bool chosen) {
+void ShowOnOffRow(X86Context& ctx, uint32_t player, uint32_t page, uint32_t id, uint32_t label, bool chosen) {
     constexpr uint32_t kOn = 0x1B7, kOff = 0x1B6;  // the game's texts
     ShowOwnRow(ctx, page, id, true);
-    kernel::CallGuest(ctx, kTell, {Child(page, id, kLabel), kSetText, Text(label), 0});
+    kernel::CallGuest(ctx, kTell, {Child(page, id, kLabel), kSetText, label, 0});
     kernel::CallGuest(ctx, kTellWidget, {player, id, kClearRows, 0, 0});
     for (bool on : {true, false}) {
         uint32_t text = kernel::CallGuest(ctx, kText, {on ? kOn : kOff, 0});
@@ -222,34 +284,187 @@ void ShowOnOffRow(X86Context& ctx, uint32_t player, uint32_t page, uint32_t id, 
     kernel::CallGuest(ctx, kTellWidget, {player, id, kSelect, chosen, 0});
 }
 
+// a row's label and choice at this height
+void PlaceRow(uint32_t page, uint32_t id, int y) {
+    constexpr uint32_t kRect = 0x70, kTop = 2;  // the widget's x, y, width, height, shorts
+    for (uint8_t kind : {kLabel, ::kSelector})
+        if (uint32_t w = Child(page, id, kind)) G<int16_t>(w + kRect + kTop) = int16_t(y);
+}
+
+// what is chosen on the page by its blank texts: a widget of one of ours
+uint32_t Chosen(uint32_t page, uint32_t id) {
+    uint32_t w = Child(page, id, ::kSelector);
+    return w ? w : Child(page, id, kLabel);
+}
+
+// one of our blank texts, to be chosen or not there at all
+void ShowBlank(X86Context& ctx, uint32_t page, uint32_t id, bool shown, int y, int x, int w, int h) {
+    using namespace game::widgets;
+    uint32_t widget = Chosen(page, id);
+    if (!widget) return;
+    constexpr uint32_t kRect = 0x70;
+    G<int16_t>(widget + kRect) = int16_t(x);
+    G<int16_t>(widget + kRect + 2) = int16_t(y);
+    G<int16_t>(widget + kRect + 4) = int16_t(w);
+    G<int16_t>(widget + kRect + 6) = int16_t(h);
+    Post(ctx, widget, kSetFlags, shown ? kSelectable : kAway);
+}
+
+// the bars to choose: none while loadouts are off, when the page shows the set's starting weapon alone
+size_t LoadoutCount() { return game::OwnLoadoutsOn() ? game::OwnLoadouts().size() : 0; }
+bool AddShown() { return game::OwnLoadoutsOn() && game::OwnLoadouts().size() < game::kMostLoadouts; }
+
+// the rows in the menus' body letters, as the description below them, not the large ones: they sit with the cards and
+// the bars (a font, and a choice's centered)
+void SmallRows(X86Context& ctx, uint32_t page) {
+    using namespace game::widgets;
+    static constexpr char kLabelStyle[] = "\xFF\x02", kChoiceStyle[] = "\xFF\x02\xFE\x03";
+    static const uint32_t styles = [] {
+        uint32_t at = mem::AllocSystem(sizeof kLabelStyle + sizeof kChoiceStyle);
+        std::memcpy(&G<char>(at), kLabelStyle, sizeof kLabelStyle);
+        std::memcpy(&G<char>(at + sizeof kLabelStyle), kChoiceStyle, sizeof kChoiceStyle);
+        return at;
+    }();
+    auto small = [&](uint32_t id) {
+        if (uint32_t w = Child(page, id, kLabel)) Post(ctx, w, kSetStyle, styles);
+        if (uint32_t w = Child(page, id, ::kSelector)) Post(ctx, w, kSetStyle, styles + uint32_t(sizeof kLabelStyle));
+    };
+    for (const Row& row : kRows) small(row.widget);
+    small(kSpawnsWidget);
+    small(kLoadoutsWidget);
+}
+
+// a mode with its own weapons (spawn_weapons.cpp): the page shows only that, nothing to choose
+bool Locked() { return game::ModeSpawnWeapons(); }
+
+// the weapon set and its cards are for the weapons about the map: gone while those are off, the loadouts up in their room
+bool SetShownOnPage() { return game::OwnMapWeapons(); }
+int Up() { return SetShownOnPage() ? 0 : kLoadoutsHeading - (kSetY + 13); }
+
+// the page's rows where they are: a set's weapons or a loadout's two to pick, or the two parts of the mods
+void LayModRows(X86Context& ctx, uint32_t page, bool picking) {
+    SmallRows(ctx, page);
+    for (uint32_t place = 0; place < kGamePlaces; place++) {
+        uint32_t id = kRows[place].widget;
+        bool mod = id == kSetWidget || id == kProWidget;
+        if (picking) {
+            ShowOwnRow(ctx, page, id, !g_loadout || place < 2);
+            PlaceRow(page, id, kModsTop + int(place) * kModsPitch);
+        } else {
+            // the set's and Professional Mode's again after a loadout's picks
+            ShowOwnRow(ctx, page, id, mod && !Locked() && (id != kSetWidget || SetShownOnPage()));
+            PlaceRow(page, id, id == kSetWidget ? kSetY : id == kProWidget ? kProY - Up() : kModsTop + int(place) * kModsPitch);
+        }
+    }
+    size_t count = Locked() ? 0 : LoadoutCount();
+    bool rows = !picking && !Locked();
+    ShowOwnRow(ctx, page, kSpawnsWidget, rows);
+    ShowOwnRow(ctx, page, kLoadoutsWidget, rows);
+    PlaceRow(page, kSpawnsWidget, kSpawnsY);
+    PlaceRow(page, kLoadoutsWidget, kLoadoutsY - Up());
+    // the cards' blank, or under a locked page's notice the one thing to have the focus
+    if (Locked()) ShowBlank(ctx, page, kCardsWidget, !picking, kLockedY, kPartLeft + 70, kPartRight - kPartLeft - 140, kLockedHigh);
+    else ShowBlank(ctx, page, kCardsWidget, !picking && SetShownOnPage(), kCardsY, kPartLeft, kPartRight - kPartLeft, kCardsHigh);
+    for (uint32_t i = 0; i < game::kMostLoadouts; i++)
+        ShowBlank(ctx, page, kBarWidgets + i, !picking && i < count, kBarsY - Up() + int(i) * kBarPitch, kPartLeft - 4, kBarsRight - kPartLeft + 4, kBarHigh);
+    ShowBlank(ctx, page, kAddWidget, rows && AddShown(), kBarsY - Up() + int(count) * kBarPitch, kPartLeft - 4, 120, kBarHigh);
+}
+
 void ShowModRows(X86Context& ctx, uint32_t player, uint32_t page) {
-    ShowOnOffRow(ctx, player, page, kRows[kGamePlaces].widget, "Radar", g_radar);
-    ShowOnOffRow(ctx, player, page, kSwitchWidget, "Weapon Auto Switch", g_switch);
+    LayModRows(ctx, page, false);
+    ShowOwnRow(ctx, page, kRows[kGamePlaces].widget, false);
+    ShowOwnRow(ctx, page, kSwitchWidget, false);
+    kernel::CallGuest(ctx, kTell, {Child(page, kTitleId, kLabel), kSetText, Text("Weapons and Loadout"), 0});
+    ShowOnOffRow(ctx, player, page, kSpawnsWidget, Text("Map Weapon Spawns"), game::OwnMapWeapons());
+    ShowOnOffRow(ctx, player, page, kLoadoutsWidget, Text("Loadouts"), game::OwnLoadoutsOn());
+    if (Locked()) {  // the switches showed themselves
+        ShowOwnRow(ctx, page, kSpawnsWidget, false);
+        ShowOwnRow(ctx, page, kLoadoutsWidget, false);
+    }
 }
 
-void KeepModRows(X86Context& ctx, uint32_t player) {
-    g_radar = kernel::CallGuest(ctx, kTellWidget, {player, kRows[kGamePlaces].widget, kSelected, 0, 0}) != 0;
-    g_switch = kernel::CallGuest(ctx, kTellWidget, {player, kSwitchWidget, kSelected, 0, 0}) != 0;
+bool RuleOn(const RuleRow& row) {
+    if (row.value) return R32(row.value) != 0;
+    return &row == &kRules[kRadarRule] ? g_radar : g_switch;
 }
 
-// the keys below the rows, while the set's is the one selected
-void ShowKeys(X86Context& ctx, uint32_t page, bool shown, bool edited) {
+void ShowRuleRows(X86Context& ctx, uint32_t player, uint32_t page) {
+    for (const RuleRow& row : kRules) {
+        uint32_t label = row.name ? kernel::CallGuest(ctx, kText, {row.name, 0}) : Text(row.label);
+        ShowOnOffRow(ctx, player, page, row.widget, label, RuleOn(row));
+    }
+}
+
+void KeepRuleRows(X86Context& ctx, uint32_t player) {
+    for (const RuleRow& row : kRules) {
+        bool on = kernel::CallGuest(ctx, kTellWidget, {player, row.widget, kSelected, 0, 0}) != 0;
+        if (row.value) W32(row.value, on);
+        else (&row == &kRules[kRadarRule] ? g_radar : g_switch) = on;
+    }
+}
+
+// the keys below the rows for the one selected, none for an empty line
+void ShowKeysText(X86Context& ctx, uint32_t page, const std::string& keys) {
     using namespace game::widgets;
     uint32_t line = Child(page, kKeysWidget, kLabel);
     if (!line) return;
-    if (shown) {
-        std::string keys = "~X " + game::GameText("Edit Weapons");
-        if (edited) keys += "  ~Y " + game::GameText("Restore Original");
-        g_keys = keys;
-        Post(ctx, line, kSetLabel, Text(keys));
+    if (!keys.empty() && keys != g_keys) Post(ctx, line, kSetLabel, Text(keys));
+    if (!keys.empty()) g_keys = keys;
+    Post(ctx, line, kSetFlags, keys.empty() ? kAway : kStill);
+}
+
+void ShowKeys(X86Context& ctx, uint32_t page, bool shown, bool edited) {
+    ShowKeysText(ctx, page, shown && edited ? "~Y " + game::GameText("Restore Original") : "");
+}
+
+// the set's weapons as the page shows them: a set's, or none for Random as the game draws it
+game::MatchWeapons PresetWeapons(uint32_t set);
+game::MatchWeapons SetShown(uint32_t set) {
+    if (auto edit = g_edits.find(set); edit != g_edits.end()) return edit->second;
+    if (set == kCustom) {
+        game::MatchWeapons weapons{};
+        for (uint32_t place = 0; place < kPlaces; place++) weapons[place] = Choice(place);
+        return weapons;
     }
-    Post(ctx, line, kSetFlags, shown ? kStill : kAway);
+    if (set == kRandom) return {};
+    return PresetWeapons(set);
+}
+
+// a loadout's weapons, the first's taken from the set while it is the set's
+game::Loadout LoadoutWeapons(const game::Loadout& l, const game::MatchWeapons& set) {
+    if (l.first) return l;
+    return {set[0] ? set[0] : kP99, 0};  // the set's starting weapon alone
+}
+
+uint32_t g_shown_set = ~0u;  // the set whose weapons the page shows now
+
+uint32_t ChosenSet(X86Context& ctx, uint32_t player) {
+    uint32_t set = kernel::CallGuest(ctx, kTellWidget, {player, kSetWidget, kSelected, 0, 0});
+    return set == kRandomSet ? g_set : set;
+}
+
+void ShowLoadoutPicks(X86Context& ctx, uint32_t player, uint32_t page) {
+    std::vector<game::Loadout> loadouts = game::OwnLoadouts();
+    size_t i = std::min(*g_loadout, loadouts.size() - 1);
+    game::Loadout l = LoadoutWeapons(loadouts[i], SetShown(g_shown_set == ~0u ? g_set : g_shown_set));
+    for (uint32_t place = 0; place < 2; place++) {
+        uint32_t widget = kRows[place].widget;
+        kernel::CallGuest(ctx, kTellWidget, {player, widget, kClearRows, 0, 0});
+        if (place == 1) kernel::CallGuest(ctx, kTellWidget, {player, widget, kAddRow, Text("None"), 0});
+        for (uint32_t weapon : kChoices)
+            if (IsOffered(weapon, place))
+                kernel::CallGuest(ctx, kTellWidget, {player, widget, kAddRow, NameOf(ctx, weapon), weapon});
+        kernel::CallGuest(ctx, kTellWidget, {player, widget, kSelect, ChoiceLike(place ? l.second : l.first), 0});
+    }
+    Relabel(ctx, page, true);
 }
 
 void ShowPicks(X86Context& ctx, uint32_t player, uint32_t page) {
-    ShowOwnRow(ctx, page, kRows[kGamePlaces].widget, true);
+    LayModRows(ctx, page, true);
+    ShowOwnRow(ctx, page, kRows[kGamePlaces].widget, !g_loadout);
     ShowOwnRow(ctx, page, kSwitchWidget, false);
     ShowKeys(ctx, page, false, false);
+    if (g_loadout) return ShowLoadoutPicks(ctx, player, page);
     for (uint32_t place = 0; place < kPlaces; place++) {
         uint32_t widget = kRows[place].widget;
         kernel::CallGuest(ctx, kTellWidget, {player, widget, kClearRows, 0, 0});
@@ -280,6 +495,17 @@ void Restore(uint32_t set) {
 }
 
 void KeepPicks(X86Context& ctx, uint32_t player) {
+    if (g_loadout) {
+        std::vector<game::Loadout> loadouts = game::OwnLoadouts();
+        size_t i = std::min(*g_loadout, loadouts.size() - 1);
+        game::Loadout picked{kernel::CallGuest(ctx, kTellWidget, {player, kRows[0].widget, kSelected, 0, 0}),
+                             kernel::CallGuest(ctx, kTellWidget, {player, kRows[1].widget, kSelected, 0, 0})};
+        if (!picked.first) picked.first = kP99;
+        game::Loadout from_set = LoadoutWeapons({}, SetShown(g_shown_set == ~0u ? g_set : g_shown_set));
+        bool same = ChoiceLike(picked.first) == ChoiceLike(from_set.first) && ChoiceLike(picked.second) == ChoiceLike(from_set.second);
+        loadouts[i] = i == 0 && !loadouts[0].first && same ? game::Loadout{} : picked;
+        return game::SetOwnLoadouts(loadouts);
+    }
     game::MatchWeapons picks{};
     for (uint32_t place = 0; place < kPlaces; place++)
         picks[place] = kernel::CallGuest(ctx, kTellWidget, {player, kRows[place].widget, kSelected, 0, 0});
@@ -418,12 +644,16 @@ constexpr int kRowPitch = 32;  // the page's
 uint32_t game::ModsRowDefinition(uint32_t record, uint32_t def) {
     constexpr uint32_t kRecordPage = 0x1BC, kSize = 0x24, kTop = 0x1A;  // the top a short
     uint32_t page = R32(record + kRecordPage);
-    if (!page || R32(page + kId) != kModsPage) return def;
-    bool row = std::any_of(kRows, kRows + kGamePlaces, [&](const Row& r) { return r.widget == R32(def); });
-    if (!row) return def;
+    uint32_t page_id = page ? R32(page + kId) : 0;
+    int by = 0;
+    if (page_id == kModsPage && std::any_of(kRows, kRows + kGamePlaces, [&](const Row& r) { return r.widget == R32(def); }))
+        by = kRowPitch;
+    if (page_id == kRulesPage && R32(def) == kDurationWidget) by = kRulesLift;
+    if (page_id == kRulesPage && R32(def) == kPointsWidget) by = kRulesLift + (kRowPitch - kRulesPitch);
+    if (!by) return def;
     static const uint32_t lifted = mem::AllocSystem(kSize);
     std::memcpy(&G<char>(lifted), &G<char>(def), kSize);
-    G<int16_t>(lifted + kTop) = int16_t(G<int16_t>(lifted + kTop) - kRowPitch);
+    G<int16_t>(lifted + kTop) = int16_t(G<int16_t>(lifted + kTop) - by);
     return lifted;
 }
 
@@ -433,30 +663,59 @@ void game::AddSixthRow(X86Context& ctx, uint32_t record, uint32_t finished) {
     constexpr uint32_t kChosen = 0x73330FC0;  // the colour of the row that is
     // a font, and a selector's are centered
     static constexpr char kRowStyle[] = "\xFF\x03", kChoiceStyle[] = "\xFF\x03\xFE\x03";
-    constexpr Place kLabelAt = {54, 271, 227, 16, 26}, kChoiceAt = {321, 271, 246, 16, 25}, kKeysAt = {54, 335, 513, 21, 26};
+    constexpr Place kLabelAt = {54, 271, 227, 16, 26}, kChoiceAt = {321, 271, 246, 16, 25}, kKeysAt = {54, 357, 513, 21, 26};
     constexpr uint32_t kMoves = 3;  // left and right change it
     const Row& sixth = kRows[kGamePlaces];
-    if (R32(finished + kId) != kRows[kGamePlaces - 1].widget || G<uint8_t>(finished + kClass) != ::kSelector) return;
+    if (G<uint8_t>(finished + kClass) != ::kSelector) return;
     uint32_t page = R32(record + kRecordPage);
-    if (!page || R32(page + kId) != kModsPage || Child(page, sixth.widget, ::kSelector)) return;
+    if (!page) return;
+    uint32_t page_id = R32(page + kId);
+    bool mods = page_id == kModsPage && R32(finished + kId) == kRows[kGamePlaces - 1].widget && !Child(page, sixth.widget, ::kSelector);
+    bool rules = page_id == kRulesPage && R32(finished + kId) == kPointsWidget && !Child(page, kRules[0].widget, ::kSelector);
+    if (!mods && !rules) return;
     static const uint32_t styles = [] {
         uint32_t at = mem::AllocSystem(sizeof kRowStyle + sizeof kChoiceStyle);
         std::memcpy(&G<char>(at), kRowStyle, sizeof kRowStyle);
         std::memcpy(&G<char>(at + sizeof kRowStyle), kChoiceStyle, sizeof kChoiceStyle);
         return at;
     }();
-    for (uint32_t id : {sixth.widget, kSwitchWidget}) {
+    auto make = [&](uint32_t id, Place label, Place choice_at) {
         for (bool choice : {false, true}) {
-            Place place = choice ? kChoiceAt : kLabelAt;
-            if (id == kSwitchWidget) place.y += kRowPitch;
-            uint32_t widget = Make(ctx, record, id, choice ? Type::kSelector : Type::kText, place, choice ? kMoves : 0);
+            uint32_t widget = Make(ctx, record, id, choice ? Type::kSelector : Type::kText, choice ? choice_at : label, choice ? kMoves : 0);
             Post(ctx, widget, kSetStyle, choice ? styles + uint32_t(sizeof kRowStyle) : styles);
             Post(ctx, widget, kTextColour, kSand);
             Post(ctx, widget, kSelectedColour, kChosen);
             Post(ctx, widget, kSetFlags, kAway);
             Finish(ctx, record, widget);
         }
+    };
+    if (rules) {
+        // under the game's two, its selectors' width
+        constexpr int kFirst = kModsTop + 2 * kRulesPitch;
+        for (int i = 0; i < kRuleCount; i++) {
+            int y = kFirst + i * kRulesPitch;
+            make(kRules[i].widget, {kLabelAt.x, y, kLabelAt.w, kLabelAt.h, kLabelAt.z}, {348, y, 219, kChoiceAt.h, kChoiceAt.z});
+        }
+        return;
     }
+    for (uint32_t id : {sixth.widget, kSwitchWidget}) {
+        Place label = kLabelAt, choice = kChoiceAt;
+        if (id == kSwitchWidget) label.y += kRowPitch, choice.y += kRowPitch;
+        make(id, label, choice);
+    }
+    for (uint32_t id : {kSpawnsWidget, kLoadoutsWidget}) make(id, kLabelAt, kChoiceAt);
+    // the cards, the bars and the button: choices with nothing to show, which loadouts_ui draws over
+    auto blank = [&](uint32_t id, Place at) {
+        uint32_t widget = Make(ctx, record, id, Type::kSelector, at, kMoves);
+        Post(ctx, widget, kSetStyle, styles + uint32_t(sizeof kRowStyle));
+        Post(ctx, widget, kTextColour, 0);
+        Post(ctx, widget, kSelectedColour, 0);
+        Post(ctx, widget, kSetFlags, kAway);
+        Finish(ctx, record, widget);
+    };
+    blank(kCardsWidget, {kPartLeft, kCardsY, kPartRight - kPartLeft, kCardsHigh, 25});
+    for (uint32_t i = 0; i < game::kMostLoadouts; i++) blank(kBarWidgets + i, {kPartLeft - 4, kBarsY + int(i) * kBarPitch, kBarsRight - kPartLeft + 4, kBarHigh, 25});
+    blank(kAddWidget, {kPartLeft - 4, kBarsY + kBarPitch, 120, kBarHigh, 25});
     if (uint32_t keys = MakeText(ctx, record, kKeysWidget, kKeysAt, Text(" "), true)) Post(ctx, keys, kSetFlags, kAway);
 }
 
@@ -493,6 +752,7 @@ void game::ShareWeaponPlaces(uint32_t list, uint32_t size) {
 
 void game::LayMoreWeapons(X86Context& ctx) {
     if (g_added.empty()) return;
+    if (!game::MatchMapWeapons() && R32(kMultiplayer)) return g_added.clear();
     static const uint32_t at = mem::AllocSystem(sizeof(float) * 6);
     const X86Context before = ctx;
     for (const Spot& s : g_added) {
@@ -538,7 +798,10 @@ X86_EXTERN_FUNC(__imp__sub_000A7380);
 X86_FUNC(sub_000A7380) {
     uint32_t what = ctx.esp + 0x14;
     constexpr uint32_t kAmmo = 1;
-    if (game::GunGame() && R32(kMultiplayer) && (R32(what) == kAmmo || (R32(what) >= kFirstPlace && R32(what) <= kSixthPlace)))
+    if (game::ModeSpawnWeapons() && R32(kMultiplayer) && (R32(what) == kAmmo || (R32(what) >= kFirstPlace && R32(what) <= kSixthPlace)))
+        return kernel::Return(ctx, 0, 0);
+    // with the map's weapons off the rounds still lie about
+    if (!game::MatchMapWeapons() && R32(kMultiplayer) && R32(what) >= kFirstPlace && R32(what) <= kSixthPlace)
         return kernel::Return(ctx, 0, 0);
     g_laying_sixth = SixthWeapon() && R32(what) == kSixthPlace;
     if (g_laying_sixth) W32(what, kOtherPlace);
@@ -594,26 +857,51 @@ void game::TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Contex
 bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
     constexpr uint32_t kLine = 0x25FC18;
     uint32_t line = R32(kLine), widget = line && page ? R32(page + kFocused) : 0;
+    if (widget && R32(page + kId) == kRulesPage) {
+        for (const RuleRow& row : kRules) {
+            if (R32(widget + kId) != row.widget) continue;
+            const X86Context before = ctx;
+            bool on = kernel::CallGuest(ctx, kTell, {widget, kSelected, 0, 0}) != 0;
+            uint32_t text = row.said_on ? kernel::CallGuest(ctx, kText, {on ? row.said_on : row.said_off, 0})
+                            : Text(&row == &kRules[kRadarRule] ? "Choose whether the players have a radar in the match."
+                                                               : "Choose whether a better weapon is drawn when picked up.");
+            if (text) kernel::CallGuest(ctx, kTell, {line, kSetText, text, 0});
+            ctx = before;
+            return text != 0;
+        }
+        return false;
+    }
     if (!widget || R32(page + kId) != kModsPage) return false;
     const X86Context before = ctx;
     if (g_focus_on) {
-        kernel::CallGuest(ctx, kTellMenus, {R32(page + kParent), kFocus, 0, Child(page, g_focus_on, kSelector)});
+        kernel::CallGuest(ctx, kTellMenus, {R32(page + kParent), kFocus, 0, Chosen(page, g_focus_on)});
         g_focus_on = 0;
     }
     uint32_t id = R32(widget + kId);
     uint32_t text = 0;
-    if (GunGame() && (id == kSetWidget || g_picking)) {
-        text = Text("Gun Game has its own weapons.");
+    if (g_picking && g_loadout) {
+        text = Text(id == kRows[0].widget ? "The weapon this loadout starts with in hand." : "A second weapon to start with, or none.");
+    } else if (Locked()) {
+        text = Text(std::string(game::ModeWithWeapons()->name) + " has its own weapons.");
+    } else if (id == kSpawnsWidget) {
+        text = Text("Choose whether weapons lie about the map. Ammo stays.");
+    } else if (id == kCardsWidget) {
+        text = Text(g_card_open ? "Left and right change the weapon. Keep it, or cancel." : "The set's weapons. Choose one to change it.");
+    } else if (id == kLoadoutsWidget) {
+        text = Text("Choose whether players pick the weapons they spawn with.");
+    } else if (id >= kBarWidgets && id < kBarWidgets + game::kMostLoadouts) {
+        text = Text("Two weapons to spawn with. Choose to change them.");
+    } else if (id == kAddWidget) {
+        text = Text("Add a loadout, up to five.");
     } else if (g_picking) {
         text = Text(id == kRows[0].widget ? "The weapon everyone starts with." : "A weapon to find in the level.");
     } else if (id == kSetWidget) {
         uint32_t chosen = kernel::CallGuest(ctx, kTell, {widget, kSelected, 0, 0});
+        if (chosen == kRandomSet) chosen = g_set;
         if (chosen == kPc) text = Text("Fight with guns from the PC version.");
         if (chosen == kCustom) text = Text("Six weapons of your choice.");
         if (IsEdited(chosen)) text = Text("The set you changed, kept until you close the game.");
     }
-    if (id == kRows[kGamePlaces].widget && !g_picking) text = Text("Choose whether the players have a radar in the match.");
-    if (id == kSwitchWidget) text = Text("Choose whether a better weapon is drawn when picked up.");
     if (text) kernel::CallGuest(ctx, kTell, {line, kSetText, text, 0});
     ctx = before;
     return text != 0;
@@ -621,7 +909,7 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
 
 uint32_t game::WeaponSetText(uint32_t id, uint32_t from) {
     constexpr uint32_t kRandomText = 0x1B2, kMatchPage = 0x89587;
-    if (from == kMatchPage && GunGame()) return Text("Gun Game");
+    if (from == kMatchPage && game::ModeSpawnWeapons()) return Text(game::ModeWithWeapons()->name);
     if (id != kRandomText || from != kMatchPage || (g_set == kRandom && !IsEdited(kRandom))) return 0;
     return SetName(g_set);
 }
@@ -653,12 +941,14 @@ game::MatchWeapons game::PickMatchWeapons(X86Context& ctx) {
     uint32_t multiplayer = R32(kMultiplayer);
     const X86Context before = ctx;
     g_given.reset();
+    g_drawn.reset();
     W32(kMultiplayer, 1);
     kernel::CallGuest(ctx, kFillRandom, {});
     W32(kMultiplayer, multiplayer);
     ctx = before;
     // the PC guns by their own numbers, not the records lent to them
     if (IsEdited(g_set) || g_set == kCustom || (g_set == kPc && game::PcGunsOffered())) return OwnWeapons();
+    if (g_drawn) return *g_drawn;
     MatchWeapons weapons{};
     for (uint32_t place = 0; place < kGamePlaces; place++) weapons[place] = G<uint16_t>(kRandomWeapons + place * 2);
     return weapons;
@@ -670,22 +960,6 @@ void game::GiveMatchWeapons(const MatchWeapons* weapons) {
 }
 
 namespace {
-
-// the player's Player Mods page again, with the weapons of the set it has chosen
-void OpenPicks(X86Context& ctx, uint32_t player) {
-    uint32_t set = kernel::CallGuest(ctx, kTellWidget, {player, kSetWidget, kSelected, 0, 0});
-    KeepModRows(ctx, player);
-    for (const Row& row : kRows)
-        if (row.value) W32(row.value, kernel::CallGuest(ctx, kTellWidget, {player, row.widget, kSelected, 0, 0}));
-    if (set == kRandomSet) set = g_set;
-    g_editing.reset();
-    if (IsEdited(set)) g_editing = Editing{g_edits[set], set};
-    else if (set == kRandom) g_editing = Editing{game::PickMatchWeapons(ctx), set};
-    else if (set != kCustom) g_editing = Editing{PresetWeapons(set), set};
-    g_pick_next = true;
-    kernel::CallGuest(ctx, kTellMenus, {kMenus + (player & 0xFF) * kMenusSize, kOpenPage, kModsPage, 0});
-    g_focus_on = kRows[0].widget;
-}
 
 // the sets' rows again, for their names
 void ListSets(X86Context& ctx, uint32_t player, uint32_t page, uint32_t chosen) {
@@ -702,27 +976,443 @@ bool Pressed(X86Context& ctx, uint32_t record, uint32_t button) {
 
 }  // namespace
 
-void game::UpdateWeaponSetKeys(X86Context& ctx, uint32_t record, uint32_t page, bool input) {
-    constexpr uint32_t kMenuY = 32, kMenuX = 33;
-    static bool edit_held = false, restore_held = false;
-    bool edit = input::Held("action"), restore = input::Held("reload");
-    bool edit_now = !std::exchange(edit_held, edit) && edit, restore_now = !std::exchange(restore_held, restore) && restore;
-    if (R32(page + kId) != kModsPage || g_picking) return;
+namespace {
+
+constexpr uint32_t kMenuUp = 26, kMenuDown = 27, kMenuAccept = 31, kMenuY = 32, kMenuBack = 34;
+
+uint64_t NowMs() {
+    using namespace std::chrono;
+    return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+// the menu keys the page takes for itself, to the game's page nothing: Up and Down always, between our stops; Enter on
+// the cards, the bars and the button; Back while a card is open
+struct Holds {
+    bool up_down = false, accept = false, back = false;
+    uint64_t at = 0;
+} g_holds;
+
+// the stops Up and Down go through, top to bottom
+std::vector<uint32_t> Stops() {
+    if (Locked()) return {kCardsWidget};
+    std::vector<uint32_t> stops = {kSpawnsWidget, kSetWidget, kCardsWidget, kLoadoutsWidget, kProWidget};
+    if (!SetShownOnPage()) stops = {kSpawnsWidget, kLoadoutsWidget, kProWidget};
+    size_t count = LoadoutCount();
+    for (uint32_t i = 0; i < count; i++) stops.push_back(kBarWidgets + i);
+    if (AddShown()) stops.push_back(kAddWidget);
+    return stops;
+}
+
+void Focus(X86Context& ctx, uint32_t record, uint32_t page, uint32_t id) {
+    uint32_t to = Chosen(page, id);
+    if (!to) return;
     const X86Context before = ctx;
-    uint32_t focused = R32(page + kFocused), player = (record - kMenus) / kMenusSize;
-    bool on_set = focused && R32(focused + kId) == kSetWidget && !GunGame();
-    uint32_t chosen = on_set ? kernel::CallGuest(ctx, kTell, {focused, kSelected, 0, 0}) : 0;
-    bool edited = on_set && IsEdited(chosen);
-    ShowKeys(ctx, page, on_set, edited);
-    if (on_set && input && !app::MenuOpen()) {
-        if (edit_now || Pressed(ctx, record, kMenuX)) {
-            OpenPicks(ctx, player);
-        } else if (edited && (restore_now || Pressed(ctx, record, kMenuY))) {
-            Restore(chosen);
-            ListSets(ctx, player, page, chosen);
-        }
+    kernel::CallGuest(ctx, kTellMenus, {record, kFocus, 0, to});
+    ctx = before;
+    if (R32(page + kFocused) != to) W32(page + kFocused, to);
+    g_last_row = id;
+}
+
+// the weapons a card can be, for its place in the set
+std::vector<uint32_t> CardChoices(int card) {
+    std::vector<uint32_t> choices;
+    if (card == int(kGamePlaces)) choices.push_back(0);
+    for (uint32_t weapon : kChoices)
+        if (IsOffered(weapon, uint32_t(card))) choices.push_back(weapon);
+    return choices;
+}
+
+game::MatchWeapons g_open_from{};  // the set as it was when a card was opened, Random's drawn then
+
+// the cards' choice: a card each while none is open, the open one's weapons while it is
+void FillCards(X86Context& ctx, uint32_t player) {
+    const X86Context before = ctx;
+    kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kClearRows, 0, 0});
+    if (g_card_open) {
+        for (uint32_t weapon : CardChoices(g_card)) kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kAddRow, Text(" "), weapon});
+        kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kSelect, ChoiceLike(g_card_was), 0});
+    } else {
+        for (uint32_t i = 0; i < kPlaces; i++) kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kAddRow, Text(" "), i});
+        kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kSelect, uint32_t(g_card), 0});
     }
     ctx = before;
+}
+
+game::MatchWeapons SetNow(X86Context& ctx, uint32_t set) {
+    if (set == kRandom && !IsEdited(set)) return game::PickMatchWeapons(ctx);
+    return SetShown(set);
+}
+
+// a card's weapon kept: Custom's choice, or the set edited
+void KeepCard(X86Context& ctx, uint32_t player, uint32_t page, uint32_t set, uint32_t weapon) {
+    const X86Context before = ctx;
+    uint32_t place = uint32_t(g_card);
+    if (set == kCustom) {
+        game::Opt().custom_weapons[place] = weapon;
+        app::Save();
+    } else {
+        game::MatchWeapons weapons = g_open_from;
+        if (ChoiceLike(weapons[place]) != weapon) weapons[place] = weapon;
+        if (set != kRandom && std::ranges::equal(weapons, PresetWeapons(set), {}, {}, ChoiceLike)) {
+            Restore(set);
+        } else {
+            g_edits[set] = weapons;
+            g_set = set;
+            W32(kWeaponSet, kRandomSet);
+        }
+        ListSets(ctx, player, page, set);
+    }
+    ctx = before;
+}
+
+void OpenCard(X86Context& ctx, uint32_t player, uint32_t set) {
+    g_open_from = SetNow(ctx, set);
+    g_card_was = g_open_from[size_t(g_card)];
+    g_card_open = true;
+    FillCards(ctx, player);
+}
+
+void CloseCard(X86Context& ctx, uint32_t player) {
+    g_card_open = false;
+    FillCards(ctx, player);
+}
+
+// the mouse's arrows and wheel: the card's weapon goes to the one before or after it at once
+void StepCard(X86Context& ctx, uint32_t player, uint32_t page, uint32_t set, int card, int by) {
+    if (game::ModeSpawnWeapons()) return;
+    if (g_card_open && card != g_card) CloseCard(ctx, player);
+    g_card = card;
+    std::vector<uint32_t> choices = CardChoices(card);
+    if (g_card_open) {
+        uint32_t now = kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kSelected, 0, 0});
+        auto at = std::ranges::find(choices, now);
+        size_t i = at == choices.end() ? 0 : size_t(at - choices.begin());
+        uint32_t next = choices[(i + choices.size() + by) % choices.size()];
+        kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kSelect, next, 0});
+        return;
+    }
+    g_open_from = SetNow(ctx, set);
+    auto at = std::ranges::find(choices, ChoiceLike(g_open_from[size_t(card)]));
+    size_t i = at == choices.end() ? 0 : size_t(at - choices.begin());
+    KeepCard(ctx, player, page, set, choices[(i + choices.size() + by) % choices.size()]);
+    FillCards(ctx, player);
+}
+
+wheel::Item PageItem(X86Context& ctx, uint32_t weapon) {
+    constexpr uint32_t kRecordMode = 0x30, kSilencedMode = 0x500000F;
+    wheel::Item item;
+    if (!weapon) return item;
+    const X86Context before = ctx;
+    uint32_t name = NameOf(ctx, weapon);
+    ctx = before;
+    if (name) item.name = ui::Utf8({&G<char>(name), strnlen(&G<char>(name), 40)});
+    item.record = int(weapon);
+    item.knife = weapon == game::kKnife && game::KnifeOffered();
+    if (weapon >= game::kPcGun) {
+        size_t gun = weapon - game::kPcGun;
+        item.pc_gun = gun < 3 ? int(gun) : -1;
+    } else {
+        item.silenced = game::OwnWeaponWord(weapon, kRecordMode) == kSilencedMode;
+        item.scoped = G<uint16_t>(kRecords + weapon * kRecordSize + kRecordBase) == kScopedSg552 || weapon == kScopedSg552;
+    }
+    return item;
+}
+
+uint64_t g_hovered_at = 0;
+
+// what the overlay draws over the page
+bool g_by_keys = true;  // the page's player is on this keyboard and used it last
+
+void ShowOverlay(X86Context& ctx, uint32_t page, uint32_t set, uint32_t focus_id) {
+    using loadouts_ui::Page;
+    constexpr uint32_t kRect = 0x70;
+    Page p;
+    p.x = G<int16_t>(page + kRect);
+    p.y = G<int16_t>(page + kRect + 2);
+    p.left = kPartLeft;
+    p.right = kPartRight;
+    p.none_text = game::GameText("None");
+    if (g_picking) {
+        if (!g_loadout) return loadouts_ui::HidePage();
+        p.editing = true;
+        for (uint32_t i = 0; i < 2; i++) {
+            const X86Context before = ctx;
+            uint32_t w = kernel::CallGuest(ctx, kTellWidget, {(R32(page + kParent) - kMenus) / kMenusSize, kRows[i].widget, kSelected, 0, 0});
+            ctx = before;
+            p.edit[i] = PageItem(ctx, w);
+            if (focus_id == kRows[i].widget) p.edit_focus = int(i);
+        }
+        p.edit_top = float(kModsTop + 2 * kModsPitch + 8);
+        return loadouts_ui::ShowPage(std::move(p));
+    }
+    p.map_heading = kMapHeading;
+    if (Locked()) {
+        p.locked = true;
+        p.locked_heading = game::GameText("WEAPONS");
+        p.locked_title = game::GameText("Controlled by the game mode");
+        p.locked_text = game::GameText(game::ModeWithWeapons()->how);
+        p.locked_top = float(kLockedY);
+        p.locked_high = float(kLockedHigh);
+        return loadouts_ui::ShowPage(std::move(p));
+    }
+    p.loadouts_heading = float(kLoadoutsHeading - Up());
+    p.map_title = game::GameText("MAP WEAPONS");
+    p.loadouts_title = game::GameText("LOADOUTS");
+    p.cards_top = kCardsY;
+    p.cards_high = kCardsHigh;
+    game::MatchWeapons weapons = SetShown(set);
+    bool random = set == kRandom && !IsEdited(set);
+    if (g_card_open) {
+        weapons = g_open_from;
+        const X86Context before = ctx;
+        weapons[size_t(g_card)] = kernel::CallGuest(ctx, kTell, {Chosen(page, kCardsWidget), kSelected, 0, 0});
+        ctx = before;
+        random = false;
+    }
+    if (!game::ModeSpawnWeapons() && SetShownOnPage()) {
+        for (uint32_t place = 0; place < kPlaces; place++) {
+            wheel::Item item = PageItem(ctx, weapons[place]);
+            if (random) item.name = "?";
+            p.cards.push_back(item);
+        }
+    }
+    p.start_text = game::GameText("START");
+    bool on_cards = focus_id == kCardsWidget;
+    if (on_cards) {
+        const X86Context before = ctx;
+        if (!g_card_open) g_card = int(std::min<uint32_t>(kernel::CallGuest(ctx, kTell, {Chosen(page, kCardsWidget), kSelected, 0, 0}), kPlaces - 1));
+        ctx = before;
+        p.card_focus = g_card;
+    }
+    p.card_open = g_card_open;
+    p.card_hovered = NowMs() - g_hovered_at < 200 ? g_card_hovered : -1;
+    p.bars_top = float(kBarsY - Up());
+    p.bar_pitch = kBarPitch;
+    p.bar_high = kBarHigh;
+    std::vector<game::Loadout> loadouts = game::OwnLoadouts();
+    game::MatchWeapons now = SetShown(set);
+    for (size_t i = 0; i < loadouts.size(); i++) {
+        game::Loadout l = LoadoutWeapons(loadouts[i], now);
+        loadouts_ui::Loadout shown{PageItem(ctx, l.first), PageItem(ctx, l.second)};
+        if (!loadouts[i].first && random) shown = {{game::GameText("Random")}, {}};
+        p.loadouts.push_back(shown);
+        if (focus_id == kBarWidgets + i) p.bar_focus = int(i);
+    }
+    p.loadout_text = game::GameText("Loadout");
+    p.from_set_text = game::GameText("FROM THE SET");
+    p.first_from_set = !loadouts[0].first;
+    p.add = loadouts.size() < game::kMostLoadouts;
+    if (!game::OwnLoadoutsOn()) {  // everyone starts with the set's starting weapon alone, as the game has it
+        wheel::Item start = random ? wheel::Item{game::GameText("Random")} : PageItem(ctx, now[0] ? now[0] : kP99);
+        p.loadouts = {{start, {}}};
+        p.bar_focus = -1;
+        p.first_from_set = true;
+        p.from_set_text = game::GameText("STARTING WEAPON");
+        p.add = false;
+    }
+    p.add_focus = focus_id == kAddWidget;
+    p.add_text = game::GameText("Add Loadout");
+    p.dim = !game::OwnLoadoutsOn();
+    p.bars_right = kBarsRight;
+    p.keys_pad = !g_by_keys;
+    // the keys for what is selected, in the keyboard's names or the controller's: the page's player's
+    bool keyboard = g_by_keys;
+    std::string accept = keyboard ? "ENTER" : "A", back = keyboard ? "ESC" : "B", restore = keyboard ? input::FirstKey("reload") : "Y";
+    auto say = [](std::string_view what) { return game::GameText(what); };
+    bool edited = IsEdited(set) && !game::ModeSpawnWeapons();
+    if (focus_id == kCardsWidget && !game::ModeSpawnWeapons()) {
+        if (g_card_open) p.map_keys = {{accept, say("Keep")}, {back, say("Cancel")}};
+        else p.map_keys = {{accept, say("Change")}};
+        if (!g_card_open && edited) p.map_keys.push_back({restore, say("Restore Original")});
+    } else if (focus_id == kSetWidget && edited) {
+        p.map_keys = {{restore, say("Restore Original")}};
+    }
+    if (p.bar_focus >= 0) {
+        p.bar_keys = {{accept, say("Edit")}};
+        if (p.bar_focus > 0) p.bar_keys.push_back({keyboard ? "DEL" : "Y", say("Remove")});
+    }
+    loadouts_ui::ShowPage(std::move(p));
+}
+
+}  // namespace
+
+void game::LeaveWeaponSetPage(uint32_t page) {
+    if (R32(page + kId) != kModsPage) return;
+    g_holds = {};
+    loadouts_ui::HidePage();
+}
+
+bool game::WeaponSetHolds(uint32_t action) {
+    if (g_reading || NowMs() - g_holds.at > 250) return false;
+    if (action == kMenuUp || action == kMenuDown) return g_holds.up_down;
+    if (action == kMenuAccept) return g_holds.accept;
+    if (action == kMenuBack) return g_holds.back;
+    return false;
+}
+
+void game::UpdateWeaponSetKeys(X86Context& ctx, uint32_t record, uint32_t page, bool input) {
+    static bool restore_held = false;
+    bool restore = input::Held("reload");
+    bool restore_now = !std::exchange(restore_held, restore) && restore;
+    constexpr int kDelete = 0x2E;  // VK_DELETE: removes a loadout
+    static bool delete_held = false;
+    bool del = input::KeyHeld(kDelete), delete_now = !std::exchange(delete_held, del) && del;
+    if (R32(page + kId) != kModsPage) {
+        g_holds = {};
+        return;
+    }
+    const X86Context before = ctx;
+    uint32_t focused = R32(page + kFocused), player = (record - kMenus) / kMenusSize;
+    uint32_t id = focused ? R32(focused + kId) : 0;
+    int keyboard_player = input::KeyboardPlayer();  // -1 while the menus have no player on its port: then anyone's
+    g_by_keys = (keyboard_player < 0 || int(player) == keyboard_player) && input::KeyboardActive();
+    if (g_picking) {
+        g_holds = {};
+        ShowOverlay(ctx, page, g_shown_set == ~0u ? g_set : g_shown_set, id);
+        ctx = before;
+        return;
+    }
+    auto pressed = [&](uint32_t button) {
+        g_reading = true;
+        bool down = input && !app::MenuOpen() && Pressed(ctx, record, button);
+        g_reading = false;
+        ctx = before;
+        return down;
+    };
+    std::vector<uint32_t> stops = Stops();
+    auto stop_of = [&](uint32_t of) { return std::ranges::find(stops, of); };
+    // the game's focus on a row it hides, or one gone: our last stop instead
+    if (focused && stop_of(id) == stops.end()) {
+        uint32_t to = stop_of(g_last_row) != stops.end() ? g_last_row : kSetWidget;
+        if (id >= kBarWidgets && id <= kAddWidget) to = stops.back();
+        Focus(ctx, record, page, to);
+        id = to;
+    }
+    if (focused) g_last_row = id;
+    uint32_t set = ChosenSet(ctx, player);
+    ctx = before;
+    if (set != g_shown_set) {
+        g_shown_set = set;
+        if (g_card_open) g_card_open = false;
+        FillCards(ctx, player);
+    }
+    // Up and Down through the stops, but not out of an open card
+    bool up = pressed(kMenuUp), down = pressed(kMenuDown);
+    if ((up || down) && focused && !g_card_open) {
+        auto at = stop_of(id);
+        size_t i = size_t(at - stops.begin());
+        size_t to = up ? (i + stops.size() - 1) % stops.size() : (i + 1) % stops.size();
+        Focus(ctx, record, page, stops[to]);
+        id = stops[to];
+    }
+    bool accept = pressed(kMenuAccept), back = pressed(kMenuBack);
+    bool restore_pad = pressed(kMenuY);
+    // Remove as the legend shows it: Delete from this menu's own keyboard while it is in use, else the controller's Y
+    // (the keyboard's E reaches the game as Y too, and is not shown)
+    bool remove = g_by_keys ? delete_now : restore_pad;
+    size_t count = LoadoutCount();
+    if (Locked()) {
+        // nothing to choose
+    } else if (id == kCardsWidget) {
+        if (g_card_open && (back || accept)) {
+            uint32_t chosen = kernel::CallGuest(ctx, kTell, {Chosen(page, kCardsWidget), kSelected, 0, 0});
+            ctx = before;
+            if (accept) KeepCard(ctx, player, page, set, chosen);
+            CloseCard(ctx, player);
+        } else if (accept) {
+            g_card = int(std::min<uint32_t>(kernel::CallGuest(ctx, kTell, {Chosen(page, kCardsWidget), kSelected, 0, 0}), kPlaces - 1));
+            ctx = before;
+            OpenCard(ctx, player, set);
+        } else if ((restore_now || restore_pad) && IsEdited(set)) {
+            Restore(set);
+            ListSets(ctx, player, page, set);
+            FillCards(ctx, player);
+        }
+    } else if (id == kSetWidget && (restore_now || restore_pad) && IsEdited(set)) {
+        Restore(set);
+        ListSets(ctx, player, page, set);
+        FillCards(ctx, player);
+    } else if (id >= kBarWidgets && id < kBarWidgets + count) {
+        size_t i = id - kBarWidgets;
+        if (accept) {
+            g_loadout = i;
+            g_pick_next = true;
+            g_editing.reset();
+            kernel::CallGuest(ctx, kTellMenus, {record, kOpenPage, kModsPage, 0});
+            ctx = before;
+            g_focus_on = kRows[0].widget;
+        } else if (remove && i > 0) {
+            std::vector<game::Loadout> loadouts = game::OwnLoadouts();
+            loadouts.erase(loadouts.begin() + ptrdiff_t(i));
+            game::SetOwnLoadouts(loadouts);
+            LayModRows(ctx, page, false);
+            Focus(ctx, record, page, kBarWidgets + uint32_t(std::min(i, loadouts.size() - 1)));
+            id = R32(R32(page + kFocused) + kId);
+        }
+    } else if (id == kAddWidget && accept && AddShown()) {
+        std::vector<game::Loadout> loadouts = game::OwnLoadouts();
+        game::MatchWeapons now = SetShown(set);
+        loadouts.push_back({now[0] ? now[0] : kP99, 0});  // the set's starting pistol alone
+        game::SetOwnLoadouts(loadouts);
+        LayModRows(ctx, page, false);
+        Focus(ctx, record, page, kBarWidgets + uint32_t(count));
+        id = kBarWidgets + uint32_t(count);
+    }
+    // the switches
+    if (id == kSpawnsWidget || id == kLoadoutsWidget) {
+        bool on = kernel::CallGuest(ctx, kTell, {Chosen(page, id), kSelected, 0, 0}) != 0;
+        ctx = before;
+        if (id == kSpawnsWidget) {
+            if (on != game::OwnMapWeapons()) {
+                game::SetOwnMapWeapons(on);
+                LayModRows(ctx, page, false);
+            }
+        } else if (on != game::OwnLoadoutsOn()) {
+            game::SetOwnLoadoutsOn(on);
+            LayModRows(ctx, page, false);
+        }
+    }
+    count = LoadoutCount();
+    bool mine = id == kCardsWidget || id == kAddWidget || (id >= kBarWidgets && id < kBarWidgets + count);
+    g_holds = {true, mine, g_card_open && id == kCardsWidget, NowMs()};
+    ShowKeysText(ctx, page, "");  // the keys are beside what is selected (ShowOverlay)
+    ShowOverlay(ctx, page, set, id);
+    ctx = before;
+}
+
+bool game::PointAtLoadouts(X86Context& ctx, uint32_t page, int x, int y, bool click) {
+    if (!page || R32(page + kId) != kModsPage || g_picking || Locked() || !SetShownOnPage()) return false;
+    if (y < kCardsY || y >= kCardsY + kCardsHigh || x < kPartLeft || x >= kPartRight) {
+        g_card_hovered = -1;
+        return false;
+    }
+    constexpr float kGap = 4;
+    float wide = (kPartRight - kPartLeft - kGap * (kPlaces - 1)) / float(kPlaces);
+    int card = std::clamp(int(float(x - kPartLeft) / (wide + kGap)), 0, int(kPlaces) - 1);
+    float left = kPartLeft + float(card) * (wide + kGap), right = left + wide;
+    g_card_hovered = card;
+    g_hovered_at = NowMs();
+    uint32_t record = R32(page + kParent), player = (record - kMenus) / kMenusSize;
+    uint32_t set = g_shown_set == ~0u ? g_set : g_shown_set;
+    const X86Context before = ctx;
+    int wheel = input::TakeMenuWheel();
+    int by = wheel > 0 ? -1 : wheel < 0 ? 1 : 0;
+    if (click && float(x) < left + 8) by = -1;
+    if (click && float(x) >= right - 8) by = 1;
+    if (by) {
+        LOGR("weapon sets: card %d by %d from the mouse", card, by);
+        if (R32(page + kFocused) != Chosen(page, kCardsWidget)) Focus(ctx, record, page, kCardsWidget);
+        StepCard(ctx, player, page, set, card, by);
+        ctx = before;
+        return true;
+    }
+    // over a closed card: the cards' choice is that one, for a click to open it
+    if (!g_card_open && card != g_card) {
+        g_card = card;
+        kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kSelect, uint32_t(card), 0});
+        ctx = before;
+    }
+    return false;
 }
 
 bool game::IsWeaponSetKeys(std::string_view text) { return !text.empty() && text == g_keys; }
@@ -734,7 +1424,7 @@ X86_FUNC(sub_0008A3F0) {
     uint32_t menus = kMenus + (player & 0xFF) * kMenusSize;
     const X86Context before = ctx;
     if (message == kOpened) {
-        if (g_picking && !g_pick_next) g_focus_on = kSetWidget;  // back from the weapons
+        if (g_picking && !g_pick_next) g_focus_on = g_loadout ? kBarWidgets + uint32_t(*g_loadout) : kSetWidget;  // back from the weapons
         g_picking = g_pick_next;
         g_pick_next = false;
         if (g_picking) {
@@ -742,24 +1432,96 @@ X86_FUNC(sub_0008A3F0) {
             ctx = before;
             return kernel::Return(ctx, 1, 0);
         }
+        g_loadout.reset();
+        g_card_open = false;
+        g_keys.clear();  // the page's line is made again
+        g_shown_set = ~0u;  // the cards are filled again
         Relabel(ctx, page, false);
         ShowModRows(ctx, player, page);
         ctx = before;
+        __imp__sub_0008A3F0(ctx, base);
+        g_last_row = 0;
+        // the game chooses Friendly Fire, now hidden: the set's row instead, now and once drawn (ExplainWeaponSet)
+        if (!g_focus_on || g_focus_on == kRows[0].widget) g_focus_on = kSpawnsWidget;
+        if (Locked()) g_focus_on = kCardsWidget;
+        const X86Context after = ctx;
+        kernel::CallGuest(ctx, kTellMenus, {menus, kFocus, 0, Chosen(page, g_focus_on)});
+        g_last_row = g_focus_on;
+        ctx = after;
+        return;
     } else if (message == kConfirmed && g_picking) {
         KeepPicks(ctx, player);
         kernel::CallGuest(ctx, kTellMenus, {menus, kGoBack, 0, 0});
         ctx = before;
         return kernel::Return(ctx, 1, 0);
-    } else if (message == kConfirmed) {
-        KeepModRows(ctx, player);
-        ctx = before;
     }
     __imp__sub_0008A3F0(ctx, base);
 }
 
+// the Game Rules page's messages through its record (0x92C40, exit_menu.cpp): the page opened, with the game's rows
+// filled, and gone back from by its own confirm (from 0x89B20), which keeps the game's rows
+void game::RulesPageMessage(X86Context& ctx, uint32_t record, uint32_t message, uint32_t a, uint32_t from) {
+    constexpr uint32_t kRecordPage = 0x1BC, kFromConfirm = 0x8A08F;
+    constexpr uint32_t kRecordOpened = 0x4C;
+    uint32_t page = R32(record + kRecordPage);
+    if (!page) return;
+    const X86Context before = ctx;
+    if (R32(page + kId) != kRulesPage) return;
+    uint32_t player = (record - kMenus) / kMenusSize;
+    if (message == kGoBack && from == kFromConfirm) KeepRuleRows(ctx, player);
+    if (message == kRecordOpened && a == page) ShowRuleRows(ctx, player, page);
+    ctx = before;
+}
+
+// the multiplayer options' name for the Player Mods page, and what it says of it
+uint32_t game::LoadoutText(uint32_t id) {
+    constexpr uint32_t kModsName = 0x19D, kModsSays = 0x406;
+    if (id == kModsName) return Text("Weapons and Loadout");
+    if (id == kModsSays) return Text("Choose the map's weapons, the loadouts players spawn with and Professional Mode.");
+    return 0;
+}
+
+// Random with the PC guns: the game draws its five from the console's weapons alone. While the PC guns are offered the
+// starting weapon stays the game's and the other four are drawn again, each as likely as any other, from all that
+// Custom offers but the pistols, the PC guns among them.
+constexpr uint32_t kPistols = 6;  // the first of the choices
+
+void MixInPcGuns() {
+    game::MatchWeapons weapons{};
+    for (uint32_t place = 0; place < kGamePlaces; place++) weapons[place] = G<uint16_t>(kRandomWeapons + place * 2);
+    g_drawn = weapons;
+    if (!game::PcGunsOffered() && !game::FamasOffered()) return;
+    static std::mt19937 random{std::random_device{}()};
+    for (uint32_t place = 1; place < kGamePlaces; place++) {
+        std::vector<uint32_t> pool;
+        for (uint32_t weapon : std::span(kChoices).subspan(kPistols))
+            if (IsOffered(weapon, place) && std::ranges::find(weapons.begin(), weapons.begin() + place, weapon) == weapons.begin() + place)
+                pool.push_back(weapon);
+        if (!pool.empty()) weapons[place] = pool[std::uniform_int_distribution<size_t>(0, pool.size() - 1)(random)];
+    }
+    g_drawn = weapons;
+    game::LendPcGuns(weapons);
+    for (uint32_t place = 0; place < kPlaces; place++) G<uint16_t>(kRandomWeapons + place * 2) = uint16_t(weapons[place]);
+}
+
 // the Random set filled for a match
+void FillMatchWeapons(X86Context& ctx, uint8_t* base);
 X86_EXTERN_FUNC(__imp__sub_000A8030);
 X86_FUNC(sub_000A8030) {
+    FillMatchWeapons(ctx, base);
+    // then the loadouts' weapons, the set's as the match has them
+    if (!R32(kMultiplayer)) return game::PrepareLoadouts({});
+    const X86Context after = ctx;
+    game::MatchWeapons set{};
+    uint32_t chosen = R32(kWeaponSet);
+    for (uint32_t place = 0; place < kPlaces; place++)
+        set[place] = chosen == kRandomSet ? G<uint16_t>(kRandomWeapons + place * 2)
+                     : place < kGamePlaces && chosen < kRandomSet ? G<uint16_t>(kSetWeapons + (chosen * kGamePlaces + place) * 2) : 0;
+    game::PrepareLoadouts(set);
+    ctx = after;
+}
+
+void FillMatchWeapons(X86Context& ctx, uint8_t* base) {
     const X86Context before = ctx;
     auto has_twin = [] {
         for (uint32_t place = 0; place < kGamePlaces; place++)
@@ -774,7 +1536,9 @@ X86_FUNC(sub_000A8030) {
     if (!R32(kMultiplayer) && game::MissionGuns()) return;
     game::TakeBackPcGuns();
     if (R32(kMultiplayer) && game::GunGame()) return game::ArmGunGame();
-    if (!R32(kMultiplayer) || R32(kWeaponSet) != kRandomSet || (g_set == kRandom && !IsEdited(g_set) && !g_given)) return;
+    if (R32(kMultiplayer) && game::RoundModeOn()) return game::ArmRoundMode();
+    if (!R32(kMultiplayer) || R32(kWeaponSet) != kRandomSet) return;
+    if (g_set == kRandom && !IsEdited(g_set) && !g_given) return MixInPcGuns();
     if (g_set == kPc && !IsEdited(g_set) && !g_given && !game::PcGunsOffered()) return;
     game::MatchWeapons weapons = g_given ? *g_given : OwnWeapons();
     for (uint32_t& weapon : weapons)

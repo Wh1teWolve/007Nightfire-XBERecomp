@@ -238,7 +238,16 @@ public:
 
     void Start(Make make) {
         make_ = std::move(make);
+        // after an update, its draw shaders' hashes as this build makes them
+        store::Renew(store::Code::Dxbc, store::Renewing::Pipelines);
         std::vector<PsoKey> keys = store::Pipelines();
+        for (PsoKey& k : keys) {
+            uint64_t vs = store::Renewed(store::Code::Dxbc, k.vs), ps = store::Renewed(store::Code::Dxbc, k.ps);
+            if (vs == k.vs && ps == k.ps) continue;
+            k.vs = vs, k.ps = ps;
+            store::KeepPipeline(k);
+        }
+        store::MarkRenewed(store::Code::Dxbc, store::Renewing::Pipelines);
         slots_ = std::vector<Slot>(keys.size());
         for (size_t i = 0; i < keys.size(); i++) {
             slots_[i].key = keys[i];
@@ -278,8 +287,8 @@ private:
             Slot& s = slots_[i];
             uint32_t state = kWaiting;
             if (!s.state.compare_exchange_strong(state, kMaking)) continue;
-            ComPtr<ID3DBlob> vs = store::Find(store::Code::Dxbc, s.key.vs);
-            ComPtr<ID3DBlob> ps = store::Find(store::Code::Dxbc, s.key.ps);
+            ComPtr<ID3DBlob> vs = store::Make(store::Code::Dxbc, s.key.vs);
+            ComPtr<ID3DBlob> ps = store::Make(store::Code::Dxbc, s.key.ps);
             if (vs && ps) s.pso = make_(s.key, vs.Get(), ps.Get());
             s.state = kMade;
             s.state.notify_all();
@@ -373,7 +382,7 @@ private:
     void Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect[4], const BlitOptions& o);
     uint32_t EnsureBlitSamplers();
     void DrawFullScreen(ID3D12PipelineState* pso, D3D12_GPU_VIRTUAL_ADDRESS cb, uint32_t srv_slot,
-                        std::optional<uint32_t> sampler_slot = {});
+                        std::optional<uint32_t> sampler_slot = {}, uint32_t vertices = 3);
     ID3D12Resource* Feedback(Target& t) override;
     // MSAA: the sample count the adapter has for the one asked, then what a read of a target takes, and its state:
     // the target itself, or a multisampled one resolved (null for depth, which is not read)
@@ -436,6 +445,8 @@ private:
         DXGI_FORMAT scene_format = kBgra;
         float step_x = 0;
         float step_y = 0;
+        const char* vs = "vs";
+        uint32_t vertices = 3;
     };
     // what the passes share: kAoHlsl's constants, the scene rectangle and viewport, the depth's sample count
     struct AoFrame {
@@ -452,6 +463,7 @@ private:
     void DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f);
     void DrawLights(Target& rt, Target& ds, const AoFrame& f);
     void DrawSurfaces(Target& rt, Target& ds, const AoFrame& f);
+    void DrawParticles(Target& rt, Target& ds, const AoFrame& f);
     void KeepBeneath();
     bool KeepBeneath(Target& rt, Target& ds, const AoFrame& f, const char* entry);  // what entry draws, in beneath_
     bool EnsureBeneath(uint32_t w, uint32_t h);
@@ -512,6 +524,7 @@ private:
                                             const char* vs_entry = "vs");
     // Draw, in call order, each callee right after its caller
     bool DepthCopy(const State& s);
+    void BindSoftDepth(DrawTextures& stages, DrawShaders& sh);
     bool CopyWholeDepth(Target& src, Target& dst);
     ID3D12PipelineState* EnsureDepthCopyPipeline(uint32_t samples);
     void DrawDepthCopy(Target& src, Target& dst, ID3D12PipelineState* pso);
@@ -734,6 +747,19 @@ private:
     Target* bound_ds_ = nullptr;
     Target* draw_rt_ = nullptr;  // the draw's targets, the bound ones go when a texture's copy is drawn
     Target* draw_ds_ = nullptr;
+    // the scene's depth as the fire's sprites read it (BindSoftDepth): copied again after more was drawn into it. Two,
+    // so that depth buffers of two sizes (the scene's and a smaller one) do not make one anew each draw
+    struct SoftDepth {
+        ComPtr<ID3D12Resource> res;
+        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COPY_DEST;
+        const Target* from = nullptr;
+        uint64_t frame = UINT64_MAX;
+        uint64_t writes = 0;
+        uint64_t used = 0;  // soft_binds_ when last bound: the older one is replaced
+    };
+    std::array<SoftDepth, 2> soft_{};
+    uint64_t soft_binds_ = 0;
+    uint64_t depth_writes_ = 0;  // draws into a depth buffer so far
     uint32_t guest_w_ = 640;
     uint32_t guest_h_ = 480;
     uint32_t bb_w_ = 0;
@@ -774,7 +800,8 @@ private:
     uint32_t ao_w_ = 0;
     uint32_t ao_h_ = 0;
     bool characters_ = false;  // draws between the game's character marks
-    bool casts_ = false;       // and between its marks of what casts contact shadows
+    uint32_t fade_ = 0;        // the draws' share in a dither, out of kFadeSteps, 0 whole (d3d::FadeDraws)
+    uint32_t casts_ = 0;       // and between its marks of what casts contact shadows or moves (occlusion.h)
     bool wide_box_ = false;    // draws between the game's 16:9 box marks
     float wide_box_side_ = kBoxMiddle;
     // TAA: the frame's scene, and at its size its targets and their views
@@ -877,6 +904,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     MakePipelinesAhead();
     CreateFrames();
     CreateGammaLut();
+    store::Warm(false);  // the effects' shaders, on their own thread
     ui::Prepare();  // before the backend takes the font atlas
     ready_ = ImGui_ImplDX12_Init(dev_.Get(), kFrames, DXGI_FORMAT_B8G8R8A8_UNORM, ui_heap_.Get(),
                                  ui_heap_->GetCPUDescriptorHandleForHeapStart(),
@@ -1391,6 +1419,54 @@ bool D3D12Backend::CopyWholeDepth(Target& src, Target& dst) {
     return true;
 }
 
+// the depth buffer the fire's sprites test against, copied for them to read on kSoftStage; without it they are drawn
+// as the game has them
+void D3D12Backend::BindSoftDepth(DrawTextures& stages, DrawShaders& sh) {
+    if (!bound_ds_ || !bound_ds_->res) return;
+    D3D12_RESOURCE_DESC dd = bound_ds_->res->GetDesc();
+    auto fits = [&](const SoftDepth& c) {
+        if (!c.res) return false;
+        D3D12_RESOURCE_DESC cd = c.res->GetDesc();
+        return cd.Width == dd.Width && cd.Height == dd.Height && cd.SampleDesc.Count == dd.SampleDesc.Count;
+    };
+    SoftDepth* soft = fits(soft_[0]) ? &soft_[0] : fits(soft_[1]) ? &soft_[1] : nullptr;
+    if (!soft) {
+        // the one bound longest ago; recorded lists may still read it, so it goes with this frame's garbage
+        soft = !soft_[0].res || (soft_[1].res && soft_[0].used <= soft_[1].used) ? &soft_[0] : &soft_[1];
+        if (soft->res) CurrentFrame().garbage.push_back(std::move(soft->res));
+        *soft = {};
+        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+        D3D12_RESOURCE_DESC cd = dd;
+        cd.Flags = D3D12_RESOURCE_FLAG_NONE;
+        if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &cd, soft->state, nullptr,
+                                                 IID_PPV_ARGS(&soft->res)))) {
+            soft->res.Reset();
+            return;
+        }
+    }
+    soft->used = ++soft_binds_;
+    if (soft->from != bound_ds_ || soft->frame != frame_ || soft->writes != depth_writes_) {
+        D3D12_RESOURCE_STATES was = bound_ds_->state;
+        Transition(bound_ds_->res.Get(), bound_ds_->state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Transition(soft->res.Get(), soft->state, D3D12_RESOURCE_STATE_COPY_DEST);
+        cl_->CopyResource(soft->res.Get(), bound_ds_->res.Get());
+        Transition(bound_ds_->res.Get(), bound_ds_->state, was);
+        soft->from = bound_ds_;
+        soft->frame = frame_;
+        soft->writes = depth_writes_;
+    }
+    Transition(soft->res.Get(), soft->state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    bool ms = dd.SampleDesc.Count > 1;
+    D3D12_SHADER_RESOURCE_VIEW_DESC& sv = stages.sv[kSoftStage];
+    sv = {};
+    sv.Format = kDepthRead;
+    sv.ViewDimension = ms ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
+    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    if (!ms) sv.Texture2D.MipLevels = 1;
+    stages.res[kSoftStage] = soft->res.Get();
+    sh.soft = ms ? 2 : 1;
+}
+
 // BGRA pixels into a new w x h texture, left as a shader resource
 ComPtr<ID3D12Resource> D3D12Backend::CreatePixelTexture(const std::vector<uint8_t>& px, uint32_t pitch, uint32_t w,
                                                         uint32_t h) {
@@ -1470,7 +1546,7 @@ uint32_t D3D12Backend::EnsureBlitSamplers() {
 
 // the full screen triangle: cb at b0 and b1, views at srv_slot; without a sampler slot EnsureBlitSamplers gives it
 void D3D12Backend::DrawFullScreen(ID3D12PipelineState* pso, D3D12_GPU_VIRTUAL_ADDRESS cb, uint32_t srv_slot,
-                                  std::optional<uint32_t> sampler_slot) {
+                                  std::optional<uint32_t> sampler_slot, uint32_t vertices) {
     binds_ = {};
     cl_->SetPipelineState(pso);
     cl_->SetGraphicsRootConstantBufferView(0, cb);
@@ -1480,7 +1556,7 @@ void D3D12Backend::DrawFullScreen(ID3D12PipelineState* pso, D3D12_GPU_VIRTUAL_AD
     uint32_t si = sampler_slot ? *sampler_slot : EnsureBlitSamplers();
     cl_->SetGraphicsRootDescriptorTable(3, Gpu(smp_heap_.Get(), si, smp_inc_));
     cl_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    cl_->DrawInstanced(3, 1, 0, 0);
+    cl_->DrawInstanced(vertices, 1, 0, 0);
 }
 
 void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect[4], const BlitOptions& o) {
@@ -2028,6 +2104,7 @@ void D3D12Backend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo&
     tx.surface = {};
     tx.swap = nullptr;
     uint64_t key = texturedumper::Key(d, fi, p, colours);
+    NoteGlow(d, p);
     texturedumper::Dump(key, d, p, colours);
     // dumping alone keys the bytes too: the pack image is not drawn then
     tx.pack_key = texturedumper::Replacing() ? key : 0;
@@ -2193,8 +2270,8 @@ void D3D12Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
         sh.vh = vit->second;
         return;
     }
-    std::string src = InsertReversedClip(VertexHlsl(s, a, sh));
-    sh.vs_code = Compile(sh.quad ? QuadHlsl(std::move(src)) : src, "main", "vs_5_0", sh.vh);
+    sh.vs_code = Compile(DrawVertexHlsl(s, a, sh), "main", "vs_5_0", sh.vh);
+    if (sh.vs_code) store::KeepRecipe(store::Code::Dxbc, sh.vh, VertexRecipe(s, a, sh));
     shader_src_[sh.vkey] = sh.vh;
 }
 
@@ -2236,6 +2313,7 @@ void D3D12Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
         return;
     }
     sh.ps_code = Compile(DrawPixelHlsl(pk, sh), "main", "ps_5_0", sh.ph);
+    if (sh.ps_code) store::KeepRecipe(store::Code::Dxbc, sh.ph, PixelRecipe(pk, sh));
     shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
 }
 
@@ -2550,6 +2628,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     draw_output_ = SceneDrawOutput(s, sh, a, range);
     if (!BindTargets(s)) return;
     if (ext_ && ext_->Bound(*this, s, bound_rt_, bound_ds_, a.pretransformed) && !BindTargets(s)) return;
+    if (bound_ds_ && s.rs[kRsZEnable] && SimpleState(s, kMZWriteEnable)) depth_writes_++;
 
     // vertex shader, a motion draw's with last frame's constants of the draw it matched
     if (sh.prog) EnsureProgramHash(s);
@@ -2564,7 +2643,11 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     if (DrawTextures before; bound_rt_ && gold_.StartsGun(s, presents_) && !BindRoom(s, before)) return;
     sh.metal = bound_rt_ ? gold_.Metal(s, a, stages.surface, count, presents_) : 0;
     sh.glass = bound_rt_ && glass::Glass(s, stages.surface);
+    sh.glow = GlowDraw(s, a);
+    if ((sh.glow == GlowKind::Fire || sh.glow == GlowKind::Flash) && !s.textures[kSoftStage]) BindSoftDepth(stages, sh);
+    if (sh.glow == GlowKind::Fire && !sh.soft) sh.glow = GlowKind::None;
     sh.paint = bound_rt_ ? paint::Mirrors(s, stages, bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_) : paint::kNone;
+    sh.fade = fade_;
     sh.lens = bound_rt_ ? glass::Lens(s, a, stages.surface) : 0;
     if ((sh.metal || sh.glass || sh.lens) && !BindRoom(s, stages)) return;
     sh.sky = bound_rt_ ? sky::Part(s, a, stages.surface) : 0;
@@ -2658,11 +2741,15 @@ void D3D12Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
         return;
     }
     if (flags == kClearCasts) {
-        casts_ = stencil != 0;
+        casts_ = stencil;
         return;
     }
     if (flags == kClearSteel) {
         gold_.SteelShare(stencil);
+        return;
+    }
+    if (flags == kClearFade) {
+        fade_ = stencil < kFadeSteps ? stencil : 0;
         return;
     }
     if (flags == kClearOwnGun) {
@@ -3060,6 +3147,14 @@ static void SetOnto(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, Onto onto) {
     bool multiply = onto == Onto::Multiply;
     auto& b = d.BlendState.RenderTarget[0];
     b.BlendEnable = TRUE;
+    if (onto == Onto::Over) {
+        b.SrcBlend = D3D12_BLEND_ONE;
+        b.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+        b.SrcBlendAlpha = D3D12_BLEND_ZERO;
+        b.DestBlendAlpha = D3D12_BLEND_ONE;
+        b.BlendOp = b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        return;
+    }
     b.SrcBlend = multiply ? D3D12_BLEND_ZERO : D3D12_BLEND_INV_DEST_COLOR;
     b.DestBlend = multiply ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
     b.SrcBlendAlpha = D3D12_BLEND_ZERO;
@@ -3074,7 +3169,7 @@ ID3D12PipelineState* D3D12Backend::EnsureAoPipeline(const AoPass& pass, bool ms)
     if (pso) return pso.Get();
     const std::string& text = AoHlsl(ms);
     uint64_t h;
-    ID3DBlob* vs = Compile(text, "vs", "vs_5_0", h);
+    ID3DBlob* vs = Compile(text, pass.vs, "vs_5_0", h);
     ID3DBlob* ps = Compile(text, pass.entry, "ps_5_0", h);
     if (!vs || !ps) return nullptr;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d = FullScreenPipelineDesc(vs, ps, pass.out, pass.samples);
@@ -3114,7 +3209,7 @@ bool D3D12Backend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
     cl_->RSSetViewports(1, &f.vp);
     cl_->RSSetScissorRects(1, &f.rect);
     binds_ = {};
-    DrawFullScreen(pso, cb.gpu, slot);
+    DrawFullScreen(pso, cb.gpu, slot, std::nullopt, pass.vertices);
     return true;
 }
 
@@ -3178,6 +3273,27 @@ void D3D12Backend::DrawSurfaces(Target& rt, Target& ds, const AoFrame& f) {
                     .scene_format = rt.fmt};
     DrawAoPass(f, surfaces);
     beneath_kept_ = false;
+    rt.drawn = true;
+}
+
+// explosions' particles over rt, hidden by ds's depth (particles_hlsl.h)
+void D3D12Backend::DrawParticles(Target& rt, Target& ds, const AoFrame& f) {
+    // snow takes its light from the scene round where it came from
+    ID3D12Resource* scene = f.kind == kAoScorch ? nullptr : Feedback(rt);
+    bound_rt_ = bound_ds_ = nullptr;
+    if (scene) Transition(scene, rt.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Transition(rt.res.Get(), rt.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    uint32_t count = uint32_t(f.c[19]);
+    AoPass particles{.entry = kAoEntries[kAoParticles], .out = rt.fmt, .samples = SampleCount(rt), .onto = Onto::Over,
+                     .rtv = Cpu(rtv_heap_.Get(), rt.view, rtv_inc_), .depth = ds.res.Get(), .scene = scene,
+                     .scene_format = rt.fmt, .step_x = float(rt.w), .step_y = float(rt.h), .vs = "particle_vs",
+                     .vertices = count * 6};
+    if (f.kind == kAoScorch) {  // the marks they leave, multiplied into the floor
+        particles.entry = kAoEntries[kAoScorch], particles.onto = Onto::Multiply, particles.vs = "vs", particles.vertices = 3;
+    }
+    if (scene) particles.scene = scene, particles.scene_format = rt.fmt;
+    DrawAoPass(f, particles);
     rt.drawn = true;
 }
 
@@ -3289,6 +3405,7 @@ void D3D12Backend::Occlusion(const State& s, const float p[kOcclusionMostParams]
         if (!beneath_kept_) return;
     }
     if (f.kind == kAoHaze || f.kind == kAoVisor || f.kind == kAoIce) return DrawSurfaces(*rt, *ds, f);
+    if (f.kind == kAoParticles || f.kind == kAoScorch) return DrawParticles(*rt, *ds, f);
     DrawOcclusionPasses(*rt, *ds, f);
 }
 

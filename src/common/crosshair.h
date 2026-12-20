@@ -6,13 +6,14 @@
 // missions (src/driving/crosshair.cpp).
 namespace game {
 
-// the game's middle cross alone, or with the outer arms and the ring; or the player's dot or ring
+// the player's cross, dot or ring, and for free aim a ring round it
 struct CrossShape {
     int line;   // the lines' width
     int apart;  // how much further out the parts are than in the game's, so that wide lines don't meet
-    float band;  // half the outer ring's width
+    float band;  // half the free aim ring's width
     int side;   // of the whole, as even or odd as the lines so that it has one middle
     float scale;  // pixels per texel of the game's picture
+    float game_scale;  // and at the game's own crosshair size, which the free aim ring keeps
     bool ring;
     uint32_t type;
 
@@ -21,8 +22,8 @@ struct CrossShape {
 
 inline constexpr float kCrossArmEnd = 5.5f;  // texels from the middle to the end of the middle cross
 
-// width is the lines' own in pixels, or 0
-CrossShape ShapeCross(float scale, bool ring, uint32_t type, uint32_t width);
+// width is the lines' own in pixels, or 0; game_scale is scale at the game's own crosshair size, 0 for scale
+CrossShape ShapeCross(float scale, bool ring, uint32_t type, uint32_t width, float game_scale = 0);
 // how much of a pixel it covers, its first at 0, 0
 float CrossAlpha(const CrossShape& shape, int x, int y);
 

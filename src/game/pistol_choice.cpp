@@ -1,7 +1,7 @@
 // Which pistol the medals' upgrades give. The game counts each player's pistol upgrades in a byte (0xB9E30) and picks
 // by it: in a mission the PPK, the gold PPK, the P99 and the gold P99 (0x181B14), in a match the gold of either
-// (0x181B84, 0x181B94). The byte is set here as a level starts, to fewer than were won where the options ask for it, so
-// that all of a level goes by one choice. What was won stays in the rewards, which the codename keeps.
+// (0x181B84, 0x181B94). The byte is set here as a level starts, to fewer than were won where the options ask for it and
+// to none in a match, so that all of a level goes by one choice. What was won stays in the rewards, which the codename keeps.
 #include "game/pistol_choice.h"
 
 #include <algorithm>
@@ -32,11 +32,11 @@ uint32_t PistolsWon(uint32_t player) {
 uint32_t game::PistolUpgradesWon() { return PistolsWon(0); }
 
 void game::ChoosePistols() {
-    const Options& o = Opt();
+    const Options& o = Opt();  // the mission pistol
     for (uint32_t player = 0; player < uint32_t(kPlayers); player++) {
         uint32_t count = PistolsWon(player);
         if (R32(kMultiplayer)) {
-            if (!o.gold_guns) count = 0;
+            count = 0;  // a match never has the gold ones
         } else if (o.mission_pistol) {
             count = std::min(count, o.mission_pistol - 1);
         }

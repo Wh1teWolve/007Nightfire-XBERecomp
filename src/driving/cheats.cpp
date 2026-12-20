@@ -19,6 +19,7 @@ using kernel::R32;
 constexpr uint32_t kFlags = 0x244530;
 constexpr uint32_t kRaceOver = 0x80;  // the bonus race: back to the menus after it
 constexpr uint32_t kSuv = 0x100;      // jungle_truck for the Vanquish, and back to the menus after it
+constexpr uint32_t kFourMissiles = 0x08;  // Q's upgrade won: the weapons (0xBAD30) fire missiles four at a time
 constexpr uint32_t kExplosiveShots = 0x1000;
 constexpr uint32_t kBerserkFlags = 0x3006;  // those, unlimited ammo, health kept full, and berserk's own
 constexpr uint32_t kRaceFlags = 0x244534;
@@ -58,6 +59,10 @@ uint32_t ArmourTimes() {
 // the mission's name from the launch data's number, once as the image starts
 X86_EXTERN_FUNC(__imp__sub_000596A0);
 X86_FUNC(sub_000596A0) {
+    if (game::Opt().two_missiles && R32(kFlags) & kFourMissiles) {
+        kernel::W32(kFlags, R32(kFlags) & ~kFourMissiles);
+        LOGR("cheats: two missiles at a time, as asked");
+    }
     if ((R32(kMission) & 0xFF) == kVanquishMission && On() & game::kVanquishCheats) {
         bool race = On() & game::kBonusRace;
         if (race) kernel::W32(kMission, kRaceMission);

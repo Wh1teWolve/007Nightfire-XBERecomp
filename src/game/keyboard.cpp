@@ -6,13 +6,21 @@
 #include "common/options.h"
 #include "game/custom_layout.h"
 #include "game/gun_game.h"
+#include "game/round_modes.h"
+#include "game/kill_feed.h"
+#include "game/knife.h"
 #include "game/lan_lobby.h"
 #include "game/lan_match.h"
+#include "game/loadouts.h"
+#include "game/weapon_sets.h"
 #include "game/match_stats.h"
 #include "game/options_menu.h"
 #include "game/pc_guns.h"
 #include "game/photo_mode.h"
 #include "game/scoreboard.h"
+#include "game/spectate.h"
+#include "game/weapon_fixes.h"
+#include "game/vehicle_detonate.h"
 #include "game/weapon_wheel.h"
 #include "xdk/hle.h"
 
@@ -47,6 +55,7 @@ constexpr uint32_t kWheelBlocks[] = {6, 9, 10, 11, 12, 15, 16, 19};
 // unless a door took the press; every other read acts (leaves a turret, uses an object).
 constexpr uint32_t kReloadAction = 14;
 constexpr uint32_t kReloadRead = 0xBBB8C;  // the return address of 0xBB300's read
+constexpr uint32_t kDetonateRead = 0x27087;  // a driven mini-vehicle's (0x26F50): a press blows it up
 constexpr uint32_t kControllerPlayer = 0x8DE;  // in the controller 0xB86B0 gets in eax
 // the game took this frame's press of the value (0x6CB10), as mounting and leaving a turret do so the press does
 // nothing more; the keys' press goes with it
@@ -83,6 +92,8 @@ int input::KeyboardPlayer() {
 X86_EXTERN_FUNC(__imp__sub_00072E20);
 X86_FUNC(sub_00072E20) {
     g_menu_ms = NowMs();
+    if (game::LanLobbyHolds(kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8))) return kernel::Return(ctx, 0, 0);  // player options there
+    if (game::WeaponSetHolds(kernel::R32(ctx.esp + 8))) return kernel::Return(ctx, 0, 0);  // the Weapons and Loadout page's
     __imp__sub_00072E20(ctx, base);
 }
 
@@ -92,13 +103,28 @@ X86_FUNC(sub_000DE720) {
     __imp__sub_000DE720(ctx, base);
     game::ApplyCustomLayouts(players);
     game::LanFrame(ctx);
+    game::NameFirstPlayer(ctx);
     game::GunGameFrame(ctx);
+    game::RoundModeFrame(ctx);
+    game::SpectateFrame(ctx);
+    game::KnifeFrame(ctx);
     game::MatchStatsFrame(ctx);
+    game::KillFeedFrame(ctx);
     game::LanLobbyFrame(ctx);
     g_press_taken = false;
     input::SetMenu(MenuUp() && !game::PhotoActive());
     game::ScoreboardFrame(ctx, MenuUp());
     captions::Cover(MenuUp() || game::PhotoActive());
+    struct Primed {  // after the keys have joined
+        ~Primed() {
+            game::PrimeFrags(&kernel::G<float>(kPlayer1Actions), kPlayerBlock);
+            game::SpectateKeys(&kernel::G<float>(kPlayer1Actions));
+        }
+    } primed;
+    struct Loadouts {  // after the keys have joined: an open loadout list holds them back
+        X86Context& ctx;
+        ~Loadouts() { game::LoadoutsFrame(ctx); }
+    } loadouts{ctx};
     float keys[input::kActionValues] = {};
     input::Keyboard(keys, NowMs() - g_menu_ms < kMenuMs && !StartCloses());
     int player = input::KeyboardPlayer();
@@ -122,11 +148,19 @@ X86_FUNC(sub_0006C9A0) {
     uint8_t bits = kernel::G<uint8_t>(ctx.esp + 12);
     __imp__sub_0006C9A0(ctx, base);
     game::HoldFire(ctx, uint16_t(player), value, bits);
-    if (value != kReloadAction || player != input::KeyboardPlayer()) return;
-    uint8_t keys = input::ActionKey();
-    if (read == kReloadRead) keys |= input::ReloadKey();
-    if (g_press_taken) keys &= kHeld;
-    if (keys & bits) ctx.eax = (ctx.eax & 0xFFFF0000u) | 1;
+    bool keyboard = value == kReloadAction && player == input::KeyboardPlayer();
+    if (keyboard) {
+        uint8_t keys = input::ActionKey();
+        if (read == kReloadRead) keys |= input::ReloadKey();
+        if (g_press_taken) keys &= kHeld;
+        if (keys & bits) ctx.eax = (ctx.eax & 0xFFFF0000u) | 1;
+    }
+    // last: the keys' press too waits until the vehicle may be blown up
+    if (read == kDetonateRead && player >= 0 && player < int16_t(kPlayers)) {
+        bool held = (kernel::G<uint8_t>(kPlayer1States + uint32_t(player) * kPlayerBlock + kReloadAction) & kHeld) ||
+                    (keyboard && (input::ActionKey() & kHeld));
+        if (game::VehicleDetonateHeldBack(held)) ctx.eax &= 0xFFFF0000u;
+    }
 }
 
 // The reload key reloads without using anything, the action key uses without reloading; the controller's button does

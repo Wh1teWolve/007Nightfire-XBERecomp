@@ -10,6 +10,7 @@ namespace game {
 enum class ScopeStyle : uint8_t { Sniper, Winter, Crossbow, Rifle, Grenade, Rocket, Sentinel, Aims };
 
 ScopeStyle StyleOfScope(uint32_t weapon);  // by its record
+bool HasScope(uint32_t weapon);            // by its record: raising it looks through a scope
 
 // its marks' color, full at half as a sprite's is
 uint32_t ScopeColour(ScopeStyle style);
@@ -32,7 +33,7 @@ void GiveScopes();
 void LeaveMissileView(uint32_t controller);
 // its player aims no longer, as the game has it for one who dies: no scope, no zoom
 void StopAiming(uint32_t controller);
-// how many times as large a player's view shows things as a moment ago, while a zoom changes on a mission; else 1
+// how many times as large a player's view shows things as a moment ago, while its zoom changes; else 1
 float ZoomSmear(uint32_t view);
 
 }  // namespace game

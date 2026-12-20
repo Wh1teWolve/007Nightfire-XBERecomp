@@ -7,7 +7,9 @@
 // hip, knee and ankle allow, their swinging dies out, and a body holds the pose it has against small pushes. A bone's
 // matrix is then its kept one, moved as its joint moved: the torso turned with its points, a limb's bone aimed at its
 // next joint, and hands, face and clothes carried with what they hang from. A body that lies still sleeps, until a
-// bullet goes into it, an explosion throws it or someone walks into it.
+// bullet goes into it, an explosion throws it or someone walks into it. A body turns as a whole no faster than a fall
+// or a blast turns one, and hardly at all about the upright while its torso lies on something: what the steps' fixes
+// added to its turning, which spun bodies round on the floor, goes again.
 //
 // The animation knows no walls or steps and can end inside them. So each joint is looked for from the one it hangs from,
 // the pelvis from the object's middle, which the game keeps in the open: what the level is in front of is brought back
@@ -123,6 +125,13 @@ constexpr float kRoundMost = 0.02f;
 // the pose a body holds: what of the way back to it a step takes, and how fast it gives in to the new one
 constexpr float kHolds = 0.04f;
 constexpr float kYields = 0.01f;
+
+// how fast a body turns as a whole, radians a second: in the air, and with its torso on something; and what of its turn
+// about the upright is lost a step lying
+constexpr float kMostTurn = 6.0f;
+constexpr float kMostTurnLying = 2.0f;
+constexpr float kLyingSpinLost = 0.15f;
+constexpr float kLying = 0.02f;  // a torso joint this far off a floor lies on it
 constexpr uint32_t kObjects = 0x1DF34C;
 constexpr uint32_t kNextObject = 0x14;
 
@@ -609,6 +618,49 @@ void Shoved(Body& b) {
     }
 }
 
+// the body's turning as a whole kept within kMostTurn, and that about the upright dying away while it lies
+void Unspin(Body& b, const Met (&met)[kJoints]) {
+    float weight[kJoints], all = 0;
+    V middle{}, speed{};
+    for (int i = 0; i < kJoints; i++) {
+        weight[i] = !b.posed[i] ? 0 : OfTorso(Joint(i)) ? 3.0f : i == kHead ? 2.0f : 1.0f;
+        middle = middle + b.at[i] * weight[i];
+        speed = speed + (b.at[i] - b.last[i]) * weight[i];
+        all += weight[i];
+    }
+    if (all <= 0) return;
+    middle = middle * (1 / all);
+    speed = speed * (1 / all);
+    // its turning: the momentum of the joints about the middle, over how hard the body is to turn
+    V momentum{};
+    float in[3][3] = {};
+    for (int i = 0; i < kJoints; i++) {
+        if (!weight[i]) continue;
+        V r = b.at[i] - middle;
+        momentum = momentum + Cross(r, b.at[i] - b.last[i] - speed) * weight[i];
+        float rr = Dot(r, r), v[3] = {r.x, r.y, r.z};
+        for (int a = 0; a < 3; a++)
+            for (int c = 0; c < 3; c++) in[a][c] += weight[i] * ((a == c ? rr : 0) - v[a] * v[c]);
+    }
+    M hard{{{in[0][0], in[0][1], in[0][2]}, {in[1][0], in[1][1], in[1][2]}, {in[2][0], in[2][1], in[2][2]}}, {}};
+    M easy;
+    if (!Inverse(hard, easy)) return;
+    V turn = Turned(momentum, easy);  // radians a step
+    if (!Finite(turn)) return;
+    bool lying = false;
+    for (Joint i : kTorso)
+        lying |= b.posed[i] && met[i].floor.met && Over(b.at[i], met[i].floor, b.radius[i]) <= kLying;
+    V kept = turn;
+    if (lying) kept.y *= 1 - kLyingSpinLost;
+    float most = (lying ? kMostTurnLying : kMostTurn) * kStep;
+    if (float now = Length(kept); now > most) kept = kept * (most / now);
+    V lost = turn - kept;
+    if (Length(lost) < 1e-6f) return;
+    for (int i = 0; i < kJoints; i++) {
+        if (weight[i]) b.last[i] = b.last[i] + Cross(lost, b.at[i] - middle);
+    }
+}
+
 void Solve(Body& b, const Met (&met)[kJoints]) {
     const std::vector<Link>& links = Links();
     BendForward(b);
@@ -684,6 +736,7 @@ void Step(X86Context& ctx, uint32_t object, Body& b) {
     Ease(b, met);
     Solve(b, met);
     DragAll(b, met);
+    Unspin(b, met);
     bool sound = true;
     for (int i = 0; i < kJoints; i++) {
         V moved = b.at[i] - b.last[i];

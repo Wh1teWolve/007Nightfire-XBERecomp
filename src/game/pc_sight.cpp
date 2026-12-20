@@ -7,6 +7,7 @@
 // row of bits for each leaf (bit 0 is leaf 1), lists of leaves, and of each mesh the runs of its indices with the list
 // each belongs to.
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -25,7 +26,10 @@ using kernel::G;
 using kernel::R32;
 
 constexpr uint32_t kMeshes = 0x2A0E68, kMeshCount = 0x800;  // the meshes in memory
-constexpr uint32_t kMeshCorners = 0x08, kMeshIndices = 0x0C, kMeshName = 0x2C, kMeshBuffer = 0x50;
+constexpr uint32_t kMeshCorners = 0x08, kMeshIndices = 0x0C, kMeshKind = 0x20, kMeshName = 0x2C, kMeshBuffer = 0x50;
+// A window breaks into shards made from its mesh's indices (0x1FC90), so those stay whole: shards of triangles taken out
+// here came out of uncleared memory, drawn with no texture or cut up without end, and the game crashed.
+constexpr uint8_t kBreakable = 0x20;
 constexpr uint32_t kBuffers = 0x2F0D04, kBufferSize = 0x1C;  // where an index buffer's data is
 constexpr uint32_t kViewEye = 0x138;
 constexpr uint32_t kNameSize = 32;
@@ -52,8 +56,10 @@ uint32_t g_row = 0;
 std::vector<uint32_t> g_ends, g_leaves;  // of the lists
 std::vector<Mesh> g_meshes;
 std::vector<uint8_t> g_seen;  // of the lists, from the row below
-constexpr int32_t kNothingYet = -2;
-int32_t g_from = kNothingYet;
+constexpr int32_t kNothingYet = -2, kNone = -3;
+using Rows = std::array<int32_t, 6>;  // what is drawn is what is seen from any of these, kNone where there are fewer
+constexpr Rows kNothingDrawn = {kNothingYet, kNone, kNone, kNone, kNone, kNone};
+Rows g_from = kNothingDrawn;
 
 uint32_t DataOf(uint32_t record) { return R32(kBuffers + R32(record + kMeshBuffer) * kBufferSize); }
 
@@ -74,7 +80,7 @@ bool Find() {
             m.number = i, m.record = record, m.data = DataOf(record);
             const uint16_t* at = &G<uint16_t>(m.data);
             m.whole.assign(at, at + m.indices);
-            g_from = kNothingYet;
+            g_from = kNothingDrawn;
         }
         all &= m.record != 0;
     }
@@ -90,29 +96,36 @@ int32_t RowOf(const float* eye) {
     return g_rows[-1 - i];
 }
 
-// From inside a wall, where a camera can end up, what is seen just beside it.
-int32_t RowAt(const float* eye) {
-    int32_t row = RowOf(eye);
-    for (uint32_t i = 0; i < 6 && row < 0; i++) {
+// From inside a wall, where a camera can end up, what is seen just beside it, on every side: a passage the converter
+// made through a wall (a raised vent or opening) is a wall to the map's own planes, and what is seen from one end of
+// it was not all that is seen from the other.
+Rows RowsAt(const float* eye) {
+    Rows rows = {RowOf(eye), kNone, kNone, kNone, kNone, kNone};
+    if (rows[0] >= 0) return rows;
+    uint32_t found = 0;
+    for (uint32_t i = 0; i < 6; i++) {
         float by[3] = {eye[0], eye[1], eye[2]};
         by[i / 2] += i % 2 ? -kBeside : kBeside;
-        row = RowOf(by);
+        int32_t row = RowOf(by);
+        if (row >= 0 && std::find(rows.begin(), rows.begin() + found, row) == rows.begin() + found) rows[found++] = row;
     }
-    return row;
+    if (found) std::fill(rows.begin() + found, rows.end(), kNone);
+    return rows;
 }
 
-void Draw(int32_t row) {
-    g_from = row;
+void Draw(const Rows& rows) {
+    g_from = rows;
     for (uint32_t i = 0, at = 0; i < g_ends.size(); i++) {
-        bool seen = row < 0 || at == g_ends[i];
+        bool seen = rows[0] < 0 || at == g_ends[i];
         for (; at < g_ends[i]; at++) {
             uint32_t bit = g_leaves[at] - 1;
-            seen = seen || (bit / 8 < g_row && (g_bits[size_t(row) * g_row + bit / 8] >> (bit & 7) & 1));
+            for (int32_t row : rows)
+                seen = seen || (row >= 0 && bit / 8 < g_row && (g_bits[size_t(row) * g_row + bit / 8] >> (bit & 7) & 1));
         }
         g_seen[i] = seen;
     }
     for (const Mesh& m : g_meshes) {
-        if (!m.record) continue;
+        if (!m.record || G<uint8_t>(m.record + kMeshKind) == kBreakable) continue;
         uint16_t* to = &G<uint16_t>(m.data);
         for (const Run& r : m.runs) {
             if (g_seen[r.list]) std::memcpy(to + r.first, &m.whole[r.first], r.count * 2);
@@ -166,7 +179,7 @@ bool Good() {
 
 void game::LoadPcSight(const std::wstring& path) {
     g_meshes.clear();
-    g_from = kNothingYet;
+    g_from = kNothingDrawn;
     if (path.empty()) return;
     std::ifstream in(path, std::ios::binary);
     std::vector<uint8_t> file((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -205,6 +218,6 @@ void game::LoadPcSight(const std::wstring& path) {
 void game::SeeFrom(uint32_t view) {
     if (g_meshes.empty()) return;
     Find();
-    int32_t row = RowAt(&G<float>(view + kViewEye));
-    if (row != g_from) Draw(row);
+    Rows rows = RowsAt(&G<float>(view + kViewEye));
+    if (rows != g_from) Draw(rows);
 }

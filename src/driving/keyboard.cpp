@@ -137,13 +137,12 @@ void PauseMouse(input::Pad& pad) {
     if (Down(VK_RBUTTON)) pad.analog[kAnalogB] = 0xFF;
 }
 
-// the drive keys step through the pause, Space is A and Shift is Back
+// the drive keys step through the pause and Space is A
 void PauseKeys(input::Pad& pad) {
     if (!driving::PauseShown()) return;
     for (int i = 0; i < 4; i++)
         if (input::Held(kPauseDpad[i])) pad.buttons |= uint16_t(1u << i);
     if (Down(VK_SPACE)) pad.analog[kAnalogA] = 0xFF;
-    if (Down(VK_SHIFT)) pad.buttons |= kBack;
 }
 
 }  // namespace

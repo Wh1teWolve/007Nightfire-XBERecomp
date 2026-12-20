@@ -167,6 +167,7 @@ X86_FUNC(sub_000D81D0) {
     uint32_t hud = ctx.ecx;
     auto left = [](X86Context& c, uint8_t* b) {
         __imp__sub_000D81D0(c, b);
+        driving::DrawHealthRim(c);
         driving::DrawSpeed(c);
     };
     DrawAtSide(ctx, base, left, kLeftSide);
@@ -192,9 +193,11 @@ X86_FUNC(sub_000D8AE0) {
     driving::DrawTorpedo(ctx, ctx.ecx, __imp__sub_000D8AE0, base);
 }
 
-// the weapon's ammo and name, bottom right
+// the weapon's ammo and name, bottom right; none in the bonus race, whose car keeps the machine gun's record but cannot fire
 X86_EXTERN_FUNC(__imp__sub_000DC990);
 X86_FUNC(sub_000DC990) {
+    constexpr uint32_t kMission = 0x244504, kRaceMission = 8;  // its number, in the low byte
+    if ((R32(kMission) & 0xFF) == kRaceMission) return kernel::Return(ctx, 0, 0);
     auto right = [](X86Context& c, uint8_t* b) {
         __imp__sub_000DC990(c, b);
         driving::DrawWeaponIcon(c);

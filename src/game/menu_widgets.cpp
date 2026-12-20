@@ -1,6 +1,7 @@
 #include "game/menu_widgets.h"
 
 #include <cstring>
+#include <unordered_map>
 
 #include "core/log.h"
 #include "game/prompts.h"
@@ -28,11 +29,13 @@ constexpr uint32_t kDefSize = 0x24;  // a widget's definition, as 0x70D40 reads 
 constexpr char kLeftStyle[] = "\xFF\x02";
 constexpr char kCenteredStyle[] = "\xFF\x02\xFE\x03";
 constexpr uint32_t kCenteredAt = kDefSize + 8;
+constexpr uint32_t kSizeAt = kCenteredAt + 8;  // a measured text's, two floats
+constexpr uint32_t kMeasureText = 0x6A5D0;     // (text, style, size out, scale or 0 for 1, characters or -1)
 
 // the definition, then the two styles
 uint32_t Scratch() {
     static const uint32_t at = [] {
-        uint32_t memory = mem::AllocSystem(kCenteredAt + 8);
+        uint32_t memory = mem::AllocSystem(kSizeAt + 8);
         std::memcpy(kernel::HostPtr(memory + kDefSize), kLeftStyle, sizeof kLeftStyle);
         std::memcpy(kernel::HostPtr(memory + kCenteredAt), kCenteredStyle, sizeof kCenteredStyle);
         return memory;
@@ -96,6 +99,13 @@ void ShowPicture(X86Context& ctx, uint32_t widget, const KeyPicture* picture) {
     Post(ctx, widget, kSetFlags, id ? kStill : kAway);
 }
 
+float TextWidth(X86Context& ctx, uint32_t text) {
+    if (!text) return 0;
+    G<float>(Scratch() + kSizeAt) = 0;
+    kernel::CallGuest(ctx, kMeasureText, {text, Scratch() + kDefSize, Scratch() + kSizeAt, 0, 0xFFFFFFFF});
+    return G<float>(Scratch() + kSizeAt);
+}
+
 uint32_t MakeImage(X86Context& ctx, uint32_t record, uint32_t id, Place p, const KeyPicture* picture) {
     uint32_t widget = Make(ctx, record, id, kText, p);
     Colour(ctx, widget, kPlainImage);
@@ -106,3 +116,50 @@ uint32_t MakeImage(X86Context& ctx, uint32_t record, uint32_t id, Place p, const
 }
 
 }  // namespace game::widgets
+
+namespace {
+
+std::unordered_map<uint32_t, float> g_scales;  // by the text's address
+game::TextScaling g_now;
+
+}  // namespace
+
+void game::widgets::SetTextScale(uint32_t text, float scale) {
+    if (scale > 0 && scale != 1) g_scales[text] = scale;
+    else g_scales.erase(text);
+}
+
+game::TextScaling game::BeginText(uint32_t text) {
+    TextScaling before = g_now;
+    auto it = g_scales.find(text);
+    g_now = {it == g_scales.end() ? 0 : it->second};
+    return before;
+}
+
+void game::EndText(const TextScaling& before) { g_now = before; }
+
+// 0x69C50 queues each glyph with 0xD93D0, which returns the queue's next record; it then copies its glyph's record,
+// set up at 0x1F64B4, into it. The glyph's place and size there: x, y, w, h.
+constexpr uint32_t kGlyphQueued = 0x6A14D;  // 0xD93D0's return in 0x69C50
+constexpr uint32_t kGlyphX = 0x1F64C4, kGlyphY = 0x1F64C8, kGlyphW = 0x1F64CC, kGlyphH = 0x1F64D0;
+
+X86_EXTERN_FUNC(__imp__sub_000D93D0);
+X86_FUNC(sub_000D93D0) {
+    game::TextScaling& s = g_now;
+    if (s.scale && kernel::R32(ctx.esp) == kGlyphQueued) {
+        float& x = G<float>(kGlyphX);
+        float& y = G<float>(kGlyphY);
+        float& w = G<float>(kGlyphW);
+        float& h = G<float>(kGlyphH);
+        if (!s.anchored) {
+            s.anchored = true;
+            s.left = x;
+            s.foot = y + h;
+        }
+        x = s.left + (x - s.left) * s.scale;
+        y = s.foot - (s.foot - y) * s.scale;
+        w *= s.scale;
+        h *= s.scale;
+    }
+    __imp__sub_000D93D0(ctx, base);
+}

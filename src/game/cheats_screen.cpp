@@ -118,7 +118,8 @@ constexpr int kCardX = kListX, kCardW = kListW - 20, kCardH = kRowTall - 3;
 constexpr int kBarW = 10, kBarX = kListX + kListW - 13, kBarY = kListY + 18, kBarH = kListH - 36;
 // a row's texts are widgets over its card, as the list's own do not keep to the middle of rows this tall
 constexpr int kTextTall = 17, kTextAt = 2;  // down from the card's top
-constexpr int kCodeX = 86, kCodeW = 112, kLabelX = 200, kLabelW = 164, kStateX = 366, kStateW = 72;
+// the state is centred in its column, wide enough for UNLOCKED
+constexpr int kCodeX = 86, kCodeW = 94, kLabelX = 182, kLabelW = 164, kStateX = 344, kStateW = 96;
 constexpr int kSideX = 468, kSideY = 92, kSideW = 124;
 constexpr int kBig = 124;
 
@@ -517,6 +518,7 @@ void ShowRows(X86Context& ctx, int top) {
         ShowPicture(ctx, s.icons[i], shown && !heading ? game::MenuImage(kEarnedIcon) : nullptr);
         std::string code = !shown ? " " : heading ? game::GameText(kCheats[row].code) : kCheats[row].code;
         G<int16_t>(s.codes[i] + kRect) = int16_t(heading ? kCardX + 2 : kCodeX);
+        G<int16_t>(s.codes[i] + kRect + 4) = int16_t(heading ? kStateX - kCardX - 2 : kCodeW);  // a heading has no label beside it
         Post(ctx, s.codes[i], kSetLabel, PutText(kCodes + i, code));
         Post(ctx, s.labels[i], kSetLabel, PutText(kLabels + i, shown && !heading ? LabelOf(ctx, kCheats[row]) : " "));
         Post(ctx, s.row_states[i], kSetLabel, PutText(kStates + i, shown ? s.states[row] : " "));

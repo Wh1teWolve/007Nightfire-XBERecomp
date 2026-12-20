@@ -3,6 +3,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <bit>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -25,6 +26,7 @@
 #include "d3d/haze_hlsl.h"
 #include "d3d/ice_hlsl.h"
 #include "d3d/paint.h"
+#include "d3d/particles_hlsl.h"
 #include "d3d/sky.h"
 #include "d3d/surface_hlsl.h"
 #include "d3d/surfaces.h"
@@ -63,6 +65,8 @@ constexpr uint64_t kLensSalt = 0x1E45000001E45ull;
 constexpr uint64_t kSkySalt = 0x5C1E0005C1E1ull;
 constexpr uint64_t kLightsSalt = 0x11640000116400ull;
 constexpr uint64_t kPaintSalt = 0x9A1270000009A127ull;
+constexpr uint64_t kFadeSalt = 0xFADE00000000FADEull;
+constexpr uint64_t kGlowSalt = 0x610A000000610Aull;
 constexpr uint32_t kFormatYuy2 = 0x24;
 constexpr uint64_t kSceneOutputSalt = 0xA5A50000;  // pixel shaders by SceneOutput
 
@@ -620,16 +624,102 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
     return vkey;
 }
 
-std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh) {
+namespace {
+
+std::string VertexHlslOf(const std::vector<uint32_t>& program, uint16_t regs, bool pretransformed, uint64_t decode,
+                         const DrawShaders& sh) {
     if (sh.prog) {
-        std::string src = VertexProgramHlsl(s.vs->program, a.regs, a.decode);
+        std::string src = VertexProgramHlsl(program, regs, decode);
         if (sh.metal || sh.lens) src = gold::VertexHlsl(std::move(src));
         if (sh.sky) src = sky::VertexHlsl(std::move(src));
         if (sh.lights) src = lights::VertexHlsl(std::move(src), sh.lights);
         if (sh.output == SceneOutput::Motion) return MotionVertexHlsl(std::move(src));
         return sh.sprite ? SpriteSizeHlsl(std::move(src)) : src;
     }
-    return FixedVertexHlsl(a.regs, a.pretransformed, a.decode, sh.fk);
+    return FixedVertexHlsl(regs, pretransformed, decode, sh.fk);
+}
+
+std::string DrawVertexHlslOf(const std::vector<uint32_t>& program, uint16_t regs, bool pretransformed, uint64_t decode,
+                             const DrawShaders& sh) {
+    std::string src = InsertReversedClip(VertexHlslOf(program, regs, pretransformed, decode, sh));
+    return sh.quad ? QuadHlsl(std::move(src)) : src;
+}
+
+// a recipe: this, then a vertex program's words
+constexpr uint32_t kRecipeVersion = 1;  // raised when this changes
+struct RecipeHead {
+    uint32_t version;
+    uint32_t vertex;
+    uint32_t flags;  // prog, quad, fixed_transform, sprite, glass, film, pretransformed
+    uint32_t metal, paint, lens, sky, lights, fade, glow, soft, output;
+    uint32_t regs, words;
+    uint64_t decode;
+    FixedKey fk;
+    PixelKey pk;
+};
+
+std::vector<uint8_t> Recipe(const DrawShaders& sh, bool vertex, const std::vector<uint32_t>* program, uint16_t regs,
+                            bool pretransformed, uint64_t decode, const PixelKey* pk) {
+    RecipeHead h;
+    std::memset(&h, 0, sizeof(h));
+    h.version = kRecipeVersion;
+    h.vertex = vertex;
+    h.flags = uint32_t(sh.prog) | uint32_t(sh.quad) << 1 | uint32_t(sh.fixed_transform) << 2 |
+              uint32_t(sh.sprite) << 3 | uint32_t(sh.glass) << 4 | uint32_t(sh.film) << 5 |
+              uint32_t(pretransformed) << 6;
+    h.metal = sh.metal, h.paint = sh.paint, h.lens = sh.lens, h.sky = sh.sky, h.lights = sh.lights;
+    h.fade = sh.fade, h.glow = uint32_t(sh.glow), h.soft = sh.soft, h.output = uint32_t(sh.output);
+    h.regs = regs, h.decode = decode, h.fk = sh.fk;
+    if (pk) h.pk = *pk;
+    size_t words = program && vertex && sh.prog ? program->size() : 0;
+    h.words = uint32_t(words);
+    std::vector<uint8_t> out(sizeof(h) + words * 4);
+    std::memcpy(out.data(), &h, sizeof(h));
+    if (words) std::memcpy(out.data() + sizeof(h), program->data(), words * 4);
+    return out;
+}
+
+}  // namespace
+
+std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh) {
+    static const std::vector<uint32_t> none;
+    return VertexHlslOf(sh.prog ? s.vs->program : none, a.regs, a.pretransformed, a.decode, sh);
+}
+
+std::string DrawVertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh) {
+    static const std::vector<uint32_t> none;
+    return DrawVertexHlslOf(sh.prog ? s.vs->program : none, a.regs, a.pretransformed, a.decode, sh);
+}
+
+std::vector<uint8_t> VertexRecipe(const State& s, const Assembled& a, const DrawShaders& sh) {
+    return Recipe(sh, true, sh.prog ? &s.vs->program : nullptr, a.regs, a.pretransformed, a.decode, nullptr);
+}
+
+std::vector<uint8_t> PixelRecipe(const PixelKey& pk, const DrawShaders& sh) {
+    return Recipe(sh, false, nullptr, 0, false, 0, &pk);
+}
+
+bool RecipeHlsl(const uint8_t* recipe, size_t size, std::string& src, bool& vertex) {
+    RecipeHead h;
+    if (size < sizeof(h)) return false;
+    std::memcpy(&h, recipe, sizeof(h));
+    if (h.version != kRecipeVersion || size != sizeof(h) + size_t(h.words) * 4) return false;
+    DrawShaders sh;
+    sh.prog = h.flags & 1, sh.quad = h.flags >> 1 & 1, sh.fixed_transform = h.flags >> 2 & 1;
+    sh.sprite = h.flags >> 3 & 1, sh.glass = h.flags >> 4 & 1, sh.film = h.flags >> 5 & 1;
+    sh.metal = h.metal, sh.paint = h.paint, sh.lens = h.lens, sh.sky = h.sky, sh.lights = h.lights;
+    sh.fade = h.fade, sh.glow = GlowKind(h.glow), sh.soft = h.soft, sh.output = SceneOutput(h.output);
+    sh.fk = h.fk;
+    vertex = h.vertex != 0;
+    if (!vertex) {
+        src = DrawPixelHlsl(h.pk, sh);
+        return true;
+    }
+    std::vector<uint32_t> program(h.words);
+    if (h.words) std::memcpy(program.data(), recipe + sizeof(h), size_t(h.words) * 4);
+    if (sh.prog && program.empty()) return false;
+    src = DrawVertexHlslOf(program, uint16_t(h.regs), h.flags >> 6 & 1, h.decode, sh);
+    return true;
 }
 
 // A film's picture enlarged as 007 Nightfire Remastered does (third_party/nightfire_remastered/LICENSE), in the draw
@@ -710,6 +800,74 @@ static std::string WideTargetShift(std::string s) {
     return s;
 }
 
+// a thing far off coming into view, d3d::FadeDraws: of each four by four pixels, the share in the fade, spread evenly
+std::string FadeHlsl(std::string s, uint32_t shown) {
+    constexpr const char* kMain = "float4 main(VOut i, bool front : SV_IsFrontFace) : SV_Target {\n";
+    size_t at = s.find(kMain);
+    if (at == std::string::npos) return s;
+    s.insert(at + std::strlen(kMain), "    {\n"
+        "        static const uint kBayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};\n"
+        "        uint2 p = uint2(i.pos.xy) & 3;\n"
+        "        if (kBayer[p.y * 4 + p.x] >= " + std::to_string(shown) + "u) discard;\n"
+        "    }\n");
+    return s;
+}
+
+// The fire's sprites fade by how far behind them the scene is, from the depth on kSoftStage. ReversedClip's depth is
+// x (far - w) / w for a w buffer (ext.x the x), near enough near / w for a z buffer (ext.x 0): either way w goes as
+// 1 / (d + ext.x), so the scene's w over the sprite's is (fd + ext.x) / (sd + ext.x). The gap is a share of the
+// sprite's distance, which keeps far fire as soft as near.
+constexpr const char* kSoftFireHlsl = R"({
+    float sd = SOFT_LOAD, fd = i.pos.z;
+    outc *= saturate(((fd + ext.x) / max(sd + ext.x, 1e-7) - 1) / 0.07);
+}
+)";
+
+std::string SoftHlsl(std::string s, bool ms) {
+    size_t at = s.find("float4 outc = ");
+    constexpr std::string_view kStage3 = "Texture2D tex3 : register(t3);";
+    size_t decl = s.find(kStage3);
+    // stage 3 declared and read by nothing else
+    bool fits = at != std::string::npos && decl != std::string::npos && s.find("tex3", decl + kStage3.size()) == std::string::npos;
+    if (fits) {
+        s.replace(decl, kStage3.size(), ms ? "Texture2DMS<float> soft_z : register(t3);" : "Texture2D<float> soft_z : register(t3);");
+        at = s.find('\n', s.find("float4 outc = "));
+        fits = at != std::string::npos;
+    }
+    if (!fits) {
+        LOGE("renderer: a pixel shader no longer fits SoftHlsl");
+        return s;
+    }
+    std::string code = kSoftFireHlsl;
+    code.replace(code.find("SOFT_LOAD"), 9, ms ? "soft_z.Load(int2(i.pos.xy), 0)" : "soft_z.Load(int3(i.pos.xy, 0))");
+    s.insert(at + 1, code);
+    return s;
+}
+
+// The explosions' glow, flash and fire (GlowDraw): quads facing the camera at the middle of the fire, so the walls and
+// floor round it cut them in straight lines. The fire and the flash fade by the depth behind them (SoftHlsl); the
+// glow, which reaches past the flash, is tested a third of the way nearer the camera (reversed depth: d over 1 - f).
+// The glow and the flash fade to nothing in a circle inside their quads, and the glow by ext.w over its life too.
+std::string GlowPixelHlsl(std::string s, GlowKind kind, uint32_t soft) {
+    if (soft) s = SoftHlsl(std::move(s), soft == 2);
+    if (kind == GlowKind::Fire) return s;
+    size_t at = s.find("float4 outc = ");
+    bool fits = at != std::string::npos && (at = s.find('\n', at)) != std::string::npos;  // after the fog too
+    const char* fade = kind == GlowKind::Glow ? "outc *= ext.w * (1 - smoothstep(0.2, 0.66, length(i.tc0.xy / i.tc0.w * 2 - 1)));\n"
+                                              : "outc *= 1 - smoothstep(0.15, 0.95, length(i.tc0.xy / i.tc0.w * 2 - 1));\n";
+    if (fits) s.insert(at + 1, fade);
+    if (kind != GlowKind::Glow) return s;
+    size_t face = s.find("bool front : SV_IsFrontFace");
+    size_t open = face == std::string::npos ? face : s.find('\n', face);
+    fits = fits && open != std::string::npos;
+    if (fits) {
+        s.insert(open + 1, "    glow_depth = min(i.pos.z / 0.67, 1);\n");
+        s.insert(face + std::strlen("bool front : SV_IsFrontFace"), ", out float glow_depth : SV_Depth");
+    }
+    if (!fits) LOGE("renderer: a pixel shader no longer fits GlowPixelHlsl");
+    return s;
+}
+
 std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
     std::string src = WideTargetShift(PixelHlsl(pk));
     if (sh.film) src = FilmHlsl(std::move(src));
@@ -719,13 +877,16 @@ std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
     if (sh.lens) src = glass::LensPixelHlsl(std::move(src), sh.lens);
     if (sh.sky) src = sky::PixelHlsl(std::move(src), sh.sky);
     if (sh.lights) src = lights::PixelHlsl(std::move(src));
-    return ScenePixelHlsl(std::move(src), sh.output);
+    if (sh.fade) src = FadeHlsl(std::move(src), sh.fade);
+    src = ScenePixelHlsl(std::move(src), sh.output);
+    return sh.glow != GlowKind::None ? GlowPixelHlsl(std::move(src), sh.glow, sh.soft) : src;
 }
 
 uint64_t PixelShaderKey(const PixelKey& pk, const DrawShaders& sh) {
     return Hash(&pk, sizeof(pk)) ^ kSceneOutputSalt * uint64_t(sh.output) ^ (sh.film ? kFilmSalt : 0) ^
            kGoldSalt * sh.metal ^ (sh.glass ? kGlassSalt : 0) ^ sh.lens * kLensSalt ^
-           sh.paint * kPaintSalt ^ sh.sky * kSkySalt ^ (sh.lights ? kLightsSalt : 0);
+           sh.paint * kPaintSalt ^ sh.sky * kSkySalt ^ (sh.lights ? kLightsSalt : 0) ^ sh.fade * kFadeSalt ^
+           kGlowSalt * (uint64_t(sh.glow) + 4 * uint64_t(sh.soft));
 }
 
 std::string InsertReversedClip(std::string s) {
@@ -810,8 +971,12 @@ void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_
     k.spass = kStencilReplace;
 }
 
-uint32_t MarkRef(bool character, bool casts, uint32_t surface) {
+uint32_t MarkRef(bool character, uint32_t object, uint32_t surface) {
     if (surface == uint32_t(surfaces::Kind::LakeIce)) surface = uint32_t(surfaces::Kind::Ice);
+    // snow on what moves, as The Exchange's truck with the ground's own picture on its roof: the glints and prints lie
+    // still in the world, and would swim over it
+    if ((object & kMovingObject) && surface == uint32_t(surfaces::Kind::Snow)) surface = 0;
+    bool casts = object & kCastingObject;
     if (surface > uint32_t(surfaces::Kind::Metal)) surface = 0;  // no bits for these
     uint32_t mark = character ? kAoCharacterBit : (surface << kSurfaceShift) & kSurfaceBits;
     return casts ? mark | kCastsBit : mark;
@@ -827,7 +992,7 @@ bool WeakGpu(const DXGI_ADAPTER_DESC1& d) {
 }
 
 const std::string& AoHlsl(bool ms) {
-    static const std::string one = std::string(kAoHlsl) + kSurfaceHlsl + kHazeHlsl + kVisorHlsl + kIceHlsl;
+    static const std::string one = std::string(kAoHlsl) + kSurfaceHlsl + kHazeHlsl + kVisorHlsl + kIceHlsl + kParticlesHlsl;
     static const std::string many = "#define MS 1\n" + one;
     return ms ? many : one;
 }
@@ -943,6 +1108,7 @@ void FillCombinerConstants(const State& s, DrawConstants& c) {
 // ReversedClip's ext: x the w buffer's scale (0 for a z buffer), y its far w, z the polygon offset in units of the
 // clip w for a w buffer, of depth for a z buffer
 void FillDepthConstants(const State& s, const DrawShaders& sh, const PsoKey& k, DrawConstants& c) {
+    c.ext[3] = sh.glow == GlowKind::Glow ? GlowBrightness() : 0;  // GlowPixelHlsl
     bool offset = OffsetsPolygons(s, Topology(k.topo));
     float units = offset ? Bits(SimpleState(s, kMDepthOffset)) : 0;
     if (s.rs[kRsZEnable] != kZUseW) {
@@ -1641,5 +1807,154 @@ std::unique_ptr<Backend> CreateRenderer(app::Renderer setting) {
         default: return CreateBackend();
     }
 }
+
+namespace {
+
+constexpr uint32_t kDxt1 = 0x0C;
+constexpr uint32_t kBlendOne = 1;  // D3DBLEND_ONE
+// the game's explosion sprites, by their size and their level 0's bytes; where their bytes are, 0 while not loaded
+struct Sprite {
+    GlowKind kind;
+    uint32_t side;
+    uint64_t hash;
+    uint32_t at;
+};
+Sprite g_sprites[] = {
+    {GlowKind::Glow, 32, 0x98333F6ECC5D997Full, 0},
+    {GlowKind::Flash, 64, 0xBE66418F8ED28C10ull, 0},
+    // a puff of fire, then the fire's frames
+    {GlowKind::Fire, 64, 0xD375E77B5AA6BAC7ull, 0},
+    {GlowKind::Fire, 64, 0xC910E992A7A0D59Eull, 0},
+    {GlowKind::Fire, 64, 0xB0B749EEE97B66FEull, 0},
+    {GlowKind::Fire, 64, 0x2FD717E566476AE4ull, 0},
+    {GlowKind::Fire, 64, 0xB6E8760F4E211927ull, 0},
+    {GlowKind::Fire, 64, 0xD053293AD54DB91Bull, 0},
+    {GlowKind::Fire, 64, 0xFFD353FD649039EEull, 0},
+    {GlowKind::Fire, 64, 0xA28F70E232DB66FAull, 0},
+    {GlowKind::Fire, 64, 0xA33367CF1BC533BBull, 0},
+    {GlowKind::Fire, 64, 0xF764522A2CD4D054ull, 0},
+    {GlowKind::Fire, 64, 0x94DE1738B5C9F14Bull, 0},
+    {GlowKind::Fire, 64, 0xAD97DE718C7F63A7ull, 0},
+    {GlowKind::Fire, 64, 0x694F80C70CB2AEABull, 0},
+    {GlowKind::Fire, 64, 0x7F1465358BAB4640ull, 0},
+    {GlowKind::Fire, 64, 0xB784E98EFC9034F3ull, 0},
+    {GlowKind::Fire, 64, 0x4416C76BA1761937ull, 0},
+    {GlowKind::Fire, 64, 0xA5636B84219E32E9ull, 0},
+    {GlowKind::Fire, 64, 0xF3772727D3A98EE3ull, 0},
+};
+// the game draws its glow as bright as it is for its whole life, then not at all: it is drawn up over kGlowRise
+// seconds and down to nothing by kGlowLife, about when the game drops it. Each explosion's on its own: its big glow
+// stays where it started while it grows, a new one elsewhere is another explosion's. The small puffs drawn with the
+// same picture go up and down with the nearest big glow on the screen.
+constexpr float kGlowRise = 0.08f, kGlowLife = 0.7f;
+constexpr auto kGlowGap = std::chrono::milliseconds(150);
+constexpr float kBigGlow = 0.4f;    // across, over its distance (clip w): the big glow some 1.2 to 2, a puff 0.03 to 0.06
+constexpr float kSameGlow = 0.2f;  // how far one big glow moves on the screen (NDC) from one draw to the next at most,
+                                   // as the camera turns; two explosions nearer than that share a clock
+struct Glowing {
+    float x, y;  // its middle on the screen, NDC
+    std::chrono::steady_clock::time_point start, last;
+};
+std::vector<Glowing> g_glowing;
+float g_glow_now = 1;  // the last GlowDraw's
+
+// the middle of a draw's positions (register 0) and half its widest side; false when they cannot be read
+bool Middle(const Assembled& a, float (&at)[3], float& size) {
+    constexpr uint32_t kMostVertices = 64;
+    if (!(a.regs & 1) || !a.vertex_count || a.vertex_count > kMostVertices) return false;
+    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+    auto take = [&](const float* v, int n) {
+        for (int k = 0; k < 3; k++) {
+            float x = k < n ? v[k] : 0;
+            lo[k] = std::min(lo[k], x), hi[k] = std::max(hi[k], x);
+        }
+    };
+    if (!a.vertices.empty()) {
+        size_t step = size_t(std::popcount(a.regs)) * 4;  // register 0 first
+        if (a.vertices.size() < step * a.vertex_count) return false;
+        for (uint32_t v = 0; v < a.vertex_count; v++) take(&a.vertices[v * step], 3);
+    } else {
+        const VertexElement& e = a.elements[0];
+        int n = e.format == DXGI_FORMAT_R32G32_FLOAT ? 2 : e.format == DXGI_FORMAT_R32G32B32_FLOAT || e.format == DXGI_FORMAT_R32G32B32A32_FLOAT ? 3 : 0;
+        const VertexBuffer& vb = a.buffers[e.buffer];
+        if (!n || !vb.src || !vb.stride || uint64_t(a.vertex_count) * vb.stride > vb.bytes) return false;
+        for (uint32_t v = 0; v < a.vertex_count; v++) {
+            float p[3];
+            std::memcpy(p, vb.src + size_t(v) * vb.stride + e.offset, size_t(n) * sizeof(float));
+            take(p, n);
+        }
+    }
+    size = 0;
+    for (int k = 0; k < 3; k++) at[k] = (lo[k] + hi[k]) / 2, size = std::max(size, (hi[k] - lo[k]) / 2);
+    return std::isfinite(size);
+}
+
+float Brightness(float t) {
+    float rise = std::clamp(t / kGlowRise, 0.0f, 1.0f);
+    float fall = std::clamp((t - kGlowRise) / (kGlowLife - kGlowRise), 0.0f, 1.0f);
+    rise = rise * rise * (3 - 2 * rise);
+    return rise * (1 - fall * fall * (3 - 2 * fall));
+}
+
+}  // namespace
+
+void NoteGlow(const TextureDesc& d, const uint8_t* guest) {
+    bool square = d.width == d.height && !d.cube && guest;
+    uint64_t hash = 0;
+    for (Sprite& sprite : g_sprites) {
+        if (square && d.width == sprite.side) {
+            if (!hash) hash = Hash(guest, LevelSize(d, 0));
+            if (hash == sprite.hash) {
+                sprite.at = d.data;
+                continue;
+            }
+        }
+        if (d.data == sprite.at) sprite.at = 0;
+    }
+}
+
+GlowKind GlowDraw(const State& s, const Assembled& a) {
+    if (!s.textures[0] || !SimpleState(s, kMBlendEnable) || SimpleState(s, kMDestBlend) != kBlendOne) return GlowKind::None;
+    TextureDesc d;
+    if (!Describe(s.textures[0], d)) return GlowKind::None;
+    auto it = std::ranges::find(g_sprites, d.data, &Sprite::at);
+    if (it == std::end(g_sprites)) return GlowKind::None;
+    // the fire is left as it is unless the backend can give it the depth (soft)
+    bool open = !s.textures[kSoftStage] && s.rs[kRsZEnable] && !SimpleState(s, kMZWriteEnable);
+    if (it->kind == GlowKind::Fire && !open) return GlowKind::None;
+    if (it->kind == GlowKind::Glow) {
+        auto now = std::chrono::steady_clock::now();
+        std::erase_if(g_glowing, [&](const Glowing& g) { return now - g.last > kGlowGap; });
+        // the game's quads are made round 0 and put in place by its program's c0 to c3 (s.vsc from 96), the model to
+        // clip space. Unread, all are one big glow at the middle, as when one clock served them all.
+        float at[3] = {}, size = 0, x = 0, y = 0;
+        bool big = true;
+        if (Middle(a, at, size) && (s.vs_handle & 1) && s.vs && !s.vs->program.empty()) {
+            auto clip = [&](int r) {
+                const auto& c = s.vsc[96 + size_t(r)];
+                return c[0] * at[0] + c[1] * at[1] + c[2] * at[2] + c[3];
+            };
+            float w = clip(3);
+            if (w > 1e-6f) {
+                x = clip(0) / w, y = clip(1) / w;
+                big = size * std::hypot(s.vsc[96][0], s.vsc[96][1], s.vsc[96][2]) / w > kBigGlow;
+            }
+        }
+        Glowing* closest = nullptr;
+        float best = 0;
+        for (Glowing& g : g_glowing) {
+            float d = std::hypot(x - g.x, y - g.y);
+            if (!closest || d < best) closest = &g, best = d;
+        }
+        if (big) {
+            if (!closest || best > kSameGlow) closest = &g_glowing.emplace_back(Glowing{x, y, now, now});
+            closest->x = x, closest->y = y, closest->last = now;
+        }
+        g_glow_now = closest ? Brightness(std::chrono::duration<float>(now - closest->start).count()) : 0;
+    }
+    return it->kind;
+}
+
+float GlowBrightness() { return g_glow_now; }
 
 }  // namespace gpu

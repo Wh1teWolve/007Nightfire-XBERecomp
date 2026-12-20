@@ -31,6 +31,10 @@ constexpr uint32_t kRanks = kMemory + 0xB80;     // the results page's: score an
 constexpr uint32_t kThings = 0x260078, kThingSize = 0x58, kThingCount = 64, kGameWaits = 0x3C;
 constexpr uint32_t kWaits = kMemory + 0x9200, kWaitsSize = kComputers * 4;
 
+// what the radar shows (0x9DA80): an entry of 0x14 for each other player and objective; the game's has room for 22
+constexpr uint32_t kGameRadarList = 0x263220, kGameRadarListEnd = 0x2633D8, kRadarEntry = 0x14, kRadarEntries = 64;
+constexpr uint32_t kRadarList = kMemory + 0xA200;
+
 constexpr uint32_t kGameBrainSize = 0x768;
 constexpr uint32_t kBrains = kMemory + 0x1000;
 constexpr uint32_t kSights = kGameBrainSize;  // in a brain, 16 bytes for each slot; the game's are at 0x88, room for ten
@@ -43,6 +47,7 @@ constexpr uint32_t kSetup = kMemory + 0xC80, kSetupSize = 0x12, kSetupCharacter 
 static_assert(kRecords + kAll * kSize <= kScores && kScores + kAll * kSize <= kAims);
 static_assert(kAims + kAll * 4 <= kAimsSeen && kAimsSeen + kAll <= kRanks && kRanks + kAll * 8 <= kMates);
 static_assert(kMates + kAll * 4 <= kSetup && kSetup + kComputers * kSetupSize <= kBrains);
-static_assert(kBrains + kComputers * kBrainSize <= kWaits && kWaits + kThingCount * kWaitsSize <= kMemory + kMemorySize);
+static_assert(kBrains + kComputers * kBrainSize <= kWaits && kWaits + kThingCount * kWaitsSize <= kRadarList);
+static_assert(kRadarList + kRadarEntries * kRadarEntry <= kMemory + kMemorySize);
 
 }  // namespace match_slots

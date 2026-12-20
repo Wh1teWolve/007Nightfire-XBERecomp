@@ -12,12 +12,15 @@
 #include "game/bots_screen.h"
 #include "game/cheats_screen.h"
 #include "game/code_page.h"
+#include "game/dossier.h"
 #include "game/driving_start.h"
 #include "game/intros.h"
 #include "game/lan_screen.h"
+#include "game/match_music.h"
 #include "game/main_menu.h"
 #include "game/name_entry.h"
 #include "game/options_label.h"
+#include "game/prompts.h"
 #include "game/weapon_sets.h"
 #include "xdk/hle.h"
 
@@ -80,6 +83,7 @@ constexpr uint32_t kPlaySound = 0x730F0;  // (sound)
 constexpr uint32_t kSoundLower = 3;
 constexpr uint32_t kSoundHigher = 4;
 constexpr uint32_t kValueChanged = 0x49;
+constexpr int kTrackInset = 16;  // its arrows' room at each end of a bar with no text along it
 // A carousel shows its value as five texts of one id, subs 0 to 4 the index -2 to +2, sub 2 in the band (0x7F680).
 constexpr uint32_t kCarouselTexts = 5;
 constexpr uint32_t kBand = 2;
@@ -89,6 +93,7 @@ constexpr uint32_t kPlayer1Actions = 0x1FE6E4;
 constexpr uint32_t kPlayer1States = 0x1FE7D4;
 constexpr uint32_t kPlayerBlock = 0x158;  // the other players' follow
 constexpr uint32_t kAccept = 31;
+constexpr uint32_t kMenuLeft = 28, kMenuRight = 29;
 constexpr uint8_t kHeldPressed = 1 | 4;
 // view 7 draws the menus; on a widescreen output hud.cpp draws its sprites at 4:3 around its middle
 constexpr uint32_t kMenuView = 0x1F661C + 7 * 4;
@@ -128,11 +133,16 @@ uint8_t TypeOf(uint32_t w) { return G<uint8_t>(w + kType); }
 
 bool CarouselRow(uint32_t page, uint32_t text) {
     if (TypeOf(text) != kText || R32(text + kSub) >= kCarouselTexts) return false;
+    // five texts of one id are not enough: the AV page's title, legend, logo and its two bars' fills share theirs
     uint32_t count = 0;
+    uint32_t subs = 0;
     int n = 0;
-    for (uint32_t w = FirstWidget(page); w && n < kMaxWidgets; w = R32(w), n++)
-        count += TypeOf(w) == kText && R32(w + kId) == R32(text + kId);
-    return count == kCarouselTexts;
+    for (uint32_t w = FirstWidget(page); w && n < kMaxWidgets; w = R32(w), n++) {
+        if (TypeOf(w) != kText || R32(w + kId) != R32(text + kId)) continue;
+        count++;
+        if (R32(w + kSub) < kCarouselTexts) subs |= 1u << R32(w + kSub);
+    }
+    return count == kCarouselTexts && subs == (1u << kCarouselTexts) - 1;
 }
 
 // the value a carousel shows: the focus, else the page's first selectable value
@@ -195,6 +205,50 @@ uint32_t CarouselRowAt(uint32_t page, int px, int py) {
         best_off = off;
     }
     return best;
+}
+
+// the shown value whose bar is around the point (page pixels)
+uint32_t ValueAt(uint32_t page, int px, int py) {
+    int n = 0;
+    for (uint32_t w = FirstWidget(page); w && n < kMaxWidgets; w = R32(w), n++)
+        if (TypeOf(w) == kValue && !G<uint8_t>(w + kFlags) && RectOf(w).Around(px, py)) return w;
+    return 0;
+}
+
+// the part of a value's bar between its arrows (page pixels): the text drawn along it, else the bar less its ends
+Rect TrackOf(uint32_t page, uint32_t value) {
+    Rect v = RectOf(value);
+    int n = 0;
+    for (uint32_t w = FirstWidget(page); w && n < kMaxWidgets; w = R32(w), n++) {
+        Rect r = RectOf(w);
+        if (TypeOf(w) == kText && r.w > 0 && r.y == v.y && r.x > v.x && r.x + r.w < v.x + v.w) return r;
+    }
+    return {v.x + kTrackInset, v.y, v.w - 2 * kTrackInset, v.h};
+}
+
+// a value set from a point along its track, the nearest step
+void SetFrom(X86Context& ctx, uint32_t page, uint32_t value, int px) {
+    Rect t = TrackOf(page, value);
+    int lo = int(R32(value + kValueMin));
+    int hi = int(R32(value + kValueMax));
+    if (hi <= lo || t.w <= 1) return;
+    float share = std::clamp(float(px - t.x) / float(t.w - 1), 0.0f, 1.0f);
+    int to = lo + int(std::lround(share * float(hi - lo)));
+    Step(ctx, value, to - int(R32(value + kValueNow)));
+}
+
+// the name of a value's row (a text of its id) when the widget is the value or that name; 0 for any other widget
+uint32_t SliderName(uint32_t page, uint32_t w) {
+    if (TypeOf(w) != kValue && TypeOf(w) != kText) return 0;
+    uint32_t name = 0;
+    bool value = false;
+    int n = 0;
+    for (uint32_t o = FirstWidget(page); o && n < kMaxWidgets; o = R32(o), n++) {
+        if (R32(o + kId) != R32(w + kId) || (G<uint8_t>(o + kFlags) & 1)) continue;  // names are not selectable
+        if (TypeOf(o) == kValue) value = true;
+        else if (TypeOf(o) == kText && !name) name = o;
+    }
+    return value ? name : 0;
 }
 
 // one frame of an action, as if the keyboard's player pressed it; the page's widgets read it next
@@ -261,6 +315,13 @@ void MoveCursor(uint32_t record, int x, int y) {
     G<int16_t>(cursor + kCursorY) = int16_t(y);
 }
 
+// the menu's cursor onto the middle of a widget (page pixels from the page's rect)
+void RestOn(uint32_t record, Rect page, uint32_t w) {
+    if (!w) return;
+    Rect r = RectOf(w);
+    MoveCursor(record, page.x + r.x + r.w / 2, page.y + r.y + r.h / 2);
+}
+
 float ViewTop() {
     uint32_t view = R32(kMenuView);
     return view ? G<float>(view + kViewTop) : 0.0f;
@@ -283,13 +344,65 @@ bool MousePoint(int& x, int& y) {
     return true;
 }
 
+// The Join Game pages' agent boxes, one a player by the widgets' sub: a choice row (type 9) between arrows under a
+// picture, as Choose Codename has them on the first and Choose Character and Health Handicap on the one after the map. Neither takes the pointer, so a click on an arrow is that player's left or right,
+// and one on the row or the picture its Enter.
+bool PointAtAgentBox(uint32_t page, int px, int py, bool click) {
+    constexpr uint32_t kJoinGame = 0x40000019, kAfterMap = 0x40000051, kPicture = 0x100001A0;
+    constexpr int kArrow = 26, kReach = 5;
+    if (!click || (R32(page + kId) != kJoinGame && R32(page + kId) != kAfterMap)) return false;
+    int n = 0;
+    for (uint32_t w = FirstWidget(page); w && n < kMaxWidgets; w = R32(w), n++) {
+        if (G<uint8_t>(w + kFlags) & 1) continue;  // hidden: a box whose player has not joined
+        Rect r = RectOf(w);
+        int player = int(R32(w + kSub));
+        if (player >= int(kRecordCount) - 1) continue;
+        if (TypeOf(w) == kText && R32(w + kId) == kPicture && r.Around(px, py)) {
+            Tap(kAccept, player);
+            return true;
+        }
+        if (TypeOf(w) != kChoiceRow) continue;
+        if (py < r.y - kReach || py > r.y + r.h + kReach || px < r.x - kReach || px > r.x + r.w + kReach) continue;
+        Tap(px < r.x + kArrow ? kMenuLeft : px > r.x + r.w - kArrow ? kMenuRight : kAccept, player);
+        return true;
+    }
+    return false;
+}
+
+// A click on a legend's part is a press of its button, as its key gives it (prompts.cpp has the parts); the arrows'
+// parts only tell how to move.
+bool PointAtLegend(X86Context& ctx, uint32_t page, int px, int py, bool click) {
+    constexpr uint32_t kStart = 30, kMenuY = 32, kMenuX = 33, kBack = 34;
+    if (!click) return false;
+    int n = 0;
+    for (uint32_t w = FirstWidget(page); w && n < kMaxWidgets; w = R32(w), n++) {
+        if (TypeOf(w) != kText || (G<uint8_t>(w + kFlags) & 1) || !RectOf(w).Around(px, py)) continue;
+        uint32_t action = 0;
+        switch (game::LegendButtonAt(ctx, w, px)) {
+            case 'A': action = kAccept; break;
+            case 'B': action = kBack; break;
+            case 'X': action = kMenuX; break;
+            case 'Y': action = kMenuY; break;
+            case 'S': action = kStart; break;
+            default: continue;
+        }
+        input::PressMenuAction(action);
+        return true;
+    }
+    return false;
+}
+
 void Point(X86Context& ctx, uint32_t record, uint32_t page) {
     static int last_x = INT_MIN;
     static int last_y = INT_MIN;
     static bool was_down = false;
     static int last_sub = -1;  // the carousel row the pointer came onto, -1 off the carousel
     static uint32_t last_page = 0;
-    if (page != last_page) last_sub = -1;
+    static uint32_t drag = 0;  // the value whose bar the button was pressed on, while it is held
+    if (page != last_page) {
+        last_sub = -1;
+        drag = 0;
+    }
     last_page = page;
     int x;
     int y;
@@ -301,6 +414,7 @@ void Point(X86Context& ctx, uint32_t record, uint32_t page) {
     if (!shown) {
         last_x = INT_MIN;
         last_sub = -1;
+        game::DossierPointerGone();
         return;
     }
     bool moved = x != last_x || y != last_y;
@@ -309,11 +423,40 @@ void Point(X86Context& ctx, uint32_t record, uint32_t page) {
     Rect p = RectOf(page);
     int px = x - p.x;
     int py = y - p.y;
-    if (game::PointAtAchievementsBar(ctx, page, px, py, down, click)) return;
+    if (int step = game::PointAtDossier(page, px, py)) {
+        if (click) Tap(step < 0 ? kMenuLeft : kMenuRight);
+        return;
+    }
+    if (game::PointAtAchievements(ctx, page, px, py, down, click)) return;
+    if (PointAtLegend(ctx, page, px, py, click)) return;
     if (game::PointAtCheatsBar(ctx, page, px, py, down, click)) return;
+    if (game::PointAtMusicBar(ctx, page, px, py, down, click)) return;
     if (game::PointAtLanOption(ctx, page, px, py, down, click)) return;
     if (game::PointAtBotArrows(ctx, page, px, py, click)) return;
     if (game::PointAtDrivingArrows(ctx, page, px, py, click)) return;
+    if (game::PointAtLoadouts(ctx, page, px, py, click)) return;
+    if (PointAtAgentBox(page, px, py, click)) return;
+    // A value's bar changes only under the button: a click on an arrow steps it, a click or a drag on its track sets
+    // it from the point, held from where the drag began wherever the pointer goes. Passing over the row only focuses
+    // it (below), as Left and Right step it then.
+    if (click) {
+        uint32_t bar = ValueAt(page, px, py);
+        drag = bar && SliderName(page, bar) ? bar : 0;
+        if (drag) {
+            RestOn(record, p, SliderName(page, drag));
+            Rect t = TrackOf(page, drag);
+            if (px < t.x || px >= t.x + t.w) {
+                Step(ctx, drag, px < t.x ? -1 : 1);
+                drag = 0;
+                return;
+            }
+        }
+    }
+    if (drag && !down) drag = 0;
+    if (drag) {
+        if (moved || click) SetFrom(ctx, page, drag, px);
+        return;
+    }
     if (!moved && !click) return;
     // Coming onto a carousel row brings the item it shows then into the band; the pointer stays. A click accepts the
     // band's.
@@ -328,7 +471,9 @@ void Point(X86Context& ctx, uint32_t record, uint32_t page) {
     }
     last_sub = -1;
     if (game::PointAtOptionsLabel(ctx, page, px, py, click)) return;
-    uint32_t w = WidgetAt(page, px, py);
+    // a value's bar is drawn with texts over it, smaller than it, that the pick would take instead
+    uint32_t bar = ValueAt(page, px, py);
+    uint32_t w = bar ? bar : WidgetAt(page, px, py);
     if (!w) return;
     uint32_t focus = R32(page + kPageFocus);
     // a pause tab shows its page on a click, not as the pointer passes over it
@@ -337,6 +482,10 @@ void Point(X86Context& ctx, uint32_t record, uint32_t page) {
         return;
     }
     uint8_t type = TypeOf(w);
+    if (uint32_t name = SliderName(page, w)) {
+        RestOn(record, p, name);
+        return;
+    }
     // widgets of one id all take input while any of them is focused; focusing a list of the focus's id would tell the
     // page to show that list alone (the pause hides its tabs' content then)
     bool shared = focus && R32(w + kId) == R32(focus + kId);
@@ -345,6 +494,8 @@ void Point(X86Context& ctx, uint32_t record, uint32_t page) {
     } else if (w != focus && !(shared && type != kButton && type != kText)) {
         MoveCursor(record, x, y);
     }
+    // a bots' row with a value is only selected by a click: Enter on it goes back from the page, its arrows change it
+    if (type == kList && game::BotRowValued(w, game::BotRowAt(w, py))) return;
     if (click && Accepts(type)) Tap(kAccept);
 }
 
@@ -366,10 +517,13 @@ X86_FUNC(sub_00095A80) {
     }
     __imp__sub_00095A80(ctx, base);
     if (current) game::UpdateCheatsScreen(ctx, record, input);
+    if (current && R32(record + kRecordPage) == page) game::UpdateMatchMusic(ctx, record, input);
     if (current) game::UpdateBotsScreen(ctx, record, input);
     if (current) game::UpdateCodePage(ctx, record);
     if (current && R32(record + kRecordPage) == page) game::UpdateWeaponSetKeys(ctx, record, page, input);
+    else if (current) game::LeaveWeaponSetPage(page);  // gone with the page, not after it
     if (current) game::UpdateDrivingStart(ctx, record, input);
+    if (current && R32(record + kRecordPage) == page) game::UpdateDossierPages(ctx, record, page);
     if (!input || !current) return;
     game::UpdateLanScreen(ctx, record);
 }

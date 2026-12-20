@@ -11,6 +11,8 @@
 #include "common/screenshot.h"
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
+#include "game/knife.h"
+#include "game/knife_slash.h"
 #include "game/lan_match.h"
 #include "game/match_stats.h"
 #include "game/pc_guns.h"
@@ -294,12 +296,16 @@ static void SawHit(uint32_t character, uint32_t round) {
 // a hit's damage, cdecl (who: an object and its data, hit, scale)
 X86_EXTERN_FUNC(__imp__sub_0003D900);
 X86_FUNC(sub_0003D900) {
-    constexpr uint32_t kHitRound = 0x4C;
+    constexpr uint32_t kHitRound = 0x4C, kHitDamage = 0x08;
     uint32_t who = R32(ctx.esp + 4);
     uint32_t hit = R32(ctx.esp + 8);
     uint32_t round = hit ? R32(hit + kHitRound) : 0;
     if (who && !game::LanMayHurt(R32(who), round)) return kernel::Return(ctx, 0, 0);
     if (who && round) SawHit(R32(who), round);
+    if (hit && game::KnifeRound(round)) {
+        G<float>(hit + kHitDamage) = game::kKnifeKills;
+        if (who && R32(round + kObjectData)) game::KnifeSlashed(R32(R32(round + kObjectData) + kShooter), R32(who));
+    }
     __imp__sub_0003D900(ctx, base);
 }
 

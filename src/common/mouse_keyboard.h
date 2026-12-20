@@ -37,10 +37,18 @@ std::string TakeTyped();  // the characters typed since the last call, Backspace
 
 // the game's own menus
 void SetMenu(bool menu);  // game thread, each frame: a menu is up
+bool InMenu();            // a game menu is up, the pause among them
 bool CursorShown();       // in a menu with the keyboard or mouse used last
 // the cursor in the shown frame, 0 to 1 across and down; false while it is not shown
 bool Cursor(float& x, float& y);
 bool LeftButton();  // held in the game window
+// game thread: a frame of the menu action with that value as the keys give it, from the next frame on (a click on a
+// legend's button). The menus read back before a page's update, so a press made in it would come too late.
+void PressMenuAction(uint32_t value);
+// game thread, each frame a menu page scrolls by the wheel itself: the notches since the last call, up more than 0.
+// Meanwhile they move no menu up or down.
+int TakeMenuWheel();
+void TurnMenuWheel(int notches);  // window thread: the wheel turned over a menu, as the raw input has it
 // the keys bound to the action with this id are held and the game has the input
 bool Held(std::string_view id);
 bool KeyHeld(int vk);  // the same of a key, whatever it is bound to

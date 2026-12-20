@@ -6,6 +6,7 @@
 #include "common/achievements.h"
 #include "common/guest_call.h"
 #include "common/translations.h"
+#include "game/achievements_screen.h"
 #include "game/frame_draw.h"
 #include "game/menu_images.h"
 #include "game/panel_art.h"
@@ -45,7 +46,7 @@ bool game::UnlockNoticeUp() { return UnlockToShow(g_unlock); }
 void game::DrawUnlockNotice(X86Context& ctx) {
     const Unlock& u = g_unlock;
     if (u.fresh) {
-        LoadMenuImages(ctx, {u.image});
+        LoadMenuImages(ctx, {u.image, kRing});
         uint32_t sound = kernel::R32(kLevel) == kMenusLevel ? kMenuSound : kRewardSound;
         kernel::CallGuest(ctx, kPlaySound, {sound, Bits(kFullVolume), 0, 0});
     }
@@ -53,7 +54,7 @@ void game::DrawUnlockNotice(X86Context& ctx) {
     uint32_t alpha = uint32_t(shown * 255.0f);
     float x = frame::Width() - (kNoticeWide + kMargin) * shown, y = kTop;
     frame::Picture(ctx, NoticePanel(), x, y, kNoticeWide, kNoticeTall, shown);
-    frame::Picture(ctx, MenuImage(u.image), x + kPictureX, y + kPictureY, kPicture, kPicture, shown);
+    frame::Picture(ctx, AchievementImage(u.image), x + kPictureX, y + kPictureY, kPicture, kPicture, shown);
     std::string points = std::to_string(u.points) + " " + GameText("points");
     frame::Text(ctx, GameText("ACHIEVEMENT UNLOCKED"), x + kTextX, y + 14.5f, 10, kHeading | alpha, frame::kNoShadow,
                 kTextWidth);

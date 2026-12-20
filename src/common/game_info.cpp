@@ -27,6 +27,7 @@
 #include "common/photo_mode.h"
 #include "common/resources.h"
 #include "common/save_state.h"
+#include "common/saved_loadouts.h"
 #include "common/screenshot.h"
 #include "core/input.h"
 #include "image_symbols.h"
@@ -73,14 +74,17 @@ bool PanelKeyDown(uint32_t msg, uintptr_t key, intptr_t lp, intptr_t* result) {
         return Take(result);
     }
     bool alt = lp & kAltHeld;  // Alt+F4 closes the game
-    if (first_press && !alt && !app::MenuOpen() && input::QuickSaveKey(int(key))) {
+    // in play only: in the game's menus, the pause's too, the keys do nothing (the pause has its own lines for them)
+    bool in_play = !app::MenuOpen() && !input::InMenu();
+    if (first_press && !alt && in_play && input::QuickSaveKey(int(key))) {
         RequestSave();
         return Take(result);
     }
-    if (first_press && !alt && !app::MenuOpen() && input::QuickLoadKey(int(key))) {
+    if (first_press && !alt && in_play && input::QuickLoadKey(int(key))) {
         RequestLoad();
         return Take(result);
     }
+    if (first_press && !app::MenuOpen() && key == VK_NUMPAD9) game::Opt().xray_presses++;
     if (first_press && !app::MenuOpen() && input::TexturesKey(int(key))) {
         app::ToggleHdTextures();
         return Take(result);
@@ -319,6 +323,7 @@ void Load(const void* table) {
     o.pad_dead_zone = zone > 0.0f ? std::clamp(zone, kMinDeadZone, 1.0f) : 0.0f;
     o.vibration_strength = std::clamp(o.vibration_strength, kMinVibration, kMaxVibration);
     o.monitor = t["monitor"].value_or(o.monitor);
+    o.match_song = t["match_song"].value_or(o.match_song);
     o.lan_address = t["lan_address"].value_or(o.lan_address);
     o.online_server = t["online_server"].value_or(o.online_server);
     o.hide_address = t["hide_address"].value_or(o.hide_address);
@@ -336,6 +341,8 @@ void Load(const void* table) {
     LoadPlayers(t, o.players);
     g_fps_cap_saved = t.contains("fps_cap");
     g_aniso_saved = t.contains("anisotropic_filtering");
+    // files saved while they were off by default have them all false: on, unless the menu turned them off
+    if (!o.surfaces_chosen) SetGroup(kSurfaces, true);
     EvenGroups();
 }
 
@@ -353,6 +360,7 @@ void Save(void* table) {
     t.insert("gyro_sensitivity", double(Opt().gyro.sensitivity));
     t.insert("pad_dead_zone", double(Opt().pad_dead_zone));
     t.insert("monitor", Opt().monitor);
+    t.insert("match_song", Opt().match_song);
     t.insert("lan_address", Opt().lan_address);
     t.insert("online_server", Opt().online_server);
     t.insert("hide_address", Opt().hide_address);
@@ -375,6 +383,11 @@ void Save(void* table) {
 Options& Opt() {
     static Options o;
     return o;
+}
+
+std::vector<uint32_t>& SavedLoadouts() {
+    static std::vector<uint32_t> saved = {0, 0};
+    return saved;
 }
 
 bool ControllerPlugged(int slot) { return slot >= 0 && slot < kPlayers && RawPad(slot).connected; }
@@ -419,8 +432,6 @@ const app::GameInfo app::kGame = {
                 {"feet_on_ground", &game::Opt().feet_on_ground, nullptr},
                 {"hit_sound", &game::Opt().hit_sound, nullptr},
                 {"pc_characters", &game::Opt().pc_characters, nullptr},
-                {"xray_skeletons", &game::Opt().xray_skeletons, nullptr},
-                {"xray_filter", &game::Opt().xray_filter, nullptr},
                 {"language", nullptr, &game::Opt().language},
                 {"mouse_static_aim", &game::Opt().mouse_static_aim, nullptr},
                 {"pad_static_aim", &game::Opt().pad_static_aim, nullptr},
@@ -430,11 +441,8 @@ const app::GameInfo app::kGame = {
                 {"fov", nullptr, &game::Opt().fov},
                 {"viewmodel_fov", nullptr, &game::Opt().viewmodel_fov},
                 {"crosshair_type", nullptr, &game::Opt().crosshair_type},
-                {"tight_movement", &game::Opt().tight_movement, nullptr},
-                {"sharp_movies", &game::Opt().sharp_movies, nullptr},
                 {"sharp_muzzle_flashes", &game::Opt().sharp_flashes, nullptr},
                 {"hd_textures", &game::Opt().hd_textures, nullptr},
-                {"sharp_text_and_hud", &game::Opt().sharp_art, nullptr},
                 {"xbox_button_pictures", &game::Opt().xbox_buttons, nullptr},
                 {"crosshair_colour", nullptr, &game::Opt().crosshair_colour},
                 {"crosshair_size", nullptr, &game::Opt().crosshair_size},
@@ -450,6 +458,7 @@ const app::GameInfo app::kGame = {
                 {"radar_colour", nullptr, &game::Opt().radar_colour},
                 {"radar_size", nullptr, &game::Opt().radar_size},
                 {"radar_dots", nullptr, &game::Opt().radar_dots},
+                {"radar_left", nullptr, &game::Opt().radar_left},
                 {"text_chat", nullptr, &game::Opt().text_chat},
                 {"sharp_pickups", &game::Opt().sharp_pickups, nullptr},
                 {"sharp_subtitles", &game::Opt().sharp_subtitles, nullptr},
@@ -460,7 +469,6 @@ const app::GameInfo app::kGame = {
                 {"vehicle_weapon_icons", &game::Opt().vehicle_weapon_icons, nullptr},
                 {"vehicle_ammo", &game::Opt().vehicle_ammo, nullptr},
                 {"jeep_readouts", &game::Opt().jeep_readouts, nullptr},
-                {"score_edge", nullptr, &game::Opt().score_edge},
                 {"fmv_scale", nullptr, &game::Opt().fmv_scale},
                 {"hdr_output", &game::Opt().hdr_output, nullptr},
                 {"colour_blind", nullptr, &game::Opt().colour_blind},
@@ -485,6 +493,7 @@ const app::GameInfo app::kGame = {
                 {"snow", &game::Opt().snow, nullptr},
                 {"footprint_seconds", nullptr, &game::Opt().footprint_seconds},
                 {"bumps", &game::Opt().bumps, nullptr},
+                {"surfaces_chosen", &game::Opt().surfaces_chosen, nullptr},
                 {"surface_quality", nullptr, &game::Opt().surface_quality},
                 {"gold_shine", &game::Opt().gold_shine, nullptr},
                 {"steel_shine", &game::Opt().steel_shine, nullptr},
@@ -492,12 +501,16 @@ const app::GameInfo app::kGame = {
                 {"shiny_cars", &game::Opt().shiny_cars, nullptr},
                 {"dynamic_lighting", &game::Opt().dynamic_lighting, nullptr},
                 {"heat_haze", &game::Opt().heat_haze, nullptr},
+                {"explosions", &game::Opt().explosions, nullptr},
+                {"spatial_sound", &game::Opt().spatial_sound, nullptr},
+                {"explosion_shake", &game::Opt().explosion_shake, nullptr},
                 {"better_goggles", &game::Opt().better_goggles, nullptr},
                 {"scope_glass", &game::Opt().scope_glass, nullptr},
                 {"gadget_screens", &game::Opt().gadget_screens, nullptr},
                 {"modern_terminals", &game::Opt().modern_terminals, nullptr},
                 {"pc_pistol", &game::Opt().pc_pistol, nullptr},
                 {"weapon_auto_switch", &game::Opt().weapon_auto_switch, nullptr},
+                {"match_music", nullptr, &game::Opt().match_music},
                 {"laser_blinds", &game::Opt().laser_blinds, nullptr},
                 {"space_sky", &game::Opt().space_sky, nullptr},
                 {"space_flares", &game::Opt().space_flares, nullptr},
@@ -510,10 +523,10 @@ const app::GameInfo app::kGame = {
                 {"noclip", &game::Opt().noclip, nullptr},
                 {"mission_pistol", nullptr, &game::Opt().mission_pistol},
                 {"secrets_warned", &game::Opt().secrets_warned, nullptr},
-                {"gold_guns", &game::Opt().gold_guns, nullptr},
                 {"paris_manual", &game::Opt().paris_manual, nullptr},
                 {"driving_mission", nullptr, &game::Opt().driving_mission},
                 {"driving_cheats", nullptr, &game::Opt().driving_cheats},
+                {"two_missiles", &game::Opt().two_missiles, nullptr},
                 {"debug_level", nullptr, &game::Opt().debug_level}},  // game settings kept in the settings file
     .load = game::Load,                     // reads more from the settings file's toml::table
     .save = game::Save,                     // writes more into it

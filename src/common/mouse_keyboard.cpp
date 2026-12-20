@@ -27,6 +27,7 @@
 #include "common/menu.h"
 #include "common/options.h"
 #include "common/pad_binds.h"
+#include "common/scoreboard.h"
 
 namespace input {
 
@@ -38,6 +39,9 @@ std::atomic<int> g_dy{0};
 std::atomic<uint64_t> g_take_ms{0};     // TakeMouse, asked every frame in play
 std::atomic<uint64_t> g_capture_ms{0};  // PressedKey
 std::atomic<bool> g_settle{false};
+// a menu just went away: the keys that choose in it (Enter, Space, the left button) are held from there, and play waits
+// for them to be let go, or the choice that went back to play (a checkpoint, a restart) fires or jumps with them
+std::atomic<bool> g_from_menu{false};
 std::atomic<bool> g_keyboard{true};
 std::atomic<bool> g_menu{false};
 std::atomic<uint8_t> g_reload_bits{0};
@@ -51,6 +55,10 @@ constexpr uint64_t kCaptureMs = 250;  // PressedKey asked this recently: a key c
 constexpr int kWheelUp = 0x0E;
 constexpr int kWheelDown = 0x0F;
 std::atomic<uint64_t> g_wheel_ms[2] = {};  // the last notch up, down
+std::atomic<uint64_t> g_wheel_claimed_ms{0};  // TakeMenuWheel, asked this recently: the notches go to it
+std::atomic<int> g_wheel_notches{0};
+constexpr uint64_t kClaimMs = 250;
+std::atomic<bool> g_click_taken{false};    // the lobby took the left button's press (scoreboard::Click)
 // the game's codename keyboard is up: the keys type its name instead of playing (src/game/name_entry.cpp)
 std::atomic<uint64_t> g_typing_ms{0};  // SetTyping, asked every frame it is up
 std::mutex g_typed_lock;
@@ -127,11 +135,12 @@ constexpr Target kActions[] = {
     {{"prev_gadget", "PREVIOUS GADGET", "4"}, kPrevGadget, 1},
     {{"weapon_wheel", "WEAPON WHEEL", "Tab"}, kImageKey, 0},  // default.xbe's, src/game/weapon_wheel.cpp
     {{"scoreboard", "SCOREBOARD", "CapsLock"}, kImageKey, 0},  // default.xbe's, src/game/scoreboard.cpp
+    {{"loadout", "CHANGE LOADOUT", "B"}, kHostKey, 0},  // in a match with loadouts, src/game/loadouts.cpp
     {{"chat_all", "CHAT TO ALL", "Y"}, kHostKey, 0},    // in a match over the network, src/common/chat.cpp
     {{"chat_team", "CHAT TO TEAM", "T"}, kHostKey, 0},
     {{"pause", "PAUSE MENU", "Escape"}, kStart, 1},
     {{"menu_x", "MENU BUTTON X", "X"}, kMenuX, 1},
-    {{"menu_y", "MENU BUTTON Y", "Y"}, kMenuY, 1},
+    {{"menu_y", "MENU BUTTON Y", "E"}, kMenuY, 1},  // the pad's Y (grid view, restore...); E by the move keys
     {{"settings_panel", "SETTINGS PANEL", "F10"}, kHostKey, 0},
     {{"toggle_hud", "TOGGLE HUD", "F11"}, kHostKey, 0},
     {{"screenshot", "SCREENSHOT", "F12"}, kHostKey, 0},
@@ -416,6 +425,10 @@ void LimitDiagonal(float* values) {
 }
 
 // while typing, only the pause key acts, backing out of the keyboard
+// held by a click until then, by value: as long as a key's tap, which the game sees pressed where a frame's may not be
+constexpr int64_t kClickHoldMs = 100;
+std::atomic<int64_t> g_menu_actions[kActionValues] = {};
+
 Use PressActions(const Binds& binds, bool menu, bool typing, float* values) {
     static bool pause_held;
     static bool pause_backs;
@@ -451,7 +464,7 @@ Use PressActions(const Binds& binds, bool menu, bool typing, float* values) {
     return use;
 }
 
-// the move keys step through the game's menus, Space accepts and Shift backs out
+// the move keys step through the game's menus and Space accepts (Shift does not back out: it is a play key)
 void MenuKeys(const Binds& binds, float* values) {
     for (int i = 0; i < 4; i++) {
         const std::vector<int>& keys = binds[kMenuMoves[i]];
@@ -459,11 +472,6 @@ void MenuKeys(const Binds& binds, float* values) {
     }
     if (Down(VK_SPACE)) {
         values[kAccept] += 1.0f;
-        values[kAny] += 1.0f;
-    }
-    if (Down(VK_SHIFT)) {
-        SetKeyboard(true);
-        values[kBack] += 1.0f;
         values[kAny] += 1.0f;
     }
 }
@@ -481,18 +489,27 @@ Use Press(float* values, bool menu) {
         binds = g_binds;
     }
     if (!UpdateSettle(binds)) return {};
+    if (g_from_menu) {
+        if (!g_menu && (Down(VK_RETURN) || Down(VK_SPACE) || Down(VK_LBUTTON))) return {};
+        g_from_menu = false;
+    }
     bool typing = Typing();
     Use use = PressActions(binds, menu, typing, values);
     if (use.any || std::any_of(std::begin(kFixed), std::end(kFixed), Down)) SetKeyboard(true);
-    // in the game's menus the wheel scrolls and the right button backs out, as on the siblings
+    // in the game's menus the wheel scrolls and the right button backs out, as on the siblings, but in the lobby
     if (g_menu) {
         values[kMenuUp] += float(Down(kWheelUp));
         values[kMenuUp + 1] += float(Down(kWheelDown));
-        if (Down(VK_RBUTTON)) {
+        if (Down(VK_RBUTTON) && !scoreboard::LobbyUp()) {  // there it opens a player's options
             values[kBack] += 1.0f;
             values[kAny] += 1.0f;
         }
         if (!typing) MenuKeys(binds, values);
+        for (size_t value = 0; value < kActionValues; value++) {
+            if (int64_t(NowMs()) >= g_menu_actions[value]) continue;
+            values[value] += 1.0f;
+            if (value == kStart || value == kAccept || value == kBack) values[kAny] += 1.0f;
+        }
     }
     // the arrows, kFixed's first four, are the menus' directions in their order
     for (int i = 0; i < 4; i++) values[kMenuUp + i] += float(Down(kFixed[i]));
@@ -529,7 +546,27 @@ void OnRawInput(void* handle) {
     if (ri.header.dwType != RIM_TYPEMOUSE) return;
     const RAWMOUSE& m = ri.data.mouse;
     // noted while the settings panel has the input too, so its key capture sees the wheel
-    if ((m.usButtonFlags & RI_MOUSE_WHEEL) && Foreground()) g_wheel_ms[SHORT(m.usButtonData) < 0] = NowMs();
+    // over the lobby's lists or chat it scrolls those instead (src/common/scoreboard.cpp)
+    if ((m.usButtonFlags & RI_MOUSE_WHEEL) && Foreground()) {
+        SHORT turned = SHORT(m.usButtonData);
+        POINT p;
+        bool over = turned && GetCursorPos(&p) && ScreenToClient(g_hwnd, &p) &&
+                    scoreboard::Wheel(float(p.x), float(p.y), turned > 0 ? std::max(1, turned / WHEEL_DELTA) : std::min(-1, turned / WHEEL_DELTA));
+        if (!over && turned) TurnMenuWheel(turned > 0 ? std::max(1, turned / WHEEL_DELTA) : std::min(-1, turned / WHEEL_DELTA));
+    }
+    // the lobby's rows open what can be done to them on the right button, which the left does; the menu then sees no
+    // press until the button is up
+    bool left = m.usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN, right = m.usButtonFlags & RI_MOUSE_RIGHT_BUTTON_DOWN;
+    if ((left || right) && Foreground() && !app::MenuOpen()) {
+        POINT p;
+        bool taken = GetCursorPos(&p) && ScreenToClient(g_hwnd, &p) && scoreboard::Click(float(p.x), float(p.y), !left);
+        if (taken && left) g_click_taken = true;
+    }
+    if (m.usButtonFlags & RI_MOUSE_LEFT_BUTTON_UP) g_click_taken = false;
+    if ((m.lLastX || m.lLastY || (m.usFlags & MOUSE_MOVE_ABSOLUTE)) && Foreground() && !app::MenuOpen()) {
+        POINT p;
+        if (GetCursorPos(&p) && ScreenToClient(g_hwnd, &p)) scoreboard::Hover(float(p.x), float(p.y));
+    }
     if (!Active()) return;
     SetKeyboard(true);
     if (!Play()) {
@@ -570,6 +607,10 @@ void Settle() {
     g_settle = true;
 }
 
+void PressMenuAction(uint32_t value) {
+    if (value < kActionValues) g_menu_actions[value] = int64_t(NowMs()) + kClickHoldMs;
+}
+
 void Keyboard(float* values, bool menu) {
     Use use = Press(values, menu);
     UpdateBits(g_reload_bits, use.reload);
@@ -607,9 +648,12 @@ void SeenKeyboard() { SetKeyboard(true); }
 bool KeyboardActive() { return g_keyboard && game::KeyboardPort() >= 0; }
 
 void SetMenu(bool menu) {
-    if (g_menu.exchange(menu) != menu) app::RefreshCursor();
+    if (g_menu.exchange(menu) == menu) return;
+    if (!menu) g_from_menu = true;
+    app::RefreshCursor();
 }
 
+bool InMenu() { return g_menu; }
 bool CursorShown() { return g_menu && KeyboardActive(); }
 
 namespace {
@@ -647,7 +691,21 @@ bool Cursor(float& x, float& y) {
     return true;
 }
 
-bool LeftButton() { return Active() && !g_settle && Down(VK_LBUTTON); }
+bool LeftButton() { return Active() && !g_settle && !g_from_menu && !g_click_taken && Down(VK_LBUTTON); }
+
+int TakeMenuWheel() {
+    g_wheel_claimed_ms = NowMs();
+    return g_wheel_notches.exchange(0);
+}
+
+void TurnMenuWheel(int notches) {
+    if (NowMs() - g_wheel_claimed_ms < kClaimMs) {
+        g_wheel_notches += notches;
+        return;
+    }
+    g_wheel_notches = 0;
+    g_wheel_ms[notches < 0] = NowMs();
+}
 
 bool Held(std::string_view id) {
     if (!Active()) return false;

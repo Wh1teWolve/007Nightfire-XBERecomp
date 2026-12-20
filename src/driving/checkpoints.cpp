@@ -1,6 +1,7 @@
 // Checkpoints in Deep Descent, which has none of its own: losing at the attack sub went back to the mission's start.
 // The level's script goes through numbered states, and as one that begins a stage is reached the game as it stands is
-// kept (common/save_state.h). The failure screen and the pause menu go back to it (options_menu.cpp).
+// kept (common/save_state.h). The failure screen and the pause menu go back to it (options_menu.cpp), where the car
+// starts still, as it would at the start of a mission.
 #include "driving/checkpoints.h"
 
 #include <algorithm>
@@ -26,12 +27,26 @@ constexpr uint32_t kFullHealth = 0x4A0;
 constexpr uint32_t kEscapeTimer = 0x374;  // byte, set while the count to get out after the charges runs
 constexpr uint32_t kTicks = 0x234E34;     // the game clock, which stands still in the pause
 constexpr uint32_t kTicksPerSecond = 0x234E2C;
+constexpr uint32_t kVehicles = 0x234E40;  // a pointer to the first of a list, the player's
+constexpr uint32_t kVehicleBody = 0x4A;   // int16, its number
+// the bodies, as 0xB2700 has them: two lists, the one before the last step and the one after it
+constexpr uint32_t kBodies = 0x233FF0;
+constexpr uint32_t kBodyLists[] = {0x1C, 0x28};
+constexpr uint32_t kBodySize = 0x80;
+constexpr uint32_t kBodyAt = 0x10;
+// its motion, as a step (0xB0EC0) moves it: velocity, spin, momentum (+0x4C its mass) and its spin's
+constexpr uint32_t kBodyMotion[] = {0x20, 0x24, 0x28, 0x30, 0x34, 0x38, 0x40, 0x44, 0x48, 0x50, 0x54, 0x58};
 
-// the script's states that begin a stage, in order: after the mini-sub, the laser grid down, the missile silo, the
-// yellow sub's chase, the ambush at the docks, the hangar
-constexpr uint32_t kStages[] = {2, 5, 9, 10, 18, 30};
-constexpr uint32_t kFirstState = 1;  // the scene the mission opens with; 0 before it
+// the stages, in order: the script's states that begin one (the laser grid down, the missile silo, the yellow sub's
+// chase, the ambush at the docks, the hangar), and between the first two the second laser gate, before the second
+// minefield, which the script has no state for. The comms relay, so soon after the start, has none.
+constexpr uint32_t kLaserGate = 1000;  // no state of the script's
 constexpr uint32_t kAttackSubGone = 63;  // a state beside the hangar's
+constexpr uint32_t kStages[] = {5, kLaserGate, 9, 10, 18, 30, kAttackSubGone};
+constexpr uint32_t kFirstState = 1;  // the scene the mission opens with; 0 before it
+constexpr uint32_t kGridDown = 5;
+constexpr float kGate[3] = {1274, -120, 1149};  // the second gate's lasers (trigger 0x8F; its box, 0xCA, below)
+constexpr float kGateNear = 60;
 constexpr uint32_t kCalm = 2;            // seconds in play unhurt first, so a checkpoint is not the moment of a hit
 constexpr uint32_t kGiveUp = 3;          // seconds, then it is asked for again
 constexpr float kLeastHealth = 0.5f;     // of full, on going back
@@ -50,10 +65,39 @@ uint32_t g_asked_at = 0;
 uint32_t g_taken = 0;
 uint32_t g_loaded = 0;
 
-// 0 where no stage begins
+uint32_t PlayerBody(uint32_t list) {
+    uint32_t vehicles = R32(kVehicles), car = vehicles ? R32(vehicles) : 0, bodies = R32(kBodies + list);
+    return car && bodies ? bodies + uint32_t(int32_t(G<int16_t>(car + kVehicleBody))) * kBodySize : 0;
+}
+
+bool NearGate() {
+    uint32_t body = PlayerBody(kBodyLists[G<uint8_t>(kBodies + 4) ? 1 : 0]);  // the list 0xB2700 reads
+    if (!body) return false;
+    float far = 0;
+    for (int i = 0; i < 3; i++) far += (G<float>(body + kBodyAt + i * 4) - kGate[i]) * (G<float>(body + kBodyAt + i * 4) - kGate[i]);
+    return far < kGateNear * kGateNear;
+}
+
+// the stage the player is in, 0 where none has begun
 uint32_t Stage(uint32_t state) {
-    if (std::find(std::begin(kStages), std::end(kStages), state) == std::end(kStages)) return 0;
-    return state == kStages[std::size(kStages) - 1] && g_progress.sub_gone ? kAttackSubGone : state;
+    if (state == kStages[5] && g_progress.sub_gone) return kAttackSubGone;
+    if (state == kGridDown && NearGate()) return kLaserGate;
+    return std::find(std::begin(kStages), std::end(kStages), state) == std::end(kStages) ? 0 : state;
+}
+
+// how far along a stage is: a checkpoint is only ever kept further on
+size_t Rank(uint32_t stage) {
+    auto at = std::find(std::begin(kStages), std::end(kStages), stage);
+    return at == std::end(kStages) ? 0 : size_t(at - std::begin(kStages)) + 1;
+}
+
+// the car still, in both lists of bodies
+void Stop() {
+    if (uint32_t body = PlayerBody(kBodyLists[0]))
+        LOGR("checkpoints: the car stopped from %.1f %.1f %.1f", G<float>(body + 0x20), G<float>(body + 0x24), G<float>(body + 0x28));
+    for (uint32_t list : kBodyLists)
+        if (uint32_t body = PlayerBody(list))
+            for (uint32_t at : kBodyMotion) kernel::W32(body + at, 0);
 }
 
 void Forget() {
@@ -72,6 +116,7 @@ void driving::CheckpointFrame(float health) {
     if (g_loaded != game::CheckpointsLoaded()) {
         g_loaded = game::CheckpointsLoaded();
         g_asked_stage = 0;
+        Stop();
         float least = G<float>(player + kFullHealth) * kLeastHealth;
         if (health < least) G<float>(player + kHealth) = health = least;
         g_progress.health = health;
@@ -86,7 +131,7 @@ void driving::CheckpointFrame(float health) {
         g_asked_stage = 0;
     }
     uint32_t stage = Stage(state);
-    bool fresh = stage && stage != g_progress.kept;
+    bool fresh = Rank(stage) > Rank(g_progress.kept);
     bool hurt = health < g_progress.health;
     g_progress.health = health;
     if (!fresh || hurt || health <= 0 || driving::Cutscene() || G<uint8_t>(player + kEscapeTimer)) {

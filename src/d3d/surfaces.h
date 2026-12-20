@@ -49,17 +49,19 @@ enum class Kind : uint8_t {
     SkySun,
     SkyEarth,
     LakeIce,  // of the driving missions: mirrors the scene (ice_hlsl.h)
+    Glow,     // of a model of ours that shines by itself, whatever the light (glass.cpp): game/data_drive.cpp's strip
 };
 
 // a texture's, kept beside it and emptied with its new bytes
 struct Found {
     bool known = false;
     Kind kind = Kind::None;
+    uint8_t bound = 0;  // other on one level (surfaces.cpp): kSubPenTunnel's matte, the pens' water
 };
 
 // a gun's texture that one of our own files brings (game/pc_pistol.cpp), one of a kind, two of Gold: Gold, Steel, SteelHeldFamas,
 // SteelSight, SteelPcP99
-// or LensP90. DXT1, the largest level first
+// or LensP90; or Glow. DXT1, the largest level first
 void Add(Kind kind, uint32_t width, uint32_t height, const uint8_t* dxt);
 
 Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette);

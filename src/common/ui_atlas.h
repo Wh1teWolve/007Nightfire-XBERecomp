@@ -26,6 +26,17 @@ void Want();
 void SetFaces(std::vector<Face> faces);
 bool HasFaces();
 
+// a picture of any shape kept by a name, made `high` tall on a display 1080 high (overlay_keys.cpp's keys): it is in
+// the atlas from its next making on, which its coming asks for
+struct Picture {
+    std::string name;
+    int width = 0, height = 0;
+    std::vector<uint32_t> bgra;  // straight alpha, 0xAARRGGBB
+    float high = 40;
+};
+void AddPicture(Picture picture);
+bool HasPicture(const std::string& name);  // asked for, drawn or not yet
+
 // the renderer's, under app::UiLock
 void Prepare();              // once, before it takes the atlas
 bool Stale(uint32_t height);  // the atlas is to be made again for this display: nothing may be drawing with it
@@ -44,6 +55,12 @@ void Text(ImDrawList* list, Letters letters, float x, float y, uint32_t colour, 
 std::string Cut(Letters letters, const std::string& text, float width);  // ends in dots when too wide
 float FaceSide();
 bool DrawFace(ImDrawList* list, uint32_t character, float x, float y, uint32_t tint, float side);  // x and y its top left
+// a picture by its name, x and y its top left; false while it is not in the atlas yet
+bool DrawPicture(ImDrawList* list, const std::string& name, float x, float y, float wide, float tall, uint32_t tint = 0xFFFFFFFF);
+
+// the middle of a face, zoomed in, filling a box of any shape: as the lobby's own portraits
+bool DrawFaceMiddle(ImDrawList* list, uint32_t character, float x, float y, float wide, float tall, uint32_t tint,
+                    float part = 0.72f);
 
 std::string Utf8(std::string_view latin1);
 

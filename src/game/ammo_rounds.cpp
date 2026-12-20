@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <mutex>
@@ -238,7 +239,11 @@ bool game::PaintAmmoRounds(X86Context& ctx, uint32_t like, uint32_t view, const 
     Screen screen = HudScreen();
     float k = screen.h / hud::kFrameHeight;  // pixels a unit
     auto [it, fresh] = g_made.try_emplace({kind, flat, int(std::lround(screen.h))});
-    if (fresh) it->second = MakeRound(Kind(kind), flat, k);
+    // one that found no memory for its texture is made again, at most once a second, rather than missing for good
+    static std::chrono::steady_clock::time_point tried;
+    auto now = std::chrono::steady_clock::now();
+    if (!fresh && !it->second.texture && now - tried >= std::chrono::seconds(1)) fresh = true;
+    if (fresh) it->second = MakeRound(Kind(kind), flat, k), tried = now;
     const Made& made = it->second;
     if (!made.texture) return false;
 

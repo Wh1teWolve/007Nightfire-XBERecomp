@@ -103,8 +103,18 @@ def make(folder, stem, files):
     open(out + ".txt", "w", encoding="ascii", newline="\n").write(name + "\n" + about + "\n")
 
 
+def made_as(folder=None):
+    """The number convert.py's maps are made as; with a folder, that its maps were made as, None before any were."""
+    path = os.path.join(folder, "converted", "made_as.txt") if folder else os.path.join(HERE, "convert.py")
+    if not os.path.exists(path):
+        return None
+    found = re.search(r"^(?:MADE_AS = )?(\d+)\s*$", open(path, encoding="utf-8").read(), re.M)
+    return found and found.group(1)
+
+
 def stale(folder, stem):
-    """Whether a map is still to be made: the game asks the same (src/game/pc_maps.cpp)."""
+    """Whether a map is still to be made: the game asks the same (src/game/pc_maps.cpp). All of them are when convert.py
+    makes them otherwise, which made_as.txt says."""
     out = os.path.join(folder, "converted", stem)
     made = [os.path.getmtime(out + x) for x in (".txt", ".failed") if os.path.exists(out + x)]
     put = [os.path.getmtime(os.path.join(folder, stem + x)) for x in (".bsp", ".png", ".txt", ".wpt") if os.path.exists(os.path.join(folder, stem + x))]
@@ -121,7 +131,8 @@ def all_maps(folder, files, again=False):
         print("another start of this tool is still at it")
         return True
     stems = sorted(os.path.splitext(f)[0] for f in os.listdir(folder) if f.lower().endswith(".bsp"))
-    ok = True
+    ok, now = True, made_as()
+    again = again or made_as(folder) != now
     for stem in stems:
         if not again and not stale(folder, stem):
             continue
@@ -145,6 +156,7 @@ def all_maps(folder, files, again=False):
             if os.path.exists(failed):
                 os.remove(failed)
             print(f"{stem} is ready, {time.time() - start:.0f} seconds", flush=True)
+    open(os.path.join(done, "made_as.txt"), "w", encoding="ascii", newline="\n").write(now + "\n")
     return ok
 
 

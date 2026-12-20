@@ -166,6 +166,10 @@ X86_FUNC(sub_000BEDF0) {
 
 X86_EXTERN_FUNC(__imp__sub_000CEC40);
 X86_FUNC(sub_000CEC40) {
+    // A match for three people fills the screen's empty quarter with the 007 logo (0x252E0), stretched from its small
+    // picture. Nothing else clears that quarter, so the logo's picture stays but drawn black: the quarter is left black.
+    constexpr uint32_t kLogoQuarter = 0x2531F, kColour = 0x18, kBlack = 0x000000FF;
+    if (R32(ctx.esp) == kLogoQuarter) kernel::W32(ctx.esp + kColour, kBlack);
     if (!g_starting) return __imp__sub_000CEC40(ctx, base);
     // LOADING, the only item 0xBFA60 places
     g_starting = false;
@@ -184,6 +188,7 @@ X86_EXTERN_FUNC(__imp__sub_000BFA60);
 X86_FUNC(sub_000BFA60) {
     g_texts = {};
     g_starting = true;
+    game::LoadingScreenUp();
     __imp__sub_000BFA60(ctx, base);
     g_starting = false;
 }

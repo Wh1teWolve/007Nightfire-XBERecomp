@@ -3,14 +3,19 @@
 // (0xC8370), the effects and the HUD land on top.
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 
+#include "common/explosion_fx.h"
 #include "common/heat_haze.h"
 #include "common/options.h"
 #include "d3d/dynamic_lights.h"
 #include "d3d/occlusion.h"
+#include "driving/explosions.h"
+#include "driving/fpsfixes/frame_rate.h"
+#include "dsound/dsound.h"
 #include "xdk/hle.h"
 
 namespace {
@@ -131,6 +136,88 @@ void ApplyHeat(uint32_t camera) {
     game::ApplyHaze(EitherParams(camera), -1, ToView);
 }
 
+// a place (w 1) or a direction (w 0) in the view, ahead +z
+void ToViewW(const float (&world)[3], float w, float* out) {
+    auto row = [](uint32_t r, uint32_t c) { return G<float>(g_camera + kCameraView + (r * 4 + c) * 4); };
+    for (uint32_t c = 0; c < 3; c++) out[c] = world[0] * row(0, c) + world[1] * row(1, c) + world[2] * row(2, c) + w * row(3, c);
+    if (LooksBack(g_camera)) out[2] = -out[2];
+}
+
+// IMPROVED EXPLOSIONS and EXPLOSION SHAKE in the driving missions (common/explosion_fx.cpp). Their explosions give no
+// radius and the level no rays here: each is taken as a car's (kBlastRadius), its floor a little under it, no walls.
+constexpr float kBlastRadius = 4;
+constexpr float kFloorUnder = 0.5f;  // metres
+constexpr uint32_t kClockState = 0x233FF0 + 0xE34, kClockPaused = 3;  // as frame_rate.cpp
+constexpr float kTickSeconds = 0.016f;
+float g_eye[3] = {};  // the last view's, in the world
+bool g_seen_eye = false;
+
+constexpr uint32_t kMission = 0x244504;  // as cheats.cpp: 1 to 8, in its low byte
+void ClearFlashes();
+
+// the frame's step, once whatever the views, by the game's clock; a new mission or a long stop (a load) clears them,
+// as on foot, so that one mission's debris and marks do not lie about the next one's start
+void Advance() {
+    static uint32_t frame = 0, mission = 0;
+    static std::chrono::steady_clock::time_point stepped;
+    auto at = std::chrono::steady_clock::now();
+    uint32_t here = R32(kMission) & 0xFF;
+    if (here != mission || at - stepped > std::chrono::seconds(2)) {
+        fx::Clear();
+        ClearFlashes();
+    }
+    mission = here;
+    stepped = at;
+    uint32_t now = driving::FrameCount();
+    if (now == frame) return;
+    frame = now;
+    bool paused = R32(kClockState) == kClockPaused;
+    fx::Step(paused ? 0.0f : float(driving::FrameTicks()) * kTickSeconds);
+}
+
+// the explosions' light on what is near: as the shots' and explosions' on foot, up and down with the fire
+struct Flash {
+    float at[3] = {};
+    float made = -1e9f;
+};
+std::array<Flash, 4> g_flashes;
+size_t g_next_flash = 0;
+void ClearFlashes() { g_flashes = {}; }
+constexpr float kFlashSeconds = fx::kBlastLightSeconds, kFlashReach = 14, kFlashShare = 0.5f;
+constexpr float kFlashColour[3] = {3.0f, 1.7f, 0.7f};
+
+void ApplyFlashes(uint32_t camera) {
+    Params p = EitherParams(camera);
+    uint32_t count = 0;
+    for (const Flash& f : g_flashes) {
+        float age = fx::Clock() - f.made;
+        if (age < 0 || age >= kFlashSeconds || count >= gpu::kMostLights) continue;
+        float* out = &p[gpu::kOcclusionParams + count * 8];
+        ToViewW(f.at, 1, out);
+        out[3] = kFlashReach;
+        for (uint32_t c = 0; c < 3; c++) out[4 + c] = kFlashColour[c] * fx::BlastLight(age) * kFlashShare;
+        count++;
+    }
+    if (!count) return;
+    p[9] = gpu::kAoLights;
+    p[11] = float(count);
+    d3d::Occlusion(p.data(), gpu::kOcclusionRects + count * 2);
+}
+
+void ApplyExplosions(uint32_t camera) {
+    g_camera = camera;
+    // the eye in the world: the view's place undone by its turn
+    for (uint32_t i = 0; i < 3; i++) {
+        g_eye[i] = 0;
+        for (uint32_t c = 0; c < 3; c++) g_eye[i] -= G<float>(camera + kCameraView + (12 + c) * 4) * G<float>(camera + kCameraView + (i * 4 + c) * 4);
+    }
+    g_seen_eye = true;
+    if (!game::Opt().explosions) return;
+    Advance();
+    ApplyFlashes(camera);
+    fx::Draw(EitherParams(camera), ToViewW);
+}
+
 // the lakes' and rivers' ice mirrors the scene
 void ApplyIce(uint32_t camera) {
     Params p = EitherParams(camera);
@@ -209,12 +296,60 @@ void ShowHeadlights() {
 
 }  // namespace
 
+void driving::Explode(const float (&at)[3]) {
+    if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || !std::isfinite(at[2])) return;
+    if (game::Opt().spatial_sound && g_seen_eye) {
+        float away = std::hypot(at[0] - g_eye[0], at[1] - g_eye[1], at[2] - g_eye[2]);
+        dsound::Boom(1 - std::clamp((away - kBlastRadius) / (8 * kBlastRadius + 10), 0.0f, 1.0f));
+    }
+    if (!game::Opt().explosions && !game::Opt().explosion_shake) return;
+    Advance();
+    if (game::Opt().explosion_shake) fx::Jolt(at, kBlastRadius);
+    if (!game::Opt().explosions) return;
+    Flash& f = g_flashes[g_next_flash];
+    g_next_flash = (g_next_flash + 1) % g_flashes.size();
+    f = {{at[0], at[1] + 0.5f, at[2]}, fx::Clock()};
+    fx::Room room;
+    room.floor = at[1] - kFloorUnder;
+    room.floor_known = true;
+    fx::Burst(at, kBlastRadius, room, false);  // the game leaves its own scorch marks here
+}
+
+// the view's camera, as the draw copied it before taking its view (0x96EF0: copy, the game's camera layout): turned a
+// little about its own axes when an explosion is near, its world and view both
+void driving::ShakeCamera(uint32_t copy) {
+    // its world, 4x4 in rows: right, up, ahead, place. The draw next turns its ahead about (0x78500), which marks the
+    // view to be made again from the world (0x784A0): turning the world's rows is enough
+    constexpr uint32_t kWorld = 0x10;
+    if (!game::Opt().explosion_shake) return;
+    Advance();
+    float* w = &G<float>(copy + kWorld);
+    float eye[3] = {w[12], w[13], w[14]};
+    float turn[3];
+    if (!fx::Shake(eye, turn)) return;
+    auto turn_rows = [&](int a, int b, float angle) {
+        float cs = std::cos(angle), sn = std::sin(angle);
+        for (int c = 0; c < 3; c++) {
+            float x = w[a * 4 + c], y = w[b * 4 + c];
+            w[a * 4 + c] = x * cs - y * sn;
+            w[b * 4 + c] = x * sn + y * cs;
+        }
+    };
+    turn_rows(0, 2, turn[0]);  // about up
+    turn_rows(1, 2, turn[1]);  // about right
+    turn_rows(0, 1, turn[2]);  // about ahead
+}
+
 // an explosion goes off, thiscall with seven arguments: its kind first, its place's address fourth
 X86_EXTERN_FUNC(__imp__sub_000B5D50);
 X86_FUNC(sub_000B5D50) {
     constexpr uint32_t kPlace = 0x10;
     constexpr float kRadius = 4;
-    if (uint32_t at = R32(ctx.esp + kPlace)) game::AddHeat({G<float>(at), G<float>(at + 4), G<float>(at + 8)}, kRadius);
+    if (uint32_t at = R32(ctx.esp + kPlace)) {
+        float place[3] = {G<float>(at), G<float>(at + 4), G<float>(at + 8)};
+        game::AddHeat(place, kRadius);
+        driving::Explode(place);
+    }
     __imp__sub_000B5D50(ctx, base);
 }
 
@@ -225,6 +360,7 @@ void DrivingAmbientOcclusion(X86Context& ctx, uint8_t*) {
     if (!camera) return;
     if (LooksBack(camera) || Perspective(camera)) {
         if (game::Opt().shiny_cars) ApplyIce(camera);
+        ApplyExplosions(camera);
         if (game::Opt().heat_haze) ApplyHeat(camera);
     }
     if (!Perspective(camera)) return;

@@ -5,7 +5,15 @@
 // on walls only), the smoke that hangs (kind 10) and the flash (kind 5). Most materials have only the flash, and a
 // character is hit as NONE, which has nothing.
 //
-// IMPACT EFFECTS gives every solid material dust and smoke in its colour and sizes them, and the flash less, by IMPACT SIZE.
+// Water: the console's (WATER, 13, and 14, the same) makes a small ring and a spray of drops (its +0x74 effect) and its
+// sound. Deep water on the converted PC maps is the game's own, a room's water level (+0x80), which shots pass through
+// to the floor: where a bullet crosses it the water's own effects are made, and the floor under it is hit with no puff
+// or sound. Over the game's own, a splash of ours (common/explosion_fx.cpp): drops, mist and rings spreading over the
+// water. An explosion on water or a little under it (SplashBlast) makes them larger. All
+// are made in a multiplayer match too, as IMPACT EFFECTS off leaves the rest out.
+//
+// IMPACT EFFECTS gives every solid material dust and smoke in its colour and sizes them, and the flash less, by IMPACT
+// SIZE; with IMPROVED EXPLOSIONS snow sprays flakes in place of its puff.
 // BLOOD makes a bullet's contact with a character (object type 2) as the unused LAST entry (22), which has nothing,
 // for the call, and sprays blood (blood.cpp) in its place. HIT SOUND plays a short tick on the host when player 1's
 // shot hits a character, resources\hitmarker.wav in place of the built in one.
@@ -24,14 +32,17 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <optional>
 #include <vector>
 
+#include "common/explosion_fx.h"
 #include "common/guest_call.h"
 #include "game/blood.h"
 #include "game/bones.h"
@@ -107,6 +118,13 @@ constexpr uint8_t kStone = 10;
 constexpr uint8_t kLoose[] = {8, 9, 11};
 constexpr uint8_t kBlood = 22;  // LAST, which no surface uses
 
+constexpr uint8_t kWater = 13, kWaterToo = 14;
+constexpr uint32_t kRoomWater = 0x80;  // float, -500 for none
+constexpr float kNoWater = -499;
+constexpr uint32_t kHitEffects = 0x70430;
+constexpr uint32_t kContactSize = 0x80;
+constexpr uint32_t kObjectPosition = 0x24;
+
 struct Particle {
     uint32_t sprite;
     uint32_t kind;
@@ -147,6 +165,11 @@ constexpr Dust kAddedDust[] = {
     {21, 0x7F7F7F7F},  // GENERIC
 };
 
+// SNOW's own hit is a few specks of a puff, gone in a quarter of a second, and its bits (model 0x2000220, left off by
+// their +0x82) are glowing lumps. With IMPROVED EXPLOSIONS drawn, a shot into snow sprays flakes of ours (fx::Spray)
+// in place of the puff, which a floor cut off along its edge.
+constexpr uint8_t kSnowMaterial = 12;
+
 constexpr uint32_t kContactNormal = 0x10;  // towards the shooter
 constexpr uint32_t kContactPosition = 0x38;
 constexpr uint32_t kObjectRoom = 0x20;
@@ -180,6 +203,7 @@ struct Table {
     bool effects = false;
     uint32_t size = 0;
     bool converted = false;  // for a converted map
+    bool spray = false;      // snow's own spray in place of its puff
 };
 Table g_table;
 
@@ -194,15 +218,18 @@ void ApplyTable() {
     bool effects = o.impact_effects;
     uint32_t size = std::clamp<uint32_t>(o.impact_size, game::kMinImpactSize, game::kMaxImpactSize);
     bool converted = game::PcMapNumber() != 0;
+    bool spray = effects && o.explosions;
     if (!g_table.latched) {
         std::memcpy(g_table.stock.data(), kernel::HostPtr(kMaterials), kTableSize);
         g_table.latched = true;
-    } else if (g_table.effects == effects && g_table.size == size && g_table.converted == converted) {
+    } else if (g_table.effects == effects && g_table.size == size && g_table.converted == converted &&
+               g_table.spray == spray) {
         return;
     }
     g_table.effects = effects;
     g_table.size = size;
     g_table.converted = converted;
+    g_table.spray = spray;
     std::memcpy(kernel::HostPtr(kMaterials), g_table.stock.data(), kTableSize);
     if (converted) {
         for (uint8_t m : kLoose) {
@@ -211,6 +238,7 @@ void ApplyTable() {
         }
     }
     if (!effects) return;
+    if (spray) Write(ParticleAt(kSnowMaterial, kSmoke), {});
     for (const Dust& d : kAddedDust) {
         if (!R32(ParticleAt(d.material, kDust))) {
             Write(ParticleAt(d.material, kDust),
@@ -383,8 +411,13 @@ bool ShotByPlayer1(uint32_t shot) {
     return player && data && R32(data + kShooter) == player;
 }
 
-// a gadget's, as the stunner's: the weapon record is past the weapons
-bool GadgetRecord(uint32_t record) { return record && G<uint8_t>(record + kRecordBase) >= kFirstGadget; }
+// a gadget's, as the stunner's: the weapon record is past the weapons. The Phoenix Ronin's (0x52) is among them but
+// fires bullets, as do the turrets' and the mini-vehicles' guns past the last gadget.
+bool GadgetRecord(uint32_t record) {
+    constexpr uint8_t kLastGadget = 0x5E, kRonin = 0x52;
+    uint8_t base = record ? G<uint8_t>(record + kRecordBase) : 0;
+    return base >= kFirstGadget && base <= kLastGadget && base != kRonin;
+}
 
 // draws no blood: a gadget, or the Korsakov K5 with its sleeping darts, whose second record a PC gun may have
 bool Bloodless(uint32_t record) {
@@ -401,7 +434,93 @@ uint32_t RecordOf(uint32_t shot) {
 
 bool GadgetShot(uint32_t shot) { return GadgetRecord(RecordOf(shot)); }
 
+bool IsWater(uint8_t material) {
+    material &= kMaterialBits;
+    return material == kWater || material == kWaterToo;
+}
+
+float WaterLevel(uint32_t room) {
+    return room >= 0x10000 ? G<float>(room + kRoomWater) : -500.0f;
+}
+
+// the water's own hit effects at a place on it, made by the game as for a bullet's hit there; without its puffs, only
+// its spray and sound
+bool g_water_effects = false;  // they are being made: the hit effects (0x70430) add no splash of ours, the caller has
+
+void WaterEffects(X86Context& ctx, uint32_t room, const Vec& at, uint32_t shot, float scale, bool puffs = true) {
+    static const uint32_t contact = mem::AllocSystem(kContactSize);
+    for (uint32_t i = 0; i < kContactSize; i += 4) kernel::W32(contact + i, 0);
+    G<Vec>(contact + kContactNormal) = {0, 1, 0};
+    G<Vec>(contact + kContactPosition) = at;
+    G<uint8_t>(contact + kContactMaterial) = kWater;
+    kernel::W32(contact + kContactRoom, room);
+    uint32_t flags = (puffs ? kBullet : 0) | kDebrisAndSound | kMaterialSound;
+    g_water_effects = true;
+    kernel::CallGuest(ctx, kHitEffects, {contact, shot, flags, std::bit_cast<uint32_t>(scale)});
+    g_water_effects = false;
+}
+
+// a bullet that went into a converted map's deep water: its effects where it met the water, and nothing more under it
+bool ShotIntoWater(X86Context& ctx, uint32_t contact, uint32_t shot, float scale) {
+    float from[3], way[3], length;
+    if (!game::ShotLine(shot, contact, from, way, length) || !(way[1] < 0)) return false;
+    Vec hit = G<Vec>(contact + kContactPosition);
+    uint32_t room = R32(contact + kContactRoom);
+    if (room < 0x10000) room = bones::RoomAt(ctx, bones::V{hit.x, hit.y, hit.z});
+    float level = WaterLevel(room);
+    if (!(level > kNoWater) || from[1] <= level || hit.y >= level - 0.01f) return false;
+    float t = (level - from[1]) / way[1];
+    Vec at{from[0] + way[0] * t, level, from[2] + way[2] * t};
+    WaterEffects(ctx, room, at, shot, scale);
+    fx::Splash({at.x, at.y, at.z}, 1);
+    return true;
+}
+
 }  // namespace
+
+float game::SplashBlast(X86Context& ctx, uint32_t owner, const float (&at)[3], float radius) {
+    constexpr float kUnder = 0.5f;  // of its reach: how deep under the water one throws it up whole
+    constexpr float kOver = 0.35f;  // and how high over it
+    constexpr float kDeep = 1.5f;   // and how deep one that sank to the bottom first, less the deeper
+    constexpr float kDeepest = 8.0f;  // m: under the water at least this deep, one is in it whatever its reach
+    if (!(radius > 0)) return kNoSplash;
+    bones::V c{at[0], at[1], at[2]};
+    if (!bones::Finite(c)) return kNoSplash;
+    uint32_t room = owner >= 0x10000 ? R32(owner + bones::kRoom) : 0;
+    if (room < 0x10000) room = bones::RoomAt(ctx, c);
+    if (room < 0x10000) return kNoSplash;
+    float level = WaterLevel(room);
+    Vec middle{};
+    float deep = 0;  // under the water, metres; over it less than 0
+    float deepest = std::max(radius * kDeep, kDeepest);
+    if (level > kNoWater && c.y < level + radius * kOver && c.y > level - deepest) {
+        middle = {c.x, level, c.z};
+        deep = level - c.y;
+    } else {
+        // the console's water is a surface of its own, one of the room's furnishings, met from above alone: under the
+        // blast, or over one that sank, looked for from above it down to it
+        auto water = [&](bones::V from, bones::V to) {
+            bones::Hit h = bones::RayFrom(ctx, room, from, to, 0);
+            return h.met && IsWater(h.material) ? std::optional<bones::V>(h.at) : std::nullopt;
+        };
+        bones::V from = c + bones::V{0, 0.3f, 0};
+        std::optional<bones::V> met = water(from, from - bones::V{0, radius * kOver + 0.3f, 0});
+        if (!met) met = water(c + bones::V{0, deepest, 0}, c);
+        if (!met) met = water(c, c + bones::V{0, deepest, 0});
+        if (!met) return kNoSplash;
+        middle = {met->x, met->y, met->z};
+        deep = met->y - c.y;
+    }
+    float under = std::clamp((deep - radius * kUnder) / (radius * (kDeep - kUnder)), 0.0f, 1.0f);
+    // one in the water throws up a great column of it, the one over it a splash
+    float size = deep >= kInWater ? std::clamp(radius * 0.9f, 4.0f, 7.0f) * (1 - 0.35f * under)
+                                  : std::clamp(radius * 0.6f, 2.5f, 4.0f);
+    // not the puffs: the ring they make, grown to a blast's size, is a flat glare over the water
+    // the game's spray grown past 4 is sheets over the screen
+    WaterEffects(ctx, room, middle, 0, std::min(size, 4.0f), false);
+    fx::Splash({middle.x, middle.y, middle.z}, size);
+    return deep;
+}
 
 void game::PrepareHitSound() {
     if (Opt().hit_sound) HitVoiceToCome();
@@ -449,6 +568,16 @@ X86_FUNC(sub_00070430) {
         G<Vec>(contact + kContactNormal) = {wound.normal[0], wound.normal[1], wound.normal[2]};
     }
     uint8_t material = contact ? G<uint8_t>(contact + kContactMaterial) : 0;
+    // on the console's water, a splash of ours over the game's own ring
+    if (!character && (flags & kBullet) && IsWater(material) && !g_water_effects) {
+        Vec at = G<Vec>(contact + kContactPosition);
+        fx::Splash({at.x, at.y, at.z}, 1);
+    }
+    // into deep water: the water splashes, the floor under it takes the shot quietly
+    if (!character && !through && (flags & kBullet) && !IsWater(material) &&
+        ShotIntoWater(ctx, contact, shot, std::bit_cast<float>(R32(ctx.esp + 16)))) {
+        kernel::W32(ctx.esp + 12, flags & ~(kBullet | kDebrisAndSound | kMaterialSound));
+    }
     if (bleeds || through) {
         G<uint8_t>(contact + kContactMaterial) = uint8_t((material & ~kMaterialBits) | kBlood);
         kernel::W32(ctx.esp + 12, flags & ~(kDebrisAndSound | kMaterialSound));
@@ -459,7 +588,7 @@ X86_FUNC(sub_00070430) {
     }
     // the game leaves the puffs and the marks out of a multiplayer match, which the console had no time for
     uint32_t multiplayer = R32(kMultiplayer);
-    if (o.impact_effects) kernel::W32(kMultiplayer, 0);
+    if (o.impact_effects || IsWater(material)) kernel::W32(kMultiplayer, 0);
     __imp__sub_00070430(ctx, base);
     kernel::W32(kMultiplayer, multiplayer);
     if (bleeds || through) {
@@ -475,10 +604,14 @@ X86_FUNC(sub_00070430) {
         G<Vec>(contact + kContactPosition) = position;
         G<Vec>(contact + kContactNormal) = normal;
     }
+    if (g_table.spray && (flags & kBullet) && !bleeds && !through && (material & kMaterialBits) == kSnowMaterial) {
+        Vec at = G<Vec>(contact + kContactPosition), facing = G<Vec>(contact + kContactNormal);
+        fx::Spray({at.x, at.y, at.z}, {facing.x, facing.y, facing.z});
+    }
     // not on a body: its death marks it (0x20) a frame after the killing shot
     uint32_t object = contact ? R32(contact + kContactObject) : 0;
     bool body = object && (R32(object + kObjectFlags) & kDeadFlag);
-    if (character && !body) game::StatsContact(shot, object);
+    if (character && !body) game::StatsContact(shot, object, contact);
     if (character && !body && ShotByPlayer1(shot)) game::SawContact(shot);
     if (character && !body && o.hit_sound && ShotByPlayer1(shot) && !GadgetShot(shot)) PlayHitSound();
 }

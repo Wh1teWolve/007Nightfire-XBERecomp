@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "core/input.h"
 
@@ -36,6 +37,8 @@ struct PadAction {
     uint32_t value;
     int zoom;  // added to the zoom value while held, down positive
     uint32_t text;  // the game's name for it on the controls pages
+    // the host's own, read by PadHeld: it presses no game value and shares its button with the action that has it
+    bool host = false;
 };
 const PadAction* PadActions(size_t* count);
 uint32_t PadButtonBit(int button);  // in the game's button word: the pad's buttons, the analog ones from bit 16
@@ -47,6 +50,8 @@ void ResetPadBindings();
 void LoadPadBindings();  // after the settings load
 int PressedPadButton();  // a bindable button held on any controller, -1 for none
 uint32_t PadBindsVersion();  // counts the changes, for what shows the binds
+bool PadHeld(std::string_view id, const Pad& pad);  // a host action's button held on the pad
+std::string PadButtonOf(std::string_view id);      // its button's name, empty for none
 
 }  // namespace input
 

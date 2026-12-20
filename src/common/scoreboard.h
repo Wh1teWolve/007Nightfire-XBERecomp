@@ -16,9 +16,14 @@ struct Row {
     int rank = 0;   // from 1, the same for equals
     int score = 0, kills = 0, deaths = 0;
     std::string mark;    // what it does for the mode now: carries the flag, stands on the hill
+    enum class Carry : uint8_t { None, Flag, Drive, Key, Crystal, Hill };
+    Carry carry = Carry::None;  // what it carries for the mode, or the hill it holds, shown as an icon after its name
     bool bot = false;
     bool own = false;   // plays on this screen
     bool gone = false;  // has left the match
+    uint16_t key = 0;   // the lobby's: lan::Key
+    bool muted = false;  // its chat is not heard here
+    int bars = -1;       // how good its connection is, 1 to 4, -1 none shown
 };
 // what a player of this screen did in the match, under its results
 struct Own {
@@ -34,6 +39,7 @@ struct Team {
 };
 constexpr uint32_t kEmblems = 0x1000;  // the teams' pictures among the faces, Phoenix then MI6
 constexpr uint32_t kKillsIcon = 0x1002, kDeathsIcon = 0x1003;  // and the HUD's, in white
+constexpr uint32_t kDriveIcon = 0x1004;  // the data drive Industrial Espionage's carrier has
 struct Board {
     std::string mode, map, time;  // time is empty without a limit
     bool teams = false;
@@ -44,6 +50,11 @@ struct Board {
     std::vector<Own> own;  // the results' only
     bool results = false;  // the match is over, and this is in place of the columns of the game's own results page
     bool lobby = false;    // none of that yet: only who is to play, in place of the lists of the lobby's page
+    // in the lobby anyone may pick a row, and what can be done to the one picked opens under it
+    bool host = false;  // may pick
+    int picked = -1;  // of rows
+    std::vector<std::string> choices;
+    int choice = -1;  // -1 while they are closed
 };
 
 void Show(Board board);  // game thread, each frame it is to be there
@@ -54,6 +65,22 @@ struct Area {
     float left, top, right, bottom;
 };
 bool ChatRoom(Area& area);
+// menu units the page's boxes are cut short by for the chat's box under them, 0 without chat
+float LobbyChatCut();
+int TakeChatScroll(const Area& area);  // the wheel's notches up over the chat there since the last call
+// window thread: the wheel turned up (more than 0) or down over the lobby, at this point of the display; true where it
+// scrolls a list or the chat, which the menu then does not see
+bool Wheel(float x, float y, int notches);
+// window thread: a button went down there; true when the lobby took it: the left one on a row picks it, the right one
+// opens what can be done to it too, the left one on a choice does it; either beside them closes them
+bool Click(float x, float y, bool right);
+// game thread: what the last click took, once. row and choice -1 where it was neither, both -1 for beside them
+bool TakeClick(int& row, int& choice, bool& right);
+// window thread: the mouse moved there; game thread: the row or choice it came onto since the last call, once
+void Hover(float x, float y);
+bool TakeHover(int& row, int& choice);
+bool LobbyUp();  // drawn just now: its right button is the lobby's, not the menus' back
+std::string LobbyHint();  // what the host presses to pick a row, empty for none
 void Draw();  // the host's interface frame (app::DrawUi)
 
 }  // namespace scoreboard

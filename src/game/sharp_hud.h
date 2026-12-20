@@ -39,8 +39,14 @@ void OwnCrosshair(uint32_t item, uint32_t player);  // whose crosshair it is, fo
 void OwnScopeSides(uint32_t left, uint32_t right, uint32_t player);  // the black beside that scope
 void OwnScope(uint32_t item, uint32_t player);      // whose scope it is, whose turning moves what its glass reflects
 void OwnSight(uint32_t item, uint32_t player);      // whose view through the AIMS-20's sight the item covers
+// a thin sharp ring round the health wheel: its middle and radius on the 640x480 frame, after the widescreen's
+void DrawWheelRim(X86Context& ctx, uint32_t item, float x, float y, float radius, uint32_t colour);  // RGBA, 0x80 whole
 void EndSharp();  // its sprites are drawn: the next sprite sets its texture again
 
-void PrepareScope();  // begins the scope's picture on a thread, so that raising it does not wait
+// as a level starts: lets the last level's scope pictures go
+void PrepareScope();
+// each frame for a player (controller): begins on a thread the picture of each scope of the guns he carries, once each,
+// so that raising one does not wait; the other scopes are not made
+void PrepareCarriedScopes(uint32_t controller);
 
 }  // namespace game

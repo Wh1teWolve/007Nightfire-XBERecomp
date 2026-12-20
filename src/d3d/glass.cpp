@@ -47,6 +47,9 @@ constexpr const char* kRedSight = R"({ float from = length(frac(i.tc0.xy / i.tc0
 cur.rgb = max(cur.rgb, t0.rgb * 0.7 * (1 - smoothstep(11, 13, from))); }
 )";
 
+// a light of our own models: its picture as it is, however dark the place, a little brighter where lit
+constexpr const char* kGlow = "cur.rgb = max(cur.rgb * 1.3, t0.rgb);\n";
+
 const LensPlace* PlaceOf(uint32_t kind) {
     auto it = std::ranges::find(kLenses, surfaces::Kind(kind), &LensPlace::kind);
     return it != std::end(kLenses) ? it : nullptr;
@@ -78,11 +81,16 @@ std::string PixelHlsl(std::string s) {
 }
 
 uint32_t Lens(const State& s, const Assembled& a, uint32_t surface) {
+    if (surface == uint32_t(surfaces::Kind::Glow)) return gold::Fits(s, a) ? surface : 0;  // with any settings
     return game::Opt().scope_glass && (PlaceOf(surface) || surface == uint32_t(surfaces::Kind::LensP90)) && gold::Fits(s, a) ? surface : 0;
 }
 
 std::string LensPixelHlsl(std::string s, uint32_t kind) {
     constexpr std::string_view kOuts = "    float fogamt : TEXCOORD4;\n";
+    if (kind == uint32_t(surfaces::Kind::Glow)) {
+        if (size_t at = s.find("float4 outc = "); at != std::string::npos) s.insert(at, kGlow);
+        return s;
+    }
     if (kind == uint32_t(surfaces::Kind::LensP90)) {
         if (size_t at = s.find("float4 outc = "); at != std::string::npos) s.insert(at, kRedSight);
         return s;

@@ -431,6 +431,7 @@ void PaintSome() {
 }
 
 void Paint(X86Context& ctx, uint32_t character, V at, V out, float reach) {
+    if (!game::BloodReady()) return;
     static uint32_t seed = 0x2F6E2B1u;
     seed = seed * 1664525u + 1013904223u;
     float turn = float(seed >> 8) / float(1u << 24) * 6.2831853f;

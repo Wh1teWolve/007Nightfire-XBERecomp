@@ -102,6 +102,8 @@ public:
     float Y(float frame_y) const { return (frame_y * sy_ - mid_y_) / unit_; }
     float Small() const { return kSmall * letters_; }  // the text's heights
     float Capital() const { return kCapital * letters_; }
+    // the letters of a view that is a part of the screen, in any view
+    void LargeLetters() { letters_ = kLarger, atlas_ = &AtlasFor(int(std::lround(unit_)), true); }
     void FadeAll(float alpha) { fade_ = alpha; }
     void Colour(uint32_t colour) { colour_ = colour; }
     void Shift(float x, float y) {  // what is drawn from here on, by whole pixels

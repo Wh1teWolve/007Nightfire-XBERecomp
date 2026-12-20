@@ -3,9 +3,12 @@
 // by itself; its place, which its own init works out in multiplayer alone (0xB2750), is given here, and its art, which
 // single player levels do not have, is read from a multiplayer one's (bar_art.cpp). The wheel's panel stays, as it
 // also shows the actions' icons, what was picked up and the red flashes of damage.
+#include "game/spectate.h"
 #include "game/health_bar.h"
 
 #include <algorithm>
+#include <mutex>
+#include <set>
 
 #include "common/match_slots.h"
 #include "common/options.h"
@@ -36,6 +39,7 @@ constexpr uint32_t kWheelPieces = 16;  // the wheel's first items: armour and he
 
 // 2D item, frame pixels
 constexpr uint32_t kItemTexture = 0x0C;
+constexpr uint32_t kItemColour = 0x10;  // RGBA, 0x80 whole
 constexpr uint32_t kItemX = 0x24;  // shorts
 constexpr uint32_t kItemY = 0x26;
 constexpr uint32_t kItemTextureSize = 0x28;
@@ -68,6 +72,11 @@ uint32_t Item(uint32_t slot, uint32_t index) {
     uint32_t items = R32(slot + kSlotItems);
     return items ? R32(items + index * 4) : 0;
 }
+// the wheels' panels seen, each kept while it is one
+std::mutex g_wheels_lock;
+std::set<uint32_t> g_wheels;
+constexpr uint32_t kHealthPieces = 8;  // after the armour's eight, round the same middle as theirs
+
 bool HasBar(uint32_t hud) { return Single() && R32(SlotAt(hud, kBarSlot)) == kBarPanel; }
 
 }  // namespace
@@ -117,10 +126,46 @@ X86_FUNC(sub_000B2B50) {
     uint32_t slot = R32(ctx.esp + 8);
     __imp__sub_000B2B50(ctx, base);
     bool on = LineChosen() && (Modern() || game::BarTexture(game::BarPart::Frame));
+    if (Single() && R32(slot) == kWheelPanel) {
+        std::lock_guard<std::mutex> lock(g_wheels_lock);
+        g_wheels.insert(slot);
+    }
     if (!on || !Single() || R32(slot) != kWheelPanel) return;
     for (uint32_t i = 0; i < kWheelPieces; i++) {
         if (uint32_t item = Item(slot, i)) G<uint8_t>(item + kItemLayer) = kHidden;
     }
+}
+
+std::vector<game::WheelRim> game::WheelRims() {
+    std::vector<WheelRim> rims;
+    if (!Single() || LineChosen()) return rims;
+    std::lock_guard<std::mutex> lock(g_wheels_lock);
+    for (auto it = g_wheels.begin(); it != g_wheels.end();) {
+        uint32_t slot = *it;
+        if (R32(slot) != kWheelPanel) {
+            it = g_wheels.erase(it);
+            continue;
+        }
+        ++it;
+        if (!G<uint8_t>(slot + kSlotShown)) continue;
+        // the health's pieces have their places when they are hidden too
+        float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f;
+        uint32_t first = 0, colour = 0, armour = 0;
+        std::vector<uint32_t> pieces;
+        for (uint32_t i = 0; i < kWheelPieces; i++) {
+            uint32_t item = Item(slot, i);
+            if (item) pieces.push_back(item);
+            if (item && i < kHealthPieces && !armour && G<uint8_t>(item + kItemLayer) != kHidden) armour = R32(item + kItemColour);
+            if (!item || i < kHealthPieces) continue;
+            if (!colour) colour = R32(item + kItemColour);
+            if (!first) first = item;
+            float x = G<int16_t>(item + kItemX), y = G<int16_t>(item + kItemY);
+            left = std::min(left, x), top = std::min(top, y);
+            right = std::max(right, x + G<int16_t>(item + kItemW)), bottom = std::max(bottom, y + G<int16_t>(item + kItemH));
+        }
+        if (first && bottom > top) rims.push_back({first, std::move(pieces), (left + right) / 2, (top + bottom) / 2, (bottom - top) / 2, armour ? armour : colour});
+    }
+    return rims;
 }
 
 // The game makes the line as long as what the player has left, also past its picture, which then repeats across the screen
@@ -153,8 +198,17 @@ X86_EXTERN_FUNC(__imp__sub_000B2870);
 X86_FUNC(sub_000B2870) {
     uint32_t controller = R32(ctx.esp + 4), slot = R32(ctx.esp + 8);
     if (!Single()) {
+        // one who watches the others sees the health of the one watched
+        const int8_t player = controller ? G<int8_t>(controller + kPlayer) : -1;
+        const int32_t handicap = player >= 0 ? G<int32_t>(kHandicaps + uint32_t(player) * kProfileSize) : 0;
+        float health = 0, armour = 0;
+        const bool watching = player >= 0 && game::SpectatedHealth(uint32_t(player), std::max(float(handicap) + 100, 1.0f), health, armour);
+        const float own_health = watching ? G<float>(controller + kHealthLeft) : 0, own_armour = watching ? G<float>(controller + kArmourLeft) : 0;
+        if (watching) G<float>(controller + kHealthLeft) = health, G<float>(controller + kArmourLeft) = armour;
         __imp__sub_000B2870(ctx, base);
-        return ModernBar(controller, slot);
+        ModernBar(controller, slot);
+        if (watching) G<float>(controller + kHealthLeft) = own_health, G<float>(controller + kArmourLeft) = own_armour;
+        return;
     }
     uint8_t flash = G<uint8_t>(controller + kDamageFlash);
     G<uint8_t>(controller + kDamageFlash) = 0;

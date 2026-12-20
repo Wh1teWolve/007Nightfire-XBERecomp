@@ -10,6 +10,8 @@
 
 namespace {
 
+int g_own_draws = 0;  // GunLooks open now for a player's own model
+
 using kernel::G;
 using kernel::R32;
 
@@ -96,6 +98,8 @@ bool IsCharacter(uint32_t object) {
 
 }  // namespace
 
+bool game::DrawingOwnGun() { return g_own_draws > 0; }
+
 bool game::PartOf(uint32_t model, uint32_t object) {
     if (!model) return false;
     if (object == model) return true;
@@ -119,7 +123,7 @@ game::GunLook::GunLook(X86Context& ctx, uint32_t object, uint32_t view) {
         holder = player;
         own = true;
     }
-    if (own) d3d::OwnGun(own_ = true);
+    if (own) d3d::OwnGun(own_ = true), g_own_draws++;
     uint32_t character = own || IsCharacter(holder) ? R32(holder + kObjectAnimation) : 0;
     int record = character ? G<int8_t>(character + kWeaponInHand) : 0;
     uint32_t share = d3d::kSteelShare;
@@ -137,7 +141,7 @@ game::GunLook::GunLook(X86Context& ctx, uint32_t object, uint32_t view) {
 }
 
 game::GunLook::~GunLook() {
-    if (own_) d3d::OwnGun(false);
+    if (own_) d3d::OwnGun(false), g_own_draws--;
     DrawsGlock(Glock::None);
     if (!ours_) return;
     d3d::SteelShare(d3d::kSteelShare);

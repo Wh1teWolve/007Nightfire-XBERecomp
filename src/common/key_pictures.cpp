@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "kernel/memory.h"
+#include "kernel/snapshot.h"
 #include "xdk/hle.h"
 
 namespace {
@@ -69,6 +70,7 @@ uint32_t MakeTexture(Level level) {
     uint32_t data = mem::AllocSystem(bytes, kPageSize);
     uint32_t header = data ? mem::AllocSystem(20) : 0;
     if (!header) return 0;
+    mem::LeaveOutOfSaves(data);  // only our drawing reads the texels
     uint32_t log_w = uint32_t(std::bit_width(w)) - 1;
     uint32_t log_h = uint32_t(std::bit_width(h)) - 1;
     W32(header, kOwnedTexture);

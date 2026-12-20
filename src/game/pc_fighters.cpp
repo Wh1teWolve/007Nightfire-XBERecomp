@@ -14,9 +14,11 @@
 #include <string>
 #include <unordered_map>
 
+#include "game/bot_setup.h"
 #include "game/pc_content.h"
 #include "game/dossier.h"
 #include "game/gun_game.h"
+#include "game/round_modes.h"
 #include "game/pc_maps.h"
 #include "game/prompts.h"
 #include "game/weapon_sets.h"
@@ -197,6 +199,7 @@ void game::ListPcFighters(X86Context& ctx, uint32_t widget, uint32_t message) {
 X86_EXTERN_FUNC(__imp__sub_0007F3D0);
 X86_FUNC(sub_0007F3D0) {
     g_listing = true;
+    game::bots::OpenList open(ctx, ctx.esp + 4);
     __imp__sub_0007F3D0(ctx, base);
     g_listing = false;
 }
@@ -300,6 +303,8 @@ struct OwnPicture {
 };
 OwnPicture PictureOf(uint32_t id) {
     if (id == game::kGunGamePicture) return {game::kGunGamePictureName, game::GunGameHostPicture()};
+    if (id == game::kInfectionPicture) return {game::kInfectionPictureName, game::GunGameHostPicture()};
+    if (id == game::kChamberPicture) return {game::kChamberPictureName, game::GunGameHostPicture()};
     if (const char* weapon = game::DossierPicture(id)) return {weapon, game::DossierHostPicture(id)};
     return {game::PcMapPicture(id), game::PcMapHostPicture()};
 }

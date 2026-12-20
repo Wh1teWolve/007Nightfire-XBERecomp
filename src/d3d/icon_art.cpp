@@ -1,6 +1,7 @@
 // The multiplayer scores' icons, 16 texels wide and too small to enlarge well: the skull of the deaths, the pistol of
 // the kills and the star, drawn anew to the originals' outlines in their own grey. Each is known by its bytes, as the
-// button pictures are (button_art.cpp), so the game's memory stays as it is.
+// button pictures are (button_art.cpp), so the game's memory stays as it is. Industrial Espionage's disc (MP_icon_disc,
+// green, DXT5) is drawn anew as a data drive in the original's greens, to match the pickup game/data_drive.cpp draws.
 #include "d3d/icon_art.h"
 
 #include <algorithm>
@@ -81,6 +82,40 @@ constexpr Icon kIcons[] = {
 
 float Cover(float out, float scale) { return std::clamp(0.5f - out * scale, 0.0f, 1.0f); }
 
+// Industrial Espionage's data drive
+
+constexpr uint64_t kDriveBytes = 0x9D1D04ADDBA0F815ull;  // FNV-1a of the disc's
+constexpr size_t kDriveSize = kSide * kSide;            // DXT5
+
+// a box with round corners, in texels; below 0 inside
+float RoundBox(float x, float y, float x0, float y0, float x1, float y1, float round) {
+    float qx = std::fabs(x - (x0 + x1) / 2) - ((x1 - x0) / 2 - round);
+    float qy = std::fabs(y - (y0 + y1) / 2) - ((y1 - y0) / 2 - round);
+    return std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f)) + std::min(std::max(qx, qy), 0.0f) - round;
+}
+
+// the original drawn anew, its corners rounder and its top right one cut off: a dark green rim, a face a little darker below, and the pale block
+// standing on the bottom edge with its brighter border
+uint32_t DriveAt(float x, float y, float scale) {
+    float c[3] = {0, 0, 0}, a = 0;
+    auto put = [&](float out, float r, float g, float b) {
+        float k = Cover(out, scale);
+        c[0] += (r / 255 - c[0]) * k;
+        c[1] += (g / 255 - c[1]) * k;
+        c[2] += (b / 255 - c[2]) * k;
+        a = std::max(a, k);
+    };
+    auto corner = [&](float out, float cut) { return std::max(out, ((x - y) - (16 - cut)) / std::sqrt(2.0f)); };
+    float body = corner(RoundBox(x, y, 0.3f, 0.3f, 15.7f, 15.7f, 2.6f), 3.4f);
+    put(body, 4, 110, 70);
+    float down = std::clamp((y - 1) / 14, 0.0f, 1.0f);
+    put(corner(RoundBox(x, y, 1.1f, 1.1f, 14.9f, 14.9f, 1.9f), 4.5f), 8 - 4 * down, 182 - 32 * down, 115 - 19 * down);
+    put(std::max(RoundBox(x, y, 3.0f, 8.6f, 13.0f, 20.0f, 1.2f), body), 90, 255, 165);
+    put(std::max(RoundBox(x, y, 3.5f, 9.1f, 12.5f, 20.0f, 0.8f), body + 0.5f), 150, 255, 170);
+    auto byte = [](float v) { return uint32_t(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5f); };
+    return byte(a) << 24 | byte(c[0]) << 16 | byte(c[1]) << 8 | byte(c[2]);
+}
+
 std::vector<uint32_t> Cut(float (*distance)(float x, float y), uint32_t side) {
     std::vector<uint32_t> picture(size_t(side) * side);
     float scale = float(side) / kSide;
@@ -95,6 +130,16 @@ std::vector<uint32_t> Cut(float (*distance)(float x, float y), uint32_t side) {
 
 bool DrawIcon(const TextureDesc& d, const std::vector<uint8_t>& guest, const std::vector<uint32_t>& texels,
               uint32_t scale, std::vector<uint32_t>& picture) {
+    if (d.width == kSide && d.height == kSide && guest.size() == kDriveSize) {
+        uint64_t bytes = 0xCBF29CE484222325ull;
+        for (uint8_t b : guest) bytes = (bytes ^ b) * 0x100000001B3ull;
+        if (bytes != kDriveBytes) return false;
+        size_t side = size_t(kSide) * scale;
+        for (size_t y = 0; y < side; y++)
+            for (size_t x = 0; x < side; x++)
+                picture[y * side + x] = DriveAt((float(x) + 0.5f) / float(scale), (float(y) + 0.5f) / float(scale), float(scale));
+        return true;
+    }
     if (d.format != kBc1 || d.width != kSide || d.height != kSide || guest.size() < kBytes) return false;
     uint64_t bytes = 0xCBF29CE484222325ull;
     for (size_t i = 0; i < kBytes; i++) bytes = (bytes ^ guest[i]) * 0x100000001B3ull;
@@ -118,5 +163,13 @@ bool DrawIcon(const TextureDesc& d, const std::vector<uint8_t>& guest, const std
 
 std::vector<uint32_t> KillsIcon(uint32_t side) { return Cut(Pistol, side); }
 std::vector<uint32_t> DeathsIcon(uint32_t side) { return Cut(Skull, side); }
+
+std::vector<uint32_t> DriveIcon(uint32_t side) {
+    std::vector<uint32_t> picture(size_t(side) * side);
+    float scale = float(side) / float(kSide);
+    for (uint32_t y = 0; y < side; y++)
+        for (uint32_t x = 0; x < side; x++) picture[size_t(y) * side + x] = DriveAt((float(x) + 0.5f) / scale, (float(y) + 0.5f) / scale, scale);
+    return picture;
+}
 
 }  // namespace gpu::sharp

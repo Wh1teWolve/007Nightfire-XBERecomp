@@ -4,7 +4,9 @@
 //
 // A grenade's victims drop their gun, sink down and stay so for some ten seconds, and any hit is death to them. Those the
 // watch blinded enter the state another way: they keep the gun, take their hands to their face and stagger for kSeconds,
-// then go back to the fight as after a grenade, and a hit meanwhile hurts as it would at any other time.
+// then go back to the fight as after a grenade, and a hit meanwhile hurts as it would at any other time. The upgraded
+// watch, a record of its own with twice the reach, blinds for longer. It blinds civilians too, and a blinded civilian
+// fails the mission as a dead one does (0x3E010): with the same words, where the game would have that one's death.
 #include <unordered_set>
 
 #include "common/guest_call.h"
@@ -19,6 +21,7 @@ namespace {
 using namespace bones;
 
 constexpr float kSeconds = 2.5f;
+constexpr float kUpgradedSeconds = 5.0f;
 
 constexpr uint32_t kMultiplayer = 0x260018;
 constexpr uint32_t kMostPlayers = 4;
@@ -31,6 +34,7 @@ constexpr uint32_t kShooter = 0x24;  // in the shot's data
 constexpr uint32_t kRecord = 0x38;   // its weapon record
 constexpr uint32_t kRecordBase = 0x02;
 constexpr uint16_t kLaserWatch = 0x4E;
+constexpr uint16_t kUpgradedWatch = 0x4F;
 
 // the character's data
 constexpr uint32_t kSide = 0x44;  // byte
@@ -42,6 +46,15 @@ constexpr uint32_t kTimerSource = 0x920;
 
 constexpr uint32_t kBlinded = 0x4D, kRecovers = 0x4F;
 constexpr uint32_t kFights = 0x56;  // picks what to do next, as after a grenade
+
+// the mission failed by harm to a civilian, as 0x3E010 has it when one dies
+constexpr uint32_t kLevel = 0x1F658C;
+constexpr uint32_t kNightShift = 0x7000009, kNightShiftEnd = 0x700000A;  // their guards are civilians who may come to harm
+constexpr uint32_t kBrain = 0x0C;          // in the character's data
+constexpr uint32_t kMayBeHarmed = 0x64BE0;  // cdecl (brain), a byte
+constexpr uint32_t kFailWith = 0x9BDB0;     // cdecl (text)
+constexpr uint32_t kHarmedCivilian = 0x4000034;
+constexpr uint32_t kFailedByHarm = 0x1DF198, kFailedAt = 0x1DF5A8, kClock = 0x1F65B4;
 
 // what a state is told (its fourth argument, the kind first)
 constexpr uint32_t kEnters = 1;
@@ -65,25 +78,28 @@ constexpr uint32_t kHead = 5;  // the bone, where the neck ends
 std::unordered_set<uint32_t> g_blinded;  // the data of those the watch blinded
 save::Keep g_keep{g_blinded};
 bool g_telling = false;
+float g_seconds = kSeconds;  // of the one being told
 
-bool FromWatch(uint32_t contact) {
+// how long a player's watch shot blinds, 0 if it is not one
+float FromWatch(uint32_t contact) {
     uint32_t shot = R32(contact + kContactObject);
-    if (!shot || G<uint8_t>(shot + kObjectType) != kShot) return false;
+    if (!shot || G<uint8_t>(shot + kObjectType) != kShot) return 0;
     uint32_t data = R32(shot + kObjectData);
     uint32_t record = data ? R32(data + kRecord) : 0;
-    if (!record || G<uint16_t>(record + kRecordBase) != kLaserWatch) return false;
+    uint16_t watch = record ? G<uint16_t>(record + kRecordBase) : 0;
+    if (watch != kLaserWatch && watch != kUpgradedWatch) return 0;
     uint32_t shooter = R32(data + kShooter);
     for (uint32_t i = 0; i < kMostPlayers; i++) {
-        if (shooter && shooter == R32(kPlayers + i * 4)) return true;
+        if (shooter && shooter == R32(kPlayers + i * 4)) return watch == kUpgradedWatch ? kUpgradedSeconds : kSeconds;
     }
-    return false;
+    return 0;
 }
 
 bool CanBeBlinded(uint32_t object, uint32_t data) {
     if (!data || G<uint8_t>(object + kObjectType) != kCharacter || G<float>(data + kHealth) <= 0.0f) return false;
     uint8_t side = G<uint8_t>(data + kSide);
     uint32_t state = R32(data + kState);
-    return side != kFriend && side != kBystander && (state < kBlinded || state > kRecovers);
+    return side != kFriend && (state < kBlinded || state > kRecovers);
 }
 
 // the beam meets the front of the head
@@ -113,13 +129,21 @@ X86_EXTERN_FUNC(__imp__sub_000364F0);
 X86_FUNC(sub_000364F0) {
     uint32_t data = ctx.eax, object = R32(ctx.esp + 4), contact = R32(ctx.esp + 8);
     __imp__sub_000364F0(ctx, base);
-    if (!game::Opt().laser_blinds || R32(kMultiplayer) || !contact || !FromWatch(contact)) return;
-    if (!CanBeBlinded(object, data)) return;
+    float seconds = game::Opt().laser_blinds && !R32(kMultiplayer) && contact ? FromWatch(contact) : 0;
+    if (!seconds || !CanBeBlinded(object, data)) return;
     X86Context before = ctx;
     if (InTheFace(ctx, object, contact)) {
+        g_seconds = seconds;
         g_telling = true;
         kernel::CallGuest(ctx, kTell, {object, kFlash, 0, 0});
         g_telling = false;
+        uint32_t level = R32(kLevel);
+        bool civilian = G<uint8_t>(data + kSide) == kBystander && (level < kNightShift || level > kNightShiftEnd);
+        if (civilian && g_blinded.contains(data) && !(kernel::CallGuest(ctx, kMayBeHarmed, {R32(data + kBrain)}) & 0xFF)) {
+            kernel::CallGuest(ctx, kFailWith, {kHarmedCivilian});
+            G<uint8_t>(kFailedByHarm) = 1;
+            G<uint32_t>(kFailedAt) = R32(kClock);
+        }
     }
     ctx = before;
 }
@@ -133,7 +157,7 @@ X86_FUNC(sub_00055FC0) {
         g_blinded.insert(data);
         kernel::CallGuest(ctx, kSetMood, {kShaken, actor});
         kernel::CallGuest(ctx, kPlay, {kReels, 0, 0, 0, 0, 0, actor});
-        G<uint32_t>(data + kTimerFrame) = R32(game::kFrameCount) + uint32_t(kSeconds * G<float>(game::kRate));
+        G<uint32_t>(data + kTimerFrame) = R32(game::kFrameCount) + uint32_t(g_seconds * G<float>(game::kRate));
         G<uint32_t>(data + kTimerSource) = 0;
         G<uint8_t>(data + kTimerOn) = 1;
     } else if (!g_blinded.contains(data)) {

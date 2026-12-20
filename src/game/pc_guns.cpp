@@ -18,6 +18,7 @@
 #include "d3d/surfaces.h"
 #include "game/auto_switch.h"
 #include "game/bones.h"
+#include "game/knife.h"
 #include "game/pc_content.h"
 #include "game/pc_guns.h"
 #include "game/pc_model.h"
@@ -157,6 +158,8 @@ struct Gun {
     bool dark = false;    // its pictures are too dark beside the console's guns
     float idle = 1;       // how much of its idle movement is kept
     bool in_parts = false;  // what it has in hand stands in for parts of the console's
+    float world_size = 1;   // its figure in others' hands and on the ground is drawn this much of the file's
+    float world_shift[3] = {};  // and moved by this, in the console figure's own measure
     uint32_t record = 0;  // the weapon it is now, 0 while not in play
     float stand[3] = {};  // where its figure stands from the eyes, at rest
     bool read = false, good = false;
@@ -182,11 +185,11 @@ constexpr uint32_t kUntilReleased = 0x3E7;
 constexpr float kMinigunReload = 6;  // s, not 2.5; its sound is made for that
 Gun g_guns[] = {
     {L"p90.pcg", 0x14, {0x15, "P90", "P90", kAuto, 3.5f, 12.0f, kUntilReleased, 50, 0x427, 4},
-     {3, 1, {-0.03f, -0.01f, 0.03f}}, false, true, 0.2f},
-    {L"mp9s.pcg", 0x12, {0x12, "Silenced MAC-10", "Silenced MAC-10", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 0x426, 5, true},
-     {1, -1, {-0.12f, 0.02f, -0.01f}}},
-    {L"minigun.pcg", 0x19, {0x19, "Minigun", "Minigun", kAuto, 6.0f, 24.0f, kUntilReleased, 100, 0x430, 3, false, kMinigunReload},
-     {4, 1, {-0.05f, -0.02f, 0}}, true},
+     {3, 1, {-0.03f, -0.01f, 0.03f}}, false, true, 0.2f, false, 0.8f, {0, -0.055f, 0}},
+    {L"mp9s.pcg", 0x12, {0x12, "Ruger MP9 Silenced", "Ruger MP9 Silenced", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 0x426, 5, true},
+     {1, -1, {-0.12f, 0.02f, -0.01f}}, false, false, 1, false, 0.8f},
+    {L"minigun.pcg", 0x19, {0x19, "Minigun", "Minigun", kAuto, 3.5f, 24.0f, kUntilReleased, 100, 0x430, 3, false, kMinigunReload},
+     {4, 1, {-0.05f, -0.02f, 0}}, true, false, 1, false, 1, {0, 0.07f, 0}},
     {L"famas.pcg", 0x16, {0x19, "FAMAS", "FAMAS", kAuto, 4.0f, 10.0f, kUntilReleased, 25, 0x422, 4, false, 0, 6.0f},
      {}, false, false, 1, true},
 };
@@ -404,7 +407,7 @@ void Pose(const Gun& gun, const Sequence& seq, float part, std::vector<Bone>& ou
             for (int c = 0; c < 4; c++) out[i].m[r][c] = pa[i].m[r][c] * (1 - w) + pb[i].m[r][c] * w;
 }
 
-constexpr float kSpinUpTime = 0.7f;
+constexpr float kSpinUpTime = game::kSpinUpSeconds;
 constexpr float kSpinDownTime = 1.17f;
 constexpr float kBlend = 0.12f;  // seconds from one animation to the next
 
@@ -884,6 +887,8 @@ bool game::IsFamas(int record) { return record > 0 && PcGunAt(uint32_t(record)) 
 
 bool game::PcGunInPlay(size_t gun) { return g_guns[gun].record != 0; }
 
+uint32_t game::PcGunRecord(size_t gun) { return gun < kGuns ? g_guns[gun].record : 0; }
+
 void game::SlowPcGunReload(uint32_t player) {
     constexpr uint32_t kHandState = 0xD0, kRecordReload = 0xA4;
     constexpr int16_t kLoading = 6;
@@ -1072,6 +1077,37 @@ uint32_t game::WorldGun(X86Context& ctx, uint32_t mesh) {
     return 0;
 }
 
+// Others' hands hold a gun's figure by its origin, the console's at the top of the grip. The P90's is 0.67 long and 0.31
+// high beside the MP5K's 0.60 and 0.25, silencer and all, and has its origin low in the grip, so it rode above the hand;
+// the silenced MP9 is 0.66 long beside the MAC-11's 0.45; the minigun's barrels passed under the rifle's left hand.
+namespace game {
+bool DrawingOwnGun();  // gun_look.h, whose PartOf is a name of ours too
+}
+uint32_t game::WorldGunMatrix(uint32_t item, uint32_t matrix) {
+    uint32_t mesh = item && matrix ? R32(item + 4) : 0;
+    if (!mesh || game::DrawingOwnGun()) return matrix;
+    const Gun* drawn = nullptr;
+    for (uint32_t g = 0; g < kGuns; g++) {
+        const Gun& gun = g_guns[g];
+        if ((g_active && gun.record && gun.world_mesh == mesh) || (g_mission[g].lender && mesh == kMissionSlot + g)) drawn = &gun;
+    }
+    if (!drawn) return matrix;
+    float size = drawn->world_size, shift[3] = {drawn->world_shift[0], drawn->world_shift[1], drawn->world_shift[2]};
+    if (size == 1 && !shift[0] && !shift[1] && !shift[2]) return matrix;
+    constexpr uint32_t kMatrixBytes = 0x3C, kRing = 64;
+    static const uint32_t ring = mem::AllocSystem(0x40 * kRing);
+    static uint32_t next = 0;
+    uint32_t out = ring + (next++ % kRing) * 0x40;
+    for (uint32_t at = 0; at < kMatrixBytes; at += 4) {
+        float v = G<float>(matrix + at);
+        G<float>(out + at) = at < 0x30 && at % 16 < 12 ? v * size : v;
+    }
+    // the figure's own point at shift goes where its origin was: the grip into the hand
+    for (uint32_t c = 0; c < 3; c++)
+        for (uint32_t r = 0; r < 3; r++) G<float>(out + 0x30 + c * 4) += shift[r] * G<float>(matrix + r * 16 + c * 4);
+    return out;
+}
+
 uint32_t game::PcGunText(uint32_t id) {
     constexpr uint32_t kTextSize = 0x40;
     if (id < kFirstText || id >= kFirstText + kGuns * 2) return 0;
@@ -1110,7 +1146,23 @@ bool game::PcGunsHere() {
 
 uint32_t game::OwnWeaponWord(uint32_t weapon, uint32_t offset) { return OwnWord(weapon, offset); }
 
-void game::TakeBackPcGuns() { TakeBack(); }
+void game::TakeBackPcGuns() {
+    TakeBack();
+    TakeBackKnife();
+}
+
+// (weapon): the stance a computer player in a match takes with it (0x1F370 keeps it in its own +0xBE). The game tells it
+// by the weapon's number, so a gun lent a pistol's record was held as a pistol: a lent record is held as its own lender
+X86_EXTERN_FUNC(__imp__sub_0001EDB0);
+X86_FUNC(sub_0001EDB0) {
+    const uint32_t arg = ctx.esp + 4;
+    const uint32_t weapon = kernel::R32(arg);
+    const auto gun = std::ranges::find_if(g_guns, [&](const Gun& g) { return g.record && g.record == uint16_t(weapon); });
+    if (gun != std::end(g_guns) && g_active) W32(arg, (weapon & 0xFFFF0000u) | gun->lender);
+    if (uint16_t(weapon) == game::kKnifeRecord && game::KnifeInPlay()) W32(arg, (weapon & 0xFFFF0000u) | 1);  // the fists'
+    __imp__sub_0001EDB0(ctx, base);
+    W32(arg, weapon);
+}
 
 void game::LendPcGuns(std::span<uint32_t> weapons) {
     auto taken = [&](uint32_t record) {
@@ -1136,6 +1188,7 @@ void game::LendPcGuns(std::span<uint32_t> weapons) {
         g_active = true;
         LOGR("pc guns: %s in play as weapon %X", gun.traits.name, record);
     }
+    LendKnife(weapons);
 }
 
 void game::FreePcGuns(X86Context& ctx) {
@@ -1178,6 +1231,7 @@ const Lender* LenderOf(X86Context& ctx, size_t gun, uint32_t& resource) {
 
 void game::LendMissionGuns(X86Context& ctx) {
     constexpr uint32_t kLevel = 0x1F6588, kShot = 0x60, kAmmo = 0x90;
+    TakeBackKnife();  // whose record is one of theirs
     TakeBack();
     if (R32(kMultiplayer)) return;
     for (uint32_t g = 0; g < kGuns; g++) {
@@ -1250,6 +1304,7 @@ void game::ShowPcGunRounds(X86Context& ctx, uint32_t panel, uint32_t player) {
 // what a resource is loaded as, cdecl (id)
 X86_EXTERN_FUNC(__imp__sub_0006B610);
 X86_FUNC(sub_0006B610) {
+    if (uint32_t knife = game::KnifeResource(ctx, R32(ctx.esp + 4))) return kernel::Return(ctx, knife, 0);
     uint32_t gun = R32(ctx.esp + 4) - kMissionMesh;
     if (gun < kGuns && g_mission[gun].lender) return kernel::Return(ctx, g_mission[gun].resource, 0);
     __imp__sub_0006B610(ctx, base);
@@ -1264,7 +1319,7 @@ X86_FUNC(sub_000BA5E0) {
         uint32_t rounds = ctx.esp + 12, carried = R32(ctx.esp + 4) + kRounds + g_guns[gun].record * 12;
         if (!G<uint8_t>(carried + 2)) W32(rounds, std::max(R32(rounds) & 0xFFFF, g_guns[gun].traits.clip * kMagazines));
     }
-    game::AutoSwitchRule rule(R32(ctx.esp + 4));
+    game::AutoSwitchRule rule(R32(ctx.esp + 4), R32(ctx.esp + 8) & 0xFFFF);
     __imp__sub_000BA5E0(ctx, base);
 }
 
@@ -1300,6 +1355,10 @@ void game::HoldFire(X86Context& ctx, uint16_t player, uint32_t action, uint32_t 
     Hands& hands = g_hands[player];
     if (which == 1) HoldBurst(ctx, player);
     if (!hands.gun || !hands.gun->spins) return;
+    // Not drawn of late: the player is at a turret or driving a mini-vehicle, whose own gun fires as the game's does. The
+    // minigun stays the weapon in hand all the while, its barrels still.
+    constexpr auto kUnseen = std::chrono::milliseconds(250);
+    if (std::chrono::steady_clock::now() - hands.last > kUnseen) return;
     if (which == 1) hands.trigger = (ctx.eax & 0xFFFF) != 0;
     if (hands.rounds <= 0) return;
     // the press was before the barrels were ready: it counts for as long as it is held

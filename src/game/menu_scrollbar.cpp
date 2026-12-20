@@ -52,8 +52,13 @@ void game::ScrollBar::ScrollTo(X86Context& ctx, uint32_t list, int top) const {
 }
 
 bool game::ScrollBar::Point(X86Context& ctx, uint32_t list, int x, int y, bool down, bool click) {
+    return Point(x, y, down, click, int(kernel::R32(list + kListTop)), std::max(count_ - rows_, 0),
+                 [&](int top) { ScrollTo(ctx, list, top); });
+}
+
+bool game::ScrollBar::Point(int x, int y, bool down, bool click, int top, int last_top, const std::function<void(int)>& to) {
     if (!thumb_) return false;
-    int length = Length(), last = LastTop();
+    int length = Length(), last = std::max(last_top, 1);
     bool beside = x >= x_ - kReach && x < x_ + wide_ + kReach;
     bool over = beside && y >= y_ && y < y_ + tall_;
     int arrow = !beside || over ? 0 : y >= y_ - kArrow && y < y_ ? -1 : y >= y_ && y < y_ + tall_ + kArrow ? 1 : 0;
@@ -63,7 +68,8 @@ bool game::ScrollBar::Point(X86Context& ctx, uint32_t list, int x, int y, bool d
         if (click) arrow_ = arrow;
         if (arrow_ && arrow_ == arrow && (click || int32_t(now - again_) >= 0)) {
             again_ = now + (click ? kHeldFor : kRowEvery);
-            ScrollTo(ctx, list, std::clamp(int(kernel::R32(list + kListTop)) + arrow, 0, std::max(count_ - rows_, 0)));
+            int next = std::clamp(top + arrow, 0, std::max(last_top, 0));
+            if (next != top) to(next);
         }
         return true;
     }
@@ -74,6 +80,7 @@ bool game::ScrollBar::Point(X86Context& ctx, uint32_t list, int x, int y, bool d
     }
     if (!dragged_) return over;
     int room = std::max(tall_ - length, 1);
-    ScrollTo(ctx, list, (std::clamp(y - held_at_ - y_, 0, room) * last + room / 2) / room);
+    int next = (std::clamp(y - held_at_ - y_, 0, room) * last + room / 2) / room;
+    if (next != top) to(std::min(next, std::max(last_top, 0)));
     return true;
 }

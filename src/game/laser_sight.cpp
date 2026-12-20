@@ -13,8 +13,10 @@
 // A gun's laser sight (0xB8940) is cast from the eyes to the point 100 units along its barrel, while the shots go from
 // the eyes to the crosshair (0xB85A0). The held guns do not point quite there, each off by its own angle, so the dot
 // lay beside the crosshair (the P99's 1.6 degrees below it, more with a wider field of view). While the gun
-// is ready or firing its laser goes to the crosshair; while it is reloaded, changed or raised the laser follows the
-// barrel as before, and it moves from one to the other.
+// is ready its laser goes to the crosshair; while it is reloaded, changed or raised the laser follows the barrel as
+// before, and it moves from one to the other. While it fires the laser kicks with the barrel: it goes where the barrel
+// points, less the barrel's offset from the crosshair while it was last ready, so it leaves the crosshair as the gun
+// kicks and comes back as it settles.
 namespace {
 
 using kernel::G;
@@ -57,6 +59,7 @@ float Length(Vec a) { return std::sqrt(Dot(a, a)); }
 struct Sight {
     float aimed = 0;  // 0 along the barrel, 1 at the crosshair
     uint32_t frame = 0;
+    float rest[3] = {};  // the ready barrel's end less the crosshair's, along the model's own axes
 };
 std::array<Sight, kPlayers> g_sights;
 save::Keep g_keep{g_sights};
@@ -70,9 +73,11 @@ struct Drawing {
 };
 Drawing g_drawing;
 
+Sight& SightOf(uint32_t controller) { return g_sights[uint32_t(G<int8_t>(controller + kControllerPlayer)) % kPlayers]; }
+
 // how far the laser is turned from the barrel to the crosshair, for a barrel that ends at this point
 float Aimed(uint32_t controller, Vec barrel) {
-    Sight& sight = g_sights[uint32_t(G<int8_t>(controller + kControllerPlayer)) % kPlayers];
+    Sight& sight = SightOf(controller);
     uint16_t state = kernel::R16(R32(controller + kControllerModel) + kModelState);
     Vec along = barrel - g_drawing.eye, aim = g_drawing.aim - g_drawing.eye;
     bool pointed = Dot(along, aim) > kPointed * Length(along) * Length(aim);
@@ -109,7 +114,24 @@ void game::AimLaserSight(uint32_t matrix) {
     g_drawing.cast = true;
     Vec at = Read(matrix + kPosition);
     Vec barrel = at + Read(matrix + kForward) * kReach;
-    g_drawing.end = barrel + (g_drawing.aim - barrel) * Aimed(g_drawing.controller, barrel);
+    // the crosshair, or while firing the barrel's end less its offset when ready, which the model's axes carry along
+    Vec target = g_drawing.aim;
+    uint32_t model = R32(g_drawing.controller + kControllerModel);
+    std::array<Vec, 3> axes;
+    for (uint32_t i = 0; i < 3; i++) {
+        axes[i] = Read(model + kObjectMatrix + i * 0x10);
+        axes[i] = axes[i] * (1 / std::max(Length(axes[i]), 1e-6f));
+    }
+    Sight& sight = SightOf(g_drawing.controller);
+    uint16_t state = kernel::R16(model + kModelState);
+    if (state == kReady && sight.aimed >= 1) {
+        Vec off = barrel - g_drawing.aim;
+        for (uint32_t i = 0; i < 3; i++) sight.rest[i] = Dot(off, axes[i]);
+    } else if (state == kFiring) {
+        Vec rest = axes[0] * sight.rest[0] + axes[1] * sight.rest[1] + axes[2] * sight.rest[2];
+        target = barrel - rest;
+    }
+    g_drawing.end = barrel + (target - barrel) * Aimed(g_drawing.controller, barrel);
     Vec forward = (g_drawing.end - at) * (1 / kReach);
     G<float>(matrix + kForward) = forward.x;
     G<float>(matrix + kForward + 4) = forward.y;

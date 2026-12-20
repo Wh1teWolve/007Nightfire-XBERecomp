@@ -46,7 +46,7 @@ SEEN = {
     "Water": ["824fd8ca75d37652", "fb34094321cecdea", "e94f4b70be101793", "54cb548072182992", "51ae978aa9e5a8fa",
               "b14f3492db6a003a", "dbca7ace43ef281e", "3233c7e5de236830", "0cc3b23a90c70846", "5e56ff57d293be40",
               "470b50a79dbd0536", "97218b2399c35fb2", "49ddd2f745ed1c0c", "2ac618ecc97e5cd9", "ce410f6db68750e4",
-              "babda090319029d3"],
+              "babda090319029d3", "8d1decda4341f1ce"],  # the last: Caviar's pods, convert.py's pod_picture
 }
 
 # the gold PPK, the gold P99 and the Golden Gun, in the hand and on others
@@ -64,17 +64,21 @@ GUNS = {"PPK_All": "SteelPpk", "Plastic_P99Side": "SteelP99", "GLOCK_ALL": "Stee
         "MP5K_All": "SteelMp5", "FAMAS_All": "SteelFamas", "SPAS12_All": "SteelSpas", "Deagle_SILV": "SteelEagle",
         "Deagle_DARK": "SteelEagle", "MGL_Grip": "SteelMgl", "L96A1_All": "SteelSniper",
         "Metal_RidgedTile": "SteelBomb"}  # the laser tripbomb
-# people, guns, pictures, lamps and what lies over other things
+# people, guns, pictures, lamps and what lies over other things; ammo crates, painted steel that mirrored like chrome
 NONE = re.compile(r"_bmp|shadow|light|lite|lamp|sign|glass|text|logo|arrow|lines?\b|marking|overlay|smudge|stain|streak|"
                   r"screen|monitor|painting|pictureff|poster|label|button|guage|gauge|troop|head|hat\d|trouser|face|arms|"
                   r"legs|truck|lod\d|barrel|bullet|mag_|grip|sight|lens|alpha|carpet|fabric|curtain|sky|missing|"
-                  r"^\{|paper|license|danger|hazard|plant|tree|foliage|statue|bust|maiden|fountain|panel_nasa", re.I)
+                  r"crate|box|^\{|paper|license|danger|hazard|plant|tree|foliage|statue|bust|maiden|fountain|panel_nasa", re.I)
 SNOW = re.compile(r"^(?!.*(wall|column|arch|vent|gutter|_hit|flake|troop|head|hat|trouser)).*snow", re.I)
+# tyre tracks pressed into The Exchange's roads: packed snow, with no glitter on it
+TRACKS = re.compile(r"snow.*track|track.*snow", re.I)
 RULES = [(kind, re.compile(names, re.I)) for kind, names in (
     ("Polished", r"marb|polish|granite|ceramicth|floortile|tile_?floor|tileflr|woodfloor|wood_floor|black_?tiles|"
-                 r"kitchentiles|subtletiles"),
+                 r"kitchentiles"),
     ("Metal", r"metalth|^metal_(?!.*(grip|tile))|^metal|steel|treadplate"),
     ("Ground", r"grass|gravel|dirt|mud|^earth|ground(?!_crete|_tile)|^grnd|pebbles|^path|^road|asphalt|tarmac"),
+    # Countdown's grey corridor tiles (STONE_subtletiles_grey) are stone: as marble they mirrored the window to the
+    # sea as a patch of water, and stopped short where the concrete starts
     ("Stone", r"stone|concrete|conc\d|conc_|concfloor|brick|cobble|rock|plaster|^wall_|ground_|cliff|pavement"),
 )]
 SOLID = 250
@@ -96,6 +100,8 @@ def kind_of(t):
         return "Gold"
     if steel(t.name):
         return steel(t.name)
+    if TRACKS.search(t.name):
+        return "Ground"
     if SNOW.search(t.name):  # it lies over other ground too, with soft edges
         return "Snow"
     if NONE.search(t.name):

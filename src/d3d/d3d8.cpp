@@ -379,9 +379,10 @@ void MarkCharacters(bool on) {
     if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearCharacters, 0, 0, on ? 1 : 0);
 }
 
-void CastsShadows(bool on) {
+void CastsShadows(bool on, bool moving) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearCasts, 0, 0, on ? 1 : 0);
+    uint32_t object = (on ? gpu::kCastingObject : 0) | (moving ? gpu::kMovingObject : 0);
+    if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearCasts, 0, 0, object);
 }
 
 void SteelShare(uint32_t percent, Detail detail) {
@@ -392,6 +393,15 @@ void SteelShare(uint32_t percent, Detail detail) {
 void OwnGun(bool on) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearOwnGun, 0, 0, on ? 1 : 0);
+}
+
+void FadeDraws(float share) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    // whole is 0; a thing on its way in shows at least one step
+    uint32_t steps = uint32_t(std::clamp(share, 0.0f, 1.0f) * float(gpu::kFadeSteps) + 0.5f);
+    if (steps >= gpu::kFadeSteps) steps = 0;
+    else if (steps == 0) steps = 1;
+    if (g_backend) g_backend->Clear(g_state, 0, nullptr, gpu::kClearFade, 0, 0, steps);
 }
 
 void BoxToWide(bool on, float side) {
@@ -1504,8 +1514,15 @@ void d3d::FinishVisibilityTests() {
     if (g_backend) g_backend->Flush();
 }
 
+namespace {
+d3d::VertexEdit g_vertex_edit = nullptr;
+}
+
+void d3d::EditUpVertices(VertexEdit edit) { g_vertex_edit = edit; }
+
 HLE_STDCALL(D3DDevice_DrawVerticesUP, 4) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_vertex_edit) g_vertex_edit(a[0], a[1], a[2], a[3]);
     Walk(Dev(kDevPush));
     DrawUp(a[0], a[1], HostPtr(a[2]), a[3]);
     return 0;

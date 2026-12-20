@@ -1,5 +1,8 @@
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <unordered_map>
 
 #include "common/guest_call.h"
 #include "common/options.h"
@@ -7,8 +10,11 @@
 #include "d3d/occlusion.h"
 #include "game/blood.h"
 #include "game/gun_look.h"
+#include "game/knife.h"
 #include "game/laser_sight.h"
+#include "game/mission_bodies.h"
 #include "game/pc_guns.h"
+#include "game/pc_water.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -251,7 +257,10 @@ X86_FUNC(sub_00070A40) {
 X86_EXTERN_FUNC(__imp__sub_000A8A60);
 X86_FUNC(sub_000A8A60) {
     uint32_t player = R32(ctx.esp + 4);
-    __imp__sub_000A8A60(ctx, base);
+    {
+        game::PcMapEyes eyes(player);
+        __imp__sub_000A8A60(ctx, base);
+    }
     UpdateView(player);
 }
 
@@ -259,23 +268,50 @@ namespace {
 
 using GuestFn = void (*)(X86Context&, uint8_t*);
 
+// whether a thing has moved in the last second, as The Exchange's truck on its way: the truck stopped, rocking in place,
+// and what stands still with the ground's snow on it keep their glints
+bool Moved(uint32_t object) {
+    using Clock = std::chrono::steady_clock;
+    constexpr uint32_t kAt = 0x24;  // x, y, z
+    constexpr float kStep = 0.3f;  // metres from where it last stood: a stopped truck still rocks a little
+    constexpr auto kLately = std::chrono::seconds(1);
+    struct Seen {
+        float at[3];
+        Clock::time_point moved;
+    };
+    static std::unordered_map<uint32_t, Seen> seen;
+    float at[3] = {G<float>(object + kAt), G<float>(object + kAt + 4), G<float>(object + kAt + 8)};
+    auto now = Clock::now();
+    auto [it, fresh] = seen.try_emplace(object, Seen{{at[0], at[1], at[2]}, now - kLately});
+    Seen& s = it->second;
+    if (!fresh && std::fabs(at[0] - s.at[0]) + std::fabs(at[1] - s.at[1]) + std::fabs(at[2] - s.at[2]) > kStep) {
+        s.moved = now;
+        std::copy(at, at + 3, s.at);
+    }
+    return now - s.moved < kLately;
+}
+
 // Contact shadows are cast by people, bodies and loose things: not by the level, its doors, or what just stands in it.
+// Things besides people that are moving are marked too: snow on them gets no glints or prints (backend_common.cpp
+// MarkRef).
 class Casting {
 public:
     Casting(uint32_t object, bool figure) {
         constexpr uint32_t kObjectType = 0xDB;  // byte
         constexpr uint8_t kStill = 1;           // up to it: scenery
         constexpr uint8_t kDoor = 0x1C;
-        if (!game::Opt().contact_shadows || on_) return;
+        if (on_) return;
         uint8_t type = G<uint8_t>(object + kObjectType);
-        if (type == kDoor || (!figure && type <= kStill)) return;
+        bool moving = !figure && type > kStill && Moved(object);
+        bool casts = game::Opt().contact_shadows && type != kDoor && (figure || type > kStill);
+        if (!casts && !moving) return;
         own_ = on_ = true;
-        d3d::CastsShadows(true);
+        d3d::CastsShadows(casts, moving);
     }
     ~Casting() {
         if (!own_) return;
         on_ = false;
-        d3d::CastsShadows(false);
+        d3d::CastsShadows(false, false);
     }
     Casting(const Casting&) = delete;
     Casting& operator=(const Casting&) = delete;
@@ -307,10 +343,14 @@ X86_FUNC(sub_00016C20) {
     bool marked = game::MarksCharacters() || game::MarksSurfaces();
     if (marked) d3d::MarkCharacters(true);
     game::BeginHeldGun(ctx, R32(ctx.esp + 4));
+    game::BeginKnife(R32(ctx.esp + 4));
+    game::DrawingFigure(R32(ctx.esp + 4));
     {
         Casting casting(R32(ctx.esp + 4), true);
         DrawModel(ctx, base, __imp__sub_00016C20);
     }
+    game::DrawingFigure(0);
+    game::EndKnife();
     game::EndHeldGun();
     if (marked) d3d::MarkCharacters(false);
 }

@@ -48,6 +48,7 @@ constexpr uint32_t kRecordMessage = 0x92C40;  // (record, message, a, b)
 constexpr uint32_t kMakePage = 0x43;
 constexpr uint32_t kShowPage = 0x44;
 constexpr uint32_t kQuietly = 0x19;        // not to go back from, and no page told
+constexpr uint32_t kGoBack = 0x5F;         // (0, 0): to the page before, as B
 constexpr uint32_t kReadAction = 0x72E20;  // (port, action, state bits)
 constexpr uint32_t kMenuLeft = 28, kMenuRight = 29;
 constexpr uint32_t kPressedNow = 4;
@@ -283,6 +284,12 @@ bool Shut(int row) {
     return kind == Row::Blank || kind == Row::Heading;
 }
 
+// a row that only takes left and right: Enter on it is done with the page, as B
+bool Valued(const Line& line) {
+    Row kind = line.row;
+    return kind != Row::Bot && kind != Row::Shuffle && kind != Row::GiveToAll && kind != Row::Blank && kind != Row::Heading;
+}
+
 // left and right do something to it
 bool Changes(X86Context& ctx, const Line& line) {
     switch (line.row) {
@@ -491,7 +498,8 @@ void ShowSide(X86Context& ctx) {
     Say(ctx, kNote, note);
     std::string legend = Changes(ctx, line) ? "~H " + Own("Change") + "  " : "";
     if (line.row == Row::Bot) legend += "~A " + Own("Edit") + "  ";
-    else if (Changes(ctx, line) || line.row == Row::Shuffle || line.row == Row::GiveToAll) legend += "~A " + Own("Select") + "  ";
+    else if (line.row == Row::Shuffle || line.row == Row::GiveToAll) legend += "~A " + Own("Select") + "  ";
+    else if (Valued(line)) legend += "~A " + Own("Done") + "  ";
     Say(ctx, kLegend, legend + "~B " + Own("Back"));
 }
 
@@ -522,6 +530,8 @@ int PassShut(X86Context& ctx, int selected) {
 }
 
 // ---- what its rows do ----
+
+uint32_t g_record = 0;  // the menus' whose page ours is
 
 int Turn(int now, int step, int count) { return ((now + step) % count + count) % count; }
 
@@ -694,6 +704,7 @@ bool game::LeaveBot(X86Context& ctx, uint32_t record) {
 void game::UpdateBotsScreen(X86Context& ctx, uint32_t record, bool input) {
     Screen& s = g_screen;
     if (!Up(R32(record + kRecordPage))) return;
+    g_record = record;
     int selected = PassShut(ctx, int(Post(ctx, s.list, kSelectedRow)));
     if (std::exchange(s.selected, selected) != selected) s.stale = true;
     if (input) {
@@ -728,13 +739,19 @@ void game::PickBotRow(X86Context& ctx, uint32_t page, uint32_t widget) {
     const Line line = s.lines[row];
     if (line.row == Row::Shuffle) return bots::Shuffle(ctx);
     if (line.row == Row::GiveToAll) return bots::GiveSkillsToAll(ctx, s.bot);
-    if (line.row != Row::Bot) return Change(ctx, 1);
+    if (Valued(line)) {
+        if (g_record) kernel::CallGuest(ctx, kRecordMessage, {g_record, kGoBack, 0, 0});
+        return;
+    }
+    if (line.row != Row::Bot) return;
     s.bot = line.which;
     ArrangeRows();
     Select(ctx, 1);
 }
 
 int game::BotRowAt(uint32_t list, int y) { return BotsList(list) ? RowAt(y) : -1; }
+
+bool game::BotRowValued(uint32_t list, int row) { return BotsList(list) && !Shut(row) && Valued(g_screen.lines[row]); }
 
 bool game::BotRowShut(uint32_t list, int row) { return BotsList(list) && Shut(row); }
 

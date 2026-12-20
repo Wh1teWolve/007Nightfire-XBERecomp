@@ -1,14 +1,16 @@
-"""Draws the dossier's pictures of the weapons this version adds, from your own copy of the game.
+"""Draws the dossier's pictures of the weapons, from your own copy of the game.
 
-    python tools/dossier/make_pictures.py [--assets DIR] [--xray DIR]
+    python tools/dossier/make_pictures.py [--assets DIR] [--xray DIR] [--preview FILE]
 
-Each goes on the green dial of the game's own pictures, which is found by what those have in common: the guns of the
-.pcg files in the xray folder (tools/xray, tools/famas) from their models, the Glock 17 from the game's Glock with
-its own parts, the second Desert Eagle from the first one's picture. Writes dossier_*.xrp beside them, in resources/xray, where nightfire.exe looks for them (src/game/dossier.cpp). They are the
-games' art: they stay out of git, and only your own build has them.
+Every gun on the dossier's weapons page is drawn the same way, from its model: side on, its muzzle a little up, on the
+green dial of the game's own pictures (found by what those have in common), at the size the page shows them and many
+times finer inside, without the console's compression. The game's guns come from its own models with their pictures,
+the Glock 17 with its parts from src/game/glock.cpp, the guns of the .pcg files in the xray folder (tools/xray,
+tools/famas) from theirs. Grenades, gadgets and the car's weapons keep the game's own pictures. Writes dossier_*.xrp
+beside the .pcg files, in resources/xray, where nightfire.exe looks for them (src/game/dossier.cpp). They are the game's art: they stay
+out of git, and only your own build has them.
 """
 import argparse
-import io
 import os
 import struct
 import sys
@@ -20,22 +22,49 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
 sys.path[:0] = [os.path.join(REPO, "tools", "wheel_icons", "game"), os.path.join(REPO, "tools", "xray"),
                 os.path.join(REPO, "tools", "famas")]
+import game_guns  # noqa: E402
 import game_icons  # noqa: E402
 import glock  # noqa: E402
 import make_famas  # noqa: E402
-import make_xray  # noqa: E402
+import render  # noqa: E402
 
 MENUS = ("filesys.d03", 0x10B0000)  # the menus' file
 TEXTURE = 0x0654584B
 PICTURES = [0x30000E6 + i for i in range(0x1F)] + [0x3000191]  # of gadgets and weapons
-EAGLE = 0x30000F0
-SIDE, FINE = 256, 4  # what they are drawn at, and how many times finer the guns are
-SHOWN = 128  # the size of the game's, which the page takes theirs to be
+SIDE = 128  # the size of the game's, which the page takes theirs to be
+FINE = 8  # how many times finer the guns are drawn inside it
 
-# how each gun lies: turned to show its back, its muzzle up, and its length on a dial 2 wide
-GUNS = {"p90": (32, 24, 1.42), "mp9s": (32, 24, 1.54), "minigun": (34, 20, 1.56), "famas": (30, 26, 1.6)}
-GLOCK, GLOCK_LIES = ("Glock_3rd_LOD0", 508), (32, 24, 1.3)
-GLOCK_PICTURES = {0: "Metal_Darkx", 1: "GLOCK_ALL", 2: "Metal_Stripes"}  # by their number on the mesh
+# the game's pictures of guns, by their number, and the model each is drawn from
+GAME_GUNS = {
+    0x30000F3: "Ppk_3rd_LOD0",  # Walther PPK
+    0x30000F2: "Handgun_3rd_LOD0",  # Walther P99
+    0x30000ED: "Goldengun_3rd_LOD0",
+    0x30000F0: "Deagle_silver_3rd_LOD0",  # Desert Eagle .357
+    0x30000E9: "Mp5k_3rd_LOD0",
+    0x30000F8: "Smg_3rd_LOD0",  # MAC-11
+    0x30000F6: "Rifle_3rd_LOD0",  # SG 552 with its sight
+    0x30000E8: "Hkoicw_3rd_LOD0",  # AIMS-20
+    0x30000EC: "Spas12_3rd_LOD0",
+    0x30000FE: "L96a1_white_3rd_LOD0",  # the covert sniper rifle
+    0x30000FA: "Sniper_3rd_LOD0",
+    0x30000F1: "Grenade_launcher_3rd_LOD0",
+    0x30000F5: "Launcher",  # AT-420 Sentinel
+    0x3000191: "Rlaunch_3rd_LOD0",  # AT-600 Scorpion
+    0x30000EF: "Beamlaser_3rd_LOD0",  # Samurai laser
+}
+EAGLE = 0x30000F0
+HANDGUNS = {"Ppk_3rd_LOD0", "Handgun_3rd_LOD0", "Goldengun_3rd_LOD0", "Deagle_silver_3rd_LOD0", "Deagle_3rd_LOD0",
+            "glock"}
+# how all lie: turned to show a little of their back, the muzzle up, and the corner-to-corner length of a handgun and
+# of the others, of the dial's width
+BACK, UP = 30, 20
+HANDGUN, LONG_GUN = 0.7, 0.86
+# the PC's guns: which model of the .pcg is the one in others' hands (the FAMAS's cocking handle comes after it), and
+# which of its groups are the gun, None for all
+PC_GUNS = {"p90": (-1, None), "mp9s": (-1, None), "minigun": (-1, None), "famas": (2, None)}
+SHINE = 0.7  # of their metal
+
+GLOCK, GLOCK_PICTURES = ("Glock_3rd_LOD0", 508), {0: "Metal_Darkx", 1: "GLOCK_ALL", 2: "Metal_Stripes"}
 CUT = 100  # its own finish
 PLAIN = (0.5, 0.05)  # where the second is plain metal
 
@@ -53,7 +82,7 @@ def menu_pictures(assets):
         y, x = np.mgrid[:128, :128]
         at = sum((x >> i & 1) << 2 * i | (y >> i & 1) << 2 * i + 1 for i in range(7))  # the console's order
         texels = np.frombuffer(b, "u1", 128 * 128 * 4, o + 88).reshape(-1, 4)[at]
-        found[number] = Image.fromarray(texels[..., 2::-1].copy()).resize((SIDE, SIDE), Image.LANCZOS)
+        found[number] = Image.fromarray(texels[..., 2::-1].copy())
     if EAGLE not in found:
         sys.exit("the menus' pictures were not found")
     return found
@@ -72,168 +101,98 @@ def empty_dial(pictures):
     out = middle.copy()
     out[inside & some] = np.nanmedian(shown[:, inside & some], 0)
     # the few places no picture shows take after their neighbours
-    bare = Image.fromarray(((inside & (plain.sum(0) < 3)) * 255).astype("u1")).filter(ImageFilter.MaxFilter(5))
+    bare = Image.fromarray(((inside & (plain.sum(0) < 3)) * 255).astype("u1")).filter(ImageFilter.MaxFilter(3))
     image = Image.fromarray(out.astype("u1"))
-    soft = image.filter(ImageFilter.MedianFilter(9)).filter(ImageFilter.GaussianBlur(3))
-    return Image.composite(soft, image, bare.filter(ImageFilter.GaussianBlur(2)))
+    soft = image.filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.GaussianBlur(1.5))
+    return Image.composite(soft, image, bare.filter(ImageFilter.GaussianBlur(1)))
 
 
-class Gun:
-    """The model of a .pcg for others' hands: whole, with its pictures."""
+class Glock:
+    """The game's Glock with the parts src/game/glock.cpp gives it, as render.Model."""
 
-    def __init__(self, path):
-        b = open(path, "rb").read()
-        o = game_icons.in_others_hands(b)
-        size = struct.unpack_from("<I", b, o - 4)[0]
-        nv, ni, groups = struct.unpack_from("<3I", b, o + 8)
-        raw = np.frombuffer(b, "<u4", nv * 7, o + 0x60).reshape(-1, 7)
-        self.places = raw[:, :3].copy().view("<f4").astype(float)
-        self.uvs = raw[:, 5:].copy().view("<f4").astype(float)
-        strip = np.frombuffer(b, "<u2", ni, o + 0x60 + nv * 28 + 1).astype(int)
-        table, p = o + size - 12 * groups, 0
-        self.tris, self.material = [], []
-        for g in range(groups):
-            count = struct.unpack_from("<I", b, table + 12 * g + 4)[0]
-            s = strip[p:p + count + 2]
-            p += count + 2
-            for k in range(count):
-                if len({*s[k:k + 3]}) == 3:
-                    self.tris.append(s[k:k + 3])
-                    self.material.append(g)  # each group has its own picture
-        at = o + size + 4
-        self.pictures = []
-        for _ in range(struct.unpack_from("<I", b, o + size)[0]):
-            w, h, n = struct.unpack_from("<3I", b, at)
-            self.pictures.append(picture_of(w, h, b[at + 12:at + 12 + n]))
-            at += 12 + n
-
-    def drawn(self, back, up, length):
-        """Its left side, as (colours, where it is), on a square of the dial's size."""
-        side = SIDE * FINE
-        a, r = np.radians(back), np.radians(up)
-        across, high, away = -self.places[:, 2], self.places[:, 1], self.places[:, 0]
-        across, away = across * np.cos(a) + away * np.sin(a), away * np.cos(a) - across * np.sin(a)
-        tip = np.radians(12)  # a little from above
-        high, away = high * np.cos(tip) + away * np.sin(tip), away * np.cos(tip) - high * np.sin(tip)
-        across, high = across * np.cos(r) + high * np.sin(r), high * np.cos(r) - across * np.sin(r)
-        p = np.c_[across, high, away]
-        low, most = p.min(0), p.max(0)
-        scale = length / np.hypot(*(most - low)[:2])
-        p = (p - (low + most) / 2) * scale
-        x, y, z = (p[:, 0] + 1) * side / 2, (1 - p[:, 1]) * side / 2, p[:, 2]
-        colours, depth = np.zeros((side, side, 3)), np.full((side, side), np.inf)
-        light = np.array([-0.35, 0.75, -0.55])
-        light /= np.linalg.norm(light)
-        for t, m in zip(self.tris, self.material):
-            q = p[t]
-            n = np.cross(q[1] - q[0], q[2] - q[0])
-            size = np.linalg.norm(n)
-            if size < 1e-12:
-                continue
-            n = n / size * (-1 if n[2] > 0 else 1)  # towards the eye
-            x0, x1 = max(int(x[t].min()), 0), min(int(x[t].max()) + 2, side)
-            y0, y1 = max(int(y[t].min()), 0), min(int(y[t].max()) + 2, side)
-            gx, gy = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
-            area = (x[t[1]] - x[t[0]]) * (y[t[2]] - y[t[0]]) - (x[t[2]] - x[t[0]]) * (y[t[1]] - y[t[0]])
-            if abs(area) < 1e-6:
-                continue
-            w1 = ((gx - x[t[0]]) * (y[t[2]] - y[t[0]]) - (x[t[2]] - x[t[0]]) * (gy - y[t[0]])) / area
-            w2 = ((x[t[1]] - x[t[0]]) * (gy - y[t[0]]) - (gx - x[t[0]]) * (y[t[1]] - y[t[0]])) / area
-            w = np.stack([1 - w1 - w2, w1, w2], -1)
-            far = w @ z[t]
-            on = (w.min(-1) >= -1e-6) & (far < depth[y0:y1, x0:x1])
-            if not on.any():
-                continue
-            image = self.pictures[m]
-            uv = (w[on] @ self.uvs[t]) % 1
-            texel = image[(uv[:, 1] * image.shape[0]).astype(int) % image.shape[0],
-                          (uv[:, 0] * image.shape[1]).astype(int) % image.shape[1]]
-            shade = 0.75 + 0.9 * max(n @ light, 0)
-            colours[y0:y1, x0:x1][on] = (texel * 1.15 + 14) * shade
-            depth[y0:y1, x0:x1][on] = far[on]
-        mask = Image.fromarray(((depth < np.inf) * 255).astype("u1")).resize((SIDE, SIDE), Image.BOX)
-        solid = Image.fromarray(np.clip(colours, 0, 255).astype("u1")).resize((SIDE, SIDE), Image.BOX)
-        cover = np.maximum(np.asarray(mask)[..., None] / 255.0, 1e-3)
-        return Image.fromarray(np.clip(np.asarray(solid) / cover, 0, 255).astype("u1")), mask
-
-
-def picture_of(w, h, data):
-    dds = b"DDS " + struct.pack("<7I44x", 124, 0x81007, h, w, w * h // 2, 0, 1)
-    dds += struct.pack("<II4s5I", 32, 4, b"DXT1", 0, 0, 0, 0, 0) + struct.pack("<5I", 0x1000, 0, 0, 0, 0)
-    return np.asarray(Image.open(io.BytesIO(dds + data[:w * h // 2])).convert("RGB")).astype(float)
-
-
-class Glock(Gun):
-    """The game's Glock with the parts src/game/glock.cpp gives it."""
-
-    def __init__(self, assets):
-        game_icons.MODELS = {"glock": (*GLOCK, 1, (), 0)}
-        path, at = game_icons.find_models(assets)["glock"][:2]
+    def __init__(self, found):
+        path, at = found["Glock_3rd_LOD0"][0]
         b = open(path, "rb").read()
         mesh = make_famas.Mesh(b, at)
         blocks, looks, low, by = glock.shape()
         places = mesh.places.copy()
         places[places[:, 1] < low] += by
-        self.places = np.concatenate([places, blocks.reshape(-1, 3)])
-        self.uvs = np.concatenate([mesh.uvs, np.tile(PLAIN, (blocks.size // 3, 1))])
-        self.tris = [*mesh.tris, *(np.arange(blocks.size // 3).reshape(-1, 3) + len(places))]
-        self.places[:, 0] *= -1  # its other side is the left one
-        self.material = [*mesh.material, *[(1, CUT)[look] for look in looks]]
-        self.pictures = {n: picture_of(*make_famas.picture([b], name)) for n, name in GLOCK_PICTURES.items()}
-        self.pictures |= {CUT: np.full((1, 32, 3), 34.0)}
-        self.pictures[CUT][:, 4:17], self.pictures[CUT][:, 17:21] = 4, 120
+        places = np.concatenate([places, blocks.reshape(-1, 3)])
+        uvs = np.concatenate([mesh.uvs, np.tile(PLAIN, (blocks.size // 3, 1))])
+        tris = np.array([*mesh.tris, *(np.arange(blocks.size // 3).reshape(-1, 3) + len(mesh.places))])
+        material = np.array([*mesh.material, *[(1, CUT)[look] for look in looks]])
+        pictures = {n: make_famas_picture(b, name) for n, name in GLOCK_PICTURES.items()}
+        pictures[CUT] = np.full((1, 32, 3), 34.0)
+        pictures[CUT][:, 4:17], pictures[CUT][:, 17:21] = 4, 120
         # slanted cuts in the front of the side, as gold_hlsl.h draws them
         corners = blocks[np.array(looks) == 1].reshape(-1, 3)
-        at = len(places) + np.flatnonzero(np.repeat(np.array(looks) == 1, 3))
-        low, high = corners.min(0), corners.max(0)
-        slanted = ((corners[:, 2] - low[2]) + (high[1] - corners[:, 1]) * 0.45) / (high[1] - low[1]) * 2.9
-        self.uvs[at] = np.c_[slanted, np.zeros(len(at))]
+        cut = len(mesh.places) + np.flatnonzero(np.repeat(np.array(looks) == 1, 3))
+        lo, hi = corners.min(0), corners.max(0)
+        slanted = ((corners[:, 2] - lo[2]) + (hi[1] - corners[:, 1]) * 0.45) / (hi[1] - lo[1]) * 2.9
+        uvs[cut] = np.c_[slanted, np.zeros(len(cut))]
+        self.model = render.Model(np.c_[-places[:, 2], places[:, 1], places[:, 0]], None, uvs, tris, material,
+                                  pictures)
+
+
+def make_famas_picture(b, name):
+    w, h, data = make_famas.picture([b], name)
+    return game_guns.texels_of_dxt(w, h, data)
+
+
+def drawn(model, handgun):
+    """A gun on a square of the dial's size, as (colours, mask)."""
+    camera = render.Camera(turned=render.side_on(BACK, UP), away=None, diagonal=True,
+                           fill=HANDGUN if handgun else LONG_GUN)
+    model.shine = {m: SHINE for m in model.pictures}
+    return render.draw(model, camera, SIDE, FINE)
 
 
 def on_dial(dial, gun, mask):
     """With the bright green rim the game's own pictures have round theirs."""
-    near = mask.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(1.6))
-    wide = mask.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.GaussianBlur(5)).point(lambda v: v * 0.45)
-    glow = ImageChops.lighter(near, wide)
-    out = Image.composite(Image.new("RGB", dial.size, (60, 235, 60)), dial, glow)
-    out.paste(gun, (0, 0), mask)
-    return out
-
-
-def blackened(picture, dial):
-    """The gun of a picture in a dark finish: what is not green and not the dial's."""
-    a, d = np.asarray(picture).astype(float), np.asarray(dial).astype(float)
-    grey = np.clip(1 - (a[..., 1] - np.maximum(a[..., 0], a[..., 2])) / 45, 0, 1)
-    own = grey * np.clip((np.abs(a - d).max(-1) - 6) / 14, 0, 1)
-    own = np.asarray(Image.fromarray((own * 255).astype("u1")).filter(ImageFilter.GaussianBlur(0.8))) / 255.0
-    finish = 0.08 + 42 / (70 + a.mean(-1))  # the bright steel loses the most
-    return Image.fromarray((a * (1 - own * (1 - finish))[..., None]).astype("u1"))
+    big = Image.fromarray((mask * 255).astype("u1")).resize((SIDE * 4, SIDE * 4), Image.BILINEAR)
+    near = big.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(3.2))
+    wide = big.filter(ImageFilter.MaxFilter(13)).filter(ImageFilter.GaussianBlur(10)).point(lambda v: v * 0.45)
+    glow = np.asarray(ImageChops.lighter(near, wide).resize((SIDE, SIDE), Image.BOX)) / 255.0
+    d = np.asarray(dial).astype(float)
+    out = d + (np.array([60, 235, 60]) - d) * glow[..., None]
+    out = out * (1 - mask[..., None]) + gun * mask[..., None]
+    return Image.fromarray(np.clip(out + 0.5, 0, 255).astype("u1"))
 
 
 def write(path, image):
-    image, data = image.resize((SHOWN, SHOWN), Image.LANCZOS), b""
-    while image.width >= 4:
-        data += make_xray.dxt1(np.asarray(image).astype(float))
-        image = image.resize((image.width // 2, image.height // 2), Image.BOX)
+    """XRP2: the picture's size and then its texels, A8R8G8B8 row by row (src/game/xray.cpp)."""
+    rgb = np.asarray(image.convert("RGB")).astype(np.uint32)
+    texels = 0xFF000000 | rgb[..., 0] << 16 | rgb[..., 1] << 8 | rgb[..., 2]
+    data = texels.astype("<u4").tobytes()
     with open(path, "wb") as f:
-        f.write(struct.pack("<4s3I", b"XRP1", SHOWN, SHOWN, len(data)) + data)
+        f.write(struct.pack("<4s3I", b"XRP2", image.width, image.height, len(data)) + data)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--assets", default=os.path.join(REPO, "assets"), help="the game's extracted files")
     ap.add_argument("--xray", default=os.path.join(REPO, "resources", "xray"))
-    ap.add_argument("--preview", help="a picture of them all")
+    ap.add_argument("--preview", help="a picture of them all, the game's before ours")
     args = ap.parse_args()
     game_icons.CACHE = os.path.join(REPO, ".local", "dossier")
+    os.makedirs(game_icons.CACHE, exist_ok=True)
     game_icons.make_blob(os.path.join(args.assets, "default.xbe"))
     own = menu_pictures(args.assets)
     dial = empty_dial(own.values())
-    made = {"eagle50": blackened(own[EAGLE], dial), "glock": on_dial(dial, *Glock(args.assets).drawn(*GLOCK_LIES))}
-    for name, lies in GUNS.items():
+    found = game_guns.unpacked(args.assets, game_icons.CACHE)
+    made, before = {}, {}
+    for number, name in GAME_GUNS.items():
+        model, _ = game_guns.model(found, name)
+        made[f"{number:x}"] = on_dial(dial, *drawn(model, name in HANDGUNS))
+        before[f"{number:x}"] = own[number]
+    eagle, _ = game_guns.model(found, "Deagle_3rd_LOD0")
+    made["eagle50"] = on_dial(dial, *drawn(eagle, True))
+    made["glock"] = on_dial(dial, *drawn(Glock(found).model, True))
+    before["glock"] = own[0x30000EE]
+    for name in PC_GUNS:
         path = os.path.join(args.xray, name + ".pcg")
         if os.path.exists(path):
-            made[name] = on_dial(dial, *Gun(path).drawn(*lies))
+            made[name] = on_dial(dial, *drawn(game_guns.pc_model(path, *PC_GUNS[name]), False))
         else:
             print("not there, so no picture:", path)
     os.makedirs(args.xray, exist_ok=True)
@@ -241,9 +200,13 @@ def main():
         write(os.path.join(args.xray, f"dossier_{name}.xrp"), image)
         print("written:", f"dossier_{name}.xrp")
     if args.preview:
-        sheet = Image.new("RGB", (SIDE * (len(made) + 2), SIDE))
-        for i, image in enumerate([own[EAGLE], dial, *made.values()]):
-            sheet.paste(image, (i * SIDE, 0))
+        shown = 192
+        sheet = Image.new("RGB", (shown * 8, shown * 2 * ((len(made) + 7) // 8)))
+        for i, name in enumerate(made):
+            x, y = i % 8 * shown, i // 8 * shown * 2
+            if name in before:
+                sheet.paste(before[name].resize((shown, shown), Image.NEAREST), (x, y))
+            sheet.paste(made[name].resize((shown, shown), Image.NEAREST), (x, y + shown))
         sheet.save(args.preview)
 
 

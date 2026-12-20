@@ -10,6 +10,7 @@ namespace driving {
 
 bool PlayerInSub();  // mouse.cpp: the player's submarine ran its physics just now
 
+void DrawHealthRim(X86Context& ctx);  // round the health ring
 void DrawSpeed(X86Context& ctx);
 void DrawRadar(X86Context& ctx);
 void DrawDepth(X86Context& ctx);

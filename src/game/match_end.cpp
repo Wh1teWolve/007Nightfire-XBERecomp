@@ -4,6 +4,7 @@
 // it, with a line that says what to press.
 #include "game/match_end.h"
 #include "game/gun_game.h"
+#include "game/round_modes.h"
 
 #include <algorithm>
 #include <chrono>
@@ -130,6 +131,7 @@ X86_FUNC(sub_000A2B80) {
     }
     {
         game::GunGameLimit points;
+        game::RoundModeEnd end;
         __imp__sub_000A2B80(ctx, base);
     }
 }

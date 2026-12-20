@@ -22,13 +22,28 @@ const std::unordered_map<uint64_t, Kind> kListed = {
 #include "d3d/surface_list.inc"
 };
 
+// the chrome walls of Sub Pen's lit tunnel to bays 12 and 13 (METALTHIN_chromeflat, of its own there): a glare of
+// mirrors under its lamps (his ask)
+constexpr uint32_t kLevel = 0x1F658C;
+constexpr uint32_t kSubPen = 0x07000025;
+constexpr uint64_t kSubPenTunnel = 0xce179724a7672b0c;
+// the water of Phoenix Base's pool, the pit in its middle, and of Sub Pen's pens round the submarines (his ask): the
+// twelve frames of the grey ripples the game turns through, and the pool's bottom. Water on these two maps alone.
+constexpr uint32_t kPhoenixBase = 0x07000026;
+constexpr uint64_t kPenWater[] = {0x1c73959ce06f586f, 0x2c7efd69736ccaa2, 0x4c011b753173c98e, 0x4f6fb420954bf751,
+                                  0x5270e55dc0e0074e, 0x536af01d8e590dc3, 0x541672bd58638b19, 0x55cad55835410d28,
+                                  0x584d9717cf0b4f1a, 0xbd5deca496455b88, 0xe672ec70a9ad4253, 0xfdcaa083ae3f2408,
+                                  0x4fe3a0e83bc8b852};
+enum Bound : uint8_t { kAll, kSubPenMatte, kPenWaterBound };
+
 // what Add brought
 struct Added {
     Kind kind;
     std::atomic<uint64_t> key{0};
-} g_added[] = {{Kind::Gold}, {Kind::Gold}, {Kind::Steel}, {Kind::SteelHeldFamas}, {Kind::SteelSight}, {Kind::SteelPcP99}, {Kind::LensP90}};
+} g_added[] = {{Kind::Gold}, {Kind::Gold}, {Kind::Steel}, {Kind::SteelHeldFamas}, {Kind::SteelSight}, {Kind::SteelPcP99}, {Kind::LensP90},
+                 {Kind::Glow}};
 
-Kind Look(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette) {
+Kind Look(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette, uint8_t& bound) {
     auto fits = [](uint32_t side) { return side >= kSmallest && side <= kLargest; };
     if (d.cube || d.depth > 1 || d.linear || Format(d.format).depth || !fits(d.width) || !fits(d.height)) {
         return Kind::None;
@@ -37,6 +52,9 @@ Kind Look(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette) {
     uint32_t shape[] = {d.format, d.width, d.height};
     uint64_t key = Hash(guest, LevelSize(d, 0), Hash(shape, sizeof(shape)));
     if (palette) key = Hash(palette, 256 * sizeof(uint32_t), key);
+    bound = key == kSubPenTunnel ? kSubPenMatte : kAll;
+    for (uint64_t water : kPenWater)
+        if (key == water) bound = kPenWaterBound;
     if (auto it = kListed.find(key); it != kListed.end()) return it->second;
     for (const Added& added : g_added)
         if (added.key == key) return added.kind;
@@ -58,7 +76,13 @@ void Add(Kind kind, uint32_t width, uint32_t height, const uint8_t* dxt) {
 
 Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette) {
     if (!found.known) {
-        found = {true, Look(d, static_cast<const uint8_t*>(kernel::HostPtr(d.data)), palette)};
+        found.kind = Look(d, static_cast<const uint8_t*>(kernel::HostPtr(d.data)), palette, found.bound);
+        found.known = true;
+    }
+    if (found.bound == kSubPenMatte && kernel::R32(kLevel) == kSubPen) return Kind::None;
+    if (found.bound == kPenWaterBound) {
+        uint32_t level = kernel::R32(kLevel);
+        return level == kPhoenixBase || level == kSubPen ? Kind::Water : found.kind;
     }
     return found.kind;
 }

@@ -25,6 +25,8 @@ GUNS = {"Pistol", "PistolSilenced", "P99", "P99Silenced", "Glock", "Magnum", "Go
         "Uzi", "Rifle", "Bullpup", "Aims", "Samurai", "Crossbow", "Sniper", "CovertSniper", "Shotgun", "Mgl", "Launcher",
         "Torpedo", "Tripbomb", "Hat", "P90", "Mp9Silenced", "Minigun",
         "Famas"}
+# fitted by a larger area: long and thin with their silencers, they would be small by the guns' own
+ROOMIER = {"SmgSilenced": 1.8, "Mp9Silenced": 1.8}
 SS = 4  # samples a pixel, each way
 CURVE_STEPS = 12
 
@@ -305,7 +307,7 @@ def load(name):
     return polys
 
 
-def fitted(img, gun):
+def fitted(img, gun, room=1.0):
     """The drawing on its wide mask: a gun cropped and scaled, the rest as it is in the middle."""
     from PIL import Image
     out = np.zeros((SIZE, WIDE), dtype=np.float32)
@@ -313,7 +315,7 @@ def fitted(img, gun):
         ys, xs = np.nonzero(img > 0.05)
         img = img[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
         h, w = img.shape
-        scale = min((WIDE - 4) / w, (SIZE - 4) / h, math.sqrt(0.9 * SIZE * SIZE / (w * h)))
+        scale = min((WIDE - 4) / w, (SIZE - 4) / h, math.sqrt(0.9 * room * SIZE * SIZE / (w * h)))
         size = (max(1, round(w * scale)), max(1, round(h * scale)))
         img = np.asarray(Image.fromarray(img.astype(np.float32)).resize(size, Image.LANCZOS)).clip(0, 1)
     h, w = img.shape
@@ -337,7 +339,7 @@ def masks(game=None):
         size = DRAWN if gun else SIZE
         png = os.path.join(HERE, "png", label + ".png")
         if os.path.exists(png):  # a drawn one wins: its alpha, or its brightness where it has none
-            out.append((label, "png/" + label + ".png", fitted(read_png(png, size), gun)))
+            out.append((label, "png/" + label + ".png", fitted(read_png(png, size), gun, ROOMIER.get(label, 1.0))))
             continue
         png = os.path.join(game or HERE, label + ".png")
         if game and os.path.exists(png):
@@ -350,7 +352,7 @@ def masks(game=None):
             corner = img[SIZE - half:, :half]
             grown = np.maximum.reduce([np.roll(np.roll(badge, dy, 0), dx, 1) for dy in (-2, 0, 2) for dx in (-2, 0, 2)])
             img[SIZE - half:, :half] = np.maximum(corner * (1 - grown), badge)
-        out.append((label, name, fitted(img, gun)))
+        out.append((label, name, fitted(img, gun, ROOMIER.get(label, 1.0))))
     return out
 
 

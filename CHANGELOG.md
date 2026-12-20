@@ -1,0 +1,163 @@
+# Changelog
+
+What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
+
+## 1.6
+
+**Everyone in a LAN or online match needs 1.6.** The lobby's messages changed, so it does not find or join games of earlier versions.
+
+### New
+- **Infection** (multiplayer mode): half the players start infected, with only the knife; survivors carry a SPAS-12, a P99 and the knife. Whoever an infected player kills joins the infected. The survivors win the round if any of them hold out until the time is up (5 minutes by default).
+- **One in the Chamber** (multiplayer mode): everyone has a Golden Gun with one bullet and the knife. A kill gives a bullet back, so the gun stays in hand; out of bullets, the knife is drawn.
+- **Knife** (multiplayer): a weapon of its own in Custom, the weapon sets and the weapon wheel. It replaces bare hands and kills with one cut, lunging at an enemy a few steps ahead like Halo's energy sword. Its carrier can't punch. Model: M9 Bayonet Knife by Michael Karel (CC BY 4.0).
+- **Knife**: it has the wheel's top slot and its own icon, is drawn from below the screen, has a short pause between strikes, leaves a cut of blood on a hit, and is held upright by other players. Computer players use it too.
+- **Spectating**: in Infection and One in the Chamber, a player who is out watches the others, switching with A and D (or the controller's left stick), with that player's health and a radar centred on them.
+- **Kill feed**: matches list who killed whom with the weapon's icon, a red crosshair beside it for a headshot, and your codename rather than "Player 1". The "defeated by" messages are gone, as the feed says the same.
+- **Updates install themselves**: from this version on, when a newer one is out the game offers Update now, Later or Skip this version as it starts, with the mouse, keyboard or a controller. It downloads the release from GitHub, checks its size and SHA-256, replaces the old files, keeps your saves, settings and everything you made, and starts again. If something fails, the old files are put back.
+- **Loadouts**: up to five pairs of weapons to spawn with, from any weapon in the game, picked from a list at the top left for 8 seconds after each spawn (B, or Back on a controller, both rebindable). Split-screen players pick their own, computer players pick at random and LAN and online guests get the host's. Off by default, under Weapons and Loadout.
+- **Weapons and Loadout** shows the set's weapons as cards with their icons, changed with Left and Right or the mouse, and can turn off the weapons lying about the map, which hides the set. With Gun Game it only says the game mode controls the weapons.
+- **Dossier overhaul**: Records shows each mission's score, best medal, Bond Moves and upgrades with YOUR BEST from your own runs (best time, accuracy, enemies down, deaths and more), its achievements and goals; Rewards shows the reward as a foil card that leans toward the mouse and catches the light, the others in round frames with their medals. The Dossier opens from the codename list and from the achievements too, and every gun on its weapons page is drawn from its own model.
+- **Water splashes**: bullets that hit water throw up drops and a little mist, and rings spread over the surface; grenades and explosions on water or under it throw up a column of white water with a crown round its foot. The foam takes the level's light, dim over dark water and never a blue of its own, and the rings bend the water under them like real waves. An explosion in the water, at its surface or under it, makes a dull boom and a column of water, with no fire, smoke, flash or scorch; it still hurts as much. On every map with water (Caviar's and the other PC maps' too, where shots used to pass through it silently), in multiplayer as well.
+- **Caviar Factory's water**: the fish farm is net pens with ropes and buoys floating on dark water that ripples and mirrors the room, deep enough to swim in (hold jump to swim up), with ladders out. Under it the view is dim green, the surface a rippling sheet of light, with faint caustics on what lies below; one drowns more slowly (the air lasts a minute). The lake beyond the yard is dark water at night rather than a flat blue band.
+- **PC map improvements**: props block players and shots; the red barrels of Caviar, Island and Power explode when shot (not with Explosive Scenery off); the vents of Caviar and Office break and can be crawled through, as can the openings of Caviar's baggage belts, and a view inside sees both ends; ladders are climbed off the wall and face their boards; grapple points stand clear of their walls so the phone marks them and pulls you up; weapons on tables and shelves are picked up from beside them; Caviar's half-open garage door can be crouched under; armour looks as on the console maps and a window's frame stays when its glass breaks. If you made the maps with an earlier version, the first start makes them again, and your own custom maps too.
+- **Phoenix Base's pool and Sub Pen's water**: the pool at the bottom of Phoenix Base's central pit and the water round Sub Pen's submarines are dark, rippled water that mirrors what is above it (with Water on).
+- **Surface Effects** (water, reflections, snow and bumps) are on by default, also in settings files saved before. Turning the row off in the menu keeps it off.
+- **Improved Explosions** (Effects, off by default): fireballs, rising smoke, sparks and debris that bounce off floors and walls, from 007 Nightfire Remastered. Every split-screen view and every PC in a match sees them. Blasts near the floor blow a ring of dust and, on foot, leave scorch marks; the driving missions get the particles and a flash of light too.
+- **3D Sound** (General, off by default): sounds are panned by loudness, duller behind you and muffled behind walls, and rooms echo by their size, from 007 Nightfire Remastered. It works with Mono, Stereo and 5.1 Surround; in 5.1 explosions also send their bass to the subwoofer.
+- **Explosion Shake** (Effects, on by default): a very light shake of the view near an explosion, on foot and driving.
+- Explosions: a soft round glow, their light fades out, scorch marks lie on slopes, debris settles on the ground and the fire is smaller. Blood, scope blur and explosion shaders are made before they are first needed, so the first splash or zoom no longer stutters.
+- **Match Music**: a new row on the Game Rules page. Play the map's own music, a random song each match, or one you pick from a list of the game's pieces and your own songs. Put mp3, wav, wma, m4a, aac or flac files in the `custom_music` folder beside the exe, which the game makes. The PC and custom maps get a random piece when the map's own is chosen. Songs follow MUSIC VOLUME.
+- **A lobby like the original's**: framed portraits and large names, one box for everyone in a free-for-all, MI6 and Phoenix boxes with their logos for teams, see-through boxes over the dancer, the chat in a box of its own and signal bars for each player's connection. The mouse wheel scrolls the lists and the chat.
+- **Lobby actions**: right-click a player, or press X on a controller. The host can kick a player, move one to the other team or remove a computer player. Anyone can mute a player's chat.
+- **Game Rules**: Friendly Fire, Location Damage, Team ID, Radar and Weapon Auto Switch moved here. Player Mods is now **Weapons and Loadout**, and it opens on the weapon set.
+- **Menus by mouse**: clicking a button in a page's key line does what its key does, on every page; the codename, character and handicap boxes take a click too, and hovering over a volume no longer changes it.
+- **Achievements grid**: Y switches between the list and a grid of their pictures. The selected one's name, description, state and points are in a column at the side.
+- **The library piano**: in The Exchange, use the grand piano in the library to play one of two Bond tunes, picked at random, from recorded notes of a concert grand (Salamander Grand Piano, CC BY 3.0). The tunes are in `piano.txt` beside the exe, where you can change them.
+- **Snow hits**: shots into snow throw a spray of white flakes that fall back and fade (with Improved Explosions on).
+- **Faster ladders**: players climb ladders twice as fast, on every map.
+- In Gun Game, One in the Chamber and Infection the map's vehicles are off, and Gun Game has no knife; its melee round says Melee rather than Unarmed.
+- **Chat names** take their team's current colour, or gold without teams.
+- **Gun names**: the Storm M32 is the Ruger MP9 and the AIMS-20 is the XM-29.
+- **Videos**: the Die Another Day trailer is the fourth choice.
+- **Mission models in matches**: Bond (combat gear, tux, space suit), Drake, Rook, Kiko, Dominique, the ninja, black ops and the elite commando are drawn with their detailed mission models, and your own arms are the missions' arms with the watch.
+- **Every character in free-for-all**: the game let one player be of MI6 and gave everyone else Phoenix's characters; now anyone can pick any character.
+- **Industrial Espionage's data drive**: the flat blueprint is a gold data drive shaped like its icon, with light strips, that turns, rises and falls with a soft pulsing glow, as the console's disc did.
+- **Match map screens**: Industrial Espionage's computers show a data drive downloading and a breach while the blueprint is carried off; Phoenix Base's get the station's screens; Sub Pen's show a sonar and a submarine's berth in Russian, in each base's colours.
+- **Match clock and mode icons**: the time left is in sharp letters in the ammo's colour, and the icons of Protection, Demolition, Capture the Flag, Assassination, Uplink and GoldenEye Strike are drawn anew. The team scoreboard puts the teams side by side.
+- **Guided missiles** show the seconds left before they break up. Once Q's upgrade is won, the car's missiles can be fired two or four at a time.
+- The x-ray view always shows skeletons, hidden guns and its film look, and takes Better Goggles' lens; its two rows are gone. The laser watch blinds civilians too, and blinding one fails the mission. Bond's phone keys are drawn anew in the HD pack.
+- The Phoenix Ronin's case and its remote have their own wheel icons.
+- A new crosshair type, Cross without top.
+
+### Fixed
+- A match on one map after a match on another could crash as it began (Sub Pen, then Phoenix Base).
+- Breaking windows crashed the PC version's Japanese Estate, and very likely Fort Knox.
+- Computer players slowed the game on large maps such as Fort Knox while looking for a route.
+- Radar dots were missing for some players in matches with many people and computer players.
+- Unlocked characters, such as Scaramanga, were not offered for computer players.
+- The Ronin and the guns of turrets and vehicles drew no blood.
+- Turrets and small vehicles didn't fire while the minigun was in hand.
+- The scope's zoom label could show "1" in place of "1.6X".
+- Snow fell inside The Exchange.
+- A floor in Countdown looked like a patch of water, half shiny.
+- The weapon wheel lacked the icons of gadgets in languages other than English.
+- The Random weapon set rarely gave the PC guns. It now draws them as often as the others.
+- Shift backed out of menu pages, so walking or crouching could leave one by accident. Escape, Backspace and the right mouse button still do.
+- The large menu letters' N sat higher than the rest, and the Secret Unlocks column was too narrow for UNLOCKED.
+- Going from the mission list into a driving mission's options now plays the game's gun barrel spin.
+- **Setup**: HD textures no longer need the source code. If Real-ESRGAN fails on a graphics card, it tries again with smaller tiles, then skips the HD textures with a warning, and the rest of the setup carries on.
+- The scoreboard at a match's end stays inside the 4:3 frame.
+- The pause menu's tabs are centred.
+- The free-aim crosshair is 30% smaller; the Samurai's plain shot is the size of a hit and is drawn over the walls rather than cutting into them; the Desert Eagle's, P99's and SG 552's lasers follow the recoil.
+- Grenades fly faster and less floaty, on the same arc; the stun and smoke grenades are now thrown as the frag is, held ready while fire is held and thrown when it is let go. The minigun takes longer to spin up.
+- Fort Knox's walls are half as shiny (the gold keeps its shine); METALTHIN crates and the chrome walls of Sub Pen's tunnel are matte.
+- The Dossier's codename is the one chosen on the Achievements screen; locked records and rewards just say LOCKED, the best medal is the 007 medal and the reward card has no dark half circle. Mind the Gap's icon is its own.
+- The achievements list scrolls smoothly in list view too.
+- Enter on the bots page no longer adds a second bot.
+- Picking the Default codename names you "Player 1" in matches; a codename you chose still shows after a match.
+- Getting into a mini-vehicle in a match could set it off at once: it now waits 2 seconds and a fresh press.
+- Gun Game has the AT-420 Sentinel after the Scorpion and the XM-29's grenades; the PC minigun does a little over half its damage; the SPAS-12 spreads 15% wider; a player with every weapon empty switches to a new one; objective modes respawn after 10 seconds.
+- Three-player split screen leaves the empty quarter black. The score always has the plain black outline, and its style row is gone.
+- Winter Tactical Sniper is now Tactical Sniper. The Widescreen row of the AV options, which the game set by itself, is gone.
+
+
+## 1.5
+
+### New
+- **Headlights in Alpine Escape**: your snowmobile's headlights and those of the enemies throw real beams over the snow.
+- **Dynamic Vehicle Lighting**: in all driving missions, explosions, missiles and gunfire light the ground smoothly around them. A new setting, on by default.
+- **Your crosshair in Alpine Escape**: its type, colour, size, width and outline apply there too.
+
+### Fixed
+- Thin lines across the sky with the HD textures. The first start makes the 37 sky pictures again.
+- The picture of the gadget you just used covered the missiles and torpedoes in the driving missions.
+- A dark bar at the top of the mission list.
+
+## 1.4
+
+### New
+- **Loading screens** show the mission's objective and a hint, on foot and driving, as the PS2 and GameCube versions do. Matches show a multiplayer hint.
+- **Surface Quality**: High, Medium or Low for water, floor reflections, snow and bumpy surfaces.
+- **Ice in the driving missions** mirrors the scene and no longer slides as you drive.
+- **The laser watch** shows its hands, with the mission's time.
+- **Pause and failure menus**: the dancer is smooth in the driving missions too, and with the HD textures the menus' frame is sharp.
+- The dart pistol's rounds are drawn as tranquilizer darts.
+- <kbd>F7</kbd> turns HD Textures on and off as you play.
+
+### Fixed
+- The setup stopped at once when the game was a folder instead of a disc image.
+- The AT-420 and SG 552 scopes in missions without a sniper rifle.
+- Snow falling indoors in cutscenes, and blood from tranquilizer darts.
+- Metal floors, steps and gratings mirrored the room.
+- The shadow under cars had hard edges with the HD textures.
+- Cutscenes that fade out were cut off half dark.
+- LOADING and its dots were off in the middle of the on-foot loading screens.
+- The title screen's copyright text held the game.
+
+## 1.3.1
+
+### New
+- **Update check**: the game looks on GitHub for a newer version as it starts and offers to open its page. Check For Updates turns it off.
+- The setup's last page offers to delete the compiler files, about 300 MB.
+- The setup's windows look like the one that compiles the game.
+
+## 1.3
+
+### New
+- **First-time setup**: the first start asks for your Xbox copy of the game, as a disc image or a folder, and for the PC version if you have it, then makes the extras from them: the FAMAS, sharper muzzle flashes, dossier pictures, weapon wheel icons, the game's icon, the PC version's characters, guns, sounds and maps, and the HD textures. `setup.bat` asks again later.
+- The golden PC P99 has a gold silencer.
+- New players start with the PC version's P99 when it is there, and matches show the modern health bar and ammo counter.
+
+## 1.2
+
+**Everyone in a LAN or online match needs 1.2.**
+
+### New
+- **Weapon Auto Switch**: choose whether a better weapon is drawn as you pick it up. Off by default.
+- A finer sight for the scoped SG 552.
+
+### Fixed
+- Menus turning black, losing their pictures or crashing after many pages had been opened.
+- The view jumped when you crouched or stood up while moving.
+- A match that ended while you were aiming left the scope over the end screen.
+
+## 1.1
+
+### New
+- **Gun Game**: every kill gives you the next weapon.
+- A list of the games to join on your network and online.
+- One page for the computer players: how many, how hard, which teams and which characters.
+- Your accuracy, favourite weapon and longest streak under the match results.
+- Counter-Strike map support from a `custom_maps` folder.
+- Checkpoints in Deep Descent, and several ways to start each driving mission.
+- The FAMAS, the silenced MAC-10 and the minigun in some missions.
+- Ammo counters in three styles, and a sharper Micro-Camera.
+- The game's own icon on the window.
+- Breath in the cold, contact shadows under people, and a smoother scope zoom.
+
+### Fixed
+- A crash after going back to a quick save, pauses while playing, and effects that crossed between split-screen views.
+
+## 1.0
+
+The first release: sharp menus, HUD and text, a weapon wheel, crosshairs and radars to set up, sights for every scoped weapon, new hacking screens, a HUD for the driving missions, a visor in space, checkpoints, quick saves, 53 achievements, a photo mode, ragdolls, quicker deaths, a fix for sniper shots that missed, up to sixteen in a match, LAN and online play, and with the PC version twelve more maps, more weapons and characters and the x-ray view.

@@ -14,11 +14,13 @@
 #include "game/blood.h"
 #include "game/cold_breath.h"
 #include "game/drawn_texture.h"
+#include "game/explosions.h"
 #include "game/pc_maps.h"
 
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <chrono>
 #include <future>
 #include <unordered_map>
 #include <vector>
@@ -174,11 +176,14 @@ Textures MakeTextures() {
     return out;
 }
 
-// begun on a thread at the level's first particle, so they are there before the first shot
+// begun on a thread as the first level loads (or at its first particle), some 700 ms of work; until they are there
+// blood waits rather than stop the game for them
 const std::shared_future<Textures>& TexturesToCome() {
     static const std::shared_future<Textures> textures = std::async(std::launch::async, MakeTextures).share();
     return textures;
 }
+
+bool Ready() { return TexturesToCome().wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
 
 const Textures& TheTextures() { return TexturesToCome().get(); }
 
@@ -313,7 +318,7 @@ void SpawnSplat(X86Context& ctx, const Throw& t) {
 }
 
 void DrawBlood(X86Context& ctx, uint32_t object, uint32_t view, const Blood& b) {
-    if (b.age < 0.0f) return;
+    if (b.age < 0.0f || !Ready()) return;
     Vec right = G<Vec>(view + kViewAxes);
     Vec up = G<Vec>(view + kViewAxes + 0x10);
     Vec forward = G<Vec>(view + kViewAxes + 0x20);
@@ -466,6 +471,10 @@ void game::MoveBlood(uint32_t from, uint32_t to) {
     }
 }
 
+void game::PrepareBlood() { TexturesToCome(); }
+
+bool game::BloodReady() { return Ready(); }
+
 const game::Picture& game::SplatPicture(int which) { return TheTextures().splat_pictures[size_t(which)]; }
 
 void game::DrawStains(X86Context& ctx, const std::vector<std::vector<StainDraw>>& groups,
@@ -490,6 +499,7 @@ void game::UpdateBlood(X86Context& ctx) {
         ForgetAllStains();
         return;
     }
+    if (!Ready()) return;  // the splats wait for their pictures
     UpdateStains(ctx);
     if (g_throws.empty()) return;
     // each takes up to some twenty rays, and a shotgun throws dozens: a few a frame, the rest wait for the next
@@ -505,7 +515,9 @@ void game::UpdateBlood(X86Context& ctx) {
 X86_EXTERN_FUNC(__imp__sub_000CD140);
 X86_FUNC(sub_000CD140) {
     TexturesToCome();
+    bool hidden = game::TakeSprite(ctx);
     __imp__sub_000CD140(ctx, base);
+    if (hidden) game::HideSprite(ctx.eax);
     game::ForgetCloud(ctx.eax);
     if (!g_blood.empty() && g_blood.erase(ctx.eax)) std::erase(g_splats, ctx.eax);
 }

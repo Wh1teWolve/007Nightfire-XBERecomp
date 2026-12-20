@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "gpu/texture.h"
+#include "kernel/snapshot.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -98,7 +99,14 @@ uint32_t Make(uint32_t format, uint32_t w, uint32_t h) {
     return Make(format, w, h, levels, bytes);
 }
 
+uint32_t Unsaved(uint32_t texture) { return game::KeepOutOfSaves(texture); }
+
 }  // namespace
+
+uint32_t game::KeepOutOfSaves(uint32_t texture) {
+    if (texture) mem::LeaveOutOfSaves(mem::VirtualFromPhysical(R32(texture + 4)));
+    return texture;
+}
 
 std::vector<Picture> game::Levels(Picture picture) {
     std::vector<Picture> out;
@@ -131,7 +139,7 @@ uint32_t game::CopyTexture(uint32_t texture, const std::function<uint32_t(uint32
     uint32_t format = R32(texture + 12);
     if ((format >> 8 & 0xFF) != kA8R8G8B8) return 0;
     uint32_t w = 1u << (format >> 20 & 0xF), h = 1u << (format >> 24 & 0xF);
-    uint32_t copy = Make(kA8R8G8B8, w, h, 1, w * h * 4);
+    uint32_t copy = Unsaved(Make(kA8R8G8B8, w, h, 1, w * h * 4));
     if (!copy) return 0;
     uint32_t from = mem::VirtualFromPhysical(R32(texture + 4)), to = mem::VirtualFromPhysical(R32(copy + 4));
     for (uint32_t i = 0; i < w * h * 4; i += 4) kernel::W32(to + i, change(R32(from + i)));
@@ -139,7 +147,7 @@ uint32_t game::CopyTexture(uint32_t texture, const std::function<uint32_t(uint32
 }
 
 uint32_t game::MakeDxt5Texture(uint32_t width, uint32_t height, uint32_t levels, const void* blocks, uint32_t bytes) {
-    uint32_t texture = Make(kDxt5, width, height, levels, bytes);
+    uint32_t texture = Unsaved(Make(kDxt5, width, height, levels, bytes));
     if (texture) std::memcpy(&G<uint8_t>(mem::VirtualFromPhysical(R32(texture + 4))), blocks, bytes);
     return texture;
 }

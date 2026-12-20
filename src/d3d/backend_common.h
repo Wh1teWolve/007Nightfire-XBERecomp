@@ -166,6 +166,9 @@ enum class SceneOutput : uint32_t {
     CoverColour,  // a sprite added as bright as it is
 };
 
+// GlowDraw: the explosions' glow, their first flash, their fire
+enum class GlowKind : uint32_t { None, Glow, Flash, Fire };
+
 // a draw's shaders: what they are made from, their cache keys, the hashes Compile returned and the compiled blobs
 struct DrawShaders {
     bool prog = false;  // a vertex program, else the fixed function pipeline
@@ -178,7 +181,10 @@ struct DrawShaders {
     uint32_t lens = 0;             // a gun with the glass of its scope, the kind of its texture (glass.h)
     uint32_t sky = 0;              // a part of the space mission's sky: sky::Part's (sky.h)
     uint32_t lights = 0;           // moving lights at each pixel: lights::Lit's (dynamic_lights.h)
+    uint32_t fade = 0;             // 1 to kFadeSteps - 1: that many of each kFadeSteps pixels drawn (d3d::FadeDraws)
     bool film = false;             // reads a film's picture, enlarged by FilmHlsl
+    GlowKind glow = GlowKind::None;  // the explosions' glow, flash or fire (GlowDraw)
+    uint32_t soft = 0;               // the flash's or fire's depth on kSoftStage: 1, or 2 multisampled
     SceneOutput output = SceneOutput::None;
     const float* last = nullptr;  // SceneOutput::Motion: last frame's vertex constants of the draw it matched
     FixedKey fk;
@@ -307,7 +313,7 @@ constexpr DXGI_FORMAT kAoViewFormats[3] = {kDepthRead, kAoFormat, DXGI_FORMAT_X3
 constexpr int kAoStencilView = 2;
 constexpr float kAoMaxSpan = 0.15f;  // most pixels the radius may span, as a share of the viewport height
 constexpr float kAoRadius = 0.8f;    // world units, the engine's are metres
-constexpr const char* kAoEntries[] = {"occlusion", "gtao", "contact", "lights", "surface", "haze", "visor", "ice"};  // by AoKind
+constexpr const char* kAoEntries[] = {"occlusion", "gtao", "contact", "lights", "surface", "haze", "visor", "ice", "particles", "scorch"};  // by AoKind
 // surface_hlsl.h's, by game::SurfaceQuality
 constexpr const char* kSurfaceEntries[] = {"surface_low", "surface_medium", "surface"};
 const char* SurfaceEntry(int kind);  // of a pass that DrawSurfaces draws
@@ -320,7 +326,8 @@ constexpr uint32_t kAoConstants = kAoFewConstants + kPrintRects * 4;
 static_assert(kAoConstants * 4 <= 65536);
 
 // a full screen pass's target: replaced, multiplied, or added to without passing white; these two keep its alpha
-enum class Onto { Replace, Multiply, Screen };
+// Over: premultiplied colour over it; all of them leave its alpha, which the game's blends read
+enum class Onto { Replace, Multiply, Screen, Over };
 
 // bloom's targets: each half the one before, the first half the scene's size
 constexpr int kBloomLevels = 5;
@@ -349,6 +356,17 @@ uint8_t ShadowDepthKind(uint32_t format);
 uint32_t GuestPitch(uint32_t width);
 uint32_t SimpleState(const State& s, uint32_t method);
 TexKind TextureKind(const TextureDesc& d);
+// The explosions' glow and first flash, sprites the game draws added over quads facing the camera at the middle of the
+// fire, much bigger than the fire: the walls and floor round it cut them in straight lines, a see-through square. They
+// are tested nearer the camera and faded to nothing in a circle well inside their quads (GlowPixelHlsl); the glow,
+// which the game draws as bright as it is from start to end, is also drawn up and down over its life. The fire's
+// and flash's sprites fade where the scene behind them comes close, so walls and floors do not cut them in seams: the
+// backend gives them a copy of the scene's depth on stage 3 (kSoftStage), which they leave empty, and sets soft. NoteGlow as a texture's bytes
+// are taken in; GlowDraw for a draw's glow.
+constexpr int kSoftStage = 3;
+void NoteGlow(const TextureDesc& d, const uint8_t* guest);
+GlowKind GlowDraw(const State& s, const Assembled& a);
+float GlowBrightness();  // 0 to 1 over the life of the glow the last GlowDraw drew
 void ReadStagePalette(const State& s, int stage, const TextureDesc& d, StagePalette& palette);
 
 // targets
@@ -378,6 +396,15 @@ std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh);
 uint64_t PixelShaderKey(const PixelKey& pk, const DrawShaders& sh);
 // every vertex shader writes its depth reversed through ReversedClip
 std::string InsertReversedClip(std::string s);
+// a draw's vertex shader as the renderers compile it: VertexHlsl with its depth reversed, a quad's as QuadHlsl has it
+std::string DrawVertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh);
+// What a draw's shader is made from (the program or fixed function state, the combiners, the effects drawn with it),
+// kept beside what it compiled to (shader_store.h): after an update changes the HLSL made from these, the shaders the
+// runs before drew with are made again as the game starts, not each at its first draw
+std::vector<uint8_t> VertexRecipe(const State& s, const Assembled& a, const DrawShaders& sh);
+std::vector<uint8_t> PixelRecipe(const PixelKey& pk, const DrawShaders& sh);
+// a recipe's source (entry "main") and whether it is a vertex shader; false for one this build can't read
+bool RecipeHlsl(const uint8_t* recipe, size_t size, std::string& src, bool& vertex);
 std::string SpriteHlsl();
 // shadow tests on reversed depth, set as g_shader_hooks before any shader is made
 const ShaderHooks& ReversedShadowHooks();
@@ -387,8 +414,9 @@ void KeyDepthStencil(const State& s, const Assembled& a, const TargetBase* ds, P
 // a draw to the frame's scene that leaves depth also marks characters and surfaces in the stencil
 void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_h, uint32_t surface);
 // what a marked draw writes: a character's mark, or else its surface
-uint32_t MarkRef(bool character, bool casts, uint32_t surface);
-// kAoHlsl, kSurfaceHlsl, kHazeHlsl, kVisorHlsl and kIceHlsl, for a multisampled depth or not
+// object: kCastingObject, kMovingObject (occlusion.h)
+uint32_t MarkRef(bool character, uint32_t object, uint32_t surface);
+// kAoHlsl, kSurfaceHlsl, kHazeHlsl, kVisorHlsl, kIceHlsl and kParticlesHlsl, for a multisampled depth or not
 const std::string& AoHlsl(bool ms);
 void KeyRasterizer(const State& s, const Assembled& a, PsoKey& k);
 bool UnitTexcoords(const Assembled& a);

@@ -209,6 +209,14 @@ void game::StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound 
     Read();
     const Sample* sample = g_good ? Pick(gun, kind) : nullptr;
     if (!sample) return;
+    if (kind == GunSound::kSpinUp) {  // a sound shorter than the barrels' spin is played slower, to last as long
+        static Sample slow;
+        constexpr float kSamplesABlock = 64, kBytesABlock = 36;  // mono ADPCM
+        float seconds = sample->rate ? float(sample->size) / kBytesABlock * kSamplesABlock / float(sample->rate) : 0;
+        slow = *sample;
+        if (seconds > 0 && seconds < kSpinUpSeconds) slow.rate = uint32_t(float(sample->rate) * seconds / kSpinUpSeconds);
+        sample = &slow;
+    }
     uint32_t id = (MissionGuns() ? MissionIds(gun) : kIds[gun]).reload[0];
     std::erase_if(g_waiting, [&](const Waiting& w) { return w.player == player; });  // one the game never started
     g_waiting.push_back({player, id, sample, GetTickCount64()});

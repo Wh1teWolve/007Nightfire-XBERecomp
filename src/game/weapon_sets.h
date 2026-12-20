@@ -17,10 +17,21 @@ void TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, ui
 // the line that explains a menu's chosen value (0x959E0, exit_menu.cpp), from a table that knows the console's sets only
 bool ExplainWeaponSet(X86Context& ctx, uint32_t page);
 
-// each frame on the menus' page: with the sets' row selected, the action key opens the set's weapons to change and the
-// reload key undoes that (X and Y on a controller), and a line below the rows names both
+// each frame on the menus' page: Up and Down through its rows, a set's weapons changed on their cards, the loadouts
+// added, opened and removed, and a line of keys below for the one selected
 void UpdateWeaponSetKeys(X86Context& ctx, uint32_t record, uint32_t page, bool input);
-bool IsWeaponSetKeys(std::string_view text);  // that line: its ~X and ~Y stand for those keys
+void LeaveWeaponSetPage(uint32_t page);  // the page was left this frame: its overlay goes at once
+bool IsWeaponSetKeys(std::string_view text);  // that line: its ~Y stands for the reload key
+bool WeaponSetHolds(uint32_t action);         // a menu key (0x72E20's) the page takes for itself, not the game's
+// the mouse over the page's cards, at x, y of the page: its arrows and its wheel change one at once; true when taken
+bool PointAtLoadouts(X86Context& ctx, uint32_t page, int x, int y, bool click);
+
+// the multiplayer options name the Player Mods page Weapons and Loadout: its name and description, 0 for other texts
+uint32_t LoadoutText(uint32_t id);
+
+// the Game Rules page has Friendly Fire, Location Damage, Team ID, the radar and the weapon auto switch as rows of
+// ours: a record's message (0x92C40), before it for a page gone back from, after it for one opened; from is its caller
+void RulesPageMessage(X86Context& ctx, uint32_t record, uint32_t message, uint32_t a, uint32_t from);
 
 // the set's name where the page before a match asks for Random's, 0 for the game's own
 uint32_t WeaponSetText(uint32_t id, uint32_t from);

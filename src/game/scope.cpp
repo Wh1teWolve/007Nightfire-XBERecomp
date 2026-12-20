@@ -99,50 +99,63 @@ X86_FUNC(sub_000B5E80) {
 // The zoom's blur. On one player's missions the game mixed half of the last picture into each new one while the zoom
 // changed, and for some frames after: two or three whole copies of the view, far apart. The renderer smears the scene
 // along the zoom's way instead (gpu::kZooming), before the scope goes over it, from what the zoom was over the last
-// moment, so that it looks the same at any frame rate.
+// moment, so that it looks the same at any frame rate. Matches had none; here each player's view has its own, split
+// screen too.
 namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr uint32_t kMatch = 0x260018;      // not 0 in a match
-constexpr uint32_t kPlayerObject = 0x1F6654;  // the first player's
+constexpr uint32_t kPlayerObjects = 0x1F6654;  // by view
 constexpr uint32_t kController = 0xBC, kZoom = 0x860;
+constexpr uint32_t kOwnViews = 4;
 constexpr float kMoment = 0.03f;  // seconds the blur reaches back
 
 struct ZoomAt {
     Clock::time_point time;
     float zoom = 1;
 };
-std::array<ZoomAt, 64> g_zooms;  // the last ones, g_zooms[g_next - 1] the latest
-size_t g_next = 0, g_count = 0;
 
-const ZoomAt& Before(size_t frames) { return g_zooms[(g_next + g_zooms.size() - 1 - frames) % g_zooms.size()]; }
+struct Zooms {
+    std::array<ZoomAt, 64> at;  // the last ones, at[next - 1] the latest
+    size_t next = 0, count = 0;
 
-void NoteZoom(float zoom) {
-    // the game's own steps are 15 percent in a 60th of a second at most: any more is a scope raised, lowered or changed
-    float most = 1 + 0.2f * std::max(G<float>(game::kStepScale), 0.1f);
-    if (!(zoom >= 1)) zoom = 1;
-    if (g_count && (zoom > Before(0).zoom * most || zoom * most < Before(0).zoom)) g_count = 0;
-    g_zooms[g_next] = {Clock::now(), zoom};
-    g_next = (g_next + 1) % g_zooms.size();
-    g_count = std::min(g_count + 1, g_zooms.size());
-}
+    const ZoomAt& Before(size_t frames) const { return at[(next + at.size() - 1 - frames) % at.size()]; }
+
+    void Note(float zoom) {
+        // the game's own steps are 15 percent in a 60th of a second at most: any more is a scope raised, lowered or changed
+        float most = 1 + 0.2f * std::max(G<float>(game::kStepScale), 0.1f);
+        if (!(zoom >= 1)) zoom = 1;
+        if (count && (zoom > Before(0).zoom * most || zoom * most < Before(0).zoom)) count = 0;
+        at[next] = {Clock::now(), zoom};
+        next = (next + 1) % at.size();
+        count = std::min(count + 1, at.size());
+    }
+
+    float Smear() const {
+        if (!count) return 1;
+        auto then = Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(kMoment));
+        float was = Before(0).zoom;
+        for (size_t i = 0; i < count && Before(i).time > then; i++) {
+            was = Before(i).zoom;
+            if (i + 1 == count || Before(i + 1).time > then) continue;
+            float whole = std::chrono::duration<float>(Before(i).time - Before(i + 1).time).count();
+            float part = std::chrono::duration<float>(Before(i).time - then).count();
+            was += (Before(i + 1).zoom - was) * (whole > 0 ? part / whole : 0);
+        }
+        float grown = Before(0).zoom / was;
+        return std::fabs(grown - 1) < 0.001f ? 1 : grown;
+    }
+};
+std::array<Zooms, kOwnViews> g_zooms;
 
 }  // namespace
 
 float game::ZoomSmear(uint32_t view) {
-    if (!g_count || R32(kMatch) || view != R32(kViews)) return 1;
-    auto then = Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(kMoment));
-    float was = Before(0).zoom;
-    for (size_t i = 0; i < g_count && Before(i).time > then; i++) {
-        was = Before(i).zoom;
-        if (i + 1 == g_count || Before(i + 1).time > then) continue;
-        float whole = std::chrono::duration<float>(Before(i).time - Before(i + 1).time).count();
-        float part = std::chrono::duration<float>(Before(i).time - then).count();
-        was += (Before(i + 1).zoom - was) * (whole > 0 ? part / whole : 0);
+    if (!view) return 1;
+    for (uint32_t i = 0; i < kOwnViews; i++) {
+        if (R32(kViews + i * 4) == view) return g_zooms[i].Smear();
     }
-    float grown = Before(0).zoom / was;
-    return std::fabs(grown - 1) < 0.001f ? 1 : grown;
+    return 1;
 }
 
 // a player's zoom each frame (player), cdecl; the share of the last picture stays as it was, so the mix of a flash
@@ -154,5 +167,12 @@ X86_FUNC(sub_000B7190) {
     uint8_t share = G<uint8_t>(kLastPictureShare);
     __imp__sub_000B7190(ctx, base);
     G<uint8_t>(kLastPictureShare) = share;
-    if (player && player == R32(kPlayerObject)) NoteZoom(G<float>(R32(player + kController) + kZoom));
+    if (!player) return;
+    for (uint32_t i = 0; i < kOwnViews; i++) {
+        if (R32(kPlayerObjects + i * 4) != player) continue;
+        uint32_t controller = R32(player + kController);
+        if (controller) g_zooms[i].Note(G<float>(controller + kZoom));
+        if (controller) game::PrepareCarriedScopes(controller);
+        return;
+    }
 }

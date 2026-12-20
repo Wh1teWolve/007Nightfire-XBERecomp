@@ -16,15 +16,21 @@
 #include "core/log.h"
 #include "game/flight_view.h"
 #include "game/gun_game.h"
+#include "game/round_modes.h"
 #include "game/gun_look.h"
+#include "game/knife.h"
+#include "game/mission_bodies.h"
 #include "game/pc_fighters.h"
 #include "game/covert_silencer.h"
+#include "game/data_drive.h"
+#include "game/drawn_texture.h"
 #include "game/glock.h"
 #include "game/ground_guns.h"
 #include "game/pc_guns.h"
 #include "game/pc_pistol.h"
 #include "game/scene_pass.h"
 #include "game/space_suit.h"
+#include "game/weapon_fixes.h"
 #include "game/xray.h"
 #include "gpu/texture.h"
 #include "kernel/memory.h"
@@ -49,7 +55,8 @@
 //
 // CHARACTER MODELS picks who is drawn: the console's characters or the PC's. In x-ray the women wear the PC's underwear
 // body; the others go see-through over the PC's skeleton, and a guard's hidden pistol shows until a weapon is in hand.
-// With X-RAY SKELETONS off they stay as they are, the pistol alone showing through the clothes.
+// Options::xray_look off (Numpad 9) leaves the film, the skeletons and the guns out; the women's bodies stay. In a
+// cutscene Numpad 9 puts everyone in their x-ray bodies instead, with neither the glasses nor the film.
 namespace {
 
 using kernel::G;
@@ -174,7 +181,7 @@ constexpr uint32_t kLowAlphaRef = 1;
 constexpr uint32_t kViewPosition = 0xB8;  // three floats, in a view
 constexpr uint32_t kPosition = 0x24;      // three floats, in an object
 constexpr float kSeeThrough = 0.62f;      // a body's alpha over its skeleton
-constexpr float kSeeThroughFilm = 0.56f;  // with X-RAY FILTER
+constexpr float kSeeThroughFilm = 0.56f;  // with the film
 constexpr uint32_t kBoneLight = 0x40;      // a skeleton's light on x-ray film, whatever the room's
 constexpr uint32_t kGunLight = 0xFF;      // and a hidden gun's: metal is the whitest
 constexpr uint32_t kGunLightPlain = 0xC0;  // without the filter
@@ -190,11 +197,14 @@ std::vector<Picture> g_pictures;
 uint32_t g_gun_matrix = 0;
 float g_body_alpha = kSeeThrough;
 bool g_see_through = false;  // a see-through body is being drawn
-bool g_on = false;
+bool g_on = false;       // the bodies are swapped in: through the glasses, or in a cutscene by Numpad 9
+bool g_goggles = false;  // x-ray through the glasses, out of a multiplayer match
+bool g_scene = false;    // a cutscene's characters in their x-ray bodies, with no glasses and no film
 uint32_t g_drawn = 0;  // the character being drawn
 std::vector<Applied> g_applied;
+bool g_swapped = false;  // since x-ray came on: once, as a level with nothing to swap would scan memory each frame
 bool g_loaded = false;
-save::Keep g_keep{g_swaps, g_models, g_meshes, g_pictures, g_gun_matrix, g_on, g_applied, g_loaded};
+save::Keep g_keep{g_swaps, g_models, g_meshes, g_pictures, g_gun_matrix, g_on, g_goggles, g_scene, g_applied, g_swapped, g_loaded};
 
 std::wstring Folder() {
     static const std::wstring folder = game::Resource("xray").wstring() + L"\\";
@@ -415,6 +425,7 @@ void BuildWanted(X86Context& ctx, Loaded& l) {
         Build(ctx, l, kPcXray);
     } else {
         Build(ctx, l, kXboxXray);
+        if (l.model->files[kXboxXray].empty()) Build(ctx, l, kPcXray);  // what she wears instead (Undressed)
     }
 }
 
@@ -502,10 +513,15 @@ bool VisionPressed(uint32_t player) {
 
 }  // namespace
 
+namespace {
+void ColdGlows();
+}  // namespace
+
 // a player's glasses each frame, the player in eax: Back steps the vision mode on. Night vision and infrared run the
 // battery down, in 45 seconds and not the game's 30; under x-ray it fills up as with the glasses off
 X86_EXTERN_FUNC(__imp__sub_000B4EC0);
 X86_FUNC(sub_000B4EC0) {
+    ColdGlows();
     uint32_t player = ctx.eax;
     uint32_t view = player ? View(player) : 0;
     uint16_t before = view ? G<uint16_t>(view + kVisionMode) : 0;
@@ -537,33 +553,71 @@ X86_FUNC(sub_000B4EC0) {
         pc = !pc;
         for (Loaded& l : g_meshes) BuildWanted(ctx, l);
     }
-    bool on = mode == kXray;
+    constexpr uint32_t kMatch = 0x260018;  // not 0 in a multiplayer match: there everyone stays as they are
+    g_goggles = mode == kXray && !R32(kMatch);
+}
+
+// Numpad 9 flips the look of x-ray through the glasses; in a cutscene it puts its characters in their x-ray bodies, or
+// back, until the cutscene ends
+void game::XrayFrame() {
+    constexpr uint32_t kCutscene = 0x1F6678;  // not 0 while one runs
+    static uint32_t taken = 0;
+    uint32_t presses = Opt().xray_presses;
+    bool scene = R32(kCutscene) != 0;
+    if ((presses - taken) & 1) {
+        if (scene && HasFiles())
+            g_scene = !g_scene;
+        else if (!scene)
+            Opt().xray_look = !Opt().xray_look;
+    }
+    taken = presses;
+    if (!scene) g_scene = false;
+    bool on = scene ? g_scene : g_goggles;
     g_on = on;
-    if (on && g_applied.empty())
-        Apply();
-    else if (!on && !g_applied.empty())
-        Restore();
+    if (on != g_swapped) {
+        g_swapped = on;
+        on ? Apply() : Restore();
+    }
 }
 
 namespace {
 
 // How warm characters are to the infrared glasses: 1 alive and near, less far off and once dead. The game lights the
-// bones of each with red glows, gone 10 meters away; here they reach kWarmReach, and the body itself is red.
+// bones of each with red glows, gone 10 meters away; here they reach kWarmReach, and the body itself is red. The glows'
+// object is not brought up to date every frame (not while its room is out of sight, it seems), so the body's warmth is
+// read when it is drawn, from the glows' record of it, and not from the glows' last update.
 struct Warm {
-    uint32_t object = 0, frame = 0;
-    float heat = 0;
+    uint32_t object = 0, data = 0, frame = 0, glows = 0;
 };
 constexpr float kWarmReach = 80;
+constexpr uint32_t kWarmth = 0x40;  // in the glows' record (+0xBC of their object), whose first word is the character
+constexpr float kWarmest = 256;
 std::array<Warm, 64> g_warm;
 save::Keep g_keep_warm{g_warm};
 
 constexpr uint32_t kGameFrame = 0x1F65B4;  // counts them
 
+float Away(uint32_t view, uint32_t object) {
+    float away = 0;
+    for (uint32_t i = 0; i < 3; i++) {
+        float d = G<float>(view + kViewPosition + i * 4) - G<float>(object + kPosition + i * 4);
+        away += d * d;
+    }
+    return std::sqrt(away);
+}
+
+float Heat(float warmth, float away) {
+    return std::clamp(warmth, 0.0f, 1.0f) * std::clamp(1 - away / kWarmReach, 0.0f, 1.0f);
+}
+
 float HeatOf(uint32_t object) {
-    constexpr uint32_t kOld = 4;  // frames
-    if (!object || G<uint16_t>(R32(kViews) + kVisionMode) != kInfrared) return 0;
-    for (const Warm& w : g_warm)
-        if (w.object == object && R32(kGameFrame) - w.frame < kOld) return w.heat;
+    constexpr uint32_t kOld = 60 * 60;  // frames: a level's records are long gone by then
+    uint32_t view = R32(kViews);
+    if (!object || !view || G<uint16_t>(view + kVisionMode) != kInfrared) return 0;
+    for (const Warm& w : g_warm) {
+        if (w.object != object || R32(kGameFrame) - w.frame > kOld || R32(w.data) != object) continue;
+        return Heat(float(G<int16_t>(w.data + kWarmth)) / kWarmest, Away(view, object));
+    }
     return 0;
 }
 
@@ -597,16 +651,67 @@ private:
 
 }  // namespace
 
-// a character's glows each frame, cdecl (their object): +0xBC holds the character, the glows and how warm it still is
+namespace {
+
+constexpr uint32_t kGlows = 16, kHolds = 0xBC, kGlowAlpha = 0xE2;
+
+// Where a character's glows are, after the game brought them up to date (first: their object, data: what it holds).
+// The game puts each bone's glow there by its matrix alone, and leaves its place where it was made: what is drawn was
+// then left out whenever that old place was out of the view. The bones' matrices are made as the character is drawn: one
+// not drawn of late (a player who came back at a spawn point and is out of sight there) still has them where it lay, and
+// the glows lit there show heat where nobody is. heat: their light, or below 0 to keep the game's.
+void PlaceGlows(uint32_t first, uint32_t data, uint32_t object, float heat) {
+    constexpr uint32_t kGreenBlue = 0xE0;
+    constexpr uint32_t kMatrix = 0x70, kMatrixAt = 0x30;  // in a glow: where it is drawn
+    constexpr float kBrightest = 128;
+    constexpr float kBody = 2.5f;  // the farthest a bone's glow is from the character's place, lying down
+    for (uint32_t i = 0; i < kGlows; i++) {
+        uint32_t glow = i ? R32(data + i * 4) : first;
+        if (!glow) continue;
+        bool there = true;
+        if (i) {
+            float apart = 0;
+            for (uint32_t k = 0; k < 3; k++) {
+                float at = G<float>(glow + kMatrix + kMatrixAt + k * 4);
+                G<float>(glow + kPosition + k * 4) = at;
+                float d = at - G<float>(object + kPosition + k * 4);
+                apart += d * d;
+            }
+            there = apart < kBody * kBody;
+        }
+        if (heat >= 0) {
+            G<uint8_t>(glow + kGlowAlpha) = uint8_t(heat * kBrightest);
+            G<uint8_t>(glow + kGreenBlue) = 0x30, G<uint8_t>(glow + kGreenBlue + 1) = 0x14;
+        }
+        if (!there) G<uint8_t>(glow + kGlowAlpha) = 0;
+    }
+    Warm* oldest = &g_warm[0];
+    uint32_t frame = R32(kGameFrame);
+    for (Warm& w : g_warm) {
+        if (w.object == object) {
+            oldest = &w;
+            break;
+        }
+        if (frame - w.frame > frame - oldest->frame) oldest = &w;
+    }
+    *oldest = {object, data, frame, first};
+}
+
+}  // namespace
+
+// a character's glows each frame, cdecl (their object): +0xBC holds the character, the glows and how warm it still is.
+// They show through the infrared glasses and the AIMS-20's thermal sight.
 X86_EXTERN_FUNC(__imp__sub_000CE5E0);
 X86_FUNC(sub_000CE5E0) {
-    constexpr uint32_t kGlows = 16, kHolds = 0xBC, kWarmth = 0x40, kFlags = 0xCC, kHidden = 0x10;
-    constexpr uint32_t kGreenBlue = 0xE0, kAlpha = 0xE2;
-    constexpr float kWarmest = 256, kBrightest = 128;
+    constexpr uint32_t kFlags = 0xCC, kHidden = 0x10;
     constexpr float kNear = 6;  // the glows' places and sizes are the game's up to here
     uint32_t first = R32(ctx.esp + 4), data = R32(first + kHolds), view = R32(kViews);
     uint32_t object = data ? R32(data) : 0;
-    if (!object || !view || G<uint16_t>(view + kVisionMode) != kInfrared) return __imp__sub_000CE5E0(ctx, base);
+    if (!object) return __imp__sub_000CE5E0(ctx, base);
+    if (!view || G<uint16_t>(view + kVisionMode) != kInfrared) {
+        __imp__sub_000CE5E0(ctx, base);
+        return PlaceGlows(first, data, object, -1);
+    }
     float eye[3], from[3], away = 0;
     for (uint32_t i = 0; i < 3; i++) {
         eye[i] = G<float>(view + kViewPosition + i * 4);
@@ -622,25 +727,31 @@ X86_FUNC(sub_000CE5E0) {
     __imp__sub_000CE5E0(ctx, base);
     for (uint32_t i = 0; i < 3; i++) G<float>(view + kViewPosition + i * 4) = eye[i];
     float warmth = float(G<int16_t>(data + kWarmth)) / kWarmest;
-    if (warmth <= 0 || G<uint32_t>(first + kFlags) & kHidden) return;
-    float heat = std::clamp(warmth, 0.0f, 1.0f) * std::clamp(1 - away / kWarmReach, 0.0f, 1.0f);
-    for (uint32_t i = 0; i < kGlows; i++) {
-        uint32_t glow = i ? R32(data + i * 4) : first;
-        if (!glow) continue;
-        G<uint8_t>(glow + kAlpha) = uint8_t(heat * kBrightest);
-        G<uint8_t>(glow + kGreenBlue) = 0x30, G<uint8_t>(glow + kGreenBlue + 1) = 0x14;
-    }
-    Warm* oldest = &g_warm[0];
-    uint32_t frame = R32(kGameFrame);
-    for (Warm& w : g_warm) {
-        if (w.object == object) {
-            oldest = &w;
-            break;
-        }
-        if (frame - w.frame > frame - oldest->frame) oldest = &w;
-    }
-    *oldest = {object, frame, heat};
+    bool cold = warmth <= 0 || G<uint32_t>(first + kFlags) & kHidden;
+    PlaceGlows(first, data, object, cold ? -1 : Heat(warmth, away));
 }
+
+namespace {
+
+// Glows the game no longer brings up to date (their room out of sight, or their character gone) keep the light they
+// last had where they last were, which the scope's and the glasses' infrared show far further off than the game's 10
+// meters: at a body that was taken away, or where a player was before coming back. Out with them; once a frame.
+void ColdGlows() {
+    static uint32_t swept = 0;
+    uint32_t frame = R32(kGameFrame);
+    if (frame == swept) return;
+    swept = frame;
+    for (Warm& w : g_warm) {
+        if (!w.glows || frame - w.frame < 2) continue;
+        if (R32(w.glows + kHolds) == w.data && R32(w.data) == w.object) {
+            for (uint32_t i = 0; i < kGlows; i++)
+                if (uint32_t glow = i ? R32(w.data + i * 4) : w.glows) G<uint8_t>(glow + kGlowAlpha) = 0;
+        }
+        w.glows = 0;  // until it is brought up to date again
+    }
+}
+
+}  // namespace
 
 // A glasses panel's full-screen layers are toned down to this much of the game's. Its items are at +8, an item's
 // colour at +0x10 with the alpha in the low byte.
@@ -707,6 +818,15 @@ X86_FUNC(sub_000DE220) {
     const Model* m = g_models.empty() ? nullptr : MatchMesh(record);
     __imp__sub_000DE220(ctx, base);
     uint32_t mesh = item ? R32(item + 4) : 0;
+    if (mesh && R32(kMeshes + mesh * 4) == record) game::NoteMissionMesh(ctx, mesh, record);
+    if (!m && mesh && HasFiles() && R32(kMeshes + mesh * 4) == record && R32(record) == kMeshMagic) {
+        // a character without bodies stays as it is under x-ray: which ones, for the x-ray maker
+        constexpr uint32_t kSkinned = 0x1C, kFewest = 500;
+        uint32_t vertices = R32(record + 8);
+        if (R32(record + kSkinned) == 1 && vertices >= kFewest)
+            LOGR("xray: mesh %u has no bodies (%u vertices, %u indices, %08x)", mesh, vertices, R32(record + 12),
+                 Hash(&G<uint8_t>(record + 0x60), size_t(vertices) * kVertexSize));
+    }
     if (!m || !mesh || R32(kMeshes + mesh * 4) != record) return;
     g_meshes.push_back({mesh, record, m, {}});
     BuildWanted(ctx, g_meshes.back());
@@ -735,12 +855,24 @@ bool game::HasXrayFile(const char* name) {
     return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
-// xray\<name>.xrp: "XRP1", width, height, size, then DXT1 levels down to 4 pixels
+// xray\<name>.xrp: "XRP1", width, height, size, then DXT1 levels down to 4 pixels; or "XRP2", width, height, size, then
+// A8R8G8B8 texels row by row, uncompressed (tools/dossier), whose levels are made here
 game::XrayPicture game::ReadXrayPicture(const char* name) {
+    constexpr uint32_t kDxt = 0x31505258, kPlain = 0x32505258;
     std::ifstream in(Folder() + std::wstring(name, name + std::strlen(name)) + L".xrp", std::ios::binary);
     uint32_t head[4] = {};
     in.read(reinterpret_cast<char*>(head), sizeof head);
-    if (!in || head[0] != 0x31505258 || head[3] > 0x100000) return {};
+    if (!in || (head[0] != kDxt && head[0] != kPlain) || head[3] > 0x100000) return {};
+    if (head[0] == kPlain) {
+        uint32_t width = head[1], height = head[2];
+        if (!std::has_single_bit(width) || !std::has_single_bit(height) || head[3] != width * height * 4) return {};
+        paint::Image image{width, height, std::vector<uint32_t>(size_t(width) * height)};
+        in.read(reinterpret_cast<char*>(image.px.data()), head[3]);
+        if (!in) return {};
+        std::vector<uint32_t> texels = Texels(std::move(image));
+        auto* from = reinterpret_cast<const uint8_t*>(texels.data());
+        return {width, height, {from, from + texels.size() * 4}, true};
+    }
     XrayPicture picture{head[1], head[2], std::vector<uint8_t>(head[3])};
     in.read(reinterpret_cast<char*>(picture.dxt.data()), head[3]);
     return in ? picture : XrayPicture{};
@@ -751,7 +883,9 @@ uint32_t game::PictureFromFile(X86Context& ctx, const char* name, uint32_t like)
     auto [it, fresh] = files.try_emplace(name);
     Body::Texture& t = it->second;
     if (fresh) {
-        XrayPicture read = std::string_view(name) == kGunGamePictureName ? GunGamePicture() : ReadXrayPicture(name);
+        XrayPicture read;
+        if (std::string_view(name) == kGunGamePictureName) read = GunGamePicture();
+        else if (!RoundModePicture(name, read)) read = ReadXrayPicture(name);
         t.width = read.width;
         t.height = read.height;
         t.dxt = std::move(read.dxt);
@@ -770,7 +904,9 @@ uint32_t game::AlphaReference(uint32_t asked) {
 
 gpu::VisionKind game::VisionOf(uint32_t view) {
     switch (G<uint16_t>(view + kVisionMode)) {
-        case kXray: return Opt().xray_filter ? gpu::kXrayFilm : gpu::VisionKind{};
+        case kXray:
+            if (!Opt().xray_look) return {};
+            return Opt().better_goggles ? gpu::kXrayLens : gpu::kXrayFilm;  // the film, through the others' lens
         case kNight: return Opt().better_goggles ? gpu::kNightVision : gpu::VisionKind{};
         case kInfrared: return Opt().better_goggles ? gpu::kInfraredVision : gpu::VisionKind{};
         default: return {};
@@ -813,16 +949,25 @@ const Loaded* Find(uint32_t mesh) {
 
 bool g_as_loaded = false;  // the console's mesh draws whatever the settings
 
+// the body a woman wears under x-ray: with the console's characters, the PC's where she has none of the console's own
+// (Kiko's combat suits: the PC's Kiko is the console's art)
+uint32_t Undressed(const Loaded& l, bool pc) {
+    uint32_t own = l.built[pc ? kPcXray : kXboxXray].record;
+    return own || pc ? own : l.built[kPcXray].record;
+}
+
 }  // namespace
 
 void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint32_t matrix) {
     constexpr float kStainPull = 0.05f;  // the two bodies' skins are about this far apart
+    bool other = HasMissionBody(R32(mesh + 4));  // than the console's mesh, drawn over it
     if (const Loaded* l = Find(R32(mesh + 4))) {
         bool pc = Opt().pc_characters;
         bool fighter = l->built[kFighter].record && IsPcFighter(object);
-        if (!fighter && g_on && l->built[pc ? kPcXray : kXboxXray].record) return;
-        if (fighter || (pc && l->built[kPcBody].record)) matrix = PulledMatrix(matrix, object, kStainPull);
+        if (!fighter && g_on && Undressed(*l, pc)) return;
+        other = other || fighter || (pc && l->built[kPcBody].record);
     }
+    if (other) matrix = PulledMatrix(matrix, object, kStainPull);
     g_as_loaded = true;
     kernel::CallGuest(ctx, 0xDDE50, {mesh, matrix, 0});
     g_as_loaded = false;
@@ -833,12 +978,35 @@ X86_FUNC(sub_000DDE50) {
     game::SawModel(kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8));
     uint32_t item = R32(ctx.esp + 4), mesh = item ? R32(item + 4) : 0;
     W32(ctx.esp + 8, game::GunLightMatrix(item, R32(ctx.esp + 8)));
+    W32(ctx.esp + 8, game::FragMatrix(ctx, item, R32(ctx.esp + 8)));
+    W32(ctx.esp + 8, game::WorldGunMatrix(item, R32(ctx.esp + 8)));
+    W32(ctx.esp + 8, game::KnifeWorldMatrix(item, R32(ctx.esp + 8)));
+    game::DrawKnife(ctx, item);
     if (game::DrawHeldGun(ctx, item, R32(ctx.esp + 8))) {
         kernel::Return(ctx, ctx.eax, 0);
         return;
     }
     const Loaded* l = g_as_loaded ? nullptr : Find(mesh);
     game::MatchGroundGun(mesh);
+    if (uint32_t drive = game::DataDrive(ctx, mesh)) {
+        uint32_t own = R32(kMeshes + mesh * 4);
+        W32(kMeshes + mesh * 4, drive);
+        W32(ctx.esp + 8, game::DataDriveMatrix(R32(ctx.esp + 8)));
+        uint32_t esp = ctx.esp, back = R32(esp);
+        __imp__sub_000DDE50(ctx, base);
+        if (uint32_t halo = game::DataDriveHalo()) {  // its glow, drawn again over it as the game's own was
+            uint32_t eax = ctx.eax;
+            ctx.esp = esp;
+            W32(esp, back);
+            W32(esp + 4, item);
+            W32(esp + 8, game::DataDriveHaloMatrix());
+            W32(kMeshes + mesh * 4, halo);
+            __imp__sub_000DDE50(ctx, base);
+            ctx.eax = eax;
+        }
+        W32(kMeshes + mesh * 4, own);
+        return;
+    }
     if (uint32_t gun = game::WorldGun(ctx, mesh)) {
         uint32_t own = R32(kMeshes + mesh * 4);
         W32(kMeshes + mesh * 4, gun);
@@ -869,8 +1037,13 @@ X86_FUNC(sub_000DDE50) {
         return;
     }
     WarmColour warm(ctx, g_drawn ? HeatOf(g_drawn) : 0);
+    // a multiplayer character with the mission's finer mesh of it
+    uint32_t mission = g_as_loaded ? 0 : game::MissionBody(ctx, mesh);
     if (!l) {
+        uint32_t own = R32(kMeshes + mesh * 4);
+        if (mission) W32(kMeshes + mesh * 4, mission);
         __imp__sub_000DDE50(ctx, base);
+        W32(kMeshes + mesh * 4, own);
         return;
     }
     const X86Context before = ctx;
@@ -888,12 +1061,12 @@ X86_FUNC(sub_000DDE50) {
         return;
     }
     bool pc = game::Opt().pc_characters;
-    uint32_t body = pc && l->built[kPcBody].record ? l->built[kPcBody].record : l->original;
+    uint32_t body = pc && l->built[kPcBody].record ? l->built[kPcBody].record : mission ? mission : l->original;
     if (!g_on) {
         draw(body, matrix);
         return;
     }
-    if (uint32_t undressed = l->built[pc ? kPcXray : kXboxXray].record) {
+    if (uint32_t undressed = Undressed(*l, pc)) {
         draw(undressed, matrix);
         return;
     }
@@ -901,14 +1074,15 @@ X86_FUNC(sub_000DDE50) {
     bool armed = !character || G<int8_t>(character + kWeaponInHand) > kUnarmed;
     uint32_t gun = armed ? 0 : l->built[kHiddenGun].record;
     uint32_t bones = l->built[kGuardBones].record ? l->built[kGuardBones].record : l->built[kBones].record;
-    if (!game::Opt().xray_skeletons || !bones) {
+    bool look = g_scene || game::Opt().xray_look;
+    if (!look || !bones) {
         draw(body, matrix);
-        if (gun) draw(gun, PulledMatrix(matrix, g_drawn, kGunPull));
+        if (gun && look) draw(gun, PulledMatrix(matrix, g_drawn, kGunPull));
         return;
     }
     uint32_t colour[4], blend = R32(kBlendSet), reference = R32(kAlphaRefSet);
     for (uint32_t i = 0; i < 4; i++) colour[i] = G<uint8_t>(kColour + i);
-    bool film = game::Opt().xray_filter;
+    bool film = !g_scene;  // a cutscene's are lit as the scene, with no film to light them
     if (film) kernel::CallGuest(ctx, kSetColour, {colour[0], kBoneLight, kBoneLight, kBoneLight});
     draw(bones, matrix);
     if (film && gun) {
@@ -939,20 +1113,28 @@ X86_FUNC(sub_000E7370) {
     for (Loaded& l : g_meshes)
         for (Built& b : l.built) b.vertex_buffer = b.index_buffer = 0;
     for (Picture& p : g_pictures) p.number = 0;
+    game::ForgetMissionBuffers();
     game::ForgetPcGunBuffers();
+    game::ForgetKnifeBuffers();
     game::ForgetPcPistolBuffers();
     game::ForgetCovertRifleBuffers();
     game::ForgetGlockBuffers();
+    game::ForgetDataDriveBuffers();
 }
 
 // the mesh and texture tables emptied for a level
 X86_EXTERN_FUNC(__imp__sub_000E02E0);
 X86_FUNC(sub_000E02E0) {
     game::FreePcGuns(ctx);
+    game::FreeKnife(ctx);
+    game::ForgetFragMesh();
+    game::ForgetKnifeFights();
     game::FreePcPistol(ctx);
     game::FreeCovertRifle(ctx);
+    game::FreeDataDrive(ctx);
     game::StartGlock(ctx);
     game::ForgetFootprints();
     FreeBodies(ctx);
+    game::FreeMissionBodies(ctx);
     __imp__sub_000E02E0(ctx, base);
 }

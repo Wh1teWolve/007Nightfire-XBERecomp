@@ -5,11 +5,14 @@ python convert.py LEVEL.bsp ROUTES.wpt PCFILES DONOR OUT
   PCFILES   folder with the PC version's textures\ and models\
   DONOR     a level of the Xbox version, for its pickups and start points
 The result holds the game's own material: it is for your own copies of both games, not to be passed on."""
+import atexit
 import collections
 import os
 import re
+import shutil
 import struct
 import sys
+import tempfile
 import numpy as np
 from PIL import Image
 import ground
@@ -20,9 +23,26 @@ import xboxmap as xb
 
 ROOM, STILL, START, PICKUP, ITEM, HILL, HOOK = 0xc047, 0x8019, 0x25, 0xf0, 0x26, 0xda, 0x3a
 GLASS, LADDER, DEATH, SKY, DOOR = 0x20, 0x22, 0xe4, 0x2a, 0xdb
+# The PC version's red barrels, which explode when shot, are brushes of the level's own. Each is made a thing the game
+# breaks (BREAKS): as its own maps' oil barrels, it makes none in a match unless its Explosive Scenery rule is on (0x20040
+# reads it at 0x26006C), and they have the properties those of its matches have (the last two: how it goes off, health)
+# A broken thing's model is another, of kind BROKEN, which the models' table (chunk 0x27) names for it, as for the oil
+# barrel's in the maps: here one with nothing in it, so what is left of a barrel is the game's explosion and debris
+BREAKS, BROKEN = 0xe1, 0x2031
+RED_BARREL = re.compile(r"barrel_(side|top)_boom")
+BARREL_PROPS = (0, 0, 7, 0, 0, 300, 0)
 # a door's properties: turns or slides, then as the game's own have them; 5 and 6 are the sounds it opens and shuts with
 TURNS, SLIDES = (0, 0, 0, 0, 1, 285, 284, 65535, 1, 2, 0, 0), (2, 0, 0, 0, 1, 23, 24, 65535, 1, 2, 0, 0)
+# Goes up with every change to what the maps are made as. The setup makes the PC version's maps again when it does
+# (tools/setup/setup.py), custom.py the player's own (as the game asks, src/game/pc_maps.cpp)
+MADE_AS = 8
+# The PC version's grapple points are on the wall or ceiling they hang from, where the game's look at them and its grapple
+# shots meet the wall first: each stands this far out from it, along the way it faces
+HOOK_OUT = 0.5
 STEP_OFF = 0.45  # a ladder goes on this far above its own top: the game lets go of it below the floor there
+# The game holds a climber in the ladder's box (0xAEB30), whose face is where they climb. The PC version's ladder boxes are
+# thin and against the wall, as are ours out of the water: there the view went into the wall. They stand this far out
+STANDOFF = 0.4
 PLAIN, CUT = 0x1e0, 0x1e8
 CUTOUT_FLAG = 1  # drawn after what is solid
 EDGE = 96.0  # the longest wall edge, in PC units: the light is kept per corner
@@ -66,15 +86,39 @@ MATERIALS = [(number, re.compile(words)) for number, words in (
 
 PANE = 110  # how solid glass looks, of 255
 SKY_FAR, SKY_LIGHT = 600.0, 230.0  # metres; the PC version draws it without light, which is 128, and that looks dull
+# A dome's lake under the horizon (Caviar's) keeps the PC version's light, as water at night has it: as light as the sky
+# where it meets the land beyond, darker nearer, at LAKE_NEAR of that from LAKE_DEEP below the horizon on
+LAKE, LAKE_NEAR, LAKE_DEEP = re.compile(r"waterbotm"), 0.45, 0.06
 SKY_ORDER = ["skydome", "skyterrain"]  # its clouds are left out: they drift, and some are flashes of lightning
 
 # the models that stand about in a level: lamp posts, trees, furniture. What breaks in the PC version just stands here
 PROPS = ("item_generic", "item_breakable", "physics_lantern")
+# They stop players and shots by their own triangles, as on the PC, but for what one would only catch on: lamps on walls
+# and ceilings, bushes, signs, and what is smaller than this every way. Of a tree only its trunk stops one.
+LOOSE_PROP = re.compile(r"light|lamp|bush|foliage|plant|grass|flower|ivy|vine|cable|wire|rope|flag|banner|sign|poster|"
+                        r"cork_board|alarm_panel|card|antenna|glow|smoke|steam|cobweb|paper", re.I)
+SMALL_PROP = 0.45  # metres
+BOXED = 2.0  # metres: a prop no bigger stops one by its box, a dozen triangles, not its hundreds
+TRUNK = 2.5  # metres of a tree from its foot that stop one
+# Water one could swim in on the PC. Shallow water gets a floor one wades on, as deep as WADE at most. Deeper water than
+# SWIM is the game's own water (a thing of kind WATER sets the water level of its room): one sinks slowly in it, swims up
+# with jump, runs out of air under it (src/game/pc_water.cpp), and climbs out by ladders, which are added along its walls
+# wherever one is not within LADDER_GAP of another.
+WADE, SWIM = 1.0, 1.5  # metres
+WATER = 0x8017
+LADDER_GAP = 18.0  # metres
+LADDER_WIDE = 1.1
+# A door that hangs open with less room under it than one crouched needs here (the PC's players crouch lower) is lifted to
+# leave CROUCHED_ROOM. More room than PC_CROUCH it had to have, or it was never meant to be gone under.
+PC_CROUCH, CROUCHED_ROOM = 0.9, 1.5  # metres
+BELT, LID = re.compile(r"conveyor"), 0.3  # a low opening over a conveyor belt is crawled through; its lid's thickness, metres
+HANGING = re.compile(r"garage_?door|shutter|roll_?door", re.I)  # other pictures named for doors trim walls
 GLOWS = 200.0  # the light on what shines by itself
 DIMMEST = 24.0
 
 turn = lambda v: np.asarray(v, float)[..., [0, 2, 1]] * [1, 1, -1]  # up is y in the Xbox version
 to_xbox = lambda p: turn(p) * pcbsp.UNIT
+from_xbox = lambda p: np.asarray(p, float)[..., [0, 2, 1]] * [1, -1, 1] / pcbsp.UNIT
 
 
 def material(texture):
@@ -161,6 +205,249 @@ def door_way(e, size):
     return SLIDES, turn(way), (abs(way) @ size - float(e.get("lip", 8))) * pcbsp.UNIT
 
 
+def made_picture(pics, name, rgb):
+    """A picture made while the map is: it goes into the map itself, not into the folders."""
+    if name not in pics:
+        scratch = tempfile.mkdtemp(prefix="nf_water_")
+        atexit.register(shutil.rmtree, scratch, True)
+        pics[name] = os.path.join(scratch, name.split("/")[-1] + ".png")
+        Image.fromarray(rgb).save(pics[name])
+    return name
+
+
+def pod_picture(side=256):
+    """One of Caviar's fish farm pens, from above, for a square of its water: a floating rope ring with buoys on it and a
+    net across it, on black. The renderer lays this over its water (src/d3d/surface_hlsl.h): black is open water."""
+    u = (np.arange(side) + 0.5) / side
+    x, y = np.meshgrid(u, u)
+    ring, round_ = 0.035, 0.24  # the ring's distance in from the square's edge, its corners' radius, of the side
+    half = 0.5 - ring
+    qx, qy = np.abs(x - 0.5) - (half - round_), np.abs(y - 0.5) - (half - round_)
+    inside = round_ - (np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) + np.minimum(np.maximum(qx, qy), 0))
+    rgb = np.zeros((side, side, 3))
+    # the net: thin cords on the diagonals, fading toward the middle, where it hangs deeper
+    mesh = side / 22
+    a, b = (x + y) * side / mesh, (x - y) * side / mesh
+    cord = np.maximum(np.clip(1 - np.abs(a - np.round(a)) * mesh / 0.9, 0, 1), np.clip(1 - np.abs(b - np.round(b)) * mesh / 0.9, 0, 1))
+    deep = np.clip(inside / 0.25, 0, 1)
+    net = cord * (inside > 0) * (0.9 - 0.5 * deep)
+    rgb += net[..., None] * np.array([70, 80, 72.0])
+    # the ring: a dark rope, a little lit along its top
+    rope = np.clip(1 - np.abs(inside) * side / 4.0, 0, 1)
+    rgb = np.maximum(rgb, rope[..., None] * np.array([92, 82, 64.0]))
+    # buoys on the ring: white and orange in turn
+    on = np.argwhere(np.abs(inside) * side < 0.6)  # the rope's middle, as rows and columns
+    turn = np.arctan2(on[:, 0] + 0.5 - side / 2, on[:, 1] + 0.5 - side / 2)
+    for k, t in enumerate(np.linspace(-np.pi, np.pi, 16, endpoint=False) + 0.2):
+        cy, cx = (on[np.argmin(np.abs(np.angle(np.exp(1j * (turn - t)))))] + 0.5) / side
+        d = np.hypot(x - cx, y - cy) * side
+        ball = np.clip(1 - d / 5.5, 0, 1) ** 0.6
+        colour = np.array([196, 192, 182.0]) if k % 2 else np.array([204, 96, 30.0])
+        shade = 0.6 + 0.4 * np.clip(1 - np.hypot(x - cx + 1.5 / side, y - cy + 1.5 / side) * side / 4, 0, 1)
+        rgb = np.where((ball > 0.05)[..., None], np.maximum(rgb, ball[..., None] * colour * shade[..., None]), rgb)
+    return np.clip(np.rint(rgb), 0, 255).astype(np.uint8)
+
+
+def grate(lv, ids):
+    """Whether a breakable is all of pictures with holes: a vent's grate."""
+    seen = [lv.faces[i] for i in ids if lv.visible(lv.faces[i])]
+    return bool(seen) and all(lv.materials[f[7]] == "wld_masked" for f in seen)
+
+
+def hanging_doors(lv):
+    """The level's faces of doors that hang half open, too low to crouch under here: {face: (its bottom, how far it goes
+    up)}, in PC units. The door is the faces within its picture's slab."""
+    unit = lambda m: m / pcbsp.UNIT
+    level = [i for i in lv.model_faces(0) if lv.visible(lv.faces[i])]
+    at = {i: lv.verts[lv.faces[i][1]:lv.faces[i][1] + lv.faces[i][2]] for i in level}
+    up = lambda i: lv.planes[lv.faces[i][0]]["n"]
+    floors = [i for i in level if up(i)[2] > 0.7]
+
+    def floor_under(x, y, below):
+        best = -np.inf
+        for i in floors:
+            v = at[i]
+            if v[:, 2].max() >= below or not (v[:, 0].min() <= x <= v[:, 0].max() and v[:, 1].min() <= y <= v[:, 1].max()):
+                continue
+            d = np.roll(v, -1, 0) - v
+            side = d[:, 0] * (y - v[:, 1]) - d[:, 1] * (x - v[:, 0])
+            if (side >= -1e-3).all() or (side <= 1e-3).all():
+                best = max(best, v[:, 2].mean())
+        return best
+    out = {}
+    for i in level:
+        name, n = lv.textures[lv.faces[i][6]], up(i)
+        if not HANGING.search(name) or abs(n[2]) > 0.1:
+            continue
+        lo, hi = at[i].min(0), at[i].max(0)
+        if np.hypot(*(hi - lo)[:2]) < unit(2.0):
+            continue  # not one to go under
+        room = lo[2] - floor_under((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] - 1)
+        if not unit(PC_CROUCH) <= room < unit(CROUCHED_ROOM):
+            continue
+        slab = np.abs(n) * 16 + 1
+        for k in level:
+            v = at[k]
+            if (v >= lo - slab).all() and (v <= hi + slab).all():
+                out[k] = (lo[2], unit(CROUCHED_ROOM) - room)
+        print(f"a door hangs {room * pcbsp.UNIT:.2f} m over the floor at {np.round(to_xbox((lo + hi) / 2), 1)}: lifted to {CROUCHED_ROOM} m")
+    return out
+
+
+def low_vents(lv):
+    """The vents behind grates, and the openings conveyor belts run through, too low for one crawling here, whose view
+    went into their ceilings: [(the ceiling's height, how far it goes up, its faces' corners, the top of what goes up
+    with it)], in PC units. A vent is the ceilings next to a grate or over a belt, at one height, from 1 to 1.4 m over
+    their floors; they go up to CROUCHED_ROOM, or as far as the floor over them leaves room for. A thin lid on one (a
+    belt's housing) goes up with it."""
+    unit = lambda m: m / pcbsp.UNIT
+    level = [i for i in lv.model_faces(0) if lv.visible(lv.faces[i])]
+    at = {i: lv.verts[lv.faces[i][1]:lv.faces[i][1] + lv.faces[i][2]] for i in level}
+    up = lambda i: lv.planes[lv.faces[i][0]]["n"]
+    floors = [i for i in level if up(i)[2] > 0.7]
+
+    def inside(v, x, y):
+        if not (v[:, 0].min() <= x <= v[:, 0].max() and v[:, 1].min() <= y <= v[:, 1].max()):
+            return False
+        d = np.roll(v, -1, 0) - v
+        side = d[:, 0] * (y - v[:, 1]) - d[:, 1] * (x - v[:, 0])
+        return (side >= -1e-3).all() or (side <= 1e-3).all()
+    grates = []
+    for e in lv.entities:
+        m = int(e["model"][1:]) if e.get("model", "").startswith("*") else 0
+        if e.get("classname") == "func_breakable" and m and grate(lv, lv.model_faces(m)):
+            grates.append((np.array(lv.models[m][:3]), np.array(lv.models[m][3:6])))
+    low = {}
+    for i in level:
+        if up(i)[2] > -0.7:
+            continue
+        v = at[i]
+        z, (x, y) = v[:, 2].mean(), v[:, :2].mean(0)
+        below = [k for k in floors if at[k][:, 2].max() < z - 1 and inside(at[k], x, y)]
+        under = [at[k][:, 2].mean() for k in below]
+        over = [at[k][:, 2].mean() for k in floors if at[k][:, 2].min() > z + 0.5 and inside(at[k], x, y)]
+        if under and unit(1.0) <= z - max(under) < unit(1.4):
+            belt = BELT.search(lv.textures[lv.faces[max(below, key=lambda k: at[k][:, 2].mean())][6]])
+            lid = [at[k][:, 2].mean() for k in floors if 0 < at[k][:, 2].mean() - z <= unit(LID) and inside(at[k], x, y)]
+            top = max(lid, default=z)
+            over = [at[k][:, 2].mean() for k in floors if at[k][:, 2].min() > top + 0.5 and inside(at[k], x, y)]
+            low[i] = (z, max(under), min(over, default=np.inf), bool(belt), top)
+    # those at one height that touch, together
+    groups = []
+    for i in low:
+        lo, hi = at[i].min(0), at[i].max(0)
+        near = [k for k, g in enumerate(groups) if abs(g[0] - low[i][0]) < 1 and (lo[:2] <= g[2][:2] + 1).all() and (g[1][:2] <= hi[:2] + 1).all()]
+        g = [low[i][0], lo, hi, [i]]
+        for other in (groups[k] for k in near):
+            g = [g[0], np.minimum(g[1], other[1]), np.maximum(g[2], other[2]), g[3] + other[3]]
+        groups = [h for k, h in enumerate(groups) if k not in near] + [g]
+    out = []
+    for z, lo, hi, ids in groups:
+        belt = all(low[i][3] for i in ids)
+        if not belt and not any((gl <= hi + 24).all() and (lo <= gh + 24).all() for gl, gh in grates):
+            continue
+        top = max(low[i][4] for i in ids) if belt else z
+        by = min(min(unit(CROUCHED_ROOM) - (z - low[i][1]), low[i][2] - top - 2) for i in ids)
+        if by > 1:
+            out.append((z, by, [at[i][:, :2] for i in ids], top))
+            print(f"{'an opening over a belt' if belt else 'a vent'} {(z - low[ids[0]][1]) * pcbsp.UNIT:.2f} m high at {np.round(to_xbox((lo + hi) / 2), 1)}: its ceiling {by * pcbsp.UNIT:.2f} m higher")
+    return out
+
+
+def barycentric(p, v):
+    """v's weights from the corners of the triangle p."""
+    a, b = p[1] - p[0], p[2] - p[0]
+    n = np.cross(a, b)
+    nn = max(n @ n, 1e-12)
+    w1, w2 = np.cross(v - p[0], b) @ n / nn, np.cross(a, v - p[0]) @ n / nn
+    return np.array([1 - w1 - w2, w1, w2])
+
+
+def cut_openings(p, n, cuts):
+    """The triangle p, of a face whose plane's normal is n, less what of it is in the boxes cuts [(lo, hi)]: where an
+    opening over a belt goes up (low_vents), the wall it passes through is cut to its new height. As triangles."""
+    if abs(n[2]) > 0.3 or not cuts:
+        return [p]
+    pieces = [p]
+    for lo, hi in cuts:
+        if (p.max(0) <= lo).any() or (p.min(0) >= hi).any():
+            continue
+        outside, kept = [], []
+        for poly in pieces:
+            inside = poly
+            for axis in (0, 1, 2):
+                for bound, way in ((lo[axis], 1), (hi[axis], -1)):
+                    d = (inside[:, axis] - bound) * way  # >= 0 on the box's side
+                    if len(inside) < 3:
+                        break
+                    out_part, in_part = [], []
+                    for k in range(len(inside)):
+                        a, b, da, db = inside[k], inside[(k + 1) % len(inside)], d[k], d[(k + 1) % len(inside)]
+                        (in_part if da >= 0 else out_part).append(a)
+                        if (da >= 0) != (db >= 0):
+                            c = a + (b - a) * (da / (da - db))
+                            in_part.append(c)
+                            out_part.append(c)
+                    if len(out_part) >= 3:
+                        outside.append(np.array(out_part))
+                    inside = np.array(in_part) if in_part else np.zeros((0, 3))
+        pieces = outside
+    return [np.array([q[0], q[k], q[k + 1]]) for q in pieces for k in range(1, len(q) - 1)]
+
+
+def raised_in_vents(p, vents):
+    """p, its corners at the ceiling of a low vent (low_vents) or the tops of its walls lifted with the ceiling."""
+    p = p.copy()
+    for z, by, polys, top in vents:
+        for k, v in enumerate(p):
+            if not z - 0.5 <= v[2] <= top + 0.5:
+                continue
+            reach = 1 if v[2] < z + 0.5 else LID / pcbsp.UNIT  # a lid reaches out over the walls round the opening
+            for poly in polys:
+                d = np.roll(poly, -1, 0) - poly
+                side = d[:, 0] * (v[1] - poly[:, 1]) - d[:, 1] * (v[0] - poly[:, 0])
+                t = np.clip(((v[:2] - poly) * d).sum(1) / np.maximum((d * d).sum(1), 1e-9), 0, 1)
+                gap = np.linalg.norm(poly + d * t[:, None] - v[:2], axis=1).min()
+                if (side >= -1e-3).all() or (side <= 1e-3).all() or gap < reach:
+                    p[k, 2] += by
+                    break
+    return p
+
+
+def grapple_facing(lv, e):
+    """The way a grapple point faces, away from what it is on, in the Xbox version's axes. Its angles say it (the PC's
+    pitch, -90 for one on a ceiling, and yaw), unless that way is no room before a wall: then the way among the six axes
+    that is."""
+    pitch, yaw = np.radians([float(a) for a in e.get("angles", "0 0 0").split()[:2]])
+    ahead = np.array([np.cos(pitch) * np.cos(yaw), np.cos(pitch) * np.sin(yaw), np.sin(pitch)])
+    at = np.array([float(x) for x in e.get("origin", "0 0 0").split()])
+
+    def open_at(q):
+        i = 0
+        while i >= 0:
+            plane = lv.planes[lv.nodes["plane"][i]]
+            i = int(lv.nodes["sides"][i][0 if q @ plane["n"] - plane["d"] >= 0 else 1])
+        return lv.leaves["kind"][-1 - i] != SOLID_LEAF
+    for way in (ahead, *np.vstack([np.eye(3), -np.eye(3)])):  # the angles' way first
+        if open_at(at + way * 12) and not open_at(at - way * 12):
+            ahead = way
+            break
+    f = to_xbox(ahead) - to_xbox(np.zeros(3))
+    return f / np.linalg.norm(f)
+
+
+def grapple_turn(f):
+    """A grapple point's turn, as the Xbox version's levels have it: (the turn as angles, its quaternion's rest), which
+    takes up to f. Their quaternion turns the other way to their angles: a point on a wall facing -z has the angles
+    (pi/2, 0, 0)."""
+    f = np.asarray(f, float)
+    axis = np.array([f[2], 0.0, -f[0]])
+    half = np.arccos(np.clip(f[1], -1, 1)) / 2
+    axis = axis / np.linalg.norm(axis) if np.linalg.norm(axis) > 1e-6 else np.array([1.0, 0, 0])
+    q = (*(axis * np.sin(half)), np.cos(half))
+    return tuple(-axis * half * 2), struct.pack("<7f", *q, 1, 1, 1)
+
+
 def room_to(p, way, solid):
     """How far it is from a point to the first wall."""
     a, e1, e2 = solid[:, 0], solid[:, 1] - solid[:, 0], solid[:, 2] - solid[:, 0]
@@ -172,6 +459,113 @@ def room_to(p, way, solid):
     v, d = (q @ way) / det, (e2 * q).sum(1) / det
     hit = (u >= 0) & (v >= 0) & (u + v <= 1) & (d > 0.02)
     return d[hit].min() if hit.any() else 1e3
+
+
+def floor_at(p, below, tris, normals):
+    """The height of the highest floor under a point that is lower than below, or -inf."""
+    a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+    xz = lambda u, v: u[..., 0] * v[..., 2] - u[..., 2] * v[..., 0]
+    d0, d1, d2 = xz(b - a, p - a), xz(c - b, p - b), xz(a - c, p - c)
+    hit = (normals[:, 1] > 0.7) & (((d0 >= 0) & (d1 >= 0) & (d2 >= 0)) | ((d0 <= 0) & (d1 <= 0) & (d2 <= 0)))
+    y = p[1] - (((p - a[hit]) * normals[hit]).sum(1) / normals[hit][:, 1])
+    y = y[y < below]
+    return y.max() if len(y) else -np.inf
+
+
+def ladder_slab(lv, m, at):
+    """A ladder of the level (m: its model, at: its origin) is a thin board standing up, not always square to the level's
+    axes (some on Jungle and Island stand at 45 and 27 degrees). Which way its flat sides face, and its middle, half its
+    width and its thickness along that, in metres: (way, middle, half, thick). Its faces have planes and no corners: its
+    outline seen from above is its box cut by its upright planes, and its flat sides are the two closest together."""
+    lo, hi = np.array(lv.models[m][:3]) + at, np.array(lv.models[m][3:6]) + at
+    outline = np.array([[lo[0], lo[1]], [hi[0], lo[1]], [hi[0], hi[1]], [lo[0], hi[1]]])
+    upright = []
+    for i in lv.model_faces(m):
+        plane = lv.planes[lv.faces[i][0]]
+        n = np.array(plane["n"][:2], float)
+        if abs(plane["n"][2]) < 0.1 and np.linalg.norm(n) > 0.5:
+            d = float(plane["d"]) + n @ at[:2]
+            upright.append(n / np.linalg.norm(n))
+            keep, out = outline @ n <= d + 1e-6, []
+            for k in range(len(outline)):  # the outline's part behind the plane
+                p, q = outline[k], outline[(k + 1) % len(outline)]
+                if keep[k]:
+                    out.append(p)
+                if keep[k] != keep[(k + 1) % len(outline)]:
+                    t = (d - p @ n) / ((q - p) @ n)
+                    out.append(p + (q - p) * t)
+            outline = np.array(out)
+    if not upright:
+        upright = [np.array([1.0, 0]), np.array([0, 1.0])]
+    span = lambda n: (outline @ n).max() - (outline @ n).min()
+    n = min(upright, key=span)
+    across = np.array([-n[1], n[0]])
+    a, b = outline @ n, outline @ across
+    middle = n * (a.min() + a.max()) / 2 + across * (b.min() + b.max()) / 2
+    flat = lambda v: turn([v[0], v[1], 0.0])
+    return flat(n), to_xbox([middle[0], middle[1], 0.0]), (b.max() - b.min()) / 2 * pcbsp.UNIT, span(n) * pcbsp.UNIT
+
+
+def pool_ladders(water, walls, normals, have):
+    """Where ladders go out of deep water (water: its triangles), the farthest from those there are (have: their places)
+    first, until none is LADDER_GAP away from all: [(box from the floor of the water to the top of its side, way out)]."""
+    level, step = water[0, 0, 1], 0.5
+    xz = water[..., [0, 2]]
+    lo, hi = xz.reshape(-1, 2).min(0), xz.reshape(-1, 2).max(0)
+
+    def wet(x, z):
+        a, b, c = xz[:, 0], xz[:, 1], xz[:, 2]
+        cross = lambda u, v: (v[:, 0] - u[:, 0]) * (z - u[:, 1]) - (v[:, 1] - u[:, 1]) * (x - u[:, 0])
+        d0, d1, d2 = cross(a, b), cross(b, c), cross(c, a)
+        return bool((((d0 >= 0) & (d1 >= 0) & (d2 >= 0)) | ((d0 <= 0) & (d1 <= 0) & (d2 <= 0))).any())
+    near = (walls[..., 1].max(1) > level - 15) & (walls[..., 1].min(1) < level + 8)
+    near &= (walls[..., 0].max(1) > lo[0] - 3) & (walls[..., 0].min(1) < hi[0] + 3)
+    near &= (walls[..., 2].max(1) > lo[1] - 3) & (walls[..., 2].min(1) < hi[1] + 3)
+    walls, normals = walls[near], normals[near]
+    up = np.array([0, 1.0, 0])
+    found = []
+    for x in np.arange(lo[0] + step / 2, hi[0], step):
+        for z in np.arange(lo[1] + step / 2, hi[1], step):
+            if not wet(x, z):
+                continue
+            for way in (np.array([1.0, 0, 0]), np.array([-1.0, 0, 0]), np.array([0, 0, 1.0]), np.array([0, 0, -1.0])):
+                p = np.array([x, level - 0.3, z])
+                far = room_to(p, way, walls)
+                if far > step:
+                    continue
+                side = np.array([-way[2], 0, way[0]])
+                if any(abs(room_to(p + side * s * LADDER_WIDE / 2, way, walls) - far) > 0.08 for s in (-1, 1)):
+                    continue  # a corner, or what stands out of the side
+                at = p + way * far
+                top = floor_at(at + way * 0.6, level + 7, walls, normals)
+                if not level + 1.0 < top < level + 7:  # what is lower one climbs out onto
+                    continue
+                edge = np.array([at[0], top + 0.5, at[2]]) - way * 0.3
+                if room_to(edge, way, walls) < 1.2 or room_to(edge + way * 0.9, up, walls) < 2.0:
+                    continue  # a rail at the top, or no room to stand there
+                climb = [at - way * (STANDOFF + out) + side * s * LADDER_WIDE / 2 + [0, -1.0, 0] for out in (0.1, 0.3, 0.6) for s in (-1, 0, 1)]
+                if min(room_to(c, up, walls) for c in climb) < top - level + 2.5:
+                    continue  # something over the water where one climbs, as a grate
+                beside = [room_to(at - way * (STANDOFF + 0.3) + [0, y, 0], side * s, walls) for y in (-1.0, (top - at[1]) / 2) for s in (-1, 1)]
+                if min(beside) < LADDER_WIDE / 2 + 0.3:
+                    continue  # a wall at its side, which one would climb into
+                bottom = floor_at(at - way * 0.35, level, walls, normals)
+                if bottom == -np.inf:
+                    continue
+                found.append((at, way, top, bottom))
+    print(len(found), "places for ladders out of the water")
+    taken, out = [np.asarray(h)[[0, 2]] for h in have], []
+    while found:
+        far = [min((np.linalg.norm(at[[0, 2]] - t) for t in taken), default=np.inf) for at, _, _, _ in found]
+        k = int(np.argmax(far))
+        if far[k] < LADDER_GAP:
+            break
+        at, way, top, bottom = found.pop(k)
+        taken.append(at[[0, 2]])
+        side = np.abs(np.array([-way[2], 0, way[0]])) * LADDER_WIDE / 2
+        out.append((np.array([at - side + [0, bottom - at[1], 0], at - way * 0.05 + side + [0, top - at[1], 0]]), -way))
+        print(f"a ladder out of the water at {np.round(at[[0, 2]], 1)}, {bottom:.2f} to {top:.2f}, climbed facing {np.round(way[[0, 2]], 2)}")
+    return out
 
 
 def split(p, limit):
@@ -270,6 +664,27 @@ def objectives(things, routed, bases, sites):
     return places
 
 
+def red_barrels(lv):
+    """The level's red barrels: the faces of each, by the brush it is a side of."""
+    hulls = []
+    for _, first, count in lv.brushes:
+        sides = range(first, first + count)
+        if any(RED_BARREL.search(lv.textures[lv.faces[lv.sides[i][0]][6]]) for i in sides):
+            p = lv.planes[[lv.sides[i][1] for i in sides]]
+            hulls.append((p["n"].astype(float), p["d"].astype(float)))
+    out = {}
+    for i in lv.model_faces(0):
+        f = lv.faces[i]
+        if not f[2] or not lv.visible(f) or not RED_BARREL.search(lv.textures[f[6]]):
+            continue
+        c, facing = lv.verts[f[1]:f[1] + f[2]].mean(0), lv.planes[f[0]]["n"].astype(float)
+        # in the brush and in one of its planes, facing the same way: a barrel's top and the bottom of one on it meet
+        k = next((k for k, (n, d) in enumerate(hulls) if (n @ c - d <= 0.5).all() and ((n @ facing > 0.99) & (abs(n @ c - d) < 0.5)).any()), None)
+        if k is not None:
+            out.setdefault(k, []).append(i)
+    return list(out.values())
+
+
 def convert(bsp, routes, textures, donor, out, more=None):
     """more: folders with pictures besides the PC version's."""
     lv = pcbsp.Level(bsp)
@@ -286,9 +701,13 @@ def convert(bsp, routes, textures, donor, out, more=None):
     # what is drawn and what is solid: the level itself and what hangs in it. (faces, name, kind, place, opacity, solid)
     origin = lambda e: np.array([float(x) for x in e.get("origin", "0 0 0").split()])
     glassy = lambda f: lv.materials[f[7]] in ("wld_glass", "wld_multiglass")
-    jobs = [("room", ROOM, np.zeros(3), [i for i in lv.model_faces(0) if not glassy(lv.faces[i])], 255, True),
+    barrels = red_barrels(lv)
+    in_barrels = {i for b in barrels for i in b}
+    jobs = [("room", ROOM, np.zeros(3), [i for i in lv.model_faces(0) if not glassy(lv.faces[i]) and i not in in_barrels], 255, True),
             ("glass", STILL, np.zeros(3), [i for i in lv.model_faces(0) if glassy(lv.faces[i])], PANE, True)]
+    jobs += [(f"barrel{k}", BREAKS, np.zeros(3), ids, 255, True) for k, ids in enumerate(barrels)]
     ladders, deaths, waters, doors, tracks, together, moved, once = [], [], [], {}, [], {}, {}, {}
+    slabs = {}  # of a ladder of the level's own: which way its flat sides face (see ladder_slab)
     moving = movers.find(lv, origin, lambda e, size: door_way(e, size) is not None)
     for e in lv.entities:
         if not e.get("model", "").startswith("*"):
@@ -303,10 +722,14 @@ def convert(bsp, routes, textures, donor, out, more=None):
                 jobs.append((f"mover{m}", DOOR, origin(e), ids, 255, True))
         elif what == "func_ladder":
             ladders.append(to_xbox(np.array([lv.models[m][:3], lv.models[m][3:6]]) + origin(e)))
+            slabs[len(ladders) - 1] = ladder_slab(lv, m, origin(e))
         elif what == "trigger_hurt":
             deaths.append(to_xbox(np.array([lv.models[m][:3], lv.models[m][3:6]]) + origin(e)))
         elif what == "func_water":
             waters.append((e, m))
+        elif what == "func_breakable" and grate(lv, ids):
+            # a vent's grate: it breaks as the game's glass does, and one crawls in behind it
+            jobs.append((f"glass{m}", GLASS, origin(e), ids, 255, True))
         elif door_way(e, size_of) is not None and never_opens(e, lv.entities):
             jobs.append(("room", ROOM, origin(e), ids, 255, True))
         elif door_way(e, size_of) is not None:
@@ -323,6 +746,11 @@ def convert(bsp, routes, textures, donor, out, more=None):
             jobs.append((f"door{m}", DOOR, origin(e), ids, 255, True))
         elif any(glassy(lv.faces[i]) for i in ids):
             breaks = what == "func_breakable"
+            if breaks:  # the game breaks a pane of one picture: its frame (wld_lightmap faces) stays, as the room's
+                frame = [i for i in ids if not glassy(lv.faces[i])]
+                ids = [i for i in ids if glassy(lv.faces[i])]
+                if frame:
+                    jobs.append((f"glassframe{m}", STILL, origin(e), frame, 255, True))
             jobs.append((f"glass{m}", GLASS if breaks else STILL, origin(e), ids, PANE, True))
         elif what.startswith("func_door") and size_of[2] > 24 or what == "func_wall_toggle":
             continue  # doors stand open
@@ -394,6 +822,9 @@ def convert(bsp, routes, textures, donor, out, more=None):
         if key not in looked:
             looked[key] = lv.leaves_in(lo, hi)
         return looked[key]
+    lifted = hanging_doors(lv)
+    vents = low_vents(lv)
+    cuts = [(np.r_[np.vstack(polys).min(0) + 0.5, z + 0.5], np.r_[np.vstack(polys).max(0) - 0.5, top + by]) for z, by, polys, top in vents if top > z]
     for part_name, kind, place, ids_of_faces, alpha, hard in jobs:
         for fi in ids_of_faces:
             f = lv.faces[fi]
@@ -412,25 +843,35 @@ def convert(bsp, routes, textures, donor, out, more=None):
             else:
                 at_face = 0
             for t in lv.indices[f[3]:f[3] + f[4]].reshape(-1, 3) + f[1]:
-                p = lv.verts[t]
-                if np.linalg.norm(np.cross(p[1] - p[0], p[2] - p[0])) < 1e-3:
-                    continue
-                if hard:
-                    s_tris.append(to_xbox(p + place))
-                    s_n.append(turn(n))
-                    made = material(name) if alpha == 255 else 16
-                    # snow shows no bullet holes, and a steep side of earth or sand is a wall
-                    s_of.append(STONE if (made == SNOW or made in SOIL) and n[2] < 0.7 else made)
-                for q in split(p + place, edge):
-                    ids = []
-                    for v in q:
-                        uv = (st[:, :3] @ (v - place) + st[:, 3]) / size[name]
-                        c = np.full(3, 255.0) if light is None else sample(light, v - place) * LIGHT
-                        ids.append(corner(to_xbox(v), turn(n), uv, c, alpha))
-                    if len(set(ids)) == 3:
-                        tris.append((surface, *ids))
-                        part_of.append(part_name)
-                        whose.append(at_face)
+                for p in cut_openings(lv.verts[t], n, cuts if kind == ROOM else []):
+                    if fi in lifted and kind == ROOM:
+                        bottom, by = lifted[fi]
+                        p = p + np.outer(p[:, 2] <= bottom + 0.5, [0, 0, by])
+                    was = None
+                    if vents and (kind == ROOM or part_name.startswith("glass")):
+                        was, p = p, raised_in_vents(p, vents)
+                        if (was == p).all():
+                            was = None
+                    if np.linalg.norm(np.cross(p[1] - p[0], p[2] - p[0])) < 1e-3:
+                        continue
+                    if hard:
+                        s_tris.append(to_xbox(p + place))
+                        s_n.append(turn(n))
+                        made = material(name) if alpha == 255 else 16
+                        # snow shows no bullet holes, and a steep side of earth or sand is a wall
+                        s_of.append(STONE if (made == SNOW or made in SOIL) and n[2] < 0.7 else made)
+                    for q in split(p + place, edge):
+                        ids = []
+                        for v in q:
+                            uv = (st[:, :3] @ (v - place) + st[:, 3]) / size[name]
+                            if was is not None:  # a vent's raised wall: its picture stretched up with it, not more of it
+                                uv = (st[:, :3] @ (was.T @ barycentric(p, v - place)) + st[:, 3]) / size[name]
+                            c = np.full(3, 255.0) if light is None else sample(light, v - place) * LIGHT
+                            ids.append(corner(to_xbox(v), turn(n), uv, c, alpha))
+                        if len(set(ids)) == 3:
+                            tris.append((surface, *ids))
+                            part_of.append(part_name)
+                            whose.append(at_face)
 
     # what stands about: models at the pose their sequence begins with, put together into a few meshes
     files = {f.lower(): os.path.join(textures, "models", f) for f in os.listdir(os.path.join(textures, "models")) if f.lower().endswith(".mdl")}
@@ -439,6 +880,7 @@ def convert(bsp, routes, textures, donor, out, more=None):
     sides_of = lv.planes[lv.faces[walls, 0]]
     walls = walls, np.array([v.min(0) for v in at]), np.array([v.max(0) for v in at]), sides_of["n"].astype(float), sides_of["d"].astype(float)
     known, stood, held, props_from = {}, 0, len(tris), len(pos)
+    prop_solid, prop_n, prop_of = [], [], []  # the props' triangles that stop players and shots, in the Xbox version's places
     for e in lv.entities:
         if e.get("classname") not in PROPS or not e.get("model", "").lower().endswith(".mdl"):
             continue
@@ -456,6 +898,23 @@ def convert(bsp, routes, textures, donor, out, more=None):
         lit = np.maximum(fixed if fixed.any() else light_near(lv, (everywhere.min(0) + everywhere.max(0)) / 2, walls), DIMMEST)
         seen_at = number_of(lv.leaves_in(everywhere.min(0) - 1, everywhere.max(0) + 1))
         stood += 1
+        extent = (everywhere.max(0) - everywhere.min(0)) * pcbsp.UNIT
+        stops = not LOOSE_PROP.search(key[0]) and extent.max() >= SMALL_PROP
+        top = (everywhere[:, 2].min() + TRUNK / pcbsp.UNIT) if "tree" in key[0] else np.inf
+        if stops and extent.max() <= BOXED and top == np.inf:
+            model_at = np.concatenate([p.reshape(-1, 3) for _, _, p, _, _ in known[key]])
+            b_lo, b_hi = model_at.min(0), model_at.max(0)
+            b_corner = np.array([[(b_lo, b_hi)[i >> k & 1][k] for k in range(3)] for i in range(8)]) @ r.T + o
+            for i0, i1, i2, i3 in ((0, 2, 6, 4), (1, 5, 7, 3), (0, 4, 5, 1), (2, 3, 7, 6), (0, 1, 3, 2), (4, 6, 7, 5)):
+                for q in ((i0, i1, i2), (i0, i2, i3)):
+                    at_k = to_xbox(b_corner[list(q)])
+                    face = np.cross(at_k[1] - at_k[0], at_k[2] - at_k[0])
+                    away = at_k.mean(0) - to_xbox(b_corner).mean(0)
+                    if np.linalg.norm(face) > 1e-6:
+                        prop_solid.append(at_k)
+                        prop_n.append(face / np.linalg.norm(face) * (1 if face @ away >= 0 else -1))
+                        prop_of.append(material(known[key][0][0]))
+            stops = False
         for tex, shader, p, n, uv in known[key]:
             surface = surface_of("models/" + tex, shader == "mdl_masked")
             part_name = "propcut" if flags[surface] == CUT else "prop"
@@ -466,31 +925,111 @@ def convert(bsp, routes, textures, donor, out, more=None):
             for k in range(len(p)):
                 if np.linalg.norm(np.cross(p[k, 1] - p[k, 0], p[k, 2] - p[k, 0])) < 1e-4:
                     continue
+                if stops and p[k, :, 2].max() <= top:
+                    at_k = to_xbox(p[k])
+                    face = np.cross(at_k[1] - at_k[0], at_k[2] - at_k[0])
+                    away = turn(n[k].sum(0))  # the model's own normals face out of it
+                    if np.linalg.norm(face) > 1e-6:
+                        prop_solid.append(at_k)
+                        prop_n.append(face / np.linalg.norm(face) * (1 if face @ away >= 0 else -1))
+                        prop_of.append(material(tex))
                 ids = [corner(to_xbox(p[k, j]), turn(n[k, j]), uv[k, j], np.clip(c[k, j], 0, 255)) for j in range(3)]
                 if len(set(ids)) == 3:
                     tris.append((surface, *ids))  # in the PC's order, which is the one a mesh has here
                     part_of.append(part_name)
                     whose.append(seen_at)
     props_to = len(pos)
-    print(f"{stood} models stand about, {len(tris) - held} triangles")
+    print(f"{stood} models stand about, {len(tris) - held} triangles, {len(prop_solid)} of them solid")
 
     # water: its surface is a model, made on its side like all of the PC version's
+    # The PC version lays on Caviar's water a picture of its fish farm's pens, one to a square (caviar_water_envmap): a
+    # mirror's picture of the room in a rounded frame, which repeated read as one picture over and over. Here each square
+    # is a pen of rope, buoys and net (pod_picture) that the renderer's WATER lays over its rippling water
+    # (src/d3d/surface_hlsl.h, game::PcMapPods; tools/surfaces/make_list.py lists the picture). Other water is of one
+    # colour, the level's own plain water picture's.
     upright = lambda v: np.c_[-v[:, 1], v[:, 0], v[:, 2]]
-    for e, _ in waters:
+    wade, wade_n, pools = [], [], []
+    for e, m in waters:
         path = os.path.join(textures, "models", *e.get("watermodel", "none").split("/"))
         if not os.path.exists(path):
             print("no water", path)
             continue
         water = pcmdl.load(path)
         p = to_xbox(upright(water["P"]) + origin(e))
+        lo = to_xbox(np.array(lv.models[m][:3]) + origin(e))[1]
+        top = p[:, 1].max()
+        deep = top - lo > SWIM and not pools  # a room has one water level
+        if deep:
+            p[:, 1] = top
+        wet = "pool" if deep else "water"
+        parts_made[wet] = WATER if deep else STILL
         for models_of in water["parts"].values():
             for tex, some in models_of[0][1]:
-                surface = surface_of("models/" + water["tex"][tex].lower().rsplit(".", 1)[0])
-                parts_made["water"] = STILL
+                name = "models/" + water["tex"][tex].lower().rsplit(".", 1)[0]
+                pods = name.endswith("_envmap") and name in pics
+                if pods:
+                    name = made_picture(pics, "water/caviar_pods", pod_picture())
+                elif name in pics:
+                    a = np.asarray(Image.open(pics[name]).convert("RGB"), float)
+                    look = np.rint(np.median(a.reshape(-1, 3), 0) * 0.6).astype(np.uint8)
+                    name = made_picture(pics, "water/plain_" + name.split("/")[-1], np.tile(look, (16, 16, 1)))
+                surface = surface_of(name, False)
                 for t in some:
-                    tris.append((surface, *[corner(p[k], turn(np.array([0, 0, 1.0])), water["U"][k], np.full(3, 150.0), 170) for k in t]))
-                    part_of.append("water")
+                    tris.append((surface, *[corner(p[k], turn(np.array([0, 0, 1.0])), water["U"][k], np.full(3, 150.0), 255 if pods else 170) for k in t]))
+                    part_of.append(wet)
                     whose.append(0)
+                    if deep:  # and its underside, seen through from under it (the renderer's Underside)
+                        tris.append((surface, *[corner(p[k], turn(np.array([0, 0, -1.0])), water["U"][k], np.full(3, 150.0), 90) for k in t[::-1]]))
+                        part_of.append(wet)
+                        whose.append(0)
+                if deep:
+                    pools += [p[list(t)] for t in some]
+        if deep:
+            print(f"water {name}: {top - lo:.2f} m deep, the game's own, its level {top:.2f}")
+            continue
+        drop = min(WADE, top - lo)
+        if drop > 0.3:
+            for models_of in water["parts"].values():
+                for _, some in models_of[0][1]:
+                    for t in some:
+                        q = p[list(t)] - [0, drop, 0]
+                        c = np.cross(q[1] - q[0], q[2] - q[0])
+                        if np.linalg.norm(c) > 1e-6:
+                            wade.append(q if c[1] > 0 else q[[0, 2, 1]])
+                            wade_n.append([0, 1.0, 0])
+        print(f"water {name}: {len(wade)} triangles to wade on, {drop:.2f} m deep")
+
+    # ladders out of deep water, drawn with the picture of the level's own ladders
+    if pools:
+        pools = np.array(pools)
+        # all that stops one: grates over the water as well, which are cut out
+        hard = [k for k in solids if len(solids[k][0]) and k not in ("water", "pool")]
+        level_walls, level_n = (np.concatenate([np.array(solids[k][i]) for k in hard]) for i in (0, 1))
+        lit = lambda at: np.maximum(light_near(lv, from_xbox(at), walls), DIMMEST)
+        have = [(b[0] + b[1]) / 2 for b in ladders if b[:, 1].min() < pools[0, 0, 1]]
+        rungs = next(((i, f) for i, f in enumerate(lv.faces) if "ladder" in lv.textures[f[6]] and lv.materials[f[7]] == "wld_masked"), None)
+        for lo_hi, facing in pool_ladders(pools, level_walls, level_n, have):
+            ladders.append(lo_hi)
+            if rungs is None:
+                continue
+            face, f = rungs
+            name = lv.textures[f[6]]
+            surface = surface_of(name, True)
+            st = lv.axes[f[8]]
+            per = np.linalg.norm(st[:, :3], axis=1) / size[name]  # of the picture, a PC unit
+            lo, hi = lo_hi.min(0), lo_hi.max(0)
+            side = np.array([-facing[2], 0, facing[0]])
+            middle = (lo + hi) / 2 * [1, 0, 1] + facing * 0.02
+            c = lit(np.array([middle[0], (lo[1] + hi[1]) / 2, middle[2]]))
+            q = [middle + side * s * LADDER_WIDE / 2 + [0, y, 0] for s, y in ((-1, lo[1]), (1, lo[1]), (1, hi[1]), (-1, hi[1]))]
+            # the picture is a ladder across, its rails at its sides: the ladder its middle across
+            uv = [np.array([0.5, 0]) + np.array([s * LADDER_WIDE / 2, -y]) / pcbsp.UNIT * per for s, y in ((-1, lo[1]), (1, lo[1]), (1, hi[1]), (-1, hi[1]))]
+            ids = [corner(q[k], facing, uv[k], c) for k in range(4)]
+            seen_at = number_of(lv.leaves_in(*np.sort([from_xbox(q[0]), from_xbox(q[2])], 0) + [[-8], [8]]))
+            for t in ((0, 1, 2), (0, 2, 3)):
+                tris.append((surface, *[ids[k] for k in t]))
+                part_of.append("room")
+                whose.append(seen_at)
 
     # the sky: models the PC version draws round the player
     for order, kind in enumerate(("skydome", "skyterrain")):
@@ -509,13 +1048,16 @@ def convert(bsp, routes, textures, donor, out, more=None):
                 surface = surface_of(name)
                 bright = np.percentile(np.asarray(Image.open(pics[name]).convert("RGB")).max(2), 98) if name in pics else 255
                 glow = np.clip(128 * 255 / max(bright, 1), 128, SKY_LIGHT)  # a day's sky would turn white
+                lake = bool(LAKE.search(name))
                 for t in some:
                     q = around[t]
                     n = np.cross(q[1] - q[0], q[2] - q[0])
                     if np.linalg.norm(n) < 1e-6:
                         continue
                     n = n / np.linalg.norm(n) * (-1 if n @ q.mean(0) > 0 else 1)  # towards the middle
-                    tris.append((surface, *[corner(q[k], n, sky["U"][t[k]], np.full(3, glow)) for k in range(3)]))
+                    shade = [1 - (1 - LAKE_NEAR) * np.clip(-q[k][1] / (LAKE_DEEP * SKY_FAR), 0, 1) if lake else 1 for k in range(3)]
+                    light = 128 if lake else glow
+                    tris.append((surface, *[corner(q[k], n, sky["U"][t[k]], np.full(3, light * shade[k])) for k in range(3)]))
                     part_of.append(kind)
                     whose.append(0)
     pos, nrm = np.array(pos), -np.array(nrm)  # a mesh's normals and the order of its corners point into the wall
@@ -555,15 +1097,20 @@ def convert(bsp, routes, textures, donor, out, more=None):
                         clip_n.append(turn(n))
     if unseen[0]:
         solid, solid_n, made_of = np.concatenate([solid, unseen[0]]), np.concatenate([solid_n, unseen[1]]), [*made_of, *unseen[2]]
+    if prop_solid:
+        prop_solid, prop_n = wound(prop_solid, prop_n)
+        solid, solid_n, made_of = np.concatenate([solid, prop_solid]), np.concatenate([solid_n, prop_n]), [*made_of, *prop_of]
+    clip += wade
+    clip_n += wade_n
     clip, clip_n = np.array(clip).reshape(-1, 3, 3), np.array(clip_n).reshape(-1, 3)
-    def piece(name, kind, t):
+    def piece(name, kind, t, place=np.zeros(3)):
         through = (col[t[0, 1], 3] < 255)
         used, at = np.unique(t[:, 1:4], return_inverse=True)
         at, groups, runs = at.reshape(-1, 3), [], []
         for k in sorted(np.unique(t[:, 0]), key=lambda k: flags[k]):
             some = [(w, at[(t[:, 0] == k) & (t[:, 4] == w)].tolist()) for w in np.unique(t[t[:, 0] == k, 4])]
             groups.append((donor_tex + k, CUT if through else flags[k], some))
-        made = xb.mesh(name, kind, pos[used], nrm[used], col[used], uvs[used], groups, runs)
+        made = xb.mesh(name, kind, pos[used] - place, nrm[used], col[used], uvs[used], groups, runs)
         mesh_runs.append((name, len(used), struct.unpack_from("<I", made, 16)[0], runs))
         return made
 
@@ -590,6 +1137,7 @@ def convert(bsp, routes, textures, donor, out, more=None):
         halves += [o[:len(o) // 2], o[len(o) // 2:]]
     first = xb.collision(solid[halves[0]], solid_n[halves[0]], walls_of[halves[0]]) + piece("room", ROOM, pieces[0]) + xb.bounds("room", 0, [solid.min((0, 1)) - 8, solid.max((0, 1)) + 8])  # all in it has to be in a room
     more, placed_things = b"", []  # models after the donor's, and (kind, place, turn, properties) of each
+    broken_as = {}  # of those: the one a thing becomes when broken
 
     def add(chunks, kind=STILL, place=(0, 0, 0), yaw=0.0, props=(), keys=None, seconds=0):
         nonlocal more
@@ -605,12 +1153,15 @@ def convert(bsp, routes, textures, donor, out, more=None):
     if len(clip):
         add(xb.collision(clip, clip_n, np.full(len(clip), SEE_THROUGH)) + hollow("clip", STILL) + xb.bounds("clip", 0x10, clip.reshape(-1, 3)))
     for name, kind in sorted(parts_made.items(), key=lambda x: SKY_ORDER.index(x[0]) if x[0] in SKY_ORDER else 9):
-        if name == "room" or kind == DOOR:
+        if name == "room" or kind in (DOOR, BREAKS):
             continue
         for i, t in enumerate(cut(tris[part_of == name])):
             hard = xb.collision(*wound(*solids[name][:2]), solids[name][2]) if i == 0 and len(solids.get(name, ([],))[0]) else b""
-            flag = 0 if kind == SKY else CUTOUT_FLAG if name in ("cutout", "propcut") else 0 if name == "prop" else 0x201 if name != "water" else 0x41
-            add(hard + piece(name, kind, t) + xb.bounds(name, flag, pos[np.unique(t[:, 1:4])]), kind,
+            flag = 0 if kind == SKY else CUTOUT_FLAG if name in ("cutout", "propcut") else 0 if name == "prop" else 0x41 if name in ("water", "pool") else 0x201
+            # the game finds the room of the water's thing from where it stands, over the water, and takes the bottom of
+            # its bounds for the water level (0x20F70): so it stands at height 0
+            place = pools[np.argmin(np.linalg.norm(pools.mean(1) - pools.mean((0, 1)), axis=1))].mean(0) * [1, 0, 1] if kind == WATER else np.zeros(3)
+            add(hard + piece(name, kind, t, place) + xb.bounds(name, flag, pos[np.unique(t[:, 1:4])] - place), kind, place,
                 props=(2, 0, 0) if kind == GLASS else (2 * SKY_ORDER.index(name), 0, 0, 0, int(name != "skydome")) if kind == SKY else ())
     for name, (props, slides, wide, lo_hi, hinge) in doors.items():
         # its own axes: x from the hinge along it, or the way it slides, y up
@@ -628,6 +1179,21 @@ def convert(bsp, routes, textures, donor, out, more=None):
         walls, walls_n = wound((np.array(walls) - base) @ to_own.T, np.array(walls_n) @ to_own.T)
         add(xb.collision(walls, walls_n, walls_of_door) + xb.mesh(name, DOOR, own, nrm[used] @ to_own.T, col[used], uvs[used], groups) + xb.bounds(name, 0, own),
             DOOR, base, yaw, props, [(base, yaw + way * wide) for way in (-1, 0, 1)] if slides is None else [(base, yaw), (base + slides * wide, yaw)])
+    for k in range(len(barrels)):  # each its own thing, standing on the middle of its bottom
+        name = f"barrel{k}"
+        t, (walls, walls_n, walls_of_barrel) = tris[part_of == name], solids[name]
+        if not len(t):
+            continue
+        used, at = np.unique(t[:, 1:4], return_inverse=True)
+        at = at.reshape(-1, 3)
+        lo, hi = pos[used].min(0), pos[used].max(0)
+        base = np.array([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2])
+        groups = [(donor_tex + j, flags[j], at[t[:, 0] == j].tolist()) for j in sorted(np.unique(t[:, 0]), key=lambda j: flags[j])]
+        walls, walls_n = wound(np.array(walls) - base, walls_n)
+        add(xb.collision(walls, walls_n, walls_of_barrel) + xb.mesh(name, BREAKS, pos[used] - base, nrm[used], col[used], uvs[used], groups) + xb.bounds(name, 1, pos[used] - base),
+            BREAKS, base, 0.0, BARREL_PROPS)
+        broken_as[len(placed_things) - 1] = len(placed_things)
+        add(hollow(name + "_destroyed", BROKEN) + xb.bounds(name + "_destroyed", 1, pos[used] - base), None)
     for name, (x, hinge, lo_hi) in moved.items():
         props = list(MOVER)
         props[7], props[9] = x.code, props[9] | x.bits
@@ -647,15 +1213,22 @@ def convert(bsp, routes, textures, donor, out, more=None):
             groups = [(donor_tex + k, flags[k], at[t[:, 0] == k].tolist()) for k in sorted(np.unique(t[:, 0]), key=lambda k: flags[k])]
             chunks = xb.collision(*wound(np.array(walls) - base, np.array(walls_n)), made) + xb.mesh(name, DOOR, own, nrm[used], col[used], uvs[used], groups) + xb.bounds(name, 0, own)
         add(chunks, DOOR, base, 0.0, props, keys, x.seconds)
-    for lo_hi in ladders:
+    for k, lo_hi in enumerate(ladders):
         lo, hi = lo_hi.min(0), lo_hi.max(0)
-        thin = 0 if hi[0] - lo[0] < hi[2] - lo[2] else 2
-        side = np.eye(3)[thin]
-        middle = (lo + hi) / 2
+        if k in slabs:
+            side, middle, half, thick = slabs[k]
+            middle = np.array([middle[0], (lo[1] + hi[1]) / 2, middle[2]])
+        else:  # one along the side of a pool: square to the level's axes
+            thin = 0 if hi[0] - lo[0] < hi[2] - lo[2] else 2
+            side, middle = np.eye(3)[thin], (lo + hi) / 2
+            half, thick = (hi - lo)[2 - thin] / 2, (hi - lo)[thin]
         reach = lambda way: room_to(middle, way, solid)
         way = side if reach(side) > reach(-side) else -side
-        half, high = (hi - lo)[2 - thin] / 2, hi[1] - lo[1] + STEP_OFF
-        base = np.array([middle[0], lo[1], middle[2]]) + way * (hi - lo)[thin] / 2
+        high = hi[1] - lo[1] + STEP_OFF
+        base = np.array([middle[0], lo[1], middle[2]]) + way * thick / 2
+        behind = min(room_to(base + [0, y, 0], -way, solid) for y in (0.5, high / 2, high - 0.5))
+        if behind < STANDOFF:
+            base += way * (STANDOFF - behind)
         t = np.array([[[-half, 0, 0], [half, 0, 0], [half, high, 0]], [[-half, 0, 0], [half, high, 0], [-half, high, 0]]], float)
         add(xb.collision(*wound(t, [[0, 0, 1]] * 2), [5 | SEE_THROUGH] * 2) + hollow("ladder", LADDER) + xb.bounds("ladder", 0x1210, t.reshape(-1, 3)),
             LADDER, base, float(np.arctan2(way[0], way[2])), (0, 0))
@@ -694,7 +1267,8 @@ def convert(bsp, routes, textures, donor, out, more=None):
     for kinds, most in ((SLOTS, 20), (AMMO, 8), (ARMOUR, 10)):
         found = [(floor(origin(e)), kinds[e["classname"]]) for e in lv.entities if e.get("classname") in kinds]
         pickups += [found[i] for i in spread([p for p, _ in found], most)]
-    hooks = [to_xbox(origin(e)) for e in lv.entities if e.get("classname") == "item_grappletarget"]
+    hooks = [(to_xbox(origin(e)), grapple_facing(lv, e)) for e in lv.entities if e.get("classname") == "item_grappletarget"]
+    hooks = [(p + f * HOOK_OUT, f) for p, f in hooks]
     print(len(starts), "starts,", len(pickups), "pickups,", len(hooks), "grapple points")
 
     def network(where):
@@ -839,7 +1413,8 @@ def convert(bsp, routes, textures, donor, out, more=None):
             props = [(k, int(np.clip(lit[k], 30, 160)) if k < 3 else 0 if k == 3 else v) for k, v in props]  # 3: no sky is seen from the room
             inst += xb.instance(model, ident, kind, p, r, props, rest)
             for i, (k, at_, yaw, values, way) in enumerate(placed_things):
-                inst += xb.instance(models + i, -1, k, at_, (0, yaw, 0), values, track=way)
+                if k is not None:  # a model only
+                    inst += xb.instance(models + i, -1, k, at_, (0, yaw, 0), values, track=way)
         elif low == START:
             for i, (s, yaw) in enumerate(starts):
                 yaw = (yaw + np.pi) % (2 * np.pi) - np.pi
@@ -847,11 +1422,13 @@ def convert(bsp, routes, textures, donor, out, more=None):
             done.add(low)
         elif low == PICKUP:
             for p, values in pickups:
-                inst += xb.instance(model, ident, kind, p + [0, 0.1, 0], r, list(enumerate(values)), rest)
+                # armour has no model of its own: with the weapons' stand it was not drawn, as the console's maps have it
+                inst += xb.instance(65535 if values[0] == 3 else model, ident, kind, p + [0, 0.1, 0], r, list(enumerate(values)), rest)
             done.add(low)
         elif low == HOOK:
-            for p in hooks:
-                inst += xb.instance(model, ident, kind, p, r, props, rest)
+            for p, facing in hooks:
+                angles, quaternion = grapple_turn(facing)
+                inst += xb.instance(model, ident, kind, p, angles, props, quaternion + rest[28:])
             done.add(low)
     routed = [p for p in points if p is not None]
     bases = {int(e["team_no"]): floor(origin(e)) for e in kinds_of("info_custom_base")}
@@ -888,7 +1465,7 @@ def convert(bsp, routes, textures, donor, out, more=None):
         elif t == 0x1c:
             new += b"".join(tracks) + more  # after the donor's models
         elif t == 0x27:
-            raw = xb.chunk(t, body[:8 * models] + body[8:16] * extra)
+            raw = xb.chunk(t, body[:8 * models] + b"".join(struct.pack("<if", models + broken_as[i], 1) if i in broken_as else body[8:16] for i in range(extra)))
         elif t == 0x1a:
             raw = xb.chunk(t, inst)
         elif t == 0x26:

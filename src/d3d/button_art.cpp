@@ -26,6 +26,7 @@ struct Picture {
     Box box;
     Art art;
     int lit = 0;  // a d-pad's arms: up 1, down 2, left 4, right 8
+    float wide = 1;  // how much wider than tall the game shows a texel of it: drawn that much narrower, it looks true
 };
 
 struct Atlas {
@@ -37,22 +38,37 @@ struct Atlas {
 };
 
 const Atlas kAtlases[] = {
-    // default.xbe's, its help lines, hints and CONTROLS tab
+    // default.xbe's, its help lines, hints and CONTROLS tab. The game shows each at its own size (its table of
+    // pictures, 0x17BDC0), 20 tall: `wide` is that size over the box's. Menu and View take boxes as A's, and the
+    // triggers are shown wider, as the buttons' table has them (src/game/prompts.cpp)
     {0x06, 256, 128, 0xF0D6752BB8C56E3Bull,
-     {{{1, 0, 17, 22}, Art::A}, {{25, 0, 41, 22}, Art::B}, {{49, 0, 65, 22}, Art::X}, {{71, 0, 87, 22}, Art::Y},
-      {{92, 0, 108, 21}, Art::Lb}, {{116, 0, 132, 21}, Art::Rb}, {{0, 23, 25, 45}, Art::Menu},
-      {{28, 23, 51, 45}, Art::View}, {{52, 48, 65, 69}, Art::Lt}, {{70, 48, 83, 69}, Art::Rt},
-      {{54, 25, 74, 46}, Art::Stick}, {{77, 25, 97, 45}, Art::Stick}, {{210, 1, 231, 22}, Art::DPad, 15},
-      {{1, 48, 22, 69}, Art::DPad, 3}, {{26, 48, 47, 69}, Art::DPad, 12}},
+     {{{1, 0, 17, 22}, Art::A, 0, 1.1f}, {{25, 0, 41, 22}, Art::B, 0, 1.1f}, {{49, 0, 65, 22}, Art::X, 0, 1.1f},
+      {{71, 0, 87, 22}, Art::Y, 0, 1.1f}, {{92, 0, 108, 21}, Art::Lb, 0, 1.1f}, {{116, 0, 132, 21}, Art::Rb, 0, 1.1f},
+      {{5, 23, 21, 44}, Art::Menu, 0, 1.1f}, {{32, 23, 48, 44}, Art::View, 0, 1.1f},
+      {{52, 48, 65, 70}, Art::Lt, 0, 17.0f / 14 * 23 / 20}, {{70, 48, 83, 70}, Art::Rt, 0, 17.0f / 14 * 23 / 20},
+      {{54, 25, 74, 45}, Art::Stick, 0, 17.0f / 20}, {{77, 25, 97, 45}, Art::Stick, 0, 17.0f / 20},
+      {{210, 1, 231, 22}, Art::DPad, 15, 17.0f / 20}, {{1, 48, 22, 69}, Art::DPad, 3, 17.0f / 20},
+      {{26, 48, 47, 69}, Art::DPad, 12, 17.0f / 20}},
      {}},
-    // Driving.xbe's, its HUD and menus
+    // Driving.xbe's, its HUD and menus: each box is the part of the sheet the game shows, as data\gfx\data\hudNTSC.gal
+    // gives it (pauseN2.fsh's pictures, by their names), so none of the console's picture is left round ours
     {0x0B, 256, 256, 0x96C6096C3CB2BF53ull,
-     {{{224, 97, 238, 114}, Art::A}, {{232, 20, 245, 40}, Art::B}, {{232, 1, 245, 19}, Art::X},
-      {{235, 195, 249, 214}, Art::Y}, {{235, 215, 249, 234}, Art::Rb}, {{235, 235, 249, 254}, Art::Lb},
-      {{162, 58, 184, 75}, Art::Menu}, {{162, 138, 184, 157}, Art::View}, {{242, 111, 255, 130}, Art::Lt},
-      {{242, 152, 255, 172}, Art::Rt}, {{211, 19, 229, 36}, Art::Stick}, {{211, 0, 229, 15}, Art::Stick},
-      {{220, 117, 239, 136}, Art::DPad, 3}, {{222, 137, 241, 156}, Art::DPad, 3}, {{221, 160, 240, 178}, Art::DPad, 12},
-      {{160, 158, 182, 178}, Art::DPad, 12}},
+     {{{223, 97, 238, 116}, Art::A},                        // selectButXBOX, controlsXBOXA
+      {{230, 20, 245, 39}, Art::B},                         // backButXBOX
+      {{230, 0, 245, 19}, Art::X},                          // invertButXBOX
+      {{234, 195, 249, 214}, Art::Y},                       // controlsXBOXY
+      {{234, 215, 249, 234}, Art::Rb},                      // controlsXBOXBlack
+      {{235, 235, 249, 254}, Art::Lb},                      // controlsXBOXWhite
+      {{162, 58, 184, 77}, Art::Menu},                      // continueButXBOX
+      {{162, 139, 184, 158}, Art::View},                    // the sheet's Back, which no page names
+      {{242, 111, 254, 130}, Art::Lt},                      // controlsXBOXLT
+      {{242, 152, 254, 171}, Art::Rt},                      // controlsXBOXRT
+      {{211, 20, 229, 38}, Art::Stick},                     // controlsXBOXLA
+      {{211, 0, 229, 18}, Art::Stick},                      // controlsXBOXRA
+      {{220, 118, 238, 136}, Art::DPad, 3},                 // scrollButXBOX
+      {{222, 137, 240, 156}, Art::DPad, 3},                 // scrollButPS2
+      {{221, 159, 239, 177}, Art::DPad, 12},                // changepageButXBOX
+      {{162, 159, 181, 176}, Art::DPad, 12}},               // changepageButPS2
      {228, 103, 230, 105}},
 };
 
@@ -156,8 +172,7 @@ void Stick(Canvas& c, Area box) {
 
 Area Inset(const Box& b) { return {float(b.x0), float(b.y0), float(b.x1 + 1), float(b.y1 + 1)}; }
 
-void Draw(Canvas& c, const Picture& p) {
-    Area a = Inset(p.box);
+void Draw(Canvas& c, Area a, const Picture& p) {
     float w = a.x1 - a.x0;
     float h = a.y1 - a.y0;
     Area trigger{a.x0 + w * 0.08f, a.y0 + h * 0.12f, a.x1 - w * 0.08f, a.y1 - h * 0.12f};
@@ -222,22 +237,60 @@ bool DrawButtons(const TextureDesc& d, const std::vector<uint8_t>& guest, const 
     for (const Atlas& a : kAtlases) {
         if (a.bytes != bytes || a.format != d.format) continue;
         if (a.green.x1 && !Green(texels[size_t(a.green.y0) * a.w + size_t(a.green.x0)])) return false;
-        Canvas c;
-        c.scale = int(scale);
-        c.size = int(std::max(a.w, a.h) * scale);
-        c.px.assign(size_t(c.size) * size_t(c.size), {0, 0, 0, 0});
-        for (const Picture& p : a.pictures) Draw(c, p);
         size_t width = size_t(a.w) * scale;
         for (const Picture& p : a.pictures) {
+            Area box = Inset(p.box);
+            // drawn as the game shows it, in a box of its own, then narrowed (or widened) into the atlas's
+            Canvas own;
+            own.scale = int(scale);
+            own.size = int(std::ceil(std::max((box.x1 - box.x0) * p.wide, box.y1 - box.y0) + 1)) * int(scale);
+            own.px.assign(size_t(own.size) * size_t(own.size), {0, 0, 0, 0});
+            Draw(own, {0, 0, (box.x1 - box.x0) * p.wide, box.y1 - box.y0}, p);
             for (size_t y = size_t(p.box.y0) * scale; y < size_t(p.box.y1 + 1) * scale; y++) {
+                size_t from_y = y - size_t(p.box.y0) * scale;
                 for (size_t x = size_t(p.box.x0) * scale; x < size_t(p.box.x1 + 1) * scale; x++) {
-                    picture[y * width + x] = Straight(c.px[y * size_t(c.size) + x]);
+                    float from_x = (float(x - size_t(p.box.x0) * scale) + 0.5f) * p.wide - 0.5f;
+                    int x0 = std::clamp(int(std::floor(from_x)), 0, own.size - 1), x1 = std::min(x0 + 1, own.size - 1);
+                    float t = std::clamp(from_x - float(x0), 0.0f, 1.0f);
+                    const auto& l = own.px[from_y * size_t(own.size) + size_t(x0)];
+                    const auto& r = own.px[from_y * size_t(own.size) + size_t(x1)];
+                    std::array<float, 4> mixed;
+                    for (int k = 0; k < 4; k++) mixed[k] = l[k] + (r[k] - l[k]) * t;
+                    picture[y * width + x] = Straight(mixed);
                 }
             }
         }
         return true;
     }
     return false;
+}
+
+std::vector<uint32_t> ButtonPicture(std::string_view name, int side) {
+    struct Named {
+        std::string_view name;
+        Art art;
+        int lit;
+    };
+    static constexpr Named kNamed[] = {
+        {"A", Art::A, 0},         {"B", Art::B, 0},          {"X", Art::X, 0},       {"Y", Art::Y, 0},
+        {"LB", Art::Lb, 0},       {"RB", Art::Rb, 0},        {"LT", Art::Lt, 0},     {"RT", Art::Rt, 0},
+        {"START", Art::Menu, 0},  {"BACK", Art::View, 0},    {"LS", Art::Stick, 0},  {"RS", Art::Stick, 0},
+        {"D-PAD", Art::DPad, 15}, {"D-PAD UP DOWN", Art::DPad, 3}, {"D-PAD LEFT RIGHT", Art::DPad, 12},
+        {"D-PAD UP", Art::DPad, 1}, {"D-PAD DOWN", Art::DPad, 2}, {"D-PAD LEFT", Art::DPad, 4}, {"D-PAD RIGHT", Art::DPad, 8},
+    };
+    const Named* found = nullptr;
+    for (const Named& n : kNamed)
+        if (n.name == name) found = &n;
+    if (!found || side < 4) return {};
+    Canvas c;
+    c.scale = 4;
+    c.size = side;
+    c.px.assign(size_t(side) * size_t(side), {0, 0, 0, 0});
+    float units = float(side) / float(c.scale);
+    Draw(c, {0, 0, units, units}, Picture{{}, found->art, found->lit});
+    std::vector<uint32_t> out(c.px.size());
+    for (size_t i = 0; i < out.size(); i++) out[i] = Straight(c.px[i]);
+    return out;
 }
 
 }  // namespace gpu::sharp

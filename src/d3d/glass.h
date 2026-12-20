@@ -16,7 +16,7 @@ float Lamp();
 
 bool Glass(const State& s, uint32_t surface);  // whether the draw is a scope's glass
 std::string PixelHlsl(std::string s);          // its pixel shader, from the plain one
-// the kind of a gun's texture that has the glass of its scope on it, 0 for other draws
+// the kind of a gun's texture that has the glass of its scope on it, or of a light of our models (Glow), 0 for other draws
 uint32_t Lens(const State& s, const Assembled& a, uint32_t surface);
 // the pixel shader of such a gun; its vertex shader is gold::VertexHlsl's
 std::string LensPixelHlsl(std::string s, uint32_t kind);

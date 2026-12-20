@@ -22,6 +22,8 @@
 #include "game/gun_game_picture.h"
 #include "game/lan_match.h"
 #include "game/pc_guns.h"
+#include "game/round_modes.h"
+#include "game/spawn_weapons.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
 
@@ -52,6 +54,7 @@ constexpr uint32_t kOrder[] = {
     game::kPcGun + 2,               // minigun
     0x2A,                           // grenade launcher
     0x2E,                           // AT-600 Scorpion
+    0x2C,                           // AT-420 Sentinel, the guided one
     0x33,                           // Phoenix Samurai
     0x1E,                           // winter sniper rifle
     0x11,                           // crossbow
@@ -79,6 +82,7 @@ constexpr uint32_t kRecordBase = 0x02;  // word: the weapon it is a mode of
 constexpr uint32_t kRecordAmmo = 0x90;  // byte: its kind of rounds
 constexpr uint32_t kRecordClip = 0x92;  // word
 constexpr uint32_t kMostAmmo = 0x18CE0A, kAmmoSize = 12;
+constexpr uint32_t kLastRecord = 0x60;
 
 // characters
 constexpr uint32_t kHandWeapon = 0xB8, kOwn = 0xBC, kState = 0xD0, kType = 0xDB;
@@ -121,6 +125,11 @@ struct Pack {  // what a character carries
         }
     }
     void Fill(uint32_t weapon) const {
+        // every mode's rounds: the AIMS-20's grenades are a kind of their own
+        for (uint32_t mode = BaseOf(weapon); mode < kLastRecord && BaseOf(mode) == BaseOf(weapon); mode++) {
+            uint32_t kind = G<uint8_t>(Record(mode) + kRecordAmmo);
+            G<uint16_t>(rounds + kind * 2) = G<uint16_t>(kMostAmmo + kind * kAmmoSize);
+        }
         uint32_t kind = G<uint8_t>(Record(weapon) + kRecordAmmo);
         uint16_t most = G<uint16_t>(kMostAmmo + kind * kAmmoSize);
         G<uint16_t>(rounds + kind * 2) = most;
@@ -174,8 +183,12 @@ template <class F>
 void Spawn(uint32_t who, bool player, F make) {
     uint32_t slot = 0;
     while (slot < match_slots::kAll && ObjectIn(slot) != who) slot++;
-    if (!who || !game::GunGame() || !R32(kMultiplayer) || g_weapons.empty()) return make();
-    uint32_t weapon = g_weapons[slot < match_slots::kAll ? ToHold(slot) : 0];
+    bool gun_game = who && game::GunGame() && R32(kMultiplayer) && !g_weapons.empty();
+    // otherwise a loadout's first weapon (spawn_weapons.h), 0 for the set's starting weapon
+    uint32_t weapon = gun_game ? g_weapons[slot < match_slots::kAll ? ToHold(slot) : 0] : 0;
+    if (!weapon && who) weapon = game::RoundModeSpawnWeapon(slot);
+    if (!weapon && who) weapon = game::SpawnFirstWeapon(slot);
+    if (!weapon) return make();
     uint32_t set = R32(kWeaponSet);
     uint16_t first = G<uint16_t>(kRandomWeapons);
     W32(kWeaponSet, kRandomSet);
@@ -188,8 +201,11 @@ void Spawn(uint32_t who, bool player, F make) {
 
 // ---- the menus ----
 
-constexpr uint32_t kModeRows = 0x17C7A8, kRowSize = 24, kGameModes = 13, kModes = kGameModes + 1;
-constexpr uint32_t kArenaRow = 1, kOurRow = 3;  // after Arena and Team Arena
+// ours after Arena and Team Arena: Gun Game, Infection, One in the Chamber (round_modes.cpp)
+constexpr uint32_t kOurCount = 3;
+constexpr uint32_t kModeRows = 0x17C7A8, kRowSize = 24, kGameModes = 13, kModes = kGameModes + kOurCount;
+constexpr uint32_t kArenaRow = 1, kTeamArenaRow = 2, kOurRow = 3, kInfectionRow = 4, kChamberRow = 5;
+constexpr uint32_t kTeamArena = 0x20000002;
 constexpr uint32_t kRowName = 4, kRowAbout = 8, kRowMode = 12, kRowUnlocked = 16;
 constexpr uint32_t kFirstText = 0x1000A00;  // past the game's texts and our others: its name, then what it is
 constexpr const char* kTexts[] = {"Gun Game", "Every kill gets you the next weapon. Win with the Golden Gun."};
@@ -210,13 +226,32 @@ uint32_t Rows() {
     static const uint32_t at = mem::AllocSystem(kModes * kRowSize);
     uint32_t ours = at + kOurRow * kRowSize;
     std::memcpy(&G<uint8_t>(at), &G<uint8_t>(kModeRows), kOurRow * kRowSize);
-    std::memcpy(&G<uint8_t>(ours + kRowSize), &G<uint8_t>(kModeRows + kOurRow * kRowSize), (kGameModes - kOurRow) * kRowSize);
-    std::memcpy(&G<uint8_t>(ours), &G<uint8_t>(kModeRows + kArenaRow * kRowSize), kRowSize);
-    W32(ours, game::kGunGamePicture);
-    W32(ours + kRowName, kFirstText);
-    W32(ours + kRowAbout, kFirstText + 1);
-    G<uint8_t>(ours + kRowUnlocked) = 1;
+    std::memcpy(&G<uint8_t>(ours + kOurCount * kRowSize), &G<uint8_t>(kModeRows + kOurRow * kRowSize),
+                (kGameModes - kOurRow) * kRowSize);
+    auto row = [&](uint32_t place, uint32_t like, uint32_t picture, uint32_t name, uint32_t about, bool open) {
+        uint32_t r = at + place * kRowSize;
+        std::memcpy(&G<uint8_t>(r), &G<uint8_t>(kModeRows + like * kRowSize), kRowSize);
+        W32(r, picture);
+        W32(r + kRowName, name);
+        W32(r + kRowAbout, about);
+        G<uint8_t>(r + kRowUnlocked) = open;
+    };
+    using game::RoundMode;
+    row(kOurRow, kArenaRow, game::kGunGamePicture, kFirstText, kFirstText + 1, true);
+    // the rounds are not counted across the network yet
+    row(kInfectionRow, kTeamArenaRow, game::kInfectionPicture, game::RoundModeNameText(RoundMode::Infection),
+        game::RoundModeAboutText(RoundMode::Infection), true);
+    row(kChamberRow, kArenaRow, game::kChamberPicture, game::RoundModeNameText(RoundMode::Chamber),
+        game::RoundModeAboutText(RoundMode::Chamber), true);
     return at;
+}
+
+// the row of the mode chosen among ours, 0 for none
+uint32_t OurChosenRow() {
+    if (game::GunGame()) return kOurRow;
+    if (game::Infection()) return kInfectionRow;
+    if (game::OneInTheChamber()) return kChamberRow;
+    return 0;
 }
 
 }  // namespace
@@ -271,7 +306,7 @@ game::GunGameLimit::~GunGameLimit() {
 
 std::string game::GunGameWeapon(X86Context& ctx, uint32_t slot) {
     if (g_weapons.empty()) return {};
-    uint32_t weapon = g_picked[ToHold(slot)], name = weapon == kUnarmed ? Text("Unarmed") : MatchWeaponName(ctx, weapon);
+    uint32_t weapon = g_picked[ToHold(slot)], name = weapon == kUnarmed ? Text("Melee") : MatchWeaponName(ctx, weapon);
     return name ? ui::Utf8({&G<char>(name), strnlen(&G<char>(name), 64)}) : std::string();
 }
 
@@ -291,7 +326,9 @@ uint32_t game::GunGameText(uint32_t id) {
 }
 
 uint32_t game::GunGameRow(uint32_t rows, uint32_t mode) {
-    return rows == kModeRows && mode == kArena && GunGame() ? Rows() + kOurRow * kRowSize : 0;
+    uint32_t ours = OurChosenRow();
+    if (rows != kModeRows || !ours || mode != (ours == kInfectionRow ? kTeamArena : kArena)) return 0;
+    return Rows() + ours * kRowSize;
 }
 
 bool game::TellGunGamePoints(X86Context& ctx) {
@@ -330,7 +367,7 @@ X86_FUNC(sub_0001EF90) {
 // a weapon is dropped by the dead, cdecl (matrix, weapon, rounds, 0): the pickup, 0 for none
 X86_EXTERN_FUNC(__imp__sub_000A7F10);
 X86_FUNC(sub_000A7F10) {
-    if (InMatch()) return kernel::Return(ctx, 0, 0);
+    if (InMatch() || (game::RoundModeOn() && R32(kMultiplayer))) return kernel::Return(ctx, 0, 0);
     __imp__sub_000A7F10(ctx, base);
 }
 
@@ -359,12 +396,12 @@ X86_FUNC(sub_0009D8D0) {
 // pc_maps.cpp)
 bool game::PlaceModeList(X86Context& ctx, uint8_t* base, void (*place)(X86Context&, uint8_t*)) {
     if (R32(ctx.esp + 8) != kModeRows) return false;
-    uint32_t rows = Rows(), mode = rows + kOurRow * kRowSize + kRowMode;
-    constexpr uint32_t kNone = ~0u;  // Arena's comes first, so ours has its own for the search
-    W32(mode, kNone);
+    uint32_t rows = Rows();
+    constexpr uint32_t kNone = ~0u;  // Arena's and Team Arena's come first, so ours have their own for the search
+    for (uint32_t i = 0; i < kOurCount; i++) W32(rows + (kOurRow + i) * kRowSize + kRowMode, kNone - i);
     W32(ctx.esp + 8, rows);
     W32(ctx.esp + 12, kModes);
-    if (GunGame()) W32(ctx.esp + 16, kNone);
+    if (uint32_t ours = OurChosenRow()) W32(ctx.esp + 16, kNone - (ours - kOurRow));
     place(ctx, base);
     return true;
 }
@@ -377,6 +414,13 @@ void game::ModeList(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, ui
     if (message == kRowPicked) {
         uint32_t row = kernel::CallGuest(ctx, kTell, {list, kGetRow, 0, 0}) & 0xFF;
         g_on = row == kOurRow;
+        const bool infection_before = RoundModeChosen() == RoundMode::Infection;
+        SetRoundMode(row == kInfectionRow ? RoundMode::Infection : row == kChamberRow ? RoundMode::Chamber : RoundMode::None);
+        // Infection's rounds are 5 minutes unless the host chooses: the menus keep the time limit in minutes, the game's
+        // own 10 at first
+        constexpr uint32_t kTimeLimit = 0x260038, kGameDefault = 10, kInfectionMinutes = 5;
+        if (row == kInfectionRow && !infection_before && R32(kTimeLimit) == kGameDefault) W32(kTimeLimit, kInfectionMinutes);
+        if (row != kInfectionRow && infection_before && R32(kTimeLimit) == kInfectionMinutes) W32(kTimeLimit, kGameDefault);
         ctx = before;
     }
     uint32_t rows = Rows();

@@ -1,13 +1,16 @@
 #include "driving/loading_screen.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "common/aspect.h"
 #include "common/guest_call.h"
+#include "d3d/shader_store.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -61,6 +64,16 @@ constexpr size_t kMaxText = 256;
 constexpr uint32_t kMeasured = kMaxText;  // in the scratch memory, after the text
 
 bool g_loading = false;
+uint32_t g_loading_frames = 0;
+
+// A mission now loads in a moment: its loading screen stays up at least kLeast. 0xE2B70 starts the timer that draws its
+// frames while the mission loads, 0xE2B90 stops it once the mission is in; that timer runs on the game's own thread, so
+// until then its frames are drawn here, as often as a screen's.
+using Clock = std::chrono::steady_clock;
+constexpr auto kLeast = std::chrono::milliseconds(2500);
+constexpr auto kFrame = std::chrono::microseconds(16667);
+constexpr uint32_t kLoadingFrame = 0xE28A0;  // ()
+Clock::time_point g_up;
 
 struct Line {
     std::string label;  // gold, only on a text's first line
@@ -149,11 +162,14 @@ void DrawTexts(X86Context& ctx) {
 }  // namespace
 
 bool driving::LoadingScreen() { return g_loading; }
+uint32_t driving::LoadingFrames() { return g_loading_frames; }
 
 // the loading screen's frame
 X86_EXTERN_FUNC(__imp__sub_000E28A0);
 X86_FUNC(sub_000E28A0) {
+    gpu::store::Warmed();  // the effects' shaders made while it loads, not at their first show
     g_loading = true;
+    ++g_loading_frames;
     __imp__sub_000E28A0(ctx, base);
     g_loading = false;
 }
@@ -200,4 +216,23 @@ X86_FUNC(sub_000599F0) {
     G<uint8_t>(display + kWide) = 0;
     __imp__sub_000599F0(ctx, base);
     G<uint8_t>(display + kWide) = wide;
+}
+
+// starts the timer that draws the loading screen, ()
+X86_EXTERN_FUNC(__imp__sub_000E2B70);
+X86_FUNC(sub_000E2B70) {
+    g_up = Clock::now();
+    __imp__sub_000E2B70(ctx, base);
+}
+
+// stops it, the mission loaded, ()
+X86_EXTERN_FUNC(__imp__sub_000E2B90);
+X86_FUNC(sub_000E2B90) {
+    X86Context before = ctx;
+    for (auto next = Clock::now(); next - g_up < kLeast; next += kFrame) {
+        kernel::CallGuest(ctx, kLoadingFrame, {});
+        std::this_thread::sleep_until(next + kFrame);
+    }
+    ctx = before;
+    __imp__sub_000E2B90(ctx, base);
 }

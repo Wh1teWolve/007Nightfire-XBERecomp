@@ -20,6 +20,10 @@ std::vector<Picture> Levels(Picture picture);
 
 // A texture of the console's with its smaller levels; 0 when there is no memory for it. Any thread may make one.
 uint32_t MakeGreyTexture(Picture picture);  // the picture's grey as it is, to be coloured when drawn
+// The texture's texels stay out of quick saves, which then do not hold them (a scope at 1440p is 8 MB): only for a
+// picture that is never drawn over once made, as loading leaves texels as they are. CopyTexture's and MakeDxt5Texture's
+// are left out already. Gives back the texture.
+uint32_t KeepOutOfSaves(uint32_t texture);
 void FillGreyTexture(uint32_t texture, Picture picture);  // another picture of that size
 uint32_t MakeColourTexture(uint32_t width, uint32_t height);  // A8R8G8B8 of one level, to be filled
 // a copy of an A8R8G8B8 texture, each texel of its first level as change has it; 0 when it has another form

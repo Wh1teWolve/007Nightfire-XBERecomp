@@ -2,6 +2,8 @@
 /out/
 /build/
 *.zip
+*.zip.sha256
+/update.txt
 *.pdb
 *.exe
 *.obj

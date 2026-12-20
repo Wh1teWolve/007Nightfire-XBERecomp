@@ -512,6 +512,11 @@ call = "TurretBeamShot"
 at = 0x287DF
 call = "TurretGlowShot"
 
+# a Phoenix Samurai's plain shot bursts in light where it hits, as the overcharged one does (src/game/laser_rifle_hits.cpp)
+[[hook]]
+at = 0x21C2A
+call = "LaserRifleHit"
+
 [[hook]]
 at = 0xCD005
 call = "TurretPieceHolds"

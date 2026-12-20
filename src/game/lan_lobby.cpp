@@ -2,15 +2,19 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "common/chat.h"
+#include "game/bot_setup.h"
 #include "common/lan.h"
 #include "common/match_slots.h"
 #include "common/online.h"
+#include "common/scoreboard.h"
 #include "common/translations.h"
 #include "common/ui_atlas.h"
 #include "core/log.h"
@@ -56,6 +60,21 @@ uint32_t g_played = 0;     // the host's match last started here
 DWORD g_connected = 0;     // when the host was last there
 uint32_t g_minutes = 0;    // the time limit of the match last started, until it is put back
 DWORD g_there = 0;         // and when a page of the session was last shown
+bool g_kick_told = false;  // a guest the host sent away has been told
+
+// What can be done to a player: one row is always picked, at first one's own; the arrows move the pick and the mouse
+// picks the row it comes onto. X or the right button opens what can be done to it, A or the left button does the one
+// chosen, B or X closes them. The page has none of the menu's arrows meanwhile, and while they are open none of its
+// keys, through to the frame after they close.
+struct Pick {
+    int key = -1;      // lan::Key of the row picked, -1 none
+    int choice = -1;   // -1 while what can be done is closed
+};
+Pick g_pick;
+bool g_reading = false;   // our own reads of the keys
+bool g_closing = false;   // left this frame
+constexpr uint32_t kReadAction = 0x72E20, kRecordPort = 0x1CC, kRecordBack = 0x1C8;  // (port, action, state bits)
+constexpr uint32_t kUp = 26, kDown = 27, kLeft = 28, kRight = 29, kAccept = 31, kX = 33, kBack = 34, kPressedNow = 4, kOrAgain = 8;
 
 // The lobby's A turns the time limit's minutes into seconds, which the results' page needs to play again. The menus take
 // them for minutes: the match after ran sixty times as long.
@@ -208,24 +227,194 @@ void game::PutLanNote(X86Context& ctx, uint32_t record, uint32_t page) {
     }
 }
 
+namespace {
+
+std::vector<lan::Player> Listed() {  // the people first, then the bots, as the board has them
+    std::vector<lan::Player> all = lan::Players(), listed;
+    for (bool bots : {false, true})
+        for (const lan::Player& p : all)
+            if ((p.local >= match_slots::kPeople) == bots) listed.push_back(p);
+    return listed;
+}
+
+// the host's over anyone, anyone's over who it hears
+enum class Act { OtherTeam, RemoveBot, Kick, Mute };
+std::vector<std::pair<Act, std::string>> Acts(const lan::Player& p) {
+    std::vector<std::pair<Act, std::string>> acts;
+    bool host = lan::Hosting(), bot = p.local >= match_slots::kPeople, other = p.peer != lan::Me();
+    if (host && Teams()) acts.push_back({Act::OtherTeam, game::PanelText(p.team == 1 ? "Move to Phoenix" : "Move to MI6")});
+    if (host && bot && !other) acts.push_back({Act::RemoveBot, game::PanelText("Remove bot")});
+    if (!bot && other) acts.push_back({Act::Mute, game::PanelText(chat::Muted(lan::Key(p)) ? "Unmute" : "Mute")});
+    if (host && !bot && other) acts.push_back({Act::Kick, game::PanelText("Kick")});
+    return acts;
+}
+
+int IndexOf(const std::vector<lan::Player>& listed, int key) {
+    for (size_t i = 0; i < listed.size(); i++)
+        if (lan::Key(listed[i]) == key) return int(i);
+    return -1;
+}
+
+std::vector<int> Order(const std::vector<lan::Player>& listed) {  // as drawn: MI6's box, then Phoenix's
+    std::vector<int> order;
+    for (int team : Teams() ? std::vector<int>{1, 0} : std::vector<int>{-1})
+        for (int i = 0; i < int(listed.size()); i++)
+            if (team < 0 || listed[i].team == team) order.push_back(i);
+    return order;
+}
+
+void Do(X86Context& ctx, const lan::Player& p, Act act) {
+    if (act == Act::Kick) return lan::Kick(p.peer);
+    if (act == Act::Mute) return chat::Mute(lan::Key(p), !chat::Muted(lan::Key(p)));
+    if (act == Act::RemoveBot) {
+        const X86Context before = ctx;
+        game::bots::Remove(ctx, p.local - match_slots::kPeople);
+        ctx = before;
+        return;
+    }
+    uint8_t team = p.team == 1 ? 0 : 1;
+    LOGR("lan: %.16s to team %u", p.name, team);
+    if (p.peer == lan::Me()) return game::SetLanTeam(p.local, team);
+    lan::MoveTeam(lan::Key(p), team);
+}
+
+bool Read(X86Context& ctx, uint32_t action, uint32_t state = kPressedNow) {
+    const X86Context before = ctx;
+    uint32_t record = kRecords + g_player * kRecordSize;
+    g_reading = true;
+    bool on = kernel::CallGuest(ctx, kReadAction, {G<uint16_t>(record + kRecordPort), action, state}) & 0xFFFF;
+    g_reading = false;
+    ctx = before;
+    return on;
+}
+
+void Close() {
+    if (g_pick.choice >= 0) g_closing = true;
+    g_pick.choice = -1;
+}
+
+int OwnRow(const std::vector<lan::Player>& listed, const std::vector<int>& order) {
+    for (int i : order)
+        if (listed[i].peer == lan::Me() && listed[i].local == 0) return i;
+    return order.empty() ? -1 : order[0];
+}
+
+void HostPicks(X86Context& ctx) {
+    std::vector<lan::Player> listed = Listed();
+    std::vector<int> order = Order(listed);
+    int row = IndexOf(listed, g_pick.key);
+    if (order.empty()) return Close(), void(g_pick.key = -1);
+    if (row < 0) {
+        Close();
+        row = OwnRow(listed, order);
+        g_pick.key = lan::Key(listed[row]);
+    }
+    if (g_told || chat::Typing()) return Close();
+    int clicked, choice, hovered, over;
+    bool right;
+    if (scoreboard::TakeClick(clicked, choice, right)) {
+        scoreboard::TakeHover(hovered, over);
+        if (clicked < 0 || clicked >= int(listed.size())) return Close();
+        auto acts = Acts(listed[clicked]);
+        if (choice >= 0 && clicked == row && choice < int(acts.size())) {
+            Do(ctx, listed[clicked], acts[choice].first);
+            return Close();
+        }
+        if (g_pick.choice >= 0 && !right) return Close();  // beside the choices
+        g_pick = {lan::Key(listed[clicked]), right && !acts.empty() ? 0 : -1};
+        return;
+    }
+    if (scoreboard::TakeHover(hovered, over) && hovered >= 0 && hovered < int(listed.size())) {
+        if (g_pick.choice < 0 && over < 0) g_pick.key = lan::Key(listed[hovered]);
+        if (g_pick.choice >= 0 && over >= 0 && hovered == row) g_pick.choice = over;
+        row = IndexOf(listed, g_pick.key);
+    }
+    uint32_t back = R32(kRecords + g_player * kRecordSize + kRecordBack);
+    auto acts = Acts(listed[row]);
+    if (g_pick.choice < 0) {  // A and B stay the page's: start and leave
+        int at = int(std::find(order.begin(), order.end(), row) - order.begin());
+        if (Read(ctx, kUp, kPressedNow | kOrAgain)) at = (std::max)(0, at - 1);
+        if (Read(ctx, kDown, kPressedNow | kOrAgain)) at = (std::min)(int(order.size()) - 1, at + 1);
+        if (Teams() && (Read(ctx, kLeft) || Read(ctx, kRight))) {  // to the other box
+            auto other = std::ranges::find_if(order, [&](int i) { return listed[i].team != listed[order[at]].team; });
+            if (other != order.end()) at = int(other - order.begin());
+        }
+        g_pick.key = lan::Key(listed[order[at]]);
+        if (Read(ctx, kX) && !Acts(listed[order[at]]).empty()) g_pick.choice = 0;
+        return;
+    }
+    if (Read(ctx, kUp, kPressedNow | kOrAgain)) g_pick.choice = (std::max)(0, g_pick.choice - 1);
+    if (Read(ctx, kDown, kPressedNow | kOrAgain)) g_pick.choice = (std::min)(int(acts.size()) - 1, g_pick.choice + 1);
+    if (Read(ctx, kAccept) && g_pick.choice < int(acts.size())) {
+        Do(ctx, listed[row], acts[g_pick.choice].first);
+        Close();
+    } else if (Read(ctx, back) || Read(ctx, kBack) || Read(ctx, kX)) {
+        Close();
+    }
+}
+
+}  // namespace
+
+bool game::LanLobbyHolds(uint32_t port, uint32_t action) {
+    if (g_reading || !lan::On() || g_told || chat::Typing() || !InLobby()) return false;
+    if ((port & 0xFFFF) != G<uint16_t>(kRecords + g_player * kRecordSize + kRecordPort)) return false;  // another player's
+    if (g_pick.choice >= 0 || g_closing) return true;
+    return g_pick.key >= 0 && action >= kUp && action <= kRight;
+}
+
 std::optional<scoreboard::Board> game::LanLobbyBoard() {
     if (!lan::On() || g_told || !InLobby()) return {};
     scoreboard::Board board;
     board.lobby = true;
     board.teams = Teams();
-    for (bool bots : {false, true}) {
-        for (const lan::Player& p : lan::Players()) {
-            if ((p.local >= match_slots::kPeople) != bots) continue;
-            scoreboard::Row row;
-            row.name = ui::Utf8({p.name, strnlen(p.name, sizeof p.name)});
-            row.character = p.character;
-            row.team = p.team == 1;
-            row.bot = bots;
-            row.own = !bots && p.peer == lan::Me();
-            board.rows.push_back(std::move(row));
-        }
+    board.host = true;
+    std::vector<lan::Player> listed = Listed();
+    for (const lan::Player& p : listed) {
+        bool bot = p.local >= match_slots::kPeople;
+        scoreboard::Row row;
+        row.name = ui::Utf8({p.name, strnlen(p.name, sizeof p.name)});
+        row.character = p.character;
+        row.team = p.team == 1;
+        row.bot = bot;
+        row.own = !bot && p.peer == lan::Me();
+        row.key = lan::Key(p);
+        row.muted = !bot && chat::Muted(row.key);
+        if (int trip = bot ? -1 : lan::Trip(p.peer); trip >= 0)  // copies over the network, as a phone's signal
+            row.bars = trip < 60 ? 4 : trip < 120 ? 3 : trip < 200 ? 2 : 1;
+        board.rows.push_back(std::move(row));
+    }
+    board.picked = IndexOf(listed, g_pick.key);
+    if (board.picked >= 0) {
+        for (auto& [act, label] : Acts(listed[board.picked])) board.choices.push_back(label);
+        board.choice = g_pick.choice;
     }
     return board;
+}
+
+// the page's own boxes stay, under our rows (scoreboard.cpp's DrawLobby): cut short for the chat's box under them, and
+// for everyone for themselves the left one goes across both. Their own rows, faces and bots' bar go. Again on each
+// update, as the game shows its widgets again as it fills them.
+static void LayOut(X86Context& ctx, uint32_t page) {
+    constexpr uint32_t kFirstChild = 0x94, kChildLink = 0xA0, kRect = 0x70, kClass = 0x7B, kRegion = 13;
+    constexpr int kTop = 162, kBottom = 412, kTitles = 171, kMiddle = 320, kAcross = 273;  // the right box is 273 on
+    const X86Context before = ctx;
+    const bool teams = Teams();
+    const int cut = int(scoreboard::LobbyChatCut());
+    uint32_t first = page ? R32(page + kFirstChild) : 0;
+    for (uint32_t w = first ? first - R32(page + kChildLink) * 4 : 0; w; w = R32(w)) {
+        int16_t x = G<int16_t>(w + kRect), y = G<int16_t>(w + kRect + 2);
+        int16_t& wide = G<int16_t>(w + kRect + 4);
+        int16_t& high = G<int16_t>(w + kRect + 6);
+        if (G<uint8_t>(w + kClass) == kRegion || y < kTop || y + high > kBottom) continue;
+        bool frame = y < kTitles, right = x > kMiddle;
+        if (frame && high > 100) high = int16_t((y < 166 ? 411 : 409) - y - cut);  // the outline or the box itself
+        if (frame && !right) wide = int16_t(teams ? (wide > 300 ? wide - kAcross : wide) : (wide < 300 ? wide + kAcross : wide));
+        // the titles and the boxes' fill are ours (scoreboard.cpp's DrawLobby), lighter, for the dancer behind
+        bool fill = high > 100;  // the box and its framed backing
+        bool shown = frame && (teams || !right) && high != 16 && !fill;
+        game::widgets::Post(ctx, w, game::widgets::kSetFlags, shown ? game::widgets::kStill : game::widgets::kAway);
+    }
+    ctx = before;
 }
 
 void game::LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, uint8_t*)) {
@@ -237,10 +426,13 @@ void game::LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, ui
         g_refill = true;  // once it is shown
         g_player = R32(ctx.esp + 4) & 0xFF;
         g_page = R32(ctx.esp + 8);
-        return Fill(ctx, base, page);
+        Fill(ctx, base, page);
+        return LayOut(ctx, g_page);
     }
     if (message == kUpdate) {
         if (g_told && kernel::CallGuest(ctx, kTakeAnswer, {0})) g_told = false;
+        ctx = before;
+        HostPicks(ctx);
         ctx = before;
         g_refill |= Shown() != g_shown;
         if (lan::Guest() && StartAsGuest()) W32(ctx.esp + 0x10, kPressed);
@@ -253,6 +445,7 @@ void game::LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, ui
     }
     if (R32(ctx.esp + 0x10) == kPressed) return Press(ctx, base, page);
     page(ctx, base);
+    if (message == kUpdate) LayOut(ctx, g_page);
 }
 
 void game::LanLobbyFrame(X86Context& ctx) {
@@ -273,6 +466,20 @@ void game::LanLobbyFrame(X86Context& ctx) {
         return;
     }
     if (Away()) return lan::Leave();
+    g_closing = false;
+    if (!InLobby()) g_pick = {};
+    if (lan::Kicked()) {  // told on the lobby, and gone once that is answered
+        if (!g_kick_told && InLobby() && !g_told) {
+            const X86Context before = ctx;
+            Tell(ctx, "The host removed you from the game.");
+            ctx = before;
+            g_kick_told = true;
+        }
+        if (g_kick_told && g_told) return;
+        g_kick_told = false;
+        lan::Leave();
+        return ToMainMenu(ctx);
+    }
     DWORD now = GetTickCount();
     if (lan::Connected() || !g_connected) g_connected = now;
     if (now - g_connected > kLostFor) {

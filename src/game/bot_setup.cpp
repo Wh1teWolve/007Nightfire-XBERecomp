@@ -38,12 +38,16 @@ constexpr uint32_t kCharacterRows = 0x17C8E0, kCharacters = 29;
 constexpr uint32_t kRowName = 0x04, kRowUnlocked = 0x10;
 constexpr uint32_t kTextOf = 0x6D460;         // (id, 0)
 constexpr uint32_t kAllUnlocked = 0x25D79E;   // byte
+// (profile, 0xFF for all of them): puts the rewards won into the rows' unlocked bytes, which only the player's own
+// character page did before, so a bot could not be Scaramanga and the others that are won
+constexpr uint32_t kApplyUnlocks = 0x7C680;
 constexpr uint32_t kBonds[] = {0, 12, 14};    // in his suits: the game has one of him in a match
-constexpr uint32_t kBondTaken = 0x2456B1;     // byte: by a player, or by a bot from 10
+constexpr uint32_t kMi6Taken = 0x2456B0;      // byte: without teams the one of MI6, a player + 1 or a bot from 10
+constexpr uint32_t kBondTaken = 0x2456B1;     // byte: by a player + 1, or by a bot from 10
 constexpr uint32_t kFirstBotOwner = 10;
 
 constexpr uint32_t kMode = 0x26003C, kTeamMode = 0x20000000;
-constexpr uint32_t kJoined = 0x245240, kJoinSize = 0x10, kJoinTeam = 4;
+constexpr uint32_t kJoined = 0x245240, kJoinSize = 0x10, kJoinTeam = 4, kJoinCharacter = 8, kPlaces = 4;
 
 // who they are until someone else is chosen, each with a personality of its own for a start
 constexpr uint8_t kLineUp[kMost] = {8, 4, 11, 1, 5, 2, 3, 9};
@@ -119,6 +123,8 @@ bool BondFree(int bot) {
 // those to choose from, in the menus' order
 std::vector<uint32_t> Offered(X86Context& ctx, int bot) {
     std::vector<uint32_t> all;
+    constexpr uint32_t kEveryProfile = 0xFF;
+    kernel::CallGuest(ctx, kApplyUnlocks, {kEveryProfile});
     bool fighters = game::PcContent() & game::kPcFighters;
     for (uint32_t c = 0; c < kCharacters || (fighters && game::PcFighterName(c)); c++) {
         uint32_t row = RowOf(ctx, c);
@@ -201,6 +207,17 @@ void SetCount(X86Context& ctx, int count) {
     kernel::W32(slots::kComputerCount, uint32_t(count));
     ShareBond();
     Settle(ctx);
+}
+
+void Remove(X86Context& ctx, int bot) {
+    int count = Count();
+    if (bot < 0 || bot >= count) return;
+    uint8_t gone[slots::kSetupSize];
+    std::memcpy(gone, &G<uint8_t>(Record(bot)), sizeof gone);
+    for (int i = bot; i + 1 < count; i++) std::memcpy(&G<uint8_t>(Record(i)), &G<uint8_t>(Record(i + 1)), sizeof gone);
+    std::memcpy(&G<uint8_t>(Record(count - 1)), gone, sizeof gone);
+    SetCount(ctx, count - 1);
+    for (int i = bot; i < count - 1; i++) Name(ctx, i);
 }
 
 uint32_t Character(int bot) { return G<uint8_t>(Record(bot) + kWho); }
@@ -326,6 +343,38 @@ void Settle(X86Context& ctx) {
         }
     }
     for (int i = 0; i < count; i++) G<uint8_t>(Record(i) + kTeam) = TeamGame() && g_mi6[size_t(i)];
+}
+
+OpenList::OpenList(X86Context& ctx, uint32_t args) : ctx_(ctx) {
+    if (TeamGame()) return;
+    args_ = args;
+    uint32_t player = R32(args + 4);
+    // Bond is taken by another player, or by a bot: the MI6 place stands for his here, the others are Phoenix's for now
+    bool bond = false;
+    for (uint32_t i = 0; i < kPlaces; i++) {
+        uint32_t joined = kJoined + i * kJoinSize;
+        bond |= i != player && G<uint8_t>(joined) && IsBond(R32(joined + kJoinCharacter));
+    }
+    for (int i = 0; i < Count(); i++) bond |= IsBond(Character(i));
+    owner_ = G<uint8_t>(kMi6Taken);
+    G<uint8_t>(kMi6Taken) = bond ? 0xFF : 0;
+    barred_ = R32(args + 8);
+    kernel::W32(args + 8, 0);
+    bool fighters = game::PcContent() & game::kPcFighters;
+    for (uint32_t c = 0; c < kCharacters || (fighters && game::PcFighterName(c)); c++) {
+        if (IsBond(c)) continue;
+        uint32_t traits = Traits(ctx, c);
+        if (!traits || G<uint8_t>(traits + kPhoenixAt)) continue;
+        G<uint8_t>(traits + kPhoenixAt) = 1;
+        turned_.push_back(traits);
+    }
+}
+
+OpenList::~OpenList() {
+    if (!args_) return;
+    for (uint32_t traits : turned_) G<uint8_t>(traits + kPhoenixAt) = 0;
+    kernel::W32(args_ + 8, barred_);
+    G<uint8_t>(kMi6Taken) = owner_;
 }
 
 }  // namespace game::bots

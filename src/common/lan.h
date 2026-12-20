@@ -39,11 +39,15 @@ struct Rules {
     uint32_t pc_map;                // 0 none
     uint32_t weapon_set;
     std::array<uint32_t, 6> weapons;  // for the sets the game keeps as Random, the last 0 but for Custom
-    uint32_t tight_movement;
     uint32_t radar;
     uint32_t auto_switch;
     uint32_t gun_game;    // the mode, which the options have as Arena
+    uint32_t round_mode;  // Infection 1, One in the Chamber 2 (game::RoundMode), on Team Arena and Arena
     uint32_t pc_content;  // what everyone must have of it, by game::PcContent's bits
+    uint32_t map_weapons;    // weapons lie about the map
+    uint32_t loadouts_on;    // the players pick what they spawn with (game::LoadoutRules)
+    uint32_t loadout_count;  // 1 to 5
+    std::array<uint32_t, 10> loadouts;  // two weapons each, Custom's numbers; the first pair 0 for the set's own
 };
 
 // a match the host has started: who plays stays as it was then
@@ -57,6 +61,10 @@ struct Match {
 struct Scores {
     float team[2];
     float player[kMostPlayers];
+    // the rounds of Infection and One in the Chamber (game::RoundShare): who is infected and who is out by the
+    // players' order, why the last round ended, and who stood last in it (kNobody for none)
+    uint8_t round, phase, why, why_player;
+    uint32_t infected, out;
 };
 
 enum class Kind : uint8_t { Hit = 1, Death, Shot };
@@ -73,6 +81,7 @@ struct Event {
 };
 
 constexpr uint32_t kGunGame = 1000;  // for a mode, which the game itself has as Arena
+constexpr uint32_t kInfection = 1001, kOneInTheChamber = 1002;  // Team Arena and Arena to the game
 
 struct About {  // a match, for who may want to join it
     uint32_t players = 0;     // people
@@ -104,6 +113,12 @@ void HostOnline(bool listed);  // where everyone finds it, and then no PC is tol
 void JoinOnline(const std::string& code);
 bool Online();
 void Leave();
+// the host's say over who plays: a copy sent away, and not let back in while it hosts; a player put on the other team,
+// which its copy takes on (src/game/lan_lobby.cpp)
+void Kick(uint8_t peer);
+void MoveTeam(uint16_t key, uint8_t team);  // team as Player has it
+bool Kicked();  // a guest's: sent away, until it joins again
+int Trip(uint8_t peer);  // ms from that copy to the host and back, -1 unknown or the host's own
 
 void Search(bool on);
 std::vector<Game> Games();  // those of the network first

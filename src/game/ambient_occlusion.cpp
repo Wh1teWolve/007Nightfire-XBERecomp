@@ -6,10 +6,12 @@
 #include <cmath>
 #include <cstdint>
 
+#include "common/explosion_fx.h"
 #include "common/heat_haze.h"
 #include "common/options.h"
 #include "d3d/occlusion.h"
 #include "game/bones.h"
+#include "game/explosions.h"
 #include "game/feats.h"
 #include "game/match_stats.h"
 #include "game/pc_maps.h"
@@ -54,6 +56,7 @@ constexpr uint32_t kLightPower = 0x34;
 constexpr uint32_t kLightColour = 0x38;  // a byte each
 constexpr uint32_t kLightKind = 0x3B;
 constexpr uint32_t kOwnerOnly = 2;  // lights its owner's model alone
+constexpr uint32_t kBlastLight = 1;  // an explosion's
 constexpr uint32_t kLightOn = 0x3C;
 constexpr int kMostListed = 256;
 constexpr uint64_t kShotFadeMs = 100;
@@ -77,10 +80,10 @@ bool Passing(uint32_t light) {
 // an explosion (0x690A0) makes no light of its own in the game: its arguments off esp, the place an address
 constexpr uint32_t kExplosionAt = 8;
 constexpr uint32_t kExplosionRadius = 0x14;
-constexpr uint64_t kExplosionFadeMs = 600;
-constexpr float kExplosionReach = 2.5f;  // times its radius, within these
-constexpr float kLeastReach = 6;
-constexpr float kMostReach = 25;
+constexpr uint64_t kExplosionFadeMs = uint64_t(fx::kBlastLightSeconds * 1000);
+constexpr float kExplosionReach = 1.5f;  // times its radius, within these: 2.5 lit far past the blast
+constexpr float kLeastReach = 4;
+constexpr float kMostReach = 15;
 constexpr float kExplosionColour[3] = {3.0f, 1.7f, 0.7f};
 constexpr float kExplosionRise = 0.5f;  // off the floor it lies on
 
@@ -92,6 +95,7 @@ struct Flash {
     float at[3] = {};
     float reach = 0;
     float colour[3] = {};
+    bool drowned = false;  // an explosion's under water: it lights nothing, and the game's own light for it goes out
 };
 std::array<Flash, gpu::kMostLights> g_flashes;
 
@@ -111,15 +115,16 @@ uint64_t NowMs() {
     return uint64_t(std::chrono::duration_cast<milliseconds>(since_boot).count());
 }
 
-void AddExplosion(uint32_t at, float radius) {
+void AddExplosion(uint32_t at, float radius, bool drowned) {
     Flash& f = FlashOf(at);
+    f.drowned = drowned;
     f.light = at;
     f.seen = NowMs();
     f.fade = kExplosionFadeMs;
     f.reach = std::clamp(radius * kExplosionReach, kLeastReach, kMostReach);
     for (uint32_t i = 0; i < 3; i++) {
         f.at[i] = G<float>(at + i * 4);
-        f.colour[i] = kExplosionColour[i];
+        f.colour[i] = drowned ? 0 : kExplosionColour[i];
     }
     f.at[1] += kExplosionRise;
 }
@@ -130,6 +135,7 @@ void FindFlashes(uint64_t now) {
         if (!Passing(light)) continue;
         Flash& f = FlashOf(light);
         f.light = light;
+        f.drowned = false;
         f.seen = now;
         f.fade = kShotFadeMs;
         f.reach = G<float>(light + kLightReach);
@@ -148,7 +154,8 @@ uint32_t AddLights(Params& p) {
     for (const Flash& f : g_flashes) {
         uint64_t age = now - f.seen;
         if (!f.light || age >= f.fade) continue;
-        float left = 1 - float(age) / float(f.fade);
+        bool blast = f.fade == kExplosionFadeMs;  // up and down with its fire; a shot's goes out at once
+        float left = blast ? fx::BlastLight(float(age) / 1000.0f) : 1 - float(age) / float(f.fade);
         float* out = &p[gpu::kOcclusionParams + count * 8];
         ToView(f.at, 1, out);
         out[3] = f.reach;
@@ -170,6 +177,69 @@ void ApplyContactShadows() {
     ToView({0, 1, 0}, 0, &p[gpu::kOcclusionParams]);
     p[gpu::kOcclusionParams + 3] = 1;  // the level casts none: along every wall they were a dark line
     d3d::Occlusion(p.data(), gpu::kOcclusionRects + 1);
+}
+
+// the game's own light of an explosion, its place's on the corners of what is near, at full power for over a second and
+// then out at once: with the passing lights on, theirs of each pixel stands for it; else it rises and fades with the fire
+constexpr float kGameBlastRise = 0.08f;  // s
+constexpr float kGameBlastLife = 1.2f;  // s, out before the game takes it away
+constexpr float kGameBlastNear = 1.0f;   // m from the explosion it came with
+
+struct GameBlast {
+    uint32_t light = 0;
+    uint64_t born = 0;  // ms, its explosion's
+    float power = 0;    // the game's
+};
+std::array<GameBlast, 8> g_game_blasts;
+
+float GameBlastLeft(float seconds) {
+    if (seconds < kGameBlastRise) return std::max(seconds / kGameBlastRise, 0.0f);
+    float u = std::min((seconds - kGameBlastRise) / (kGameBlastLife - kGameBlastRise), 1.0f);
+    return (1 - u) * (1 - u);
+}
+
+// the explosion of the last moments at a light's place, if any
+const Flash* BlastAt(uint32_t light, uint64_t now) {
+    for (const Flash& f : g_flashes) {
+        if (!f.light || f.fade != kExplosionFadeMs || now - f.seen >= kExplosionFadeMs) continue;
+        float d2 = 0;
+        for (uint32_t c = 0; c < 3; c++) {
+            float d = G<float>(light + kLightAt + c * 4) - (f.at[c] - (c == 1 ? kExplosionRise : 0));
+            d2 += d * d;
+        }
+        if (d2 < kGameBlastNear * kGameBlastNear) return &f;
+    }
+    return nullptr;
+}
+
+void FadeGameBlasts() {
+    uint64_t now = NowMs();
+    uint32_t light = R32(kLights);
+    for (int i = 0; light && i < kMostListed; i++, light = R32(light + kNextLight)) {
+        if (!G<uint8_t>(light + kLightOn) || R16(light + kLightFrames)) continue;  // placed with the level, or a shot's
+        // one under water's, as long as it lasts: dark for all that read it, its power or not
+        float place[3] = {G<float>(light + kLightAt), G<float>(light + kLightAt + 4), G<float>(light + kLightAt + 8)};
+        if (G<uint8_t>(light + kLightKind) == kBlastLight && game::UnderWaterBlastLight(place)) {
+            G<float>(light + kLightPower) = 0;
+            for (uint32_t c = 0; c < 3; c++) G<uint8_t>(light + kLightColour + c) = 0;
+            continue;
+        }
+        const Flash* blast = BlastAt(light, now);
+        if (!blast || !(blast->drowned || game::Opt().explosions || game::Opt().shot_lights)) continue;
+        GameBlast* g = nullptr;
+        for (GameBlast& b : g_game_blasts) {
+            if (b.light == light && b.born == blast->seen) g = &b;
+        }
+        if (!g) {
+            g = &g_game_blasts[0];
+            for (GameBlast& b : g_game_blasts) {
+                if (b.born < g->born) g = &b;
+            }
+            *g = {light, blast->seen, G<float>(light + kLightPower)};
+        }
+        float left = game::Opt().shot_lights || blast->drowned ? 0 : GameBlastLeft(float(now - g->born) / 1000.0f);
+        G<float>(light + kLightPower) = g->power * left;
+    }
 }
 
 void ApplyLights() {
@@ -266,12 +336,14 @@ X86_FUNC(sub_000690A0) {
     game::StatsBurst(R32(ctx.esp + 4));
     float radius = G<float>(ctx.esp + kExplosionRadius);
     if (at && radius > 0) {
-        AddExplosion(at, radius);
         float place[3] = {G<float>(at), G<float>(at + 4), G<float>(at + 8)};
         game::AddHeat(place, radius);
         game::BlastBodies(ctx, place, radius);
+        // one under water lights nothing round it: the water thrown up is all that shows of it
+        AddExplosion(at, radius, game::Explode(ctx, R32(ctx.esp + 4), place, radius));
     }
     __imp__sub_000690A0(ctx, base);
+    game::HideUnderWaterBlasts();  // what it made for one under water, before it is drawn once
 }
 
 // one of a view's sorted lists (view, list), cdecl
@@ -279,14 +351,20 @@ X86_EXTERN_FUNC(__imp__sub_000DA890);
 X86_FUNC(sub_000DA890) {
     uint16_t list = kernel::R16(ctx.esp + 8);
     uint32_t view = R32(ctx.esp + 4);
+    if (list == kOpaqueList) {
+        FadeGameBlasts();
+        game::HideUnderWaterBlasts();
+    }
     __imp__sub_000DA890(ctx, base);
     if (list == kOpaqueList) game::DrawPcMapMarks(ctx, view);
     if (list == kAdditiveList && game::Opt().water && Perspective()) game::ApplySurfaces(ctx, true);
+    if (list == kAdditiveList && Perspective()) game::DrawExplosions();
     if (list == kAdditiveList && game::Opt().heat_haze && Perspective()) ApplyHeat();
     if (list != kOpaqueList || !Perspective()) return;
     game::SeeThroughVisor(game::BasePassParams(), PlayerOfView());
     if (game::Opt().ambient_occlusion) ApplyOcclusion();
     if (game::Opt().contact_shadows) ApplyContactShadows();
+    if (game::Opt().explosions) game::DrawScorches();
     if (game::Opt().shot_lights) ApplyLights();
     if (game::MarksSurfaces()) game::ApplySurfaces(ctx, false);
 }

@@ -39,4 +39,24 @@ uint32_t MakeText(X86Context& ctx, uint32_t record, uint32_t id, Place p, uint32
 uint32_t MakeImage(X86Context& ctx, uint32_t record, uint32_t id, Place p, const KeyPicture* picture);
 void ShowPicture(X86Context& ctx, uint32_t widget, const KeyPicture* picture);  // null for none
 
+// how wide the menus' font lays out a text, page units; its buttons as shown
+float TextWidth(X86Context& ctx, uint32_t text);
+
+// a text drawn smaller than the menus' font, at that part of its size, wherever it is drawn from (its address); 1 or 0
+// for its own size. Its glyphs shrink toward the first's foot, so it keeps its left and its line.
+void SetTextScale(uint32_t text, float scale);
+
+}  // namespace game::widgets
+
+namespace game {
+
+// while 0x69C50 lays out the text at that address (prompts.cpp); its glyphs are scaled as it queues them
+struct TextScaling {
+    float scale = 0;  // 0 for none
+    bool anchored = false;
+    float left = 0, foot = 0;
+};
+TextScaling BeginText(uint32_t text);  // what was before, for EndText: a text may be laid out while another is
+void EndText(const TextScaling& before);
+
 }  // namespace game::widgets

@@ -13,6 +13,7 @@ uint32_t PcMapsHere();   // whose files are there, a bit each from the first
 uint32_t PcMapNumber();  // the one chosen, from 1, 0 for none: all are played as one level of the game
 
 bool OnCustomMap();      // the one chosen is the player's own, from custom_maps
+bool PcMapPods();        // Caviar: its water is its fish farm's pods, which the renderer draws as such
 void PrepareCustomMaps();  // once, at the start
 
 // the map menu's texts and rows for them: 0 for any other text, rows or level

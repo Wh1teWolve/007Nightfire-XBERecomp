@@ -13,6 +13,7 @@ struct Scene {
     float opened = -1;   // seconds since the mail with a lock's code was opened, below 0 when it is not
     char code[5] = {};   // that code
     int hour = 0, minute = 0;
+    bool taken[2] = {};  // Industrial Espionage: Phoenix's blueprint, MI6's, is carried off by the other side
 };
 
 constexpr uint32_t kSide = 512;
@@ -26,6 +27,17 @@ Image Console(const Scene& m);  // the last terminal, with the plans of Nightfir
 Image Orbit(const Scene& m);    // the space station's, with the missiles it sends
 Image Target(const Scene& m);   // the same station's, with the three targets
 Image Keys(const Scene& m);     // a keypad on a wall, 128 by 256, still
+// the computers in the two bases of every match map, which Industrial Espionage's blueprints lie on: Phoenix's red,
+// MI6's blue, with the data drive the blueprint is
+Image PhoenixBase(const Scene& m);
+Image Mi6Base(const Scene& m);
+// Sub Pen's, in its bases, 512 by 256 like the game's 256 by 128: a submarine in its berth and the sonar, in the same
+// colours, drawn for the parts of them the game shows and the ways round it shows them
+constexpr uint32_t kPenWide = 512, kPenTall = 256;
+Image PhoenixBerth(const Scene& m);
+Image Mi6Berth(const Scene& m);
+Image PhoenixSonar(const Scene& m);
+Image Mi6Sonar(const Scene& m);
 
 // The page a lock's code is put in on, drawn kUnit texels for each of the menus' units; a picture's sides are the next
 // powers of two, its part at the top left.

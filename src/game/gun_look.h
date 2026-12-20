@@ -29,6 +29,9 @@ private:
 // whether the object is this first-person model or a part carried with it, as the gun in the hand is
 bool PartOf(uint32_t model, uint32_t object);
 
+// whether what is being drawn now is a player's own first-person model, the weapon in their view
+bool DrawingOwnGun();
+
 // the matrix to draw a mesh with (0xDDE50, xray.cpp): the one given but for such a light
 uint32_t GunLightMatrix(uint32_t item, uint32_t matrix);
 

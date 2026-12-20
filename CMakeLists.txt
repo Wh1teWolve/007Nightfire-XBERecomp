@@ -95,6 +95,15 @@ foreach(file ${FSR_SHADERS})
     configure_file(${FFX_DIR}/${file} ${CMAKE_BINARY_DIR}/FSR/shaders/${file} COPYONLY)
 endforeach()
 configure_file(${FFX_DIR}/license.txt ${CMAKE_BINARY_DIR}/FSR/license.txt COPYONLY)
+# the library piano's notes (src/game/piano.cpp): Salamander Grand Piano, CC BY 3.0
+file(GLOB PIANO_NOTES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/salamander_piano/*)
+foreach(file ${PIANO_NOTES})
+    get_filename_component(name ${file} NAME)
+    configure_file(${file} ${CMAKE_BINARY_DIR}/sounds/piano/${name} COPYONLY)
+endforeach()
+# the multiplayer knife (src/game/knife.cpp): M9 Bayonet by Michael Karel, CC BY 4.0
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/m9_knife/knife.pcg ${CMAKE_BINARY_DIR}/models/knife.pcg COPYONLY)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/m9_knife/README.txt ${CMAKE_BINARY_DIR}/models/knife-licence.txt COPYONLY)
 
 # partitions as xbe_symbols wrote them into config/game.toml
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/game.toml)

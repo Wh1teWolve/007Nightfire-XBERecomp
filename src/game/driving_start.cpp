@@ -4,7 +4,8 @@
 // or be a race, and all five take the armour, shots and speed that the game has as button cheats in their pause menu.
 // Here a page asks, each time the menus start one: from the mission list (0x86708) and for a new codename (0x7CD50).
 // The start waits for the answer and then goes on as the game has it, at the difficulty it has.
-// src/driving/paris_drive.cpp and cheats.cpp put the answer to use.
+// src/driving/paris_drive.cpp and cheats.cpp put the answer to use. Once Q's upgrade for four missiles at a time is won,
+// the missions with missiles have a modifier more: two or four, which holds for all of them.
 // The page has a row for each version, and one that opens the modifiers below it. It is made as cheats_screen.cpp makes
 // its: its list holds no text, only which row is selected, and each row's texts are widgets of their own over it.
 #include "common/save_keep.h"
@@ -61,6 +62,22 @@ constexpr uint32_t kPressedNow = 4;
 constexpr uint32_t kPlaySound = 0x730F0;
 constexpr uint32_t kSoundLower = 3, kSoundHigher = 4;
 constexpr uint32_t kMissionList = 0x86690;  // the page's handler (player, wheel, its id, message, a, b)
+// whether a codename has a mission's reward for a medal, cdecl (level, medal, player): as default.xbe asks it of Paris
+// Prelude's gold (0x19D63) for the launch data's word that the missiles go four at a time
+constexpr uint32_t kRewardWon = 0x7CE80;
+constexpr uint32_t kFourMissilesLevel = 0x09000001, kFourMissilesMedal = 3;
+// The game's way to another page (0x7F320): the lens on the left spins (the gunbarrel), the input waits and the page
+// comes up 10 frames on. Each page's handler steps the spin of its own lens a frame, two frames a picture for ten, so
+// one of the game's pages goes on with it, but ours has no lens and it would stop half way. Here the spin starts as
+// 0x7F320 starts it and the page comes up once it is over.
+constexpr uint32_t kSpin = 0x75C80;    // (stepping, player, lens id)
+constexpr uint32_t kListLens = 0x10000102;
+constexpr uint32_t kSpinning = 0x25D7B9, kSpinHeld = 0x25D7B8;  // bytes
+constexpr uint32_t kSpinStep = 0x25D7B0, kSpinFrame = 0x25D7AC;
+constexpr uint32_t kSendLater = 0x73240;  // (frames, record, message, a, b)
+constexpr uint32_t kHoldInput = 0x68;
+constexpr uint32_t kShownFrom = 0x17D54C;
+constexpr uint32_t kSpinOver = 22;  // frames: its tenth picture is up by the twentieth
 constexpr uint32_t kNewCodename = 0x7CD50;  // (player): starts the first mission, whether it did
 constexpr uint32_t kPressed = 0x4B;
 constexpr uint32_t kPickedRow = 0x40;
@@ -98,11 +115,12 @@ constexpr uint32_t kSuvPicture = 0x03000193, kArmourPicture = 0x0300009E;
 
 // layout, 640x480
 constexpr int kBigRows = 4;    // the most versions, and the modifiers' own
-constexpr int kRows = 9;       // the most: three versions, the modifiers' own and them
+constexpr int kRows = 10;      // the most: three versions, the modifiers' own and them
 constexpr int kRowTall = 30;   // a version's, and the modifiers' own
 constexpr int kSmallTall = 24;  // a modifier's
 constexpr int kGap = 12;       // between the versions and the modifiers' own
-constexpr int kTop = 106, kFoot = 360;  // the rows of every mission begin at kTop, the most with the modifiers fit
+constexpr int kTop = 106, kFoot = 384;  // the rows of every mission begin at kTop, the most with the modifiers fit
+constexpr int kNoteY = 364, kNoteTall = 40;  // lower when the rows reach it
 constexpr int kX = 50, kWide = 380;
 constexpr int kCardX = kX - 2, kCardWide = kWide + 4, kCardTall = 26;
 constexpr int kSmallX = kX + 16, kSmallWide = kWide - 16, kSmallCardTall = 21;
@@ -135,21 +153,22 @@ struct Mission {
     uint32_t level;  // its low byte the number Driving.xbe knows it by
     const Way* ways;
     int count;
+    bool missiles;  // the player's vehicle fires them
 };
 constexpr uint32_t kParis = 0x09000001;
 constexpr Mission kDriven[] = {
-    {kParis, kParisWays, int(std::size(kParisWays))},
-    {0x09000005, kAsItIs, 1},
-    {0x09000006, kVanquishWays, int(std::size(kVanquishWays))},
-    {0x09000002, kAsItIs, 1},
-    {0x09000003, kAsItIs, 1},
+    {kParis, kParisWays, int(std::size(kParisWays)), true},
+    {0x09000005, kAsItIs, 1, false},
+    {0x09000006, kVanquishWays, int(std::size(kVanquishWays)), true},
+    {0x09000002, kAsItIs, 1, false},  // torpedoes
+    {0x09000003, kAsItIs, 1, true},
 };
 
 struct Modifier {
     const char* label;
     const char* what;
-    uint32_t cheat;  // none for the armour, whose steps are below
-    uint32_t picture;
+    uint32_t cheat;  // none for the armour, whose steps are below, and the missiles
+    uint32_t picture;  // the mission's own when none
 };
 constexpr Modifier kModifiers[] = {
     {"Armour", "", 0, kArmourPicture},
@@ -157,8 +176,10 @@ constexpr Modifier kModifiers[] = {
     {"Double speed", "The whole mission runs twice as fast.", game::kDoubleSpeed, 0x03000139},
     {"Speed trails", "The speed blur is always on.", game::kSpeedTrails, 0x03000103},
     {"Berserk", "Full health, unlimited ammo, super bullets and double speed.", game::kBerserk, 0x03000191},
+    {"Missiles", "", 0, 0},  // last: shown only once the upgrade is won
 };
 constexpr int kModifierCount = int(std::size(kModifiers));
+constexpr int kMissiles = kModifierCount - 1;
 constexpr uint32_t kInBerserk = game::kSuperBullets | game::kDoubleSpeed | game::kSpeedTrails;
 
 struct Armour {
@@ -182,6 +203,7 @@ struct Waiting {
     uint32_t mission = 0;  // its row in the game's list
     uint32_t player = 0;
     uint32_t wheel = 0, page_id = 0, a = 0, b = 0;  // the press on the mission list
+    bool arriving = false;  // through the gunbarrel, and not up yet
 };
 Waiting g_waiting;
 bool g_answered = false;  // the start runs, with nothing more to ask
@@ -200,6 +222,8 @@ struct Screen {
     const Mission* mission = kDriven;
     uint32_t row = 0;  // the mission's in the game's list
     uint32_t on = 0;   // the modifiers', DrivingCheat
+    bool four_won = false;  // Q's upgrade, so the missiles' modifier is there where the mission has them
+    bool two = false;       // that answered two
     bool open = false;  // the modifiers are shown
     int selected = 0;
     int frames = 0;  // since it opened
@@ -242,9 +266,10 @@ bool MissionOpen(uint32_t row) {
 
 int WayAt(int row) { return row >= 0 && row < g_screen.mission->count ? row : -1; }
 int OpenerRow() { return g_screen.mission->count; }
+int ModifiersShown() { return g_screen.four_won && g_screen.mission->missiles ? kModifierCount : kMissiles; }
 int ModifierAt(int row) {
     int i = row - OpenerRow() - 1;
-    return g_screen.open && i >= 0 && i < kModifierCount ? i : -1;
+    return g_screen.open && i >= 0 && i < ModifiersShown() ? i : -1;
 }
 bool Shut(int row) { return WayAt(row) < 0 && ModifierAt(row) < 0 && row != OpenerRow(); }
 
@@ -268,14 +293,29 @@ int ArmourStep() {
 bool WithBerserk(int modifier) { return g_screen.on & game::kBerserk && kModifiers[modifier].cheat & kInBerserk; }
 
 bool IsOn(int modifier) {
+    if (modifier == kMissiles) return !g_screen.two;
     uint32_t cheat = kModifiers[modifier].cheat;
     return cheat ? g_screen.on & cheat || WithBerserk(modifier) : ArmourStep() > 0;
 }
 
+// the cheats on, not the missiles, which are the game's own once won
 int CountOn() {
     int on = 0;
-    for (int i = 0; i < kModifierCount; i++) on += IsOn(i);
+    for (int i = 0; i < kMissiles; i++) on += IsOn(i);
     return on;
+}
+
+const char* ModifierValue(int modifier) {
+    if (modifier == kMissiles) return g_screen.two ? "Two" : "Four";
+    if (!kModifiers[modifier].cheat) return kArmours[ArmourStep()].label;
+    return IsOn(modifier) ? "ON" : "OFF";
+}
+
+const char* ModifierWhat(int modifier) {
+    if (modifier == kMissiles)
+        return g_screen.two ? "Your missiles fire two at a time, as before Q's upgrade."
+                            : "Q's upgrade: your missiles fire four at a time.";
+    return kModifiers[modifier].cheat ? kModifiers[modifier].what : kArmours[ArmourStep()].what;
 }
 
 // left and right do something to it
@@ -311,7 +351,7 @@ void ShowRow(X86Context& ctx, int row) {
     } else if (modifier >= 0) {
         bool on = IsOn(modifier);
         name = game::GameText(kModifiers[modifier].label);
-        value = game::GameText(kModifiers[modifier].cheat ? (on ? "ON" : "OFF") : kArmours[ArmourStep()].label);
+        value = game::GameText(ModifierValue(modifier));
         if (!selected) value_colour = on ? kWhite : kDim;
         card = game::RowCard(kSmallWide, kSmallCardTall, on);
     } else if (row == OpenerRow()) {
@@ -355,6 +395,9 @@ void ShowAll(X86Context& ctx) {
     Say(ctx, kTitle, GuestText(ctx, R32(mission + kMissionName)));
     Say(ctx, kSubtitle, game::GameText("Choose how to play this mission"));
     for (int row = 0; row < kRows; row++) ShowRow(ctx, row);
+    int last = OpenerRow() + (s.open ? ModifiersShown() : 0);
+    Move(s.texts[kNote].widget, kX, std::max(kNoteY, RowY(last) + kSmallTall + 2));
+    s.texts[kNote].shown.clear();
     int way = WayAt(s.selected), modifier = ModifierAt(s.selected);
     const char* what = "Armour, super bullets, speed and berserk for this mission.";
     uint32_t picture = R32(mission);
@@ -362,8 +405,8 @@ void ShowAll(X86Context& ctx) {
         what = s.mission->ways[way].what;
         if (uint32_t own = s.mission->ways[way].picture) picture = own;
     } else if (modifier >= 0) {
-        what = kModifiers[modifier].cheat ? kModifiers[modifier].what : kArmours[ArmourStep()].what;
-        picture = kModifiers[modifier].picture;
+        what = ModifierWhat(modifier);
+        if (uint32_t own = kModifiers[modifier].picture) picture = own;
     }
     ShowPicture(ctx, s.big, game::MenuImage(picture));
     Say(ctx, kNote, game::GameText(what));
@@ -392,7 +435,9 @@ void Change(X86Context& ctx, int step) {
     Screen& s = g_screen;
     if (s.selected == OpenerRow()) return OpenModifiers(ctx, step > 0);
     if (!Changes(s.selected)) return;
-    if (uint32_t cheat = kModifiers[ModifierAt(s.selected)].cheat) {
+    if (ModifierAt(s.selected) == kMissiles) {
+        s.two = !s.two;
+    } else if (uint32_t cheat = kModifiers[ModifierAt(s.selected)].cheat) {
         s.on ^= cheat;
     } else {
         int armour = (ArmourStep() + step + kArmourSteps) % kArmourSteps;
@@ -429,7 +474,7 @@ bool Build(X86Context& ctx, uint32_t record) {
     text(kTitle, {50, 34, 376, 17, 26}, false);
     text(kSubtitle, {50, 51, 376, 17, 26}, false);
     text(kLegend, {50, 419, 540, 21, 26}, true);
-    text(kNote, {50, 364, 480, 40, 26}, true);
+    text(kNote, {kX, kNoteY, 480, kNoteTall, 26}, true);
     MakeImage(ctx, record, kPlainId, {434, 34, 156, 43, 26}, game::MenuImage(kLogo));
     MakeImage(ctx, record, kPlainId, {0x181, 0xE2, 255, 255, 45}, game::MenuImage(kCorner));
     s.list = Make(ctx, record, kListId, kList, {kX, 84, kWide, kFoot - 84, 44}, 3, 1);
@@ -485,6 +530,8 @@ bool Open(X86Context& ctx, uint32_t record) {
     // as the mission was last started, when it was the last one
     uint32_t last = game::Opt().driving_mission == mission->level ? game::Opt().driving_cheats : 0;
     s.on = last & ~game::kVanquishCheats;
+    s.four_won = kernel::CallGuest(ctx, kRewardWon, {kFourMissilesLevel, kFourMissilesMedal, 0}) & 0xFF;
+    s.two = game::Opt().two_missiles;
     s.open = false;
     s.selected = mission->level == kParis && game::Opt().paris_manual ? 1 : 0;
     for (int i = 0; i < mission->count; i++)
@@ -493,8 +540,17 @@ bool Open(X86Context& ctx, uint32_t record) {
     Post(ctx, s.list, kSelectRow, uint32_t(s.selected));
     ShowAll(ctx);
     // a codename's page shown again would begin another codename, so ours takes its place
-    uint32_t how = g_waiting.start == Start::NewCodename ? kInPlace : 0;
-    kernel::CallGuest(ctx, kRecordMessage, {record, kShowPage, kPageId, how});
+    if (g_waiting.start == Start::MissionList) {
+        G<uint8_t>(kSpinning) = 1, G<uint8_t>(kSpinHeld) = 0;
+        kernel::W32(kSpinStep, 1), kernel::W32(kSpinFrame, 0);
+        kernel::CallGuest(ctx, kSpin, {0, g_waiting.player, kListLens});
+        kernel::W32(kSpinFrame, ~0u);
+        kernel::CallGuest(ctx, kSendLater, {1, record, kHoldInput, 1, 0});
+        kernel::CallGuest(ctx, kSendLater, {kSpinOver, record, kShowPage, kPageId, R32(kShownFrom)});
+        g_waiting.arriving = true;
+    } else {
+        kernel::CallGuest(ctx, kRecordMessage, {record, kShowPage, kPageId, kInPlace});
+    }
     g_waiting.shown = true;
     return true;
 }
@@ -542,6 +598,10 @@ void game::UpdateDrivingStart(X86Context& ctx, uint32_t record, bool input) {
         return;
     }
     Screen& s = g_screen;
+    if (g_waiting.arriving) {
+        if (!Up(page)) return;
+        g_waiting.arriving = false;
+    }
     if (!Up(page)) {  // gone back from
         g_waiting = {};
         return;
@@ -579,6 +639,7 @@ void game::PickDrivingStart(X86Context& ctx, uint32_t page, uint32_t widget) {
     if (s.mission->level == kParis) Opt().paris_manual = way == 1;
     Opt().driving_mission = s.mission->level;
     Opt().driving_cheats = s.on | s.mission->ways[way].cheat;
+    if (s.four_won && s.mission->missiles) Opt().two_missiles = s.two;
     app::Save();
     LOGR("driving: %X as \"%s\" with %X", s.mission->level, s.mission->ways[way].label, s.on);
     Go(ctx);

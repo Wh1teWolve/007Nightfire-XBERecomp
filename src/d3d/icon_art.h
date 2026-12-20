@@ -14,5 +14,7 @@ bool DrawIcon(const TextureDesc& d, const std::vector<uint8_t>& guest, const std
 // the same skull and pistol, white on nothing
 std::vector<uint32_t> KillsIcon(uint32_t side);
 std::vector<uint32_t> DeathsIcon(uint32_t side);
+// Industrial Espionage's data drive, as the HUD has it
+std::vector<uint32_t> DriveIcon(uint32_t side);
 
 }  // namespace gpu::sharp

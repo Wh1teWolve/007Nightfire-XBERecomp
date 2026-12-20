@@ -14,6 +14,8 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
@@ -28,6 +30,7 @@
 #include "app/update.h"
 #include "common/options.h"
 #include "common/version.h"
+#include "core/input.h"
 #include "core/log.h"
 #include "image_symbols.h"
 #include "kernel/disc.h"
@@ -99,9 +102,12 @@ struct Check {
 struct Page {
     std::wstring heading, text;
     std::vector<Check> checks;
-    std::vector<std::wstring> buttons;  // left to right; the first is Enter's
+    std::vector<std::wstring> buttons;  // left to right; Enter's is the first, or main
     bool bar = false, ready = false, times = false;  // ready: nothing is left to wait for
     Check tick{};  // one beside the buttons
+    int x = -1, y = -1;  // the buttons a controller's X and Y pick; A picks the one in focus, B leaves, X else ticks the tick
+    int wide = kWide;
+    size_t main = 0;  // the button Enter and A press while none has the focus
 };
 
 struct Window {
@@ -117,6 +123,7 @@ struct Window {
     bool done = false;
     float part = 0;
     std::wstring left;  // the time
+    uint16_t held = 0;  // a controller's face buttons
 } g;
 
 int Px(int at96) { return MulDiv(at96, int(GetDpiForWindow(g.hwnd)), 96); }
@@ -272,7 +279,7 @@ void Key(WPARAM key) {
         if (g.keys) g.focus = (g.focus + (back ? count - 1 : 1)) % count;
         g.keys = true;
     } else if (key == VK_SPACE && g.keys) Press(g.focus);
-    else if (key == VK_RETURN) Press(g.keys && g.focus >= first ? g.focus : first);
+    else if (key == VK_RETURN) Press(g.keys && g.focus >= first ? g.focus : first + g.page->main);
     else if (key == VK_ESCAPE) Pick(kLeave);
     InvalidateRect(g.hwnd, nullptr, FALSE);
 }
@@ -295,12 +302,31 @@ void Light() {
     if (changed) InvalidateRect(g.hwnd, nullptr, FALSE);
 }
 
+// a controller as the compile window reads one: A, B, X and Y as the page says
+void Pad() {
+    uint16_t now = input::HeldOnAnyController(), pressed = uint16_t(now & ~g.held);
+    g.held = now;
+    // pads are read with the window behind others too: only the player looking at it picks
+    if (!g.page || !pressed || g.done || g.boxes.empty() || GetForegroundWindow() != g.hwnd) return;
+    const Page& p = *g.page;
+    size_t first = g.boxes.size() - p.buttons.size();
+    if (pressed & 0x1000) Press(g.keys && g.focus >= first ? g.focus : first + p.main);  // A
+    else if (pressed & 0x2000) Pick(kLeave);                                       // B
+    else if ((pressed & 0x8000) && p.y >= 0 && size_t(p.y) < p.buttons.size()) Pick(p.y);
+    else if ((pressed & 0x4000) && p.x >= 0 && size_t(p.x) < p.buttons.size()) Pick(p.x);
+    else if ((pressed & 0x4000) && p.tick.on) Press(first - 1);  // X: the tick beside the buttons
+    InvalidateRect(g.hwnd, nullptr, FALSE);
+}
+
 LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_PAINT: Paint(); return 0;
         case WM_ERASEBKGND: return 1;
         case WM_KEYDOWN: Key(wp); return 0;
-        case WM_TIMER: Light(); return 0;
+        case WM_TIMER:
+            Light();
+            Pad();
+            return 0;
         case WM_LBUTTONUP: {
             POINT at{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             g.keys = false;
@@ -319,6 +345,7 @@ LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 void Open() {
     if (g.hwnd) return;
+    input::Init();
     HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = Proc;
@@ -351,14 +378,16 @@ void Put(const Page& page) {
     g.glow.clear();
     g.keys = g.done = false;
     g.picked = kLeave;
+    g.held = input::HeldOnAnyController();  // a button still down from before does not pick
     HDC dc = GetDC(g.hwnd);
-    RECT r{0, 0, Px(kWide), Lay(dc, Px(kWide), false)};
+    RECT r{0, 0, Px(page.wide), Lay(dc, Px(page.wide), false)};
     ReleaseDC(g.hwnd, dc);
-    g.focus = g.boxes.size() - page.buttons.size();
+    g.focus = g.boxes.size() - page.buttons.size() + page.main;
     AdjustWindowRectExForDpi(&r, DWORD(GetWindowLongPtrW(g.hwnd, GWL_STYLE)), FALSE, 0, GetDpiForWindow(g.hwnd));
     int w = r.right - r.left, h = r.bottom - r.top;
     SetWindowPos(g.hwnd, nullptr, (GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h, SWP_NOZORDER);
     ShowWindow(g.hwnd, SW_SHOW);
+    SetForegroundWindow(g.hwnd);
     InvalidateRect(g.hwnd, nullptr, FALSE);
 }
 
@@ -513,25 +542,239 @@ void LookForUpdate() {
     if (Here() && game::Opt().check_updates) update::Look();
 }
 
-bool OfferUpdate() {
-    if (!Here() || !game::Opt().check_updates) return true;
-    const fs::path skipped = app::ExeDir() / "resources" / "update_skipped.txt";
-    std::string newer = update::Newer();
-    if (newer.empty() || Value(skipped, "version") == newer) return true;
-    Page page{L"Enhanced " + Wide(newer) + L" is out. You have " + Wide(kEnhancedVersion) + L".",
-              L"Download opens its page on GitHub, with what is new, and closes the game. Extract the new zip over this folder: your "
-              L"saves, settings and extras stay.",
-              {}, {L"Download", L"Not now", L"Skip this version"}};
-    int pick = Show(page);
-    Close();
+namespace {
+
+// --- the update: the game downloads and checks the zip, tools/setup/update.py unpacks it, then installs it once the game
+// has closed, from a copy of itself and its Python in update\runner, and starts the game again ---
+
+fs::path UpdateDir() { return app::ExeDir() / "update"; }
+fs::path Runner() { return UpdateDir() / "runner"; }
+
+std::wstring Mb(uint64_t bytes) { return std::to_wstring((bytes + (1 << 19)) >> 20); }
+
+// update.py with the release's Python, or the copy an install runs on
+std::wstring Helper(const fs::path& python, const fs::path& script, const std::wstring& arguments) {
+    return Quote(python) + L" -E -s -X utf8 " + Quote(script) + L" " + arguments;
+}
+
+// an earlier update's end: what it says, and what it leaves behind
+void Finish() {
     std::error_code ec;
-    if (pick == 2) {
-        fs::create_directories(skipped.parent_path(), ec);
-        std::ofstream(skipped, std::ios::binary) << "version=" << newer << "\n";
+    const fs::path dir = UpdateDir(), result = dir / "result.txt", journal = dir / "journal.txt";
+    if (!fs::exists(dir, ec)) return;
+    // an install cut short: its moves are put back, unless it is still at them (they take seconds)
+    if (fs::exists(journal, ec) && !fs::exists(result, ec)) {
+        if (fs::file_time_type::clock::now() - fs::last_write_time(journal, ec) < std::chrono::minutes(2)) return;
+        bool copy = fs::exists(Runner() / "python.exe", ec) && fs::exists(Runner() / "update.py", ec);
+        Tool tool;
+        if (tool.Start(copy ? Helper(Runner() / "python.exe", Runner() / "update.py", L"rollback")
+                            : Helper(Python(), Tools() / "setup" / "update.py", L"rollback")))
+            tool.Read([](const std::string&) {});
     }
-    if (pick != 0) return true;
-    ShellExecuteW(nullptr, L"open", update::kPage, nullptr, nullptr, SW_SHOWNORMAL);
-    return false;
+    std::string stuck;
+    if (fs::exists(result, ec)) {
+        std::string outcome = Value(result, "result"), version = Value(result, "version");
+        stuck = Value(result, "stuck");
+        if (outcome == "ok") LOGR("Update: %s is installed, over %s", version.c_str(), Value(result, "previous").c_str());
+        else {
+            std::string why = Value(result, "why");
+            LOGE("Update: %s was not installed: %s", version.c_str(), why.c_str());
+            std::wstring text = L"Enhanced " + Wide(version) + L" could not be installed: " + Wide(why) + L"\n\n";
+            text += stuck.empty() ? L"You still have " + Wide(kEnhancedVersion) + L", as it was. Nothing of yours was changed."
+                                  : L"Some of the old files could not be put back. They are in the update\\backup folder; extract the "
+                                    L"release's zip over the game's folder to mend it.";
+            text += L" What happened is in logs\\update.log.";
+            Tell(text);
+        }
+        fs::remove(result, ec);
+    }
+    for (const char* name : {"new", "runner", "new.txt", "restart.txt", update::kZipName, "007Nightfire-XBERecomp.zip.part"})
+        fs::remove_all(dir / name, ec);
+    if (stuck.empty() && !fs::exists(journal, ec)) fs::remove_all(dir / "backup", ec);
+}
+
+// the command line without the exe, for the restart
+std::wstring Arguments() {
+    std::wstring_view line = GetCommandLineW();
+    size_t end = line.starts_with(L'"') ? line.find(L'"', 1) : line.find(L' ');
+    line = end == std::wstring_view::npos ? std::wstring_view() : line.substr(end + 1);
+    while (!line.empty() && line.front() == L' ') line.remove_prefix(1);
+    return std::wstring(line);
+}
+
+// runs work on a thread behind the page, which shows its progress; false when the player stopped it
+bool Behind(Page& page, const std::function<void(std::atomic<bool>&, const std::function<void()>&)>& work,
+            const std::function<void()>& shown) {
+    std::atomic<bool> stop{false};
+    g.done = false;
+    g.picked = kLeave;
+    HWND window = g.hwnd;
+    std::thread worker([&] {
+        work(stop, [window] { PostMessageW(window, kTold, 0, 0); });
+        PostMessageW(window, kEnded, 0, 0);
+    });
+    MSG msg;
+    for (bool ended = false; !ended && GetMessageW(&msg, nullptr, 0, 0) > 0;) {
+        if (msg.hwnd == window && (msg.message == kTold || msg.message == kEnded)) {
+            ended = msg.message == kEnded;
+            shown();
+            InvalidateRect(window, nullptr, FALSE);
+            continue;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+        if (g.done && !stop) {
+            stop = true;
+            page.text = L"Stopping";
+            InvalidateRect(window, nullptr, FALSE);
+        }
+    }
+    worker.join();
+    return !stop;
+}
+
+// downloads, checks and unpacks the release, then starts the install; false when the game goes on as it is
+bool Install(const update::Release& r) {
+    std::error_code ec;
+    const fs::path dir = UpdateDir(), zip = dir / update::kZipName;
+    const std::wstring version = Wide(r.version);
+    fs::create_directories(dir, ec);
+    if (fs::space(app::ExeDir(), ec).available < r.size * 4 + (512ull << 20) && !ec) {
+        Tell(L"The update needs about " + Mb(r.size * 4) + L" MB free on the game's drive. The game starts as it is.");
+        return false;
+    }
+    LOGR("Update: downloading %s", r.version.c_str());
+    Page page{L"Updating to Enhanced " + version, L"Downloading from GitHub", {}, {L"Cancel"}, true};
+    Put(page);
+    std::atomic<uint64_t> done{0};
+    std::wstring why;
+    bool kept = Behind(page, [&](std::atomic<bool>& stop, const std::function<void()>& tell) {
+        std::atomic<bool> finished{false};
+        std::thread ticks([&] {
+            while (!finished) {
+                tell();
+                Sleep(100);
+            }
+        });
+        why = update::Download(r, zip, done, stop);
+        finished = true;
+        ticks.join();
+    }, [&] {
+        g.part = float(double(done) / double(r.size));
+        g.left = Mb(done) + L" of " + Mb(r.size) + L" MB";
+    });
+    if (!kept || !why.empty()) {
+        fs::remove_all(dir, ec);
+        if (kept) Tell(L"The update could not be downloaded. " + why + L"\n\nThe game starts as it is, and the next start offers it again.");
+        return false;
+    }
+
+    page.text = L"Unpacking";
+    g.part = 0;
+    g.left.clear();
+    std::mutex lock;
+    float part = 0;
+    std::wstring failed;
+    bool ok = false;
+    kept = Behind(page, [&](std::atomic<bool>& stop, const std::function<void()>& tell) {
+        Tool tool;
+        std::wstring command = Helper(Python(), Tools() / "setup" / "update.py",
+                                      L"stage " + Quote(zip) + L" " + Wide(r.sha256) + L" " + std::to_wstring(r.size));
+        if (!tool.Start(command)) return;
+        std::atomic<bool> finished{false};
+        std::thread watch([&] {
+            while (!finished && !stop) Sleep(50);
+            if (stop) tool.Stop();
+        });
+        ok = tool.Read([&](const std::string& line) {
+            std::lock_guard hold(lock);
+            if (line.starts_with("@at\t")) part = float(std::atof(line.c_str() + 4));
+            else if (line.starts_with("@failed\t")) failed = Wide(line.substr(8));
+            tell();
+        });
+        finished = true;
+        watch.join();
+    }, [&] {
+        std::lock_guard hold(lock);
+        g.part = part;
+    });
+    if (!kept || !ok) {
+        fs::remove_all(dir, ec);
+        if (kept) Tell(L"The update could not be unpacked. " + (failed.empty() ? L"What went wrong is in logs\\update.log." : failed) +
+                       L"\n\nNothing was changed. The game starts as it is.");
+        return false;
+    }
+
+    // what installs it runs from a copy, so that nothing of the release is in use as it is replaced
+    fs::remove_all(Runner(), ec);
+    fs::create_directories(Runner(), ec);
+    for (auto& e : fs::directory_iterator(Python().parent_path(), ec))
+        if (e.is_regular_file(ec)) fs::copy_file(e.path(), Runner() / e.path().filename(), fs::copy_options::overwrite_existing, ec);
+    fs::copy_file(Tools() / "setup" / "update.py", Runner() / "update.py", fs::copy_options::overwrite_existing, ec);
+    std::ofstream(dir / "restart.txt", std::ios::binary) << Utf8(Arguments());
+    std::wstring command = Helper(Runner() / "python.exe", Runner() / "update.py",
+                                  L"install --dir " + Quote(app::ExeDir()) + L" --wait " + std::to_wstring(GetCurrentProcessId()) +
+                                      L" --version " + version + L" --current " + Wide(kEnhancedVersion));
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    bool started = false;
+    for (DWORD flags : {DWORD(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB), DWORD(CREATE_NO_WINDOW)}) {
+        std::wstring line = command;
+        if ((started = CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, flags, nullptr, app::ExeDir().c_str(), &si, &pi))) break;
+    }
+    if (!started) {
+        LOGE("Update: could not start %ls (%lu)", command.c_str(), GetLastError());
+        fs::remove_all(dir, ec);
+        Tell(L"The update could not be started. Nothing was changed. The game starts as it is.");
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    LOGR("Update: %s is unpacked, the game closes for its install", r.version.c_str());
+    return true;
+}
+
+}  // namespace
+
+bool OfferUpdate() {
+    if (!Here()) return true;
+    Finish();
+    if (!game::Opt().check_updates) return true;
+    const fs::path skipped = app::ExeDir() / "resources" / "update_skipped.txt";
+    std::optional<update::Release> newer = update::Newer();
+    if (!newer || Value(skipped, "version") == newer->version) return true;
+    const std::wstring heading = L"Enhanced " + Wide(newer->version) + L" is out. You have " + Wide(kEnhancedVersion) + L".";
+    std::error_code ec;
+    auto skip = [&] {
+        fs::create_directories(skipped.parent_path(), ec);
+        std::ofstream(skipped, std::ios::binary) << "version=" << newer->version << "\n";
+    };
+    if (!newer->installable) {  // a release made without update.txt: only its page
+        Page page{heading,
+                  L"Download opens its page on GitHub, with what is new, and closes the game. Extract the new zip over this folder: your "
+                  L"saves, settings and extras stay.",
+                  {}, {L"Download", L"Not now", L"Skip this version"}};
+        page.y = 2;
+        int pick = Show(page);
+        Close();
+        if (pick == 2) skip();
+        if (pick != 0) return true;
+        ShellExecuteW(nullptr, L"open", update::kPage, nullptr, nullptr, SW_SHOWNORMAL);
+        return false;
+    }
+    // short: what is new is on the release's page
+    Page page{heading, L"Your saves and settings are kept.", {},
+              {L"See what's new (X)", L"Update now, " + Mb(newer->size) + L" MB (A)", L"Later (B)", L"Skip this version (Y)"}};
+    page.x = 0;
+    page.y = 3;
+    page.main = 1;
+    page.wide = 600;
+    int pick;
+    while ((pick = Show(page)) == 0) ShellExecuteW(nullptr, L"open", update::PageOf(newer->version).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (pick == 3) skip();
+    bool installing = pick == 1 && Install(*newer);
+    Close();
+    return !installing;
 }
 
 bool AskForGame() {

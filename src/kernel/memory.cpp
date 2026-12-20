@@ -186,8 +186,14 @@ private:
     std::map<uint32_t, uint32_t> used_;
 };
 
-// the end of the system range is the host's own (AllocHost), which a snapshot put back leaves allocated
-constexpr uint32_t kHostBase = kSystemBase + kSystemSize / 2;
+// The host's own (AllocHost): the pictures and buffers our code makes, which a snapshot put back leaves allocated. It
+// was the upper half of the system range, 128 MB, which the menus' pictures and the scopes' at 1440 lines filled; now
+// 512 MB of its own, past the game's heap (0x80000000..0x88000000, src/game/pc_maps.cpp) and below the system range.
+constexpr uint32_t kHostBase = 0x88000000;
+constexpr uint32_t kHostSize = 0x20000000;
+static_assert(kHostBase >= kContiguousBase + kPhysicalSize && kHostBase + kHostSize <= kSystemBase);
+static bool InHost(uint32_t va) { return va >= kHostBase && va - kHostBase < kHostSize; }
+static std::map<uint32_t, uint32_t> g_unsaved;  // host blocks left out of snapshots, by address: their sizes
 
 static Ranges g_contig, g_system, g_host, g_stacks;
 static std::map<uint32_t, uint32_t> g_stack_tops;
@@ -205,8 +211,8 @@ static void EnsureRanges() {
     if (g_ranges_ready) return;
     g_ranges_ready = true;
     g_contig.Init(kContiguousBase + kKernelDataSize, kPhysicalSize - kKernelDataSize);
-    g_system.Init(kSystemBase, kHostBase - kSystemBase);
-    g_host.Init(kHostBase, kSystemBase + kSystemSize - kHostBase);
+    g_system.Init(kSystemBase, kSystemSize / 2);  // as before the host's range moved
+    g_host.Init(kHostBase, kHostSize);
     g_stacks.Init(kStackBase, kStackSize);
     g_user.Init(kUserLow, kUserHigh - kUserLow);
     Commit(kKernelDataBase, kKernelDataSize);
@@ -353,8 +359,14 @@ static uint32_t AllocPool(Ranges& pool, uint32_t size, uint32_t align) {
     EnsureRanges();
     size = (size + 15) & ~15u;
     if (!size) size = 16;
-    uint32_t a = pool.Alloc(size, std::max<uint32_t>(align, 16), kSystemBase, kSystemBase + kSystemSize - 1, false);
-    if (!a) return 0;
+    uint32_t a = pool.Alloc(size, std::max<uint32_t>(align, 16), 0, 0xFFFFFFFF, false);  // each pool knows its range
+    if (!a) {
+        static bool logged[2] = {};
+        bool host = &pool == &g_host;
+        if (!logged[host]) LOGE("memory: the %s pool has no room for %u bytes", host ? "host" : "system", size);
+        logged[host] = true;
+        return 0;
+    }
     Commit(a, size);
     std::memset(g_base + a, 0, size);
     return a;
@@ -363,9 +375,23 @@ static uint32_t AllocPool(Ranges& pool, uint32_t size, uint32_t align) {
 uint32_t AllocSystem(uint32_t size, uint32_t align) { return AllocPool(g_system, size, align); }
 uint32_t AllocHost(uint32_t size, uint32_t align) { return AllocPool(g_host, size, align); }
 
+static bool HeldBySnapshot(uint32_t va);
+// host blocks freed while a snapshot holds them, so not yet given back: by address, their sizes
+static std::map<uint32_t, uint32_t> g_held_free;
+
 void FreeSystem(uint32_t va) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    (va >= kHostBase ? g_host : g_system).Free(va);
+    if (!InHost(va)) {
+        g_system.Free(va);
+        return;
+    }
+    g_unsaved.erase(va);
+    // A snapshot's owners of it come back with a load, so it stays theirs, texels and all, until no snapshot holds it.
+    if (HeldBySnapshot(va)) {
+        g_held_free[va] = g_host.SizeOf(va);
+    } else {
+        g_host.Free(va);
+    }
 }
 
 uint32_t AllocStack(uint32_t size) {
@@ -435,9 +461,45 @@ struct Snapshot {
     Ranges contig, system, host, stacks, user;
     std::map<uint32_t, uint32_t> stack_tops;
     std::map<uint32_t, Reservation> reserved;
+    ~Snapshot();
 };
 
+static std::vector<const Snapshot*> g_snapshots;  // those alive
+// a save's snapshot may outlive this file's variables when the game closes
+static bool g_closed = false;
+static struct Closing {
+    ~Closing() { g_closed = true; }
+} g_closing;
+
+static bool HeldBySnapshot(uint32_t va) {
+    uint32_t size = g_host.SizeOf(va);
+    for (const Snapshot* s : g_snapshots) {
+        auto it = s->host.Taken().find(va);
+        if (it != s->host.Taken().end() && it->second == size) return true;
+    }
+    return false;
+}
+
+Snapshot::~Snapshot() {
+    if (g_closed) return;
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    std::erase(g_snapshots, this);
+    for (auto it = g_held_free.begin(); it != g_held_free.end();) {
+        if (HeldBySnapshot(it->first)) {
+            ++it;
+            continue;
+        }
+        g_host.Free(it->first);
+        it = g_held_free.erase(it);
+    }
+}
+
 static bool Kept(uint32_t page) { return InPhysical(page << 12) ? page << 12 < kWriteCombineBase : g_committed[page] != 0; }
+
+void LeaveOutOfSaves(uint32_t va) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (uint32_t size = InHost(va) ? g_host.SizeOf(va) : 0) g_unsaved[va] = size;
+}
 
 std::shared_ptr<const Snapshot> Take() {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -446,24 +508,38 @@ std::shared_ptr<const Snapshot> Take() {
     s->contig = g_contig;
     s->system = g_system;
     s->host = g_host;
+    for (const auto& [va, size] : g_held_free) s->host.Free(va);  // freed already: not this snapshot's to hold
     s->stacks = g_stacks;
     s->user = g_user;
     s->stack_tops = g_stack_tops;
     s->reserved = g_reserved;
     size_t total = 0;
+    // the pages wholly within blocks left out; one shared with another block is kept
+    std::vector<uint8_t> left_out(g_committed.size(), 0);
+    for (auto it = g_unsaved.begin(); it != g_unsaved.end();) {
+        if (g_host.SizeOf(it->first) != it->second) {  // freed since
+            it = g_unsaved.erase(it);
+            continue;
+        }
+        uint64_t first = (uint64_t(it->first) + kPage - 1) / kPage, end = (uint64_t(it->first) + it->second) / kPage;
+        for (uint64_t page = first; page < end; page++) left_out[size_t(page)] = 1;
+        ++it;
+    }
+    auto kept = [&](uint32_t page) { return Kept(page) && !left_out[page]; };
     for (uint32_t page = 0; page < g_committed.size();) {
-        if (!Kept(page)) {
+        if (!kept(page)) {
             page++;
             continue;
         }
         uint32_t first = page;
-        while (page < g_committed.size() && Kept(page)) page++;
+        while (page < g_committed.size() && kept(page)) page++;
         uint32_t size = (page - first) * kPage;
         s->runs.push_back({first * kPage, size, total});
         total += size;
     }
     s->bytes.resize(total);
     for (const Snapshot::Run& r : s->runs) std::memcpy(&s->bytes[r.at], g_base + r.va, r.size);
+    g_snapshots.push_back(s.get());
     return s;
 }
 
@@ -475,7 +551,7 @@ void Put(const Snapshot& s, std::vector<uint8_t>& changed) {
         if (g_committed[page] == s.committed[page]) continue;
         changed[page] = 1;
         if (s.committed[page]) Commit(va, kPage);
-        else if (va < kHostBase || va >= kSystemBase + kSystemSize) Decommit(va, kPage);
+        else if (!InHost(va)) Decommit(va, kPage);
     }
     auto back = [&](uint32_t va, const uint8_t* from, uint32_t size) {
         if (!std::memcmp(g_base + va, from, size)) return;
@@ -486,7 +562,7 @@ void Put(const Snapshot& s, std::vector<uint8_t>& changed) {
         for (uint32_t off = 0; off < r.size; off += kPage) {
             uint32_t va = r.va + off;
             const uint8_t* from = &s.bytes[r.at + off];
-            if (va < kHostBase || va >= kSystemBase + kSystemSize) {
+            if (!InHost(va)) {
                 back(va, from, kPage);
                 continue;
             }
@@ -502,6 +578,8 @@ void Put(const Snapshot& s, std::vector<uint8_t>& changed) {
             }
         }
     }
+    // freed since, but in use again as things stood then
+    for (const auto& [va, size] : s.host.Taken()) g_held_free.erase(va);
     g_contig = s.contig;
     g_system = s.system;
     g_stacks = s.stacks;

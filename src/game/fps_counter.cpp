@@ -2,6 +2,7 @@
 
 #include "common/options.h"
 #include "game/frame_draw.h"
+#include "game/spatial_sound.h"
 #include "game/unlock_notice.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -35,6 +36,7 @@ X86_EXTERN_FUNC(__imp__sub_000E43A0);
 X86_FUNC(sub_000E43A0) {
     // also called with no frame open, by the loading loop: these wait for the frame that presents
     if (G<uint8_t>(kFrameOpen) && !G<uint8_t>(kLoading)) {
+        game::SpatialSoundFrame(ctx);
         bool counter = game::Opt().fps_counter, notice = game::UnlockNoticeUp();
         if (counter || notice) {
             game::frame::Begin(ctx);

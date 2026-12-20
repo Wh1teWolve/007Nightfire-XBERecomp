@@ -14,6 +14,9 @@ std::shared_ptr<const Snapshot> Take();
 // pages gets a byte per 4 KB page of the guest space, 1 where putting the snapshot back changed it
 void Put(const Snapshot& s, std::vector<uint8_t>& changed);
 uint64_t SnapshotBytes(const Snapshot& s);
+// A block of the host's (AllocSystem in our code) that snapshots leave out: a picture's texels, which only our drawing
+// reads and which can be large. Putting a snapshot back leaves them as they are now.
+void LeaveOutOfSaves(uint32_t va);
 
 }  // namespace mem
 

@@ -1,0 +1,184 @@
+// Crouching and water on the converted PC maps.
+//
+// Crouching: a crouched player's two spheres reach 1.3 m over the floor and the eyes 1.27 m, too high for the PC maps'
+// vents, which are 1.22 m and made for the PC's lower crouch. There the spheres are kCrouchedRadius round, not 0.55,
+// which leaves 1.14 m, and the eyes go kLower further down with the crouch. (The spheres stay where 0xAB5D0 puts them:
+// the collision after it goes from there, and moved onto each other they lose the floor.) Standing up under a low
+// ceiling the game refuses by itself.
+//
+// Water: the converter makes deep water the game's own, a thing that sets its room's water level (0x20F70 gives the room
+// the bottom of the thing's bounds). Below it the game neither lets anybody fall nor moves them by their speed up or
+// down (0xAB6FB), runs down the air, plays its sound under water and drowns who stays there (0xACF50). Here, before
+// 0xAB5D0, one sinks slowly in it, swims up with jump held and treads water with the eyes over it, and the view under it
+// turns dim and green. The computer players, whose routes on the PC went through the water, keep their heads over it;
+// the characters another copy plays in a LAN match go where that copy puts them. Drowning is gentler than the game's
+// (100 air, 5 of it a second under water, then 2 health each half second, 0xACF50): the air lasts kAirSeconds, and only
+// every other of those half seconds hurts, the other kept back by air of kSpared, over what the game drowns under.
+#include "game/pc_water.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "common/guest_call.h"
+#include "game/blood_texture.h"
+#include "game/hud_marks.h"
+#include "game/lan_match.h"
+#include "game/pc_maps.h"
+#include "game/sharp_hud.h"
+#include "kernel/memory.h"
+#include "xdk/hle.h"
+
+namespace {
+
+using namespace game::hud;
+using game::Picture;
+using kernel::G;
+using kernel::R32;
+
+constexpr uint32_t kMatch = 0x260018;
+constexpr uint32_t kPlayers = 4, kPlayerObjects = 0x1F6654, kPaused = 0x1F65D0;
+constexpr uint32_t kFrameSeconds = 0x17C104;
+// the object's
+constexpr uint32_t kRoom = 0x20, kY = 0x28, kData = 0xBC, kPosture = 0xD2;
+constexpr int16_t kStanding = 0, kJumping = 2, kFalling = 3, kCrouching = 4;
+// the controller's
+constexpr uint32_t kSpeedY = 0x40;
+constexpr uint32_t kRadius = 0x75C;
+constexpr float kCrouchedRadius = 0.47f;
+constexpr uint32_t kEyes = 0x898, kEyesDrop = 0x89C;  // over the middle, and less as one crouches
+constexpr uint32_t kHealth = 0x824, kPlayer = 0x8DE;
+// the room's
+constexpr uint32_t kWaterLevel = 0x80;
+constexpr float kNoWater = -400;  // rooms have -500
+
+constexpr float kCrouchDrop = 0.45f;  // the game's
+constexpr float kLower = 0.3f;
+
+constexpr uint32_t kAskButton = 0x6C9A0;  // (player, action, 1 held)
+constexpr uint32_t kJump = 7;
+constexpr float kSinks = 1.2f, kRises = 2.6f;  // metres a second
+constexpr float kTakes = 5.0f;                 // how fast the water brings one to those, a second
+constexpr float kEyesOut = 0.25f;              // treading water
+
+constexpr uint32_t kAir = 0x850;                   // the data's, 0 to kFullAir
+constexpr float kFullAir = 100, kAirLost = 5;       // the game's, a second
+constexpr float kAirSeconds = 60;
+constexpr float kSpared = 1.2f;                     // the game hurts under 1, after taking a frame's air
+constexpr uint32_t kFrames = 0x1F65B4, kRate = 0x17C0F8;  // it hurts when the frames counted are a multiple of half the rate
+
+constexpr uint32_t kShadeSide = 64;
+constexpr uint32_t kTint = 0x0A2C36, kDeep = 0x020C12;  // 0x7F is full
+constexpr float kTinted = 0.5f;
+
+bool Converted() { return R32(kMatch) && game::PcMapNumber(); }
+
+float WaterOf(uint32_t object) {
+    uint32_t room = R32(object + kRoom);
+    return room ? G<float>(room + kWaterLevel) : -500.0f;
+}
+
+float EyesOf(uint32_t object, uint32_t data) {
+    return G<float>(object + kY) + G<float>(data + kEyes) - G<float>(data + kEyesDrop);
+}
+
+int LocalPlayer(uint32_t object) {
+    for (uint32_t i = 0; i < kPlayers; i++)
+        if (R32(kPlayerObjects + i * 4) == object) return int(i);
+    return -1;
+}
+
+void Swim(X86Context& ctx, uint32_t object, uint32_t data) {
+    float level = WaterOf(object);
+    int16_t posture = G<int16_t>(object + kPosture);
+    bool free = posture == kStanding || posture == kJumping || posture == kFalling || posture == kCrouching;
+    if (level < kNoWater || !free || G<float>(object + kY) >= level || G<float>(data + kHealth) <= 0) return;
+    if (game::LanPuppet(object)) return;
+    bool up = true;
+    if (LocalPlayer(object) >= 0) {
+        int32_t player = G<int8_t>(data + kPlayer);
+        up = (kernel::CallGuest(ctx, kAskButton, {uint32_t(player), kJump, 1}) & 0xFFFF) != 0;
+    }
+    float wanted = !up ? -kSinks : EyesOf(object, data) < level + kEyesOut ? kRises : 0.0f;
+    float& speed = G<float>(data + kSpeedY);
+    float dt = G<float>(kFrameSeconds);
+    speed += (wanted - speed) * (1 - std::exp(-kTakes * dt));
+    G<float>(object + kY) += speed * dt;
+}
+
+Picture MakeShade() {
+    Picture p;
+    p.width = p.height = kShadeSide;
+    p.alpha.assign(size_t(kShadeSide) * kShadeSide, 0);
+    p.grey = p.alpha;
+    for (uint32_t y = 0; y < kShadeSide; y++) {
+        for (uint32_t x = 0; x < kShadeSide; x++) {
+            float dx = (float(x) + 0.5f) / kShadeSide * 2 - 1, dy = (float(y) + 0.5f) / kShadeSide * 2 - 1;
+            float r = std::clamp((std::hypot(dx, dy) - 0.45f) / 0.9f, 0.0f, 1.0f);
+            p.alpha[size_t(y) * kShadeSide + x] = uint8_t(std::lround(r * r * (3 - 2 * r) * 220));
+        }
+    }
+    return p;
+}
+uint32_t g_shade = 0;
+float g_level = game::kNoPcWater;
+uint32_t g_level_of = 0;  // the map's number
+
+void Breathe(uint32_t data) {
+    float& air = G<float>(data + kAir);
+    if (air < kFullAir) air = std::min(kFullAir, air + (kAirLost - kFullAir / kAirSeconds) * G<float>(kFrameSeconds));
+    // every other half second, the frame it hurts on and the one before it (which comes first is not known here)
+    uint32_t every = uint32_t(G<float>(kRate) * 0.5f);
+    if (air < kSpared && every && (R32(kFrames) + 1) / every % 2 == 1) air = kSpared;
+}
+
+}  // namespace
+
+void game::PcMapMoving(X86Context& ctx, uint32_t object) {
+    uint32_t data = object ? R32(object + kData) : 0;
+    if (!data || !Converted()) return;
+    if (WaterOf(object) > kNoWater) g_level = WaterOf(object), g_level_of = game::PcMapNumber();
+    Swim(ctx, object, data);
+    Breathe(data);
+}
+
+float game::PcMapWaterLevel() {
+    return Converted() && g_level_of == game::PcMapNumber() ? g_level : kNoPcWater;
+}
+
+void game::PcMapMoved(uint32_t object) {
+    uint32_t data = object ? R32(object + kData) : 0;
+    if (data && Converted() && G<int16_t>(object + kPosture) == kCrouching) G<float>(data + kRadius) = kCrouchedRadius;
+}
+
+// the drop the game eases toward is its own times a share
+game::PcMapEyes::PcMapEyes(uint32_t object) {
+    data_ = object && Converted() ? R32(object + kData) : 0;
+    if (!data_) return;
+    share_ = 1 + kLower / kCrouchDrop;
+    G<float>(data_ + kEyesDrop) /= share_;
+}
+
+game::PcMapEyes::~PcMapEyes() {
+    if (data_) G<float>(data_ + kEyesDrop) *= share_;
+}
+
+void game::DrawUnderwater(X86Context& ctx, uint32_t player) {
+    if (player >= kPlayers || !Converted() || G<uint8_t>(kPaused)) return;
+    uint32_t object = R32(kPlayerObjects + player * 4), data = object ? R32(object + kData) : 0;
+    uint32_t view = R32(kViews + player * 4);
+    if (!data || !view || EyesOf(object, data) >= WaterOf(object)) return;
+    uint32_t item = AnyTexture();
+    if (!item) return;
+    X86Context before = ctx;
+    {
+        Painter p(ctx, item, view, kTint);
+        if (p.Ready()) {
+            if (!g_shade) g_shade = game::MakeGreyTexture(MakeShade());
+            if (g_shade) p.Use(g_shade), p.Cover(kShadeSide, kDeep);
+            p.UseMarks();
+            p.Tint(kTint, kTinted);
+        }
+    }
+    EndSharp();
+    ctx = before;
+}

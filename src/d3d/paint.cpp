@@ -48,9 +48,11 @@ constexpr const char* kIceMirror = R"({
     float2 across = float2(away.y, -away.x);
     if (dot(across, right * texsize[0].xy) < 0) across = -across;
     uint2 of = uint2(i.pos.xy) & 1;
-    float2 to = (of.x ? across : away) / texsize[0].xy;
-    float4 a = tex0.SampleGrad(smp0, uv - to, right, down), b = tex0.SampleGrad(smp0, uv + to, right, down);
-    float lean = 0.5 + 2 * (b.a - a.a + dot(b.rgb - a.rgb, 0.33));
+    // from a softer level of the picture, two texels apart, so that one texel's grain and its compression make no noise
+    float2 to = (of.x ? across : away) * 2 / texsize[0].xy;
+    float4 a = tex0.SampleGrad(smp0, uv - to, right * 2, down * 2), b = tex0.SampleGrad(smp0, uv + to, right * 2, down * 2);
+    float step = b.a - a.a + dot(b.rgb - a.rgb, 0.33);
+    float lean = 0.5 + 0.5 * step / (0.25 + abs(step));
     outc.a = of.x == of.y ? much : lean;
 }
 )";

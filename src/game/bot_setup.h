@@ -18,6 +18,7 @@ enum Skill { kPersonality, kAccuracy, kAggression, kSpeed, kReaction, kRecovery,
 
 int Count();
 void SetCount(X86Context& ctx, int count);
+void Remove(X86Context& ctx, int bot);  // those after it move up; it waits past the last, to come back as it was
 int Most();
 
 uint32_t Character(int bot);
@@ -42,5 +43,23 @@ Sides SidesNow();
 void SetSides(X86Context& ctx, Sides sides);
 int PeopleOn(bool mi6);
 void Settle(X86Context& ctx);  // the sides after the mode, the people or the bots changed
+
+// While a player's list of characters is filled (0x7F3D0: page, player, MI6 barred, ?). Without teams the game lets one
+// person in the match be of MI6 and makes everyone else choose among Phoenix's; all fight all there all the same. This
+// offers every character, but Bond in his suits, of whom there is one in a match as with teams.
+class OpenList {
+public:
+    OpenList(X86Context& ctx, uint32_t args);
+    ~OpenList();
+    OpenList(const OpenList&) = delete;
+    OpenList& operator=(const OpenList&) = delete;
+
+private:
+    X86Context& ctx_;
+    uint32_t args_ = 0;  // 0 with teams: the list as the game has it
+    uint32_t barred_ = 0;
+    uint8_t owner_ = 0;
+    std::vector<uint32_t> turned_;  // MI6's characters made Phoenix's for it
+};
 
 }  // namespace game::bots

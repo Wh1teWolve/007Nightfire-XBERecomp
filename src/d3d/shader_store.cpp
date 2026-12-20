@@ -5,14 +5,20 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
 #include <mutex>
+#include <thread>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
 
 #include "app/app.h"
 #include "core/log.h"
+#include "d3d/smaa_shader.h"
 #include "gpu/shaders.h"
+#include "gpu/spirv.h"
 
 namespace gpu::store {
 namespace {
@@ -25,7 +31,13 @@ constexpr uint32_t kMark = 0x5348444Eu;
 constexpr size_t kMostBytes = size_t(96) << 20;  // past this the older half goes
 constexpr size_t kMostPipelines = 3000;
 
-enum class Kind : uint32_t { Shader = 1, Pipeline = 2 };
+enum class Kind : uint32_t { Shader = 1, Pipeline = 2, Recipe = 3, Renewed = 4 };
+
+struct KeptRecipe {
+    Code code;
+    uint64_t hash;
+    std::span<const uint8_t> body;
+};
 
 // before each shader's code or pipeline's key in the file
 struct Record {
@@ -44,6 +56,8 @@ struct Store {
     std::unordered_map<uint64_t, std::span<const uint8_t>> shaders;
     std::vector<PsoKey> pipelines;
     std::unordered_set<uint64_t> kept;  // shaders and pipelines in the file
+    std::unordered_map<uint64_t, std::vector<uint8_t>> made;  // shaders made this run: the file is read only at the start
+    std::vector<KeptRecipe> recipes;  // from the file
 };
 
 Store& S() {
@@ -122,6 +136,11 @@ void Open(Store& s) {
         if (r.kind == Kind::Pipeline && body.size() == sizeof(PsoKey)) {
             std::memcpy(&s.pipelines.emplace_back(), body.data(), sizeof(PsoKey));
         }
+        if (r.kind == Kind::Recipe && body.size() > 16) {
+            uint64_t head[2];
+            std::memcpy(head, body.data(), sizeof(head));
+            s.recipes.push_back({Code(head[0]), head[1], body.subspan(16)});
+        }
     });
     // what comes after a torn record could not be read again
     if (end < s.bytes.size()) std::filesystem::resize_file(path, end, ec);
@@ -152,9 +171,18 @@ ComPtr<ID3DBlob> Find(Code code, uint64_t hash) {
     {
         std::lock_guard l(s.lock);
         Open(s);
-        auto it = s.shaders.find(KeyOf(code, hash));
-        if (it == s.shaders.end()) return nullptr;
-        body = it->second;
+        uint64_t key = KeyOf(code, hash);
+        auto it = s.shaders.find(key);
+        if (it != s.shaders.end()) {
+            body = it->second;
+        } else {
+            auto m = s.made.find(key);
+            if (m == s.made.end()) return nullptr;
+            ComPtr<ID3DBlob> blob;
+            if (FAILED(D3DCreateBlob(m->second.size(), &blob))) return nullptr;
+            std::memcpy(blob->GetBufferPointer(), m->second.data(), m->second.size());
+            return blob;
+        }
     }
     ComPtr<ID3DBlob> blob;
     if (FAILED(D3DCreateBlob(body.size(), &blob))) return nullptr;
@@ -167,7 +195,10 @@ void Keep(Code code, uint64_t hash, ID3DBlob* blob) {
     Store& s = S();
     std::lock_guard l(s.lock);
     Open(s);
-    Append(s, Kind::Shader, KeyOf(code, hash), blob->GetBufferPointer(), blob->GetBufferSize());
+    uint64_t key = KeyOf(code, hash);
+    const uint8_t* p = static_cast<const uint8_t*>(blob->GetBufferPointer());
+    if (!s.shaders.count(key)) s.made.try_emplace(key, p, p + blob->GetBufferSize());
+    Append(s, Kind::Shader, key, p, blob->GetBufferSize());
 }
 
 std::vector<PsoKey> Pipelines() {
@@ -182,6 +213,260 @@ void KeepPipeline(const PsoKey& key) {
     std::lock_guard l(s.lock);
     Open(s);
     Append(s, Kind::Pipeline, Hash(&key, sizeof(key), kVersion), &key, sizeof(key));
+}
+
+namespace {
+
+uint64_t RecipeKey(Code code, uint64_t hash) {
+    uint64_t parts[] = {hash, uint64_t(code), kVersion, 0x52};
+    return Hash(parts, sizeof(parts));
+}
+
+// this build: the runtime's size and time
+uint64_t Build() {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&RecipeKey), &self);
+    wchar_t name[MAX_PATH] = {};
+    GetModuleFileNameW(self, name, MAX_PATH);
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!GetFileAttributesExW(name, GetFileExInfoStandard, &a)) return 0;
+    uint64_t parts[] = {uint64_t(a.ftLastWriteTime.dwHighDateTime) << 32 | a.ftLastWriteTime.dwLowDateTime,
+                        uint64_t(a.nFileSizeHigh) << 32 | a.nFileSizeLow};
+    return Hash(parts, sizeof(parts));
+}
+
+// the recipes renewed for this build, the file's record of it: for, their shaders compiled or (Direct3D 12) the
+// pipelines' keys brought up to date
+uint64_t RenewedKey(Code code, Renewing purpose) {
+    uint64_t parts[] = {Build(), uint64_t(code), kVersion, 0x53 + uint64_t(purpose)};
+    return Hash(parts, sizeof(parts));
+}
+
+const char* Profile(Code code, bool vertex) {
+    if (code == Code::Spirv) return vertex ? "vs_6_0" : "ps_6_0";
+    return vertex ? "vs_5_0" : "ps_5_0";
+}
+
+ComPtr<ID3DBlob> CompileNow(Code code, const std::string& src, const char* entry, const char* profile) {
+    ComPtr<ID3DBlob> blob;
+    if (code == Code::Spirv) {
+        std::string errors;
+        return CompileSpirv(src, entry, profile, errors);
+    }
+    ComPtr<ID3DBlob> err;
+    if (FAILED(D3DCompile(src.data(), src.size(), nullptr, nullptr, nullptr, entry, profile,
+                          D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &blob, &err))) return nullptr;
+    return blob;
+}
+
+uint64_t SourceHash(const std::string& src, const char* entry, const char* profile);
+
+struct Fresh {
+    std::string src;
+    bool vertex;
+};
+struct Renewal {
+    bool done = false;
+    std::unordered_map<uint64_t, uint64_t> moved;  // old hash, new
+    std::unordered_map<uint64_t, Fresh> fresh;     // by new hash: those to compile
+};
+std::mutex g_renew_lock;
+Renewal g_renewal[2];
+
+}  // namespace
+
+void MarkRenewed(Code code, Renewing purpose) {
+    Store& s = S();
+    std::lock_guard l(s.lock);
+    Open(s);
+    uint64_t stamp = Build();
+    Append(s, Kind::Renewed, RenewedKey(code, purpose), &stamp, sizeof(stamp));
+}
+
+void KeepRecipe(Code code, uint64_t hash, const std::vector<uint8_t>& recipe) {
+    Store& s = S();
+    std::lock_guard l(s.lock);
+    Open(s);
+    uint64_t key = RecipeKey(code, hash);
+    if (s.kept.count(key)) return;
+    std::vector<uint8_t> body(16 + recipe.size());
+    uint64_t head[2] = {uint64_t(code), hash};
+    std::memcpy(body.data(), head, sizeof(head));
+    std::memcpy(body.data() + 16, recipe.data(), recipe.size());
+    Append(s, Kind::Recipe, key, body.data(), body.size());
+}
+
+void Renew(Code code, Renewing purpose) {
+    std::lock_guard r(g_renew_lock);
+    Renewal& n = g_renewal[code == Code::Spirv];
+    if (n.done) return;
+    Store& s = S();
+    std::vector<KeptRecipe> recipes;
+    {
+        std::lock_guard l(s.lock);
+        Open(s);
+        if (s.kept.count(RenewedKey(code, purpose))) return;  // done for this build in a run before
+        n.done = true;
+        for (const KeptRecipe& k : s.recipes) {
+            if (k.code == code) recipes.push_back(k);
+        }
+    }
+    LARGE_INTEGER start, now, freq;
+    QueryPerformanceCounter(&start);
+    for (const KeptRecipe& k : recipes) {
+        Fresh f;
+        if (!RecipeHlsl(k.body.data(), k.body.size(), f.src, f.vertex)) continue;
+        uint64_t hash = SourceHash(f.src, "main", Profile(code, f.vertex));
+        if (hash == k.hash) continue;
+        n.moved[k.hash] = hash;
+        std::vector<uint8_t> recipe(k.body.begin(), k.body.end());
+        KeepRecipe(code, hash, recipe);
+        n.fresh.try_emplace(hash, std::move(f));
+    }
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    LOGR("shaders: %zu of %zu draw shaders changed with this build (%.0f ms)", n.fresh.size(), recipes.size(),
+         double(now.QuadPart - start.QuadPart) * 1000.0 / double(freq.QuadPart));
+}
+
+uint64_t Renewed(Code code, uint64_t hash) {
+    std::lock_guard r(g_renew_lock);
+    const Renewal& n = g_renewal[code == Code::Spirv];
+    auto it = n.moved.find(hash);
+    return it == n.moved.end() ? hash : it->second;
+}
+
+ComPtr<ID3DBlob> Make(Code code, uint64_t hash) {
+    if (ComPtr<ID3DBlob> kept = Find(code, hash)) return kept;
+    const Fresh* f = nullptr;
+    {
+        std::lock_guard r(g_renew_lock);
+        const Renewal& n = g_renewal[code == Code::Spirv];
+        auto it = n.fresh.find(hash);
+        if (it != n.fresh.end()) f = &it->second;  // the map stays as it is once renewed
+    }
+    if (!f) return nullptr;
+    ComPtr<ID3DBlob> blob = CompileNow(code, f->src, "main", Profile(code, f->vertex));
+    if (blob) Keep(code, hash, blob.Get());
+    return blob;
+}
+
+namespace {
+
+std::mutex g_warm_lock;
+std::condition_variable g_warm_done;
+bool g_warming = false;
+bool g_warm_started[2] = {};  // by code: a renderer started after another warms its own
+
+// as the renderers' Compile hashes it: the source, then the entry and its profile
+uint64_t SourceHash(const std::string& src, const char* entry, const char* profile) {
+    uint64_t profile_seed = Hash(profile, std::strlen(profile));
+    uint64_t entry_seed = Hash(entry, std::strlen(entry), profile_seed);
+    return Hash(src.data(), src.size(), entry_seed);
+}
+
+void WarmAll(bool spirv) {
+    // every entry AoHlsl has; one a source lacks fails and is passed over
+    static const char* const kVertex[] = {"vs", "particle_vs"};
+    std::vector<const char*> pixel(std::begin(kAoEntries), std::end(kAoEntries));
+    pixel.insert(pixel.end(), std::begin(kSurfaceEntries), std::end(kSurfaceEntries));
+    for (const char* e : {"depths", "occlusion_blur", "occlusion_apply", "beneath", "ice_found"}) pixel.push_back(e);
+    Code code = spirv ? Code::Spirv : Code::Dxbc;
+    LARGE_INTEGER start, now, freq;
+    QueryPerformanceCounter(&start);
+    struct Job {
+        const std::string* src;
+        const char* entry;
+        bool vertex;
+    };
+    std::vector<Job> jobs;
+    for (bool ms : {false, true}) {
+        for (const char* e : kVertex) jobs.push_back({&AoHlsl(ms), e, true});
+        for (const char* e : pixel) jobs.push_back({&AoHlsl(ms), e, false});
+    }
+    // and the passes over the whole frame that a level's first picture needs: the motion, TAA, CAS, SMAA, bloom,
+    // the blits, the depth's copy and HDR's output, a second's compiling in its first frame otherwise
+    static const std::string motion = kMotionHlsl, taa = kTaaHlsl, cas = CasHlsl(), bloom = kBloomHlsl,
+                             blit = kBlitHlsl, depth = kDepthHlsl, hdr = kHdrHlsl,
+                             smaa = std::string(kSmaaConfig) + kSmaaHlsl + kSmaaPasses;
+    for (const std::string* s : {&motion, &taa, &cas, &bloom, &blit, &depth, &hdr}) jobs.push_back({s, "vs", true});
+    for (auto [s, e] : {std::pair{&motion, "motion"}, {&taa, "taa"}, {&cas, "cas"}, {&bloom, "bright"}, {&bloom, "down"},
+                        {&bloom, "up"}, {&bloom, "glow"}, {&blit, "psmain"}, {&depth, "psmain"}, {&hdr, "hdr10"}}) {
+        jobs.push_back({s, e, false});
+    }
+    for (const char* e : {"vs_edges", "vs_weights", "vs_blend"}) jobs.push_back({&smaa, e, true});
+    for (const char* e : {"smaa_edges", "smaa_weights", "smaa_blend"}) jobs.push_back({&smaa, e, false});
+    // and the draw shaders of the runs before whose HLSL this build changed
+    Renew(code, Renewing::Shaders);
+    std::vector<uint64_t> fresh;
+    {
+        std::lock_guard r(g_renew_lock);
+        for (const auto& [hash, f] : g_renewal[spirv].fresh) fresh.push_back(hash);
+    }
+    std::atomic<size_t> next{0};
+    std::atomic<uint32_t> made{0}, remade{0};
+    auto work = [&] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        for (size_t i; (i = next++) < jobs.size() + fresh.size();) {
+            if (i >= jobs.size()) {
+                uint64_t hash = fresh[i - jobs.size()];
+                if (!Find(code, hash) && Make(code, hash)) remade++;
+                continue;
+            }
+            const Job& j = jobs[i];
+            const char* profile = spirv ? (j.vertex ? "vs_6_0" : "ps_6_0") : (j.vertex ? "vs_5_0" : "ps_5_0");
+            uint64_t hash = SourceHash(*j.src, j.entry, profile);
+            if (Find(code, hash)) continue;
+            ComPtr<ID3DBlob> blob;
+            if (spirv) {
+                std::string errors;
+                blob = CompileSpirv(*j.src, j.entry, profile, errors);
+            } else {
+                ComPtr<ID3DBlob> err;
+                if (FAILED(D3DCompile(j.src->data(), j.src->size(), nullptr, nullptr, nullptr, j.entry, profile,
+                                      D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &blob, &err))) blob = nullptr;
+            }
+            if (!blob) continue;
+            Keep(code, hash, blob.Get());
+            made++;
+        }
+    };
+    // a few at once, half the cores at most: the game goes on loading beside them
+    uint32_t threads = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
+    std::vector<std::thread> pool;
+    for (uint32_t i = 1; i < threads; i++) pool.emplace_back(work);
+    work();
+    for (std::thread& t : pool) t.join();
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    if (remade) LOGR("shaders: %u draw shaders changed by this build made ahead", remade.load());
+    MarkRenewed(code, Renewing::Shaders);  // all of them: the next start needn't look again
+    if (made) LOGR("shaders: %u effect and pass shaders made ahead in %.0f ms", made.load(), double(now.QuadPart - start.QuadPart) * 1000.0 / double(freq.QuadPart));
+}
+
+}  // namespace
+
+void Warm(bool spirv) {
+    {
+        std::lock_guard l(g_warm_lock);
+        if (g_warm_started[spirv] || g_warming) return;
+        g_warm_started[spirv] = g_warming = true;
+    }
+    AoHlsl(false), AoHlsl(true);  // made here, not on two threads at once
+    std::thread([spirv] {
+        WarmAll(spirv);
+        std::lock_guard l(g_warm_lock);
+        g_warming = false;
+        g_warm_done.notify_all();
+    }).detach();
+}
+
+void Warmed() {
+    std::unique_lock l(g_warm_lock);
+    if (!g_warming) return;
+    LOGR("shaders: a level waits for the effect shaders");
+    g_warm_done.wait(l, [] { return !g_warming; });
 }
 
 }  // namespace gpu::store

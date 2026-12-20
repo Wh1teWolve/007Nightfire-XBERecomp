@@ -32,13 +32,17 @@
 #include "core/log.h"
 #include "game/bones.h"
 #include "game/gun_game.h"
+#include "game/knife_rush.h"
+#include "game/round_modes.h"
+#include "game/knife.h"
+#include "game/loadouts.h"
 #include "game/match_stats.h"
 #include "game/pc_content.h"
 #include "game/pc_fighters.h"
 #include "game/pc_guns.h"
 #include "game/pc_maps.h"
 #include "game/scoreboard.h"
-#include "game/tight_movement.h"
+#include "game/weapon_fixes.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
 
@@ -163,11 +167,8 @@ uint8_t InHand(uint32_t object) {
 // ---- who plays ----
 
 std::string PlayerName() {
-    constexpr uint32_t kFirst = 2, kNone = 0x3E7;
-    const char* codename = &G<char>(kCodename);
-    if (R32(kCodenameLoaded) >= kFirst && R32(kCodenameLoaded) < kNone && *codename)
-        return {codename, strnlen(codename, kNameSize - 1)};
-    return "Bond";  // never the Windows user's, which can be a full name
+    std::string codename = game::Codename();
+    return codename.empty() ? "Bond" : codename;  // never the Windows user's, which can be a full name
 }
 
 std::string CharacterName(X86Context& ctx, uint32_t character) {
@@ -199,6 +200,29 @@ std::vector<lan::Player> OwnPlayers(X86Context& ctx) {
         all.push_back(p);
     }
     return all;
+}
+
+// a guest's: the host put one of its players on the other team. Taken on as the host's list changes it, so that one the
+// guest chose itself is not undone before the host has heard of it.
+void TakeHostTeams() {
+    static std::map<uint8_t, uint8_t> listed;  // our players' teams as the host last listed them
+    if (!lan::Guest()) return listed.clear();
+    std::vector<lan::Player> players = lan::Players();
+    uint8_t local = 0;
+    for (uint32_t i = 0; i < kFirstBot; i++) {
+        uint32_t record = kJoined + i * kJoinSize;
+        if (!G<uint8_t>(record)) continue;
+        auto p = std::ranges::find_if(players, [&](const lan::Player& o) { return lan::Key(o) == lan::Key(lan::Me(), local); });
+        local++;
+        if (p == players.end()) continue;
+        auto [seen, fresh] = listed.try_emplace(p->local, p->team);
+        if (fresh || seen->second == p->team) continue;
+        seen->second = p->team;
+        if ((R32(record + kJoinTeam) != 0) != (p->team == 1)) {
+            LOGR("lan: the host put us on team %u", p->team);
+            W32(record + kJoinTeam, p->team == 1);
+        }
+    }
 }
 
 // a bot's record for each, the host's own with the skills it was given
@@ -344,6 +368,10 @@ void SendHits(uint32_t object, int slot) {
         hit.kind = lan::Kind::Hit;
         if (!Puppet(by) && WhoIs(by, hit.by_peer, hit.by_local) && WhoIs(slot, hit.victim_peer, hit.victim_local)) {
             hit.weapon = WeaponOf(R32(data + kRoundRecord));
+            if (game::KnifeRound(round)) {  // made as the fists' round
+                hit.weapon = uint16_t(game::kKnifeRecord);
+                G<float>(node + kDamage) = game::kKnifeKills;
+            }
             std::memcpy(hit.data, &G<uint8_t>(node + kDamage), kHitSize);
             lan::Send(hit);
         }
@@ -701,7 +729,8 @@ void EndMatch() {
 // little: the host's count goes for all.
 void ShareScores() {
     constexpr uint32_t kTeamScores = 0x262918, kArena = 1, kTeamArena = 0x20000002;
-    if ((R32(kMode) == kArena && !game::GunGame()) || R32(kMode) == kTeamArena) return;  // deaths are told one by one
+    const bool rounds = game::RoundModeOn();  // their points for a round, and the rounds themselves, are the host's
+    if (!rounds && ((R32(kMode) == kArena && !game::GunGame()) || R32(kMode) == kTeamArena)) return;  // deaths are told one by one
     lan::Scores scores{};
     if (!lan::Hosting() && !lan::HostScores(scores)) return;
     auto share = [](uint32_t here, float& hosts) {
@@ -712,6 +741,32 @@ void ShareScores() {
     const std::vector<lan::Player> players = lan::LastMatch().players;
     for (size_t i = 0; i < std::min(players.size(), std::size(scores.player)); i++)
         if (int slot = SlotOf(players[i].peer, players[i].local); slot >= 0) share(ScoreOf(slot) + kScore, scores.player[i]);
+    if (rounds) {  // the slots by the players' order, which is everyone's
+        const size_t count = std::min(players.size(), size_t(32));
+        game::RoundShare share = lan::Hosting() ? game::HostRoundShare() : game::RoundShare{};
+        if (lan::Hosting()) {
+            scores.round = share.round;
+            scores.phase = share.phase;
+            scores.why = share.why;
+            scores.why_player = lan::kNobody;
+        } else {
+            share = {scores.round, scores.phase, scores.why, -1, {}, {}};
+        }
+        for (size_t i = 0; i < count; i++) {
+            int slot = SlotOf(players[i].peer, players[i].local);
+            if (slot < 0) continue;
+            if (lan::Hosting()) {
+                scores.infected |= uint32_t(share.infected[size_t(slot)]) << i;
+                scores.out |= uint32_t(share.out[size_t(slot)]) << i;
+                if (share.why_slot == slot) scores.why_player = uint8_t(i);
+            } else {
+                share.infected[size_t(slot)] = scores.infected >> i & 1;
+                share.out[size_t(slot)] = scores.out >> i & 1;
+                if (scores.why_player == i) share.why_slot = int8_t(slot);
+            }
+        }
+        if (!lan::Hosting()) game::TakeRoundShare(share);
+    }
     if (lan::Hosting()) lan::SetScores(scores);
 }
 
@@ -761,12 +816,25 @@ bool SoundOptions(const uint8_t (&options)[lan::kOptionsSize]) {
 void LeaveSession() {
     if (g_on) EndMatch();
     Unlock(false);
-    game::SetTightMovement(std::nullopt);
     game::SetMatchRadar(std::nullopt);
     game::SetMatchAutoSwitch(std::nullopt);
+    game::SetMatchLoadoutRules(std::nullopt);
 }
 
 }  // namespace
+
+void game::SetLanTeam(uint8_t local, uint8_t team) {
+    if (local >= kFirstBot) {
+        uint32_t i = local - kFirstBot;
+        if (i < std::min<uint32_t>(G<uint8_t>(kSetupCount), kMostBots)) G<uint8_t>(kBotRecords + i * kBotSize + kBotTeam) = team == 1;
+        return;
+    }
+    uint8_t n = 0;
+    for (uint32_t i = 0; i < kFirstBot; i++) {
+        uint32_t record = kJoined + i * kJoinSize;
+        if (G<uint8_t>(record) && n++ == local) return W32(record + kJoinTeam, team == 1);
+    }
+}
 
 bool game::LanMatchOn() { return g_on; }
 bool game::LanPuppet(uint32_t object) { return g_playing && Puppet(SlotOf(object)); }
@@ -821,11 +889,19 @@ lan::Rules game::LanRules() {
     std::memcpy(rules.options, &G<uint8_t>(kOptions), sizeof rules.options);
     rules.pc_map = PcMapNumber();
     rules.weapon_set = MatchWeaponSet();
-    rules.tight_movement = Opt().tight_movement;
     rules.radar = MatchRadar();
     rules.auto_switch = OwnMatchAutoSwitch();
     rules.gun_game = GunGame();
+    rules.round_mode = uint32_t(RoundModeOn() ? ChosenRoundMode() : RoundMode::None);
     rules.pc_content = PcContent();
+    LoadoutRules loadouts = OwnLoadoutRules();
+    rules.map_weapons = loadouts.map_weapons;
+    rules.loadouts_on = loadouts.on;
+    rules.loadout_count = uint32_t(std::min(loadouts.loadouts.size(), kMostLoadouts));
+    for (size_t i = 0; i < rules.loadout_count; i++) {
+        rules.loadouts[i * 2] = loadouts.loadouts[i].first;
+        rules.loadouts[i * 2 + 1] = loadouts.loadouts[i].second;
+    }
     return rules;
 }
 
@@ -833,15 +909,21 @@ bool game::TakeLanRules(const lan::Rules& rules) {
     if (!SoundOptions(rules.options)) return false;
     for (uint32_t weapon : rules.weapons)
         if (weapon > kLastWeapon && weapon - kPcGun >= kPcGuns) return false;
+    for (uint32_t weapon : rules.loadouts)
+        if (weapon > kLastWeapon && weapon - kPcGun >= kPcGuns) return false;
+    if (rules.loadout_count < 1 || rules.loadout_count > kMostLoadouts) return false;
     uint32_t humans = R32(kHumans), bots = R32(kBots);
     std::memcpy(&G<uint8_t>(kOptions), rules.options, sizeof rules.options);
     W32(kHumans, humans);
     W32(kBots, bots);
     SetMatchWeaponSet(rules.weapon_set);
-    SetTightMovement(rules.tight_movement != 0);
     SetMatchRadar(rules.radar != 0);
     SetMatchAutoSwitch(rules.auto_switch != 0);
     SetGunGame(rules.gun_game != 0);
+    SetRoundMode(rules.round_mode <= uint32_t(RoundMode::Chamber) ? RoundMode(rules.round_mode) : RoundMode::None);
+    LoadoutRules loadouts{rules.loadouts_on != 0, rules.map_weapons != 0, {}};
+    for (size_t i = 0; i < rules.loadout_count; i++) loadouts.loadouts.push_back({rules.loadouts[i * 2], rules.loadouts[i * 2 + 1]});
+    if (!lan::Hosting()) SetMatchLoadoutRules(loadouts);  // the host's own stay as its page has them
     return SetPcMapNumber(rules.pc_map);
 }
 
@@ -871,6 +953,72 @@ void game::SetUpLanMatch(const lan::Match& match) {
     LOGR("lan: match %u, %zu besides our own", match.number, next);
 }
 
+// The codename as the main menu and the Codename page have it loaded. The multiplayer pages load a profile of their own
+// into the same place (0x880A0: Default, or Player and a number), so it is taken only while those two pages show.
+// In 0x17D550: 0 New Codename, 1 Default, from 2 the saved ones (the game's own names come from 0x17D558 from 2 as well).
+static std::string g_own_codename;
+namespace game {
+// common/achievements.h's, whose names meet this file's
+std::string LastCodename();
+void NoteCodename(const std::string& name);
+}
+
+std::string game::Codename() {
+    // 0 New Codename, 1 Default, then the saved codenames; kNone for none
+    constexpr uint32_t kDefault = 1, kFirstSaved = 2, kNone = 0x3E7;
+    constexpr uint32_t kRecord = 0x25F1D0, kRecordPage = 0x1BC, kPageId = 0x18;
+    constexpr uint32_t kMainMenu = 0x40000002, kCodenamePage = 0x4000001D, kCodenameList = 0x40000025, kDifficulty = 0x40000023;
+    constexpr uint32_t kJoinGame = 0x40000019;
+    uint32_t page = R32(kRecord + kRecordPage);
+    uint32_t id = page ? R32(page + kPageId) : 0;
+    bool menus = R32(kLevel) == kMenusLevel;
+    uint32_t slot = R32(kCodenameLoaded);
+    const char* loaded = &G<char>(kCodename);
+    bool saved = slot >= kFirstSaved && slot < kNone && *loaded;
+    std::string name = saved ? std::string(loaded, strnlen(loaded, kNameSize - 1)) : std::string();
+    // Player 1's box on the Join Game page loads the profile it shows: one of their own saved codenames is theirs
+    // there, Default or New none, which leaves them the codename picked before.
+    static std::string box;
+    if (menus && id == kJoinGame) box = name;
+    // A codename picked from the list goes on to the difficulty, so it is taken there as well. Default is none: the
+    // game's own name, "Player 1", stays. The main menu has the profile last loaded, which after a match is the one the
+    // multiplayer pages loaded, Default for a box left on it, so there it counts only until a match is played and
+    // again once a codename is picked on those pages.
+    static bool played = false, none = false;
+    constexpr uint32_t kMultiplayer = 0x260018;
+    if (R32(kMultiplayer) && R32(kLevel) && !menus) played = true;
+    bool pick_page = id == kCodenamePage || id == kCodenameList || id == kDifficulty;
+    if (menus && pick_page) played = false, box.clear();
+    bool own_page = pick_page || (id == kMainMenu && !played);
+    if (menus && own_page && saved) {
+        g_own_codename = name;
+        none = false;
+        game::NoteCodename(g_own_codename);
+    }
+    if (menus && own_page && slot == kDefault) none = true;
+    if (!box.empty()) return box;
+    if (none) return {};
+    // none picked yet this session: the one picked last, as the game itself loads none before
+    if (g_own_codename.empty()) g_own_codename = game::LastCodename();
+    return g_own_codename;
+}
+
+// The first of this PC's people is the one the codename is loaded for. With none it is the game's own "Player 1", in
+// the game's language: the game names them so before its texts are loaded, "(null) 1", and a codename put there
+// before stays.
+void game::NameFirstPlayer(X86Context& ctx) {
+    constexpr uint32_t kStringText = 0x6D460, kPlayer = 0x1C3;  // (string id, 0, 0): its text
+    std::string name = Codename();
+    if (name.empty()) {
+        uint32_t text = 0;
+        Aside(ctx, [&] { text = kernel::CallGuest(ctx, kStringText, {kPlayer, 0, 0}); });
+        if (!text || !G<char>(text)) return;
+        name = std::string(&G<char>(text), strnlen(&G<char>(text), kNameSize - 3)) + " 1";
+    }
+    const char* first = &G<char>(kNames);
+    if (name != std::string(first, strnlen(first, kNameSize))) SetName(0, name.c_str());
+}
+
 void game::LanFrame(X86Context& ctx) {
     chat::Frame(input::KeyboardPlayer());
     static bool was_on = false;
@@ -885,9 +1033,10 @@ void game::LanFrame(X86Context& ctx) {
     if (g_playing) {
         TellDeaths();
         KeepClock();
-        if (!R32(kMatchStep) || GunGame()) ShareScores();  // its winner's last point ends it
+        if (!R32(kMatchStep) || GunGame() || RoundModeOn()) ShareScores();  // its winner's last point ends it; the last round
     } else if (!g_on && menus) {
         KeepToPcContent();
+        TakeHostTeams();
         lan::SetPlayers(OwnPlayers(ctx));
         if (lan::Hosting()) lan::SetRules(LanRules(), MapName(ctx));
     }
@@ -939,7 +1088,10 @@ X86_FUNC(sub_00031530) {
     uint32_t object = R32(ctx.esp + 4);
     int slot = g_playing ? SlotOf(object) : -1;
     if (Puppet(slot)) return MovePuppet(ctx, object, slot, __imp__sub_00031530, base);
+    game::KnifeRush(ctx, object);    // it runs at its enemy
     __imp__sub_00031530(ctx, base);
+    game::KnifeBot(ctx, object);     // a knife's strike, as it would not make one
+    game::KnifeLunged(ctx, object);  // a lunge carries it on
     if (slot >= kFirstBot) Aside(ctx, [&] { HurtBot(ctx, object, slot); });
 }
 
@@ -958,6 +1110,7 @@ X86_EXTERN_FUNC(__imp__sub_000341C0);
 X86_FUNC(sub_000341C0) {
     uint32_t pair = R32(ctx.esp + 0x1C);
     if (!g_own_posture && g_playing && pair && game::LanPuppet(R32(pair))) return kernel::Return(ctx, 0, 0);
+    if (pair) W32(ctx.esp + 4, game::KnifeRushPosture(R32(pair), R32(ctx.esp + 4)));  // one with the knife runs
     __imp__sub_000341C0(ctx, base);
 }
 

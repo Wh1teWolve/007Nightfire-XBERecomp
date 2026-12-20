@@ -421,6 +421,32 @@ constexpr uint32_t kPale = 0xFFCDD8E4;             // the submarine's aiming rin
 
 }  // namespace
 
+// The health ring's picture has a soft edge: a thin sharp one is drawn round it, in the colour the game gives the ring
+// for what is left of the vehicle (0xD81D0 picks it the same way), faded with it.
+void driving::DrawHealthRim(X86Context& ctx) {
+    constexpr uint32_t kHealth = 0x49C, kMost = 0x4A0;     // the player's, floats
+    constexpr uint32_t kColours = 0x23F4B4;                // ARGB: the least left, some, much
+    constexpr uint32_t kSome = 0x18A4C0, kMuch = 0x189EB0;  // floats, of what is left over the most
+    constexpr uint32_t kNone = 0x189DEC;
+    constexpr uint32_t kSteady = 0x431, kShowing = 0x2D0, kFading = 0x2D4, kFadeLength = 0x19FE9C;  // the HUD's
+    constexpr Point kAt = {217.5f, 886};
+    constexpr float kRadius = 95.5f, kWidth = 2.6f, kLighter = 1.15f, kOpaque = 0.88f;
+    uint32_t hud = R32(kHud), player = R32(kPlayer);
+    if (!hud || !player || !Shown(ctx)) return;
+    float most = G<float>(player + kMost), none = G<float>(kNone);
+    float part = most > 0 ? G<float>(player + kHealth) / most : 0;
+    float fade = 1;
+    if (!G<uint8_t>(hud + kSteady) && !(G<float>(hud + kShowing) > none))
+        fade = G<float>(hud + kFading) <= none ? 0 : G<float>(hud + kFading) / G<float>(kFadeLength);
+    if (fade <= 0) return;
+    uint32_t pick = part > G<float>(kMuch) ? 2 : part > G<float>(kSome) ? 1 : 0;
+    uint32_t colour = R32(kColours + pick * 4);
+    auto lit = [&](int shift) { return uint32_t(std::min(255.0f, float((colour >> shift) & 0xFF) * kLighter)) << shift; };
+    float alpha = float(colour >> 24) * kOpaque * std::min(fade, 1.0f);
+    Pen pen(ctx, kLeft);
+    pen.Arc(kAt, kRadius, 0, 360, kWidth, uint32_t(std::lround(alpha)) << 24 | lit(16) | lit(8) | lit(0));
+}
+
 void driving::DrawSpeed(X86Context& ctx) {
     if (!game::Opt().speedometer || !Shown(ctx) || G<uint8_t>(R32(kPlayer) + kPlayerInTurret)) return;
     uint32_t vehicle = PlayerVehicle();
@@ -664,6 +690,7 @@ void driving::WatchCrashes(X86Context& ctx) {
     using Clock = std::chrono::steady_clock;
     constexpr uint32_t kMission = 0x244084;  // its name
     constexpr const char* kInAston[] = {"paris_mis01", "snow2a_mis4"};
+    constexpr uint32_t kParisLevel = 0x09000001, kAlpsLevel = 0x09000006;  // Paris Prelude, Enemies Vanquished
     constexpr uint32_t kCheats = 0x244530, kSuv = 0x100;
     constexpr float kHard = 8;                            // meters a second, lost or turned aside
     constexpr float kWithin = 0.12f;                      // seconds
@@ -702,6 +729,7 @@ void driving::WatchCrashes(X86Context& ctx) {
     seen.clear();
     LOGR("crash: %.0f meters a second to %.0f", Length(before), Length(after));
     game::CountTowards("furious_q");
+    game::CountCrash(std::strcmp(mission, kInAston[0]) ? kAlpsLevel : kParisLevel);
 }
 
 void driving::DrawUnlockNotice(X86Context& ctx) {

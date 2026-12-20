@@ -48,6 +48,19 @@ struct Letter {
     std::vector<float> ink;
 };
 
+constexpr char kCyr = char(0xC0);  // А, as one byte
+
+// Russian written as one byte a letter, for the letters below: А to Я as Windows-1251 has them
+std::string Ru(const char* utf8) {
+    std::string out;
+    for (const uint8_t* p = reinterpret_cast<const uint8_t*>(utf8); *p; p++) {
+        uint32_t code = *p;
+        if ((code & 0xE0) == 0xC0 && p[1]) code = (code & 0x1F) << 6 | (*++p & 0x3F);
+        out += code >= 0x410 && code < 0x430 ? char(0xC0 + (code - 0x410)) : char(code);
+    }
+    return out;
+}
+
 // the signs a program has and the buttons' letters do not, in a box of 4 by 6
 struct Extra {
     char c;
@@ -61,7 +74,31 @@ std::vector<Segment> Strokes(char c, float cx, float cy, float height) {
         {'>', {{{0.8f, 1}, {3.2f, 3}}, {{3.2f, 3}, {0.8f, 5}}}},
         {'(', {{{2.8f, 0}, {1.6f, 1.6f}}, {{1.6f, 1.6f}, {1.6f, 4.4f}}, {{1.6f, 4.4f}, {2.8f, 6}}}},
         {')', {{{1.2f, 0}, {2.4f, 1.6f}}, {{2.4f, 1.6f}, {2.4f, 4.4f}}, {{2.4f, 4.4f}, {1.2f, 6}}}},
+        // the Russian letters that Latin ones do not look like (Ru)
+        {kCyr + 1, {{{4, 0}, {0, 0}}, {{0, 0}, {0, 6}}, {{0, 6}, {3, 6}}, {{3, 6}, {4, 5}}, {{4, 5}, {4, 3.8f}},
+                    {{4, 3.8f}, {3, 2.8f}}, {{3, 2.8f}, {0, 2.8f}}}},                                                // Б
+        {kCyr + 3, {{{0, 6}, {0, 0}}, {{0, 0}, {4, 0}}}},                                                       // Г
+        {kCyr + 4, {{{1, 0}, {3.4f, 0}}, {{1, 0}, {0.5f, 4.8f}}, {{3.4f, 0}, {3.4f, 4.8f}}, {{-0.2f, 4.8f}, {4.2f, 4.8f}},
+                    {{-0.2f, 4.8f}, {-0.2f, 6}}, {{4.2f, 4.8f}, {4.2f, 6}}}},                                    // Д
+        {kCyr + 7, {{{0, 0.8f}, {0.8f, 0}}, {{0.8f, 0}, {3.2f, 0}}, {{3.2f, 0}, {4, 0.8f}}, {{4, 0.8f}, {4, 2.2f}},
+                    {{4, 2.2f}, {3.2f, 3}}, {{3.2f, 3}, {1.4f, 3}}, {{3.2f, 3}, {4, 3.8f}}, {{4, 3.8f}, {4, 5.2f}},
+                    {{4, 5.2f}, {3.2f, 6}}, {{3.2f, 6}, {0.8f, 6}}, {{0.8f, 6}, {0, 5.2f}}}},                       // З
+        {kCyr + 8, {{{0, 0}, {0, 6}}, {{0, 6}, {4, 0}}, {{4, 0}, {4, 6}}}},                                       // И
+        {kCyr + 11, {{{0, 6}, {0.9f, 5.2f}}, {{0.9f, 5.2f}, {1.4f, 0}}, {{1.4f, 0}, {4, 0}}, {{4, 0}, {4, 6}}}},  // Л
+        {kCyr + 15, {{{0, 6}, {0, 0}}, {{0, 0}, {4, 0}}, {{4, 0}, {4, 6}}}},                                      // П
+        {kCyr + 23, {{{0, 0}, {0, 2.4f}}, {{0, 2.4f}, {0.8f, 3.2f}}, {{0.8f, 3.2f}, {4, 3.2f}}, {{4, 0}, {4, 6}}}},  // Ч
+        {kCyr + 24, {{{0, 0}, {0, 6}}, {{2, 0}, {2, 6}}, {{4, 0}, {4, 6}}, {{0, 6}, {4, 6}}}},                    // Ш
+        {kCyr + 27, {{{0, 0}, {0, 6}}, {{0, 6}, {2, 6}}, {{2, 6}, {2.8f, 5.2f}}, {{2.8f, 5.2f}, {2.8f, 3.7f}},
+                     {{2.8f, 3.7f}, {2, 2.9f}}, {{2, 2.9f}, {0, 2.9f}}, {{4, 0}, {4, 6}}}},                              // Ы
+        {kCyr + 28, {{{0, 0}, {0, 6}}, {{0, 6}, {3, 6}}, {{3, 6}, {4, 5}}, {{4, 5}, {4, 3.8f}}, {{4, 3.8f}, {3, 2.8f}},
+                     {{3, 2.8f}, {0, 2.8f}}}},                                                                    // Ь
+        {kCyr + 30, {{{0, 0}, {0, 6}}, {{0, 3}, {1.4f, 3}}, {{2.2f, 0}, {3.2f, 0}}, {{3.2f, 0}, {4, 1}}, {{4, 1}, {4, 5}},
+                     {{4, 5}, {3.2f, 6}}, {{3.2f, 6}, {2.2f, 6}}, {{2.2f, 6}, {1.4f, 5}}, {{1.4f, 5}, {1.4f, 1}},
+                     {{1.4f, 1}, {2.2f, 0}}}},                                                                    // Ю
     };
+    // and those that do
+    static constexpr char kLatin[32] = {'A', 0, 'B', 0, 0, 'E', 0, 0, 0, 0, 'K', 0, 'M', 'H', 'O', 0, 'P', 'C', 'T', 'Y', 0, 'X', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // А to Я
+    if (uint8_t(c) >= uint8_t(kCyr) && kLatin[uint8_t(c) - uint8_t(kCyr)]) c = kLatin[uint8_t(c) - uint8_t(kCyr)];
     for (const Extra& e : extras) {
         if (e.c != c) continue;
         std::vector<Segment> out;
@@ -248,14 +285,15 @@ struct Glitch {
     float noise = 0;
 };
 
-Image Finish(const Screen& s, double time, float pace, Glitch g = {}) {
-    Image out{kSide, kSide, std::vector<uint32_t>(size_t(kSide) * kSide)};
-    constexpr float kRows = float(kSide);
+// drawn wide, it is stretched to the texture's sides
+Image Finish(const Screen& s, double time, float pace, Glitch g = {}, uint32_t wide = kSide, uint32_t tall = kSide) {
+    Image out{wide, tall, std::vector<uint32_t>(size_t(wide) * tall)};
+    const float kRows = float(tall);
     uint32_t tick = uint32_t(time * 24);
     float band = Turns(time, pace) * kRows * 1.4f - kRows * 0.2f;
-    for (int y = 0; y < int(kSide); y++) {
-        float from = (float(y) + 0.5f) * kTall / kRows - 0.5f;
-        int y0 = std::clamp(int(from), 0, kH - 1), y1 = std::min(y0 + 1, kH - 1);
+    for (int y = 0; y < int(tall); y++) {
+        float from = (float(y) + 0.5f) * float(s.h) / kRows - 0.5f;
+        int y0 = std::clamp(int(from), 0, s.h - 1), y1 = std::min(y0 + 1, s.h - 1);
         float fy = Clamp(from - float(y0));
         int shift = 0, split = 0;
         if (g.tear > 0 || g.split > 0) {
@@ -266,19 +304,19 @@ Image Finish(const Screen& s, double time, float pace, Glitch g = {}) {
         float near = Clamp(1 - std::fabs(float(y) - band) / 46);
         float gain = (0.955f + 0.045f * std::cos(float(y) * kTurn / 4)) * (1 + 0.10f * near * near);
         auto mix = [&](float Light::* part, int x) {
-            x = std::clamp(x, 0, kW - 1);
-            return s.px[size_t(y0) * kW + x].*part * (1 - fy) + s.px[size_t(y1) * kW + x].*part * fy;
+            x = std::clamp(x, 0, s.w - 1);
+            return s.px[size_t(y0) * s.w + x].*part * (1 - fy) + s.px[size_t(y1) * s.w + x].*part * fy;
         };
-        for (int x = 0; x < int(kSide); x++) {
+        for (int x = 0; x < int(wide); x++) {
             Light p{mix(&Light::r, x + shift + split), mix(&Light::g, x + shift), mix(&Light::b, x + shift - split)};
             if (g.noise > 0) {
                 float n = Chance(uint32_t(x / 2) * 7919 + uint32_t(y / 2), tick) * g.noise;
                 Add(p, kWhite, n * n);
             }
-            float u = float(x) / kRows * 2 - 1, v = float(y) / kRows * 2 - 1;
+            float u = float(x) / float(wide) * 2 - 1, v = float(y) / kRows * 2 - 1;
             float k = gain * (1.0f - 0.16f * (u * u * u * u + v * v * v * v));
             auto byte = [&](float value) { return uint32_t(std::lround(255 * Clamp(value * k))); };
-            out.px[size_t(y) * kSide + x] = 0xFF000000 | byte(p.r) << 16 | byte(p.g) << 8 | byte(p.b);
+            out.px[size_t(y) * wide + x] = 0xFF000000 | byte(p.r) << 16 | byte(p.g) << 8 | byte(p.b);
         }
     }
     return out;
@@ -553,8 +591,8 @@ std::pair<float, uint32_t> Hexes(float x, float y, float size) {
 }
 
 // dark letters on a lit bar
-void Printed(Screen& s, const char* text, float x, float cy, float height, float half, Light c) {
-    float each = Step(height) + 8;
+void Printed(Screen& s, const char* text, float x, float cy, float height, float half, Light c, float gap = 8) {
+    float each = Step(height) + gap;
     for (size_t i = 0; text[i]; i++) {
         for (const Segment& l : Strokes(text[i], x + each * (float(i) + 0.5f), cy, height)) {
             for (int k = 0; k <= 8; k++) {
@@ -1022,6 +1060,325 @@ Image Target(const Scene& m) {
     Text(s, letter, 458, 376, 54, 6, Light{0.42f, 0.93f, 1.0f} * (0.8f + 0.2f * std::sin(t * 3)));
     return Finish(s, m.time, 6);
 }
+
+// ---- the bases' computers in the matches, Industrial Espionage's
+
+namespace {
+
+struct Side {
+    Light deep, dark;  // the screen's ground, from its middle out
+    Light lit;         // its bars and rings
+    Light pale;        // its writing
+    bool phoenix;
+};
+constexpr Side kPhoenixSide{{0.36f, 0.025f, 0.20f}, {0.055f, 0.004f, 0.045f}, {1.0f, 0.30f, 0.66f}, {1.0f, 0.78f, 0.90f}, true};
+constexpr Side kMi6Side{{0.03f, 0.20f, 0.50f}, {0.004f, 0.030f, 0.10f}, {0.30f, 0.68f, 1.0f}, kIce, false};
+
+// the data drive as the blueprint's pickup and its icon have it: a gold case, its top right corner cut off, a pale
+// block on its lower half and pins along its foot; size is its side
+void Drive(Screen& s, float cx, float cy, float size, float shine) {
+    float k = size / 16, x0 = cx - 7.7f * k, y0 = cy - 7.7f * k, x1 = cx + 7.7f * k, y1 = cy + 7.7f * k, cut = 3.4f * k;
+    const Pt kCase[] = {{x0, y0}, {x1 - cut, y0}, {x1, y0 + cut}, {x1, y1}, {x0, y1}};
+    Area around{x0 - 2, y0 - 2, x1 + 2, y1 + 2};
+    s.Add(around, kDeep, [&](float x, float y) { return Edge(ToPolygon(x, y, kCase, std::size(kCase)) + 1.2f); });
+    s.Add(around, kGold, [&](float x, float y) {
+        float d = ToPolygon(x, y, kCase, std::size(kCase));
+        return Edge(d + 1.2f) * Clamp(0.55f + 0.45f * (1 - (y - y0) / (y1 - y0)));
+    });
+    s.Add(around, kPale, [&](float x, float y) { return Edge(std::fabs(ToPolygon(x, y, kCase, std::size(kCase))) - 0.9f) * 0.8f; });
+    Area block{cx - 5 * k, cy + 0.6f * k, cx + 5 * k, y1 - 0.9f * k};
+    Cover(s, block, 1.2f * k, kPale * 0.95f);
+    for (int i = 0; i < 3; i++) Box(s, {block.x0 + 1.5f * k, block.y0 + (1.4f + 1.9f * float(i)) * k, block.x1 - 1.5f * k, block.y0 + (2.0f + 1.9f * float(i)) * k}, 0.4f * k, kDeep * 0.6f);
+    for (int i = 0; i < 9; i++) {
+        float x = cx - 4.4f * k + float(i) * 1.1f * k;
+        Box(s, {x, y1, x + 0.55f * k, y1 + 1.1f * k}, 0.2f * k, kDeep * 1.3f);
+    }
+    float sweep = x0 + (x1 - x0 + 40) * shine - 20;  // light passing over it
+    s.Add(around, kWhite, [&](float x, float y) {
+        float near = Clamp(1 - std::fabs(x + (y - y0) * 0.6f - sweep) / 9);
+        return near > 0 ? 0.45f * near * near * Edge(ToPolygon(x, y, kCase, std::size(kCase)) + 1.2f) : 0;
+    });
+}
+
+Image Base(const Scene& m, const Side& side, bool taken) {
+    float t = Hour(m.time);
+    Light hot = taken ? Mix(side.lit, {1.0f, 0.12f, 0.10f}, 0.55f + 0.45f * std::sin(t * 9)) : side.lit;
+    Screen s(kW, kH);
+    Fill(s, [&](float x, float y) {
+        Light c = Mix(side.deep, side.dark, std::hypot((x - 176) / kWide, (y - 236) / kTall) * 1.6f);
+        if (int(x) % 32 == 0 || int(y) % 32 == 0) Add(c, side.lit, 0.035f);
+        return c;
+    });
+    constexpr float kX = 176, kY = 238;  // the rings' middle, as the game's
+    // the rings round the drive, parts of them turning each its own way
+    for (float r : {72.0f, 104.0f, 136.0f, 160.0f}) Arc(s, kX, kY, r, 0, kTurn, 0.6f, side.lit * 0.30f);
+    for (int i = 0; i < 4; i++) {
+        float r = 72 + 32 * float(i) - (i == 3 ? 8 : 0), way = i % 2 ? -1.0f : 1.0f, speed = 0.35f + 0.18f * float(i);
+        for (int k = 0; k < 3; k++) Arc(s, kX, kY, r, way * t * speed + float(k) * kTurn / 3, 0.55f + 0.2f * float(i % 2), 1.3f, hot * 0.85f);
+    }
+    for (int i = 0; i < 48; i++) {
+        float a = float(i) * kTurn / 48, in = i % 4 ? 166.0f : 160.0f;
+        Line(s, kX + std::cos(a) * in, kY + std::sin(a) * in, kX + std::cos(a) * 172, kY + std::sin(a) * 172, 0.5f, side.lit * 0.55f);
+    }
+    // the drive in its frame, which the title's line comes down to
+    Area frame{kX - 58, kY - 58, kX + 58, kY + 58};
+    Cover(s, frame, 4, side.dark, 0.85f);
+    Frame(s, frame, 4, 1.3f, hot);
+    std::vector<Segment> corners;
+    for (float sx : {-1.0f, 1.0f}) {
+        for (float sy : {-1.0f, 1.0f}) {
+            Pt c{kX + sx * 68, kY + sy * 68};
+            corners.push_back({c, {c.x - sx * 14, c.y}});
+            corners.push_back({c, {c.x, c.y - sy * 14}});
+        }
+    }
+    Lines(s, corners, 1.4f, side.pale * 0.9f);
+    Lines(s, {{{64, 64}, {64, 120}}, {{64, 120}, {frame.x0, 120}}, {{frame.x0, 120}, {frame.x0, frame.y0}}}, 0.9f, side.lit * 0.8f);
+    if (!taken) {
+        Drive(s, kX, kY + 2 * std::sin(t * 2.2f), 84, Turns(m.time, 3.5f));
+    } else {  // where it was, and a mark that it is gone
+        bool on = std::fmod(m.time, 0.8) < 0.5;
+        std::vector<Segment> dashes;
+        for (int i = 0; i < 16; i++) {
+            float a = float(i) / 16, b = a + 0.5f / 16;
+            auto at = [&](float u) {  // round the square, from its top left corner
+                const Pt c[] = {{kX - 40, kY - 40}, {kX + 40, kY - 40}, {kX + 40, kY + 40}, {kX - 40, kY + 40}, {kX - 40, kY - 40}};
+                int e = int(u * 4);
+                float f = u * 4 - float(e);
+                return Pt{c[e].x + (c[e + 1].x - c[e].x) * f, c[e].y + (c[e + 1].y - c[e].y) * f};
+            };
+            dashes.push_back({at(a), at(std::min(b, 0.999f))});
+        }
+        Lines(s, dashes, 1.1f, side.pale * 0.7f);
+        if (on) Text(s, "!", kX, kY, 46, 4, {1.0f, 0.30f, 0.25f});
+    }
+    // its title, as the game's: dark letters on a lit bar
+    Cover(s, {26, 24, 294, 58}, 4, hot, 0.95f);
+    Printed(s, taken ? "DATA BREACH" : "DATA DOWNLOAD", 36, 41, 13, 1.3f, side.dark);
+    if (std::fmod(m.time, 1.1) < 0.7 || taken) Disc(s, 312, 41, 7, taken ? Light{1.0f, 0.2f, 0.15f} : side.pale, 8);
+    Clock(s, m, 420, 41, 15, 1.1f, side.pale);
+    // what it sends: lines too small to read, and the share sent
+    Line(s, 338, 76, 490, 76, 0.8f, side.lit * 0.7f);
+    uint32_t page = uint32_t(m.time / 5);
+    Writing(s, {344, 90, 490, 184}, 12, (side.phoenix ? 70 : 170) + page, std::min(Turns(m.time, 5) * 1.8f, 1.0f), side.pale * 0.85f);
+    Line(s, 338, 196, 490, 196, 0.8f, side.lit * 0.7f);
+    float gone = float(std::fmod(m.time * 4, 100000.0));
+    uint32_t first = uint32_t(gone);
+    for (int r = 0; r < 8; r++) {
+        uint32_t n = first + uint32_t(r);
+        float y = 212 + (float(r) - (gone - float(first))) * 13, edge = Clamp(std::min(y - 204, 304 - y) / 10);
+        if (edge <= 0) continue;
+        char hex[24];
+        std::snprintf(hex, sizeof(hex), "%04X %04X", uint32_t(Chance(n, 3) * 65535), uint32_t(Chance(n, 4) * 65535));
+        Type(s, hex, 344, y, 9.5f, 0.7f, side.pale * (0.7f * edge));
+    }
+    float share = taken ? 1 - Clamp(Turns(m.time, 2.4f) * 1.2f) : Clamp(Turns(m.time, 7) * 1.15f);
+    for (int i = 0; i < 16; i++) {
+        float x = 344 + 9.2f * float(i);
+        Box(s, {x, 322, x + 6.5f, 340}, 1, float(i) < share * 16 ? hot : side.lit * 0.2f);
+    }
+    char sent[8];
+    std::snprintf(sent, sizeof(sent), "%3d%%", int(share * 100 + 0.5f));
+    Type(s, sent, 430, 360, 15, 1.1f, side.pale);
+    // whose base it is
+    if (side.phoenix) {
+        Bird(s, 60, 372, 64, side.pale * 0.9f, 0.25f, 10);
+    } else {
+        Text(s, "MI6", 62, 372, 26, 2.4f, side.pale * 0.9f);
+    }
+    Writing(s, {104, 352, 300, 392}, 11, side.phoenix ? 901 : 907, 1, side.lit * 0.6f);
+    float jolt = taken && std::fmod(m.time, 2.3) < 0.18 ? 1.0f : 0.0f;
+    return Finish(s, m.time, 5, {18 * jolt, 4 * jolt, 0.2f * jolt});
+}
+
+}  // namespace
+
+Image PhoenixBase(const Scene& m) { return Base(m, kPhoenixSide, m.taken[0]); }
+Image Mi6Base(const Scene& m) { return Base(m, kMi6Side, m.taken[1]); }
+
+// ---- Sub Pen's own computers, in each base: a submarine's plans, and the sonar. The map's screens each show a part of
+// the game's pictures, some much enlarged, as they are, so these keep the places of all that is on those, at twice the
+// size, in each base's colours
+
+namespace {
+
+constexpr int kPenW = int(kPenWide), kPenH = int(kPenTall);
+
+void PenGround(Screen& s, const Side& side) {
+    Fill(s, [&](float x, float y) {
+        Light c = Mix(side.deep, side.dark, std::hypot((x - 190) / 512, (y - 120) / 256) * 1.5f);
+        if (int(x) % 32 == 0 || int(y) % 32 == 0) Add(c, side.lit, 0.03f);
+        return c;
+    });
+}
+
+// a submarine from its side, bow at the right: where its hull's top and foot are at x
+struct Hull {
+    float x0, x1, cy, half;
+    float Half(float x) const {
+        float u = (x - x0) / (x1 - x0);
+        if (u < 0 || u > 1) return -1;
+        if (u > 0.9f) return half * std::sqrt(Clamp(1 - std::pow((u - 0.9f) / 0.1f, 2.0f)));    // its round bow
+        if (u < 0.06f) return half * std::sqrt(Clamp(1 - std::pow((0.06f - u) / 0.06f, 2.0f)));  // its round stern
+        return half;
+    }
+    std::vector<Pt> Outline() const {
+        std::vector<Pt> p;
+        for (int i = 0; i <= 96; i++) {
+            float x = x0 + (x1 - x0) * float(i) / 96;
+            p.push_back({x, cy - std::max(Half(x), 0.0f)});
+        }
+        for (int i = 96; i >= 0; i--) {
+            float x = x0 + (x1 - x0) * float(i) / 96;
+            p.push_back({x, cy + std::max(Half(x), 0.0f)});
+        }
+        return p;
+    }
+};
+
+// The submarine's, as the game's: its plans in a frame under the title bar, notes and a wheel below them, the danger
+// word and a gauge at the foot, two rules down the right
+Image Berth(const Scene& m, const Side& side) {
+    float t = Hour(m.time);
+    Screen s(kPenW, kPenH);
+    PenGround(s, side);
+    Light lit = side.lit, pale = side.pale;
+    Cover(s, {16, 6, 244, 30}, 2, lit, 0.95f);
+    Printed(s, Ru("ПРИЧАЛ").c_str(), 28, 18, 15, 1.7f, side.dark, 3);  // berth
+    Lines(s, {{{20, 32}, {20, 208}}, {{20, 32}, {484, 32}}, {{20, 208}, {490, 208}}}, 1.7f, lit);
+    Line(s, 484, 0, 484, 256, 1.2f, lit * 0.85f);
+    Line(s, 492, 0, 492, 256, 1.9f, lit);
+    Disc(s, 36, 74, 2, lit * 0.6f, 3);
+    Disc(s, 32, 130, 2, lit * 0.6f, 3);
+
+    // the boat's plans: its hull, its bulkheads and decks, its sail and what is on it, its planes
+    Hull hull{54, 468, 95, 24};
+    std::vector<Pt> outline = hull.Outline();
+    Area around{hull.x0 - 3, hull.cy - hull.half - 3, hull.x1 + 3, hull.cy + hull.half + 3};
+    float scan = 30 + std::fmod(t * 60, 520.0f);  // a light that runs along the plans
+    s.Add(around, lit, [&](float x, float y) {
+        float in = ToPolygon(x, y, outline.data(), outline.size()), d = (x - scan) / 18;
+        return Edge(std::fabs(in) - 0.9f) + (in < 0 ? 0.10f * std::exp(-d * d) : 0.0f);
+    });
+    for (float x : {92.0f, 152.0f, 240.0f, 328.0f, 424.0f}) Line(s, x, hull.cy - hull.Half(x) + 1, x, hull.cy + hull.Half(x) - 1, 0.7f, lit * 0.7f);
+    Lines(s, {{{92, 84}, {152, 84}}, {{164, 104}, {440, 104}}, {{70, 112}, {460, 112}}}, 0.6f, lit * 0.55f);
+    Lines(s, {{{96, 74}, {126, 92}}, {{126, 92}, {150, 92}}, {{246, 104}, {296, 84}}, {{296, 84}, {312, 84}}}, 0.6f, lit * 0.6f);
+    for (float x : {168.0f, 176.0f, 244.0f, 252.0f, 368.0f, 376.0f, 384.0f}) Line(s, x, 86, x, 100, 0.6f, lit * 0.6f);
+    Area sail{328, 34, 376, 71};
+    Cover(s, sail, 1, side.dark, 0.6f);
+    Frame(s, sail, 1, 0.9f, lit);
+    Lines(s, {{{328, 48}, {376, 48}}, {{360, 34}, {376, 44}}}, 0.7f, lit * 0.8f);
+    for (float x : {344.0f, 352.0f, 360.0f}) Line(s, x, 52, x, 68, 0.6f, lit * 0.7f);
+    float scope = 2 + 4 * Ease(0.5f + 0.5f * std::sin(t * 0.4f));
+    Line(s, 196, 71, 196, 60 - scope, 0.8f, pale * 0.85f);
+    Line(s, 186, 64 - scope, 206, 64 - scope, 0.8f, pale * 0.85f);
+    Lines(s, {{{440, 112}, {454, 122}}, {{454, 122}, {440, 122}}, {{430, 116}, {448, 116}}}, 0.7f, lit * 0.8f);
+
+    // notes on it, and the helm's wheel, turning a little
+    Writing(s, {76, 146, 176, 166}, 6.5f, 41, 1, lit * 0.6f);
+    Writing(s, {76, 174, 176, 190}, 6.5f, 57, 1, lit * 0.6f);
+    constexpr float kWx = 362, kWy = 164;
+    float helm = 0.5f * std::sin(t * 0.3f);
+    Arc(s, kWx, kWy, 34, 0, kTurn, 1.4f, lit);
+    std::vector<Segment> spokes;
+    for (int i = 0; i < 4; i++) {
+        float a = helm + float(i) * kPi / 4;
+        spokes.push_back({{kWx - std::cos(a) * 40, kWy - std::sin(a) * 40}, {kWx + std::cos(a) * 40, kWy + std::sin(a) * 40}});
+    }
+    Lines(s, spokes, 0.9f, lit * 0.9f);
+    Disc(s, kWx, kWy, 5, pale * 0.9f, 6);
+    Lines(s, {{{312, kWy}, {326, kWy}}, {{398, kWy}, {414, kWy}}, {{414, kWy}, {414, kWy + 8}}}, 0.8f, lit * 0.85f);
+
+    // at the foot: danger, blinking, and a gauge of how much the pen holds
+    bool on = std::fmod(m.time, 1.2) < 0.8;
+    Type(s, Ru("ОПАСНОСТЬ"), 56, 233, 18, 1.9f, on ? pale : lit * 0.55f);  // danger
+    Lines(s, {{{210, 228}, {210, 242}}, {{210, 242}, {396, 242}}, {{396, 242}, {396, 228}}}, 0.9f, lit * 0.85f);
+    float level = 0.55f + 0.3f * std::sin(t * 0.25f);
+    Box(s, {216, 232, 216 + 174 * level, 238}, 1, lit * 0.45f);
+    return Finish(s, m.time, 5, {}, kPenW, kPenH);
+}
+
+// a warship from its side, bow at the left, as the game's has it: its hull, its decks, its bridge and mast, its guns
+const std::vector<Pt>& Warship() {
+    static const std::vector<Pt> ship = {
+        {0, -6}, {14, -6}, {15, -9}, {19, -9}, {19, -7}, {26, -7}, {27, -11}, {33, -11}, {34, -16}, {41, -16}, {42, -21},
+        {45, -21}, {45, -34}, {46.5f, -34}, {46.5f, -27}, {50, -27}, {50, -25}, {46.5f, -25}, {46.5f, -21}, {50, -21},
+        {51, -16}, {58, -16}, {59, -12}, {64, -12}, {65, -17}, {69, -17}, {70, -12}, {78, -12}, {79, -9}, {84, -9},
+        {85, -12}, {88, -12}, {88, -9}, {100, -9}, {99, -4}, {95, 0}, {8, 0}};
+    return ship;
+}
+
+// covers what is under it with a colour, where it is: its left at x, its waterline at y, size its length and tall its
+// height for that length
+void Ship(Screen& s, float x, float y, float size, float tall, Light c) {
+    std::vector<Pt> p;
+    for (const Pt& q : Warship()) p.push_back({x + q.x * size / 100, y + q.y * tall / 100});
+    for (int py = std::max(0, int(y - tall * 0.36f)); py < std::min(s.h, int(y + 3)); py++) {
+        for (int px = std::max(0, int(x - 2)); px < std::min(s.w, int(x + size + 3)); px++) {
+            float k = Edge(ToPolygon(float(px) + 0.5f, float(py) + 0.5f, p.data(), p.size()));
+            Light& l = s.px[size_t(py) * s.w + px];
+            l = Mix(l, c, k);
+        }
+    }
+}
+
+// The sonar's, as the game's: a title bar, the ship it follows on a lit plate and its numbers at the right, a rule
+// across the foot through the bearing's scale
+Image Sonar(const Scene& m, const Side& side) {
+    float t = Hour(m.time);
+    Screen s(kPenW, kPenH);
+    PenGround(s, side);
+    Light lit = side.lit, pale = side.pale;
+    Cover(s, {0, 10, 178, 28}, 2, lit, 0.95f);
+    Printed(s, Ru("ГИДРОЛОКАТОР").c_str(), 34, 19, 11, 1.2f, side.dark, 0);  // sonar
+
+    // the one it follows, riding the swell
+    constexpr Area kPlate{34, 48, 292, 158};
+    Cover(s, kPlate, 3, lit, 0.92f);
+    Cover(s, {38, 134, 288, 154}, 2, side.dark, 0.18f);
+    Ship(s, 54, 128 + 1.2f * std::sin(t * 0.9f), 212, 150, side.dark);
+    Frame(s, kPlate, 3, 0.8f, pale * 0.6f);
+
+    // its numbers
+    struct Contact {
+        float r, a, drift;
+    };
+    constexpr Contact kHeard{88, -0.9f, 0.010f};
+    float a = kHeard.a + kHeard.drift * t;
+    int bearing = int(std::lround(Wrap(a + kPi / 2) / kTurn * 360)) % 360;
+    float range = (kHeard.r + 4 * std::sin(t * 0.1f)) / 25;
+    char line[32];
+    std::snprintf(line, sizeof(line), "%s %03d", Ru("ПЕЛ").c_str(), bearing);  // bearing
+    Type(s, line, 316, 55, 12, 1.1f, pale);
+    std::snprintf(line, sizeof(line), "%s %.1f", Ru("ДИСТ").c_str(), range);  // range
+    Type(s, line, 316, 74, 12, 1.1f, pale);
+    std::snprintf(line, sizeof(line), "%s %02d", Ru("СКОР").c_str(), 12 + int(3 * std::sin(t * 0.07f)));  // speed
+    Type(s, line, 316, 93, 12, 1.1f, pale);
+    std::snprintf(line, sizeof(line), "%s %03d", Ru("КУРС").c_str(), (bearing + 180) % 360);  // course
+    Type(s, line, 316, 152, 10, 0.9f, lit * 0.8f);
+
+    // the rule, and the bearing's scale with what it hears now on it
+    Cover(s, {0, 212, 512, 216}, 1, lit, 0.55f);
+    Line(s, 0, 219, 512, 219, 0.6f, lit * 0.45f);
+    constexpr Area kScale{312, 194, 456, 236};
+    Cover(s, kScale, 1, side.dark, 0.5f);
+    Frame(s, kScale, 1, 0.9f, lit);
+    for (int i = 0; i < 9; i++) {
+        float x = 324 + 15 * float(i), half = i % 2 ? 6 : 11;
+        Line(s, x, 215 - half, x, 215 + half, 0.7f, lit * 0.8f);
+    }
+    float at = 324 + 120 * Clamp(float(bearing) / 360);
+    Line(s, at, 198, at, 232, 1.0f, pale);
+    Disc(s, at, 215, 2.5f, pale, 4);
+    return Finish(s, m.time, 5, {}, kPenW, kPenH);
+}
+
+}  // namespace
+
+Image PhoenixBerth(const Scene& m) { return Berth(m, kPhoenixSide); }
+Image Mi6Berth(const Scene& m) { return Berth(m, kMi6Side); }
+Image PhoenixSonar(const Scene& m) { return Sonar(m, kPhoenixSide); }
+Image Mi6Sonar(const Scene& m) { return Sonar(m, kMi6Side); }
 
 Image Keys(const Scene&) {
     // in the places of the game's: three columns of four keys, a dark well at their right

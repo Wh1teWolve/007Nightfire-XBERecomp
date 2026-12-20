@@ -23,6 +23,7 @@
 #include "core/log.h"
 #include "d3d/button_art.h"
 #include "d3d/icon_art.h"
+#include "d3d/mode_art.h"
 #include "d3d/menu_font.h"
 #include "d3d/menu_frame.h"
 #include "gpu/shaders.h"
@@ -364,11 +365,48 @@ uint64_t Fnv1a(std::span<const uint8_t> bytes) {
     return hash;
 }
 
-// The sheet with the health wheel, on foot. Its shaded blades stay the game's own, only its circles are drawn anew.
+// The sheet with the health wheel, on foot, and the action icons: it stays the game's own, never enlarged (his word), and
+// with no copy to wait for a flip of HD Textures shows no other picture for a moment.
+// The multiplayer screen's join box (mp_join), black: a rounded box with a line round it and a band along its top for
+// the agent's name over a see-through body, stretched over each of the four places. It is drawn again here at
+// kPictureScale, its shape as the game's has it, in the menus too.
+constexpr uint32_t kJoinWidth = 256, kJoinHeight = 128;
+bool JoinBoxSize(const TextureDesc& d) { return d.format == kA8R8G8B8 && d.width == kJoinWidth && d.height == kJoinHeight; }
+bool JoinBox(const Job& job) { return JoinBoxSize(job.d) && Fnv1a(job.bytes) == 0x5A9267C283A67D85ull; }
+
+void DrawJoinBox(uint32_t scale, Picture& p) {
+    constexpr float kRadius = 23, kBand = 22.6f;  // texels of the game's
+    // the game's line is 2 texels, but its box shows the picture short of its last texel each way, which cut its right
+    // and bottom sides to one: one line all round, as thin as those, its shape within what is shown
+    constexpr float kLine = 1.1f;
+    constexpr float kBody = 168.0f / 255;
+    const float w = kJoinWidth - 1, h = kJoinHeight - 1;
+    p = {kJoinWidth * scale, kJoinHeight * scale, std::vector<uint32_t>(size_t(kJoinWidth) * kJoinHeight * scale * scale)};
+    float px = 1.0f / float(scale);  // a texel of the copy, in the game's
+    auto in = [&](float d) { return std::clamp(d / px + 0.5f, 0.0f, 1.0f); };
+    for (uint32_t v = 0; v < p.h; v++) {
+        for (uint32_t u = 0; u < p.w; u++) {
+            float x = (float(u) + 0.5f) * px, y = (float(v) + 0.5f) * px;
+            float dx = std::abs(x - w / 2) - (w / 2 - kRadius), dy = std::abs(y - h / 2) - (h / 2 - kRadius);
+            float inside = kRadius - (std::hypot(std::max(dx, 0.0f), std::max(dy, 0.0f)) + std::min(std::max(dx, dy), 0.0f));
+            float solid = std::max(1 - in(inside - kLine), in(kBand - y));
+            float alpha = in(inside) * (kBody + (1 - kBody) * solid);
+            p.px[size_t(v) * p.w + u] = uint32_t(std::lround(alpha * 255)) << 24;
+        }
+    }
+}
+
 bool WheelSheet(const Job& job) {
     constexpr uint32_t kSide = 256;
     constexpr uint64_t kBytes = 0x9E757989A817FDEEull;
     return job.d.format == kA8R8G8B8 && job.d.width == kSide && job.d.height == kSide && Fnv1a(job.bytes) == kBytes;
+}
+
+// The multiplayer's line of health, its frame, its health and its armour, each a picture of their own of this one shape
+// (game/bar_art.h): they stay the game's own, never enlarged (his word), in a match and when single player shows it.
+bool BarPicture(const Job& job) {
+    constexpr uint32_t kDxt5 = 0x0F, kWidth = 128, kHeight = 16;
+    return job.d.format == kDxt5 && job.d.width == kWidth && job.d.height == kHeight;
 }
 
 // The sheet of the magazines' rounds, rows of them a few texels high: cut firm they turn into odd shapes, so they stay
@@ -407,179 +445,6 @@ void Keep(const Picture& p, const Part& part, uint32_t scale, Picture& out) {
             out.px[size_t(y) * out.w + x] = mixed;
         }
     }
-}
-
-// The wheel's parts, where the HUD puts them (its slot 1) and where they lie on the sheet, in pixels of 640x480.
-struct WheelPart {
-    float x, y;      // on the screen
-    uint32_t u, v;   // on the sheet
-    uint32_t w, h;
-};
-constexpr WheelPart kBlades[] = {{76, 350, 101, 59, 35, 49}, {54, 356, 96, 3, 37, 51},  {55, 383, 47, 218, 51, 38},
-                                 {67, 394, 49, 176, 47, 42}, {101, 384, 48, 125, 33, 51}, {98, 375, 47, 84, 42, 39},
-                                 {86, 353, 46, 49, 50, 30}};
-// two of them share the row at 105, where the end of one would show beside the other: it stays empty
-constexpr WheelPart kGoldBlades[] = {{76, 357, 47, 2, 29, 43},  {61, 363, 2, 173, 30, 44}, {62, 391, 1, 142, 45, 29},
-                                     {76, 395, 1, 106, 38, 33}, {107, 384, 0, 63, 23, 42}, {97, 375, 1, 30, 36, 32},
-                                     {85, 357, 1, 1, 43, 27}};
-constexpr WheelPart kGoldDisc = {82, 375, 5, 219, 32, 32};
-constexpr WheelPart kRing = {54, 349, 102, 113, 85, 86};
-constexpr float kRingShownWide = 87;  // the HUD draws it wider than it is
-// all its circles have one middle, the ring's
-constexpr float kWheelX = 97.37f, kWheelY = 392.0f;
-
-// the wheel's sheet has one more row of rounds, at its right side; the sheet is empty left of them
-constexpr Part kRounds = {215, 0, 41, 256};
-
-// draws the wheel's parts over out: the game's own texels, neither cut firm nor smoothed, inside true circles
-void DrawWheel(const Picture& p, uint32_t scale, Picture& out) {
-    // the parts are left of the bullets and the bar
-    auto wheel = [](uint32_t x, uint32_t y) { return x < 188 && (x < 184 || y >= 112); };
-    // how covered a pixel is at the outline; the golden parts reach a little further, so that no gap shows between them
-    constexpr float kCut = 0.5f, kGoldenCut = 0.35f;
-    constexpr float kSolid = 0.95f, kSlope = 0.9f;
-
-    // the colours of solid texels alone, spread out past the outline: those on it are mixed with the sheet's ground
-    size_t count = p.px.size();
-    int w = int(p.w), h = int(p.h);
-    std::vector<float> colour[3], there(count);
-    for (std::vector<float>& c : colour) c.assign(count, 0);
-    for (size_t i = 0; i < count; i++) {
-        if (float(p.px[i] >> 24) / 255 <= kSolid) continue;
-        there[i] = 1;
-        for (int c = 0; c < 3; c++) colour[c][i] = float(p.px[i] >> (8 * c) & 0xFF);
-    }
-    for (float sigma : {0.6f, 1.2f, 2.5f}) {
-        constexpr float kAny = 1e-3f;
-        std::vector<float> around = there, from[3] = {colour[0], colour[1], colour[2]};
-        Smooth(around, w, h, sigma);
-        for (std::vector<float>& f : from) Smooth(f, w, h, sigma);
-        for (size_t i = 0; i < count; i++) {
-            if (there[i] > 0 || around[i] < kAny) continue;
-            there[i] = 1;
-            for (int c = 0; c < 3; c++) colour[c][i] = from[c][i] / around[i];
-        }
-    }
-
-    std::vector<Texel> in(count);
-    for (size_t i = 0; i < count; i++) in[i] = {colour[0][i], colour[1][i], colour[2][i], float(p.px[i] >> 24) / 255};
-    std::vector<Texel> large = Resample(in, p.w, p.h, scale, Curve::Straight);
-    // and the colours as they are, which draw thin lines between the golden blades
-    for (size_t i = 0; i < count; i++) {
-        for (int c = 0; c < 3; c++) in[i][size_t(c)] = float(p.px[i] >> (8 * c) & 0xFF);
-    }
-    std::vector<Texel> plain = Resample(in, p.w, p.h, scale, Curve::Straight);
-    std::vector<float> channel[7];  // colours, how solid, the plain colours
-    for (size_t c = 0; c < std::size(channel); c++) {
-        channel[c].resize(large.size());
-        for (size_t i = 0; i < large.size(); i++) channel[c][i] = c < 4 ? large[i][c] : plain[i][c - 4];
-    }
-    // at a place on the sheet, between the pixels
-    auto at = [&](size_t c, float u, float v) {
-        float x = std::clamp(u * float(scale) - 0.5f, 0.0f, float(out.w) - 1.001f);
-        float y = std::clamp(v * float(scale) - 0.5f, 0.0f, float(out.h) - 1.001f);
-        size_t i = size_t(y) * out.w + size_t(x);
-        float fx = x - std::floor(x), fy = y - std::floor(y);
-        const std::vector<float>& f = channel[c];
-        return std::lerp(std::lerp(f[i], f[i + 1], fx), std::lerp(f[i + out.w], f[i + out.w + 1], fx), fy);
-    };
-    auto covered = [&](const WheelPart& part, float x, float y) {
-        float u = x - part.x, v = y - part.y;
-        bool inside = u >= 0 && v >= 0 && u < float(part.w) && v < float(part.h);
-        return inside ? at(3, float(part.u) + u, float(part.v) + v) : 0.0f;
-    };
-    auto put = [&](uint32_t x, uint32_t y, float u, float v, float a, float own = 0) {
-        float c[3];
-        for (size_t i = 0; i < 3; i++) c[i] = std::lerp(at(i, u, v), at(4 + i, u, v), own);
-        out.px[size_t(y) * out.w + x] = Pack({c[0] * a, c[1] * a, c[2] * a, a, c[0], c[1], c[2]}, 1.0f);
-    };
-    // how much of a pixel is on the inner side of an edge, by its distance in texels
-    auto edge = [&](float inside) { return std::clamp(inside * float(scale) + 0.5f, 0.0f, 1.0f); };
-
-    for (uint32_t y = 0; y < out.h; y++) {
-        for (uint32_t x = 0; x < out.w; x++) {
-            if (wheel(x / scale, y / scale)) put(x, y, (float(x) + 0.5f) / float(scale), (float(y) + 0.5f) / float(scale), 0);
-        }
-    }
-
-    // Seven blades lie round the hole. Their ends on the sheet are a texel or so off the circles they are meant for, so
-    // each direction is stretched to bring them a little past these, and the circles cut them.
-    auto blades = [&](std::span<const WheelPart> parts, float cut, float hole, float rim) {
-        constexpr size_t kDirections = 720;
-        constexpr float kPast = 0.3f, kReach = 6.0f;  // the stretch ends that far from the circles
-        constexpr float kStep = 0.05f, kFarthest = 46, kTau = 6.2831853f;
-        std::array<float, kDirections> first, last;
-        for (size_t d = 0; d < kDirections; d++) {
-            float angle = float(d) * kTau / float(kDirections), dx = std::cos(angle), dy = std::sin(angle);
-            auto drawn = [&](float r) {
-                return std::any_of(parts.begin(), parts.end(), [&](const WheelPart& part) {
-                    return covered(part, kWheelX + dx * r, kWheelY + dy * r) > cut;
-                });
-            };
-            first[d] = hole - 3;
-            while (first[d] < hole + 3 && !drawn(first[d])) first[d] += kStep;
-            last[d] = std::min(rim + 4, kFarthest);
-            while (last[d] > rim - 4 && !drawn(last[d])) last[d] -= kStep;
-        }
-        for (const WheelPart& part : parts) {
-            for (uint32_t y = part.v * scale; y < (part.v + part.h) * scale; y++) {
-                for (uint32_t x = part.u * scale; x < (part.u + part.w) * scale; x++) {
-                    float dx = (float(x) + 0.5f) / float(scale) - float(part.u) + part.x - kWheelX;
-                    float dy = (float(y) + 0.5f) / float(scale) - float(part.v) + part.y - kWheelY;
-                    float r = std::hypot(dx, dy);
-                    if (r < hole - 1 || r > rim + 1) continue;
-                    float turn = std::atan2(dy, dx) / kTau * float(kDirections) + float(kDirections);
-                    size_t d = size_t(turn);
-                    float between = turn - float(d);
-                    auto end = [&](const std::array<float, kDirections>& ends) {
-                        return std::lerp(ends[d % kDirections], ends[(d + 1) % kDirections], between);
-                    };
-                    float from = r;
-                    if (float start = hole - kPast; r < hole + kReach) {
-                        from = std::lerp(end(first), hole + kReach, (r - start) / (kReach + kPast));
-                    } else if (float stop = rim + kPast; r > rim - kReach) {
-                        from = std::lerp(end(last), rim - kReach, (stop - r) / (kReach + kPast));
-                    }
-                    float sx = kWheelX + dx * from / r, sy = kWheelY + dy * from / r;
-                    // next to a circle its edge alone counts, elsewhere the texels are the game's own
-                    constexpr float kNear = 1, kFading = 1.5f;
-                    float shown = covered(part, sx, sy);
-                    float firm = std::clamp((shown - cut) * float(scale) * kSlope + 0.5f, 0.0f, 1.0f);
-                    float own = std::clamp((std::min(r - hole, rim - r) - kNear) / kFading, 0.0f, 1.0f);
-                    float a = std::lerp(firm, shown, own);
-                    put(x, y, sx - part.x + float(part.u), sy - part.y + float(part.v),
-                        a * edge(r - hole) * edge(rim - r), own);
-                }
-            }
-        }
-    };
-    constexpr float kRingInner = 40.75f, kRingOuter = 42.9f;
-    constexpr float kHole = 15.4f, kGoldHole = 14.9f, kGoldRim = 34.7f, kDiscRim = 15.1f;
-    blades(kBlades, kCut, kHole, kRingInner + 0.1f);
-    blades(kGoldBlades, kGoldenCut, kGoldHole, kGoldRim);
-
-    // the disc in the middle, whose picture is a little off it
-    constexpr float kDiscX = 97.15f, kDiscY = 391.32f;
-    auto circle = [&](const WheelPart& part, float wide, auto&& draw) {
-        for (uint32_t y = part.v * scale; y < (part.v + part.h) * scale; y++) {
-            for (uint32_t x = part.u * scale; x < (part.u + part.w) * scale; x++) {
-                float dx = ((float(x) + 0.5f) / float(scale) - float(part.u)) * wide + part.x - kWheelX;
-                float dy = (float(y) + 0.5f) / float(scale) - float(part.v) + part.y - kWheelY;
-                draw(x, y, dx, dy, std::hypot(dx, dy));
-            }
-        }
-    };
-    circle(kGoldDisc, 1, [&](uint32_t x, uint32_t y, float dx, float dy, float r) {
-        put(x, y, kDiscX + dx - kGoldDisc.x + float(kGoldDisc.u), kDiscY + dy - kGoldDisc.y + float(kGoldDisc.v),
-            edge(kDiscRim - r));
-    });
-
-    constexpr float kRingWide = kRingShownWide / float(kRing.w), kRingMiddle = (kRingInner + kRingOuter) / 2;
-    circle(kRing, kRingWide, [&](uint32_t x, uint32_t y, float dx, float dy, float r) {
-        float to = kRingMiddle / std::max(r, 1.0f);
-        put(x, y, (kWheelX + dx * to - kRing.x) / kRingWide + float(kRing.u), kWheelY + dy * to - kRing.y + float(kRing.v),
-            edge(r - kRingInner) * edge(kRingOuter - r));
-    });
 }
 
 // The driving missions' HUD sheet, with a health meter of its own: seven blades and a ring. The ring is a quarter of a
@@ -743,28 +608,42 @@ bool ReadSheet(uint64_t key, uint32_t width, uint32_t height, Image& out) {
     return true;
 }
 
+// lens flares, glows and soft shadows, by their keys in a texture pack: firm edges are just what they must not have
+constexpr uint64_t kSoftPictures[] = {
+#include "gpu/soft_pictures.inc"
+};
+static_assert(std::ranges::is_sorted(kSoftPictures));
+
+bool SoftPicture(const Job& job) {
+    uint32_t shape[] = {job.d.format, job.d.width, job.d.height};
+    uint64_t key = Hash(job.bytes.data(), job.bytes.size(), Hash(shape, sizeof(shape)));
+    if (!job.palette.empty()) key = Hash(job.palette.data(), job.palette.size() * sizeof(uint32_t), key);
+    return std::ranges::binary_search(kSoftPictures, key ? key : 1);
+}
+
 Image Make(const Job& job) {
     Image out;
     Picture texels;
     // the one menu picture that has a sharp copy, in a mission: the frame round the pause menu
     bool frame = job.enlarge && !job.menus && FrameSize(job.d);
-    if (!frame && MenuPicture(job.d, job.menus) && !ButtonAtlas(job.d, job.bytes)) return out;
-    if (AmmoSheet(job) || !Decode(job, texels)) return out;
+    bool join = job.enlarge && JoinBox(job);
+    if (!frame && !join && MenuPicture(job.d, job.menus) && !ButtonAtlas(job.d, job.bytes)) return out;
+    if (SoftPicture(job)) return out;
+    if (AmmoSheet(job) || WheelSheet(job) || BarPicture(job) || !Decode(job, texels)) return out;
     bool titles = Letters(job.d) && TitleLetters(texels.px);
-    uint32_t scale = titles ? kFontScale : frame ? kPictureScale : Scale(job.d);
+    uint32_t scale = titles ? kFontScale : frame || join ? kPictureScale : Scale(job.d);
     Picture p;
-    if (frame) {
+    if (join) {
+        DrawJoinBox(scale, p);
+    } else if (frame) {
         p = {texels.w * scale, texels.h * scale, std::vector<uint32_t>(texels.px.size() * scale * scale)};
         if (!DrawFrame(job.d, job.bytes, scale, p.px)) return out;
     } else if (job.enlarge) {
         p = Font(job.d) || titles ? EnlargeFont(texels, scale) : Enlarge(texels, scale);
         if (Letters(job.d)) DrawLetters(texels.px, texels.w, scale, p.px);
         DrawIcon(job.d, job.bytes, texels.px, scale, p.px);
+        DrawModeIcon(job.d, job.bytes, scale, p.px);
         DrawFrame(job.d, job.bytes, scale, p.px);
-        if (WheelSheet(job)) {
-            DrawWheel(texels, scale, p);
-            Keep(texels, kRounds, scale, p);
-        }
         if (DrivingSheet(job)) {
             for (const Part& blade : kMeterBlades) Keep(texels, blade, scale, p);
             DrawMeterRing(scale, p);
@@ -845,7 +724,8 @@ bool Wanted(const State& s, const TextureDesc& d, const FormatInfo& fi, const Co
     if (copy.settled || (!Letters(d) && frame < copy.changed + kStillFrames)) return false;
     if (!game::Opt().sharp_art && !(game::Opt().xbox_buttons && ButtonAtlasSize(d))) return false;
     bool menu_frame = game::Opt().sharp_art && !g_menus && FrameSize(d);
-    if (!menu_frame && MenuPicture(d, g_menus) && !ButtonAtlasSize(d)) return false;
+    bool join = game::Opt().sharp_art && JoinBoxSize(d);
+    if (!menu_frame && !join && MenuPicture(d, g_menus) && !ButtonAtlasSize(d)) return false;
     if (d.cube || d.depth > 1 || fi.depth || (d.linear && d.format != kLinA8)) return false;
     if (std::min(d.width, d.height) < kSmallest || std::max(d.width, d.height) > kLargest) return false;
     if (fi.host != Host::BGRA8 && fi.host != Host::BC1 && fi.host != Host::BC2 && fi.host != Host::BC3) return false;

@@ -16,6 +16,7 @@ struct Achievement {
     uint32_t points = 0;
     uint32_t image = 0;    // one of the menus' own, by its hash
     uint32_t mission = 0;  // the one to complete, its first level, 0 for the others
+    uint32_t played_in = 0;  // the mission it is won in, if one: its first level
     bool unlocked = false;
     std::string when;   // the day it was unlocked
     std::string state;  // UNLOCKED, else how far it is or LOCKED
@@ -29,6 +30,18 @@ struct Unlock {
     float age = 0;  // seconds it has been shown for, of
     float lasts = 0;
     bool fresh = false;  // not shown before
+};
+
+// what this fork keeps of a mission's runs, from its results (achievements.toml's [missions])
+struct MissionRuns {
+    uint32_t completed = 0;
+    uint32_t deaths = 0;     // of player 1 while playing it, on foot
+    uint32_t best_time = 0;  // hundredths of a second, 0 for none yet
+    uint32_t accuracy = 0;   // the best, percent
+    uint32_t kills = 0;      // the most opponents dispatched in a run
+    uint32_t subdued = 0;
+    uint32_t health = 0;     // the most left at the end, percent
+    uint32_t crashes = 0;    // of the Aston Martin, driving.xbe's
 };
 
 struct AchievementTotals {
@@ -46,7 +59,11 @@ constexpr uint32_t kEveryWeapon = 22;  // how many weapons that achievement take
 void Achieve(std::string_view id);
 void CountTowards(std::string_view id);
 void CountOnce(std::string_view id, uint32_t thing);
-void WatchForDeath(uint32_t player, float health);  // player 1's, once a frame; no player between levels
+void WatchForDeath(uint32_t player, float health);
+void CountCrash(uint32_t level);  // the Aston Martin's, in the mission of that first level
+std::string LastCodename();                // the codename last loaded, empty for none yet
+void NoteCodename(const std::string& name);  // a saved codename, as it is loaded
+MissionRuns MissionRunsOf(uint32_t level);  // by its first level  // player 1's, once a frame; no player between levels
 std::vector<Achievement> Achievements();
 AchievementTotals CountAchievements(const std::vector<Achievement>& list);
 std::string AchievementsSummary(const std::vector<Achievement>& list);  // "3 of 19 unlocked, 45 of 480 points"

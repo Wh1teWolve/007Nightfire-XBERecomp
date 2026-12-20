@@ -1,7 +1,11 @@
 #include "common/save_keep.h"
 #include "game/level_start.h"
 
+#include "d3d/shader_store.h"
+
+#include "game/blood.h"
 #include "game/pistol_choice.h"
+#include "game/weapon_fixes.h"
 #include "xdk/hle.h"
 
 namespace {
@@ -15,6 +19,9 @@ uint32_t game::LevelStarts() { return g_starts; }
 X86_EXTERN_FUNC(__imp__sub_000BEC90);
 X86_FUNC(sub_000BEC90) {
     g_starts++;
+    gpu::store::Warmed();  // the effects' shaders made while it loads, not at their first show
+    game::PrepareBlood();  // and the blood's pictures
     game::ChoosePistols();
+    game::TuneWeapons();
     __imp__sub_000BEC90(ctx, base);
 }

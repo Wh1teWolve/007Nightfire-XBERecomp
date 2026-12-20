@@ -12,7 +12,7 @@ constexpr uint32_t kClearVision = 0x04000000;     // the rects hold a Vision
 
 // A view seen through the glasses: its viewport, the way it looks (radians) and which of kBlitHlsl's looks it gets.
 // While a scope zooms, how many times as large the scene is as a moment ago is in place of the turn.
-enum VisionKind : int { kXrayFilm = 2, kNightVision = 3, kInfraredVision = 4, kZooming = 5 };
+enum VisionKind : int { kXrayFilm = 2, kNightVision = 3, kInfraredVision = 4, kZooming = 5, kXrayLens = 6 };
 struct Vision {
     float x, y, w, h;
     float turn, pitch;
@@ -51,5 +51,9 @@ void VisionApply();
 // every draw sent so far is done and has read what it needs of the guest's memory
 void Settle();
 std::recursive_mutex& Lock();
+// While set, sees and may change the vertices of each DrawVerticesUP before they are drawn: (primitive, count, their guest
+// address, stride). The game's sprites are drawn so, as quads (game/dossier.cpp tilts its reward card this way).
+using VertexEdit = void (*)(uint32_t prim, uint32_t count, uint32_t vertices, uint32_t stride);
+void EditUpVertices(VertexEdit edit);  // null for none
 
 }  // namespace d3d

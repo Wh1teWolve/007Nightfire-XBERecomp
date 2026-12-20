@@ -37,7 +37,7 @@ namespace {
 
 using namespace lan;
 
-constexpr uint32_t kMagic = 0x424C464E;  // NFL and the version: copies of another do not meet
+constexpr uint32_t kMagic = 0x464C464E;  // NFL and the version: copies of another do not meet
 constexpr uint16_t kPort = 27788;
 constexpr int64_t kBodiesEvery = 33, kListsEvery = 400, kPingEvery = 500, kHelloEvery = 500, kQueryEvery = 1000;  // ms
 constexpr int64_t kGone = 5000, kHostQuiet = 2500, kGameGone = 3500;
@@ -58,7 +58,7 @@ constexpr double kChatEachSecond = 1, kChatAtOnce = 4;  // of one copy's
 constexpr double kPassedEachSecond = 8, kPassedAtOnce = 24;  // of all the others', from the host
 constexpr size_t kMostChatWaiting = 8, kMostSaid = 64;
 
-enum class Type : uint8_t { Hello = 1, Welcome, Bodies, Ping, Pong, Players, Lobby, Match, Event, Ack, Query, Answer, Bye, Chat, ChatAck };
+enum class Type : uint8_t { Hello = 1, Welcome, Bodies, Ping, Pong, Players, Lobby, Match, Event, Ack, Query, Answer, Bye, Chat, ChatAck, Kick };
 
 struct Header {
     uint32_t magic;
@@ -141,6 +141,7 @@ struct Peer {
     ChatWay chat;
     int64_t heard = 0;
     std::vector<Player> players;
+    int trip = -1;  // ms there and back, as the guest last measured it, -1 not yet
 };
 struct Unacknowledged {
     Event event;
@@ -177,6 +178,10 @@ struct Session {
     std::vector<Said> said;
     bool chat_lost = false;
     bool tell_now = false;
+    std::map<uint16_t, uint8_t> moves;          // the host's: players it has put on the other team, until they say so too
+    std::vector<sockaddr_in> removed;           // the host's: copies it sent away, not let back in
+    int trip = -1;                              // a guest's to the host, ms
+    std::map<uint8_t, int> trips;               // a guest's: each copy's to the host, as the host passed them on
 };
 std::mutex g_lock;
 Session g_session;
@@ -184,6 +189,7 @@ std::thread g_thread;
 std::atomic<bool> g_on{false}, g_hosting{false}, g_online{false}, g_quit{false};
 std::atomic<int> g_me{-1};
 std::atomic<int64_t> g_ahead{0};  // the host's clock over ours
+std::atomic<bool> g_kicked{false};  // a guest's: the host sent it away
 
 struct Finder {
     std::atomic<bool> quit{false};
@@ -338,6 +344,8 @@ std::vector<Player> Everyone(const Session& s) {
     }
     for (const Player& p : s.mine)
         if (p.local >= kFirstComputer && all.size() < match_slots::kMostInMatch) all.push_back(p);
+    for (Player& p : all)
+        if (auto move = s.moves.find(Key(p)); move != s.moves.end()) p.team = move->second;
     TellApart(all);
     return all;
 }
@@ -518,6 +526,10 @@ void Drop(Session& s, uint8_t number) {
 }
 
 void Welcome(Session& s, const sockaddr_in& from) {
+    if (std::ranges::any_of(s.removed, [&](const sockaddr_in& r) { return Same(r, from); })) {
+        Packet(Type::Kick, Now()).SendTo(s.socket, from);
+        return;
+    }
     uint8_t number = 0;
     for (const auto& [n, peer] : s.peers)
         if (Same(peer.address, from)) number = n;
@@ -554,6 +566,7 @@ About AboutMatch(const Session& s) {
     std::memcpy(&about.level, rules.options + kMapAt, sizeof about.level);
     std::memcpy(&about.mode, rules.options + kModeAt, sizeof about.mode);
     if (rules.gun_game) about.mode = kGunGame;
+    if (rules.round_mode == 1 || rules.round_mode == 2) about.mode = kGunGame + rules.round_mode;
     about.pc_map = rules.pc_map;
     about.pc_content = rules.pc_content;
     about.playing = Running(s);
@@ -585,6 +598,8 @@ void HostTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from)
     peer.heard = Now();
     if (h.type == Type::Bye) return Drop(s, h.peer);
     if (h.type == Type::Ping) {
+        uint16_t trip = in.Take<uint16_t>();  // none from a copy from before
+        if (in.Good()) peer.trip = trip == 0xFFFF ? -1 : int(trip);
         Packet packet(Type::Pong, Now());
         packet.Add(h.time);
         packet.SendTo(s.socket, from);
@@ -592,6 +607,8 @@ void HostTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from)
         std::vector<Player> players = TakePlayers(in, h.count, kFirstComputer);
         for (Player& p : players) p.peer = h.peer;
         s.tell_now |= players.size() != peer.players.size();
+        for (const Player& p : players)  // it has taken the team it was put on
+            if (auto move = s.moves.find(Key(p)); move != s.moves.end() && move->second == p.team) s.moves.erase(move);
         peer.players = std::move(players);
     } else if (h.type == Type::Bodies) {
         for (Entry e : in.TakeAll<Entry>(h.count)) {
@@ -623,6 +640,7 @@ void GuestTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from
     } else if (h.type == Type::Pong) {
         int64_t sent = in.Take<uint32_t>(), trip = Now() - sent;
         if (!in.Good() || trip < 0 || trip > 2000) return;
+        s.trip = s.trip < 0 ? int(trip) : (s.trip * 3 + int(trip)) / 4;
         int64_t ahead = int64_t(h.time) - (sent + trip / 2);
         g_ahead = std::abs(ahead - g_ahead) > 200 ? ahead : g_ahead + (ahead - g_ahead) / 8;
     } else if (h.type == Type::Lobby) {
@@ -632,12 +650,22 @@ void GuestTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from
         s.rules = rules;
         s.has_rules = true;
         s.everyone = std::move(players);
+        uint8_t count = in.Take<uint8_t>();
+        std::map<uint8_t, int> trips;
+        for (uint8_t i = 0; i < count && in.Good(); i++) {
+            uint8_t number = in.Take<uint8_t>();
+            uint16_t trip = in.Take<uint16_t>();
+            if (in.Good()) trips[number] = trip == 0xFFFF ? -1 : int(trip);
+        }
+        if (in.Good()) s.trips = std::move(trips);
     } else if (h.type == Type::Match) {
         MatchHead head = in.Take<MatchHead>();
         std::vector<Player> players = TakePlayers(in, h.count, kLocals);
         auto sound = [](float value) { return std::isfinite(value) && std::abs(value) < 1e6f; };
         bool fine = std::isfinite(head.played) && std::isfinite(head.limit);
         fine &= std::ranges::all_of(head.scores.team, sound) && std::ranges::all_of(head.scores.player, sound);
+        fine &= head.scores.round <= 5 && head.scores.phase <= 2 && head.scores.why <= 5;
+        fine &= head.scores.why_player < kMostPlayers || head.scores.why_player == kNobody;
         if (!in.Good() || players.size() != h.count || !fine) return;
         s.scores = head.scores;
         s.match = {head.number, head.rules, std::move(players)};
@@ -657,6 +685,9 @@ void GuestTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from
             s.said.push_back({*who, line.team != 0, text});
     } else if (h.type == Type::ChatAck) {
         TakeChatAck(s.chat, in);
+    } else if (h.type == Type::Kick) {
+        if (!g_kicked) LOGR("lan: the host sent us away");
+        g_kicked = true;
     }
 }
 
@@ -719,6 +750,12 @@ Packet LobbyPacket(const Session& s) {
     Packet packet(Type::Lobby, Now(), all.size());
     packet.Add(s.rules);
     for (const Player& p : all) packet.Add(p);
+    // after them, which copies from before take no notice of: each guest's time to here and back
+    packet.Add(uint8_t(s.peers.size()));
+    for (const auto& [number, peer] : s.peers) {
+        packet.Add(number);
+        packet.Add(uint16_t(std::clamp(peer.trip, -1, 0xFFFE) & 0xFFFF));
+    }
     return packet;
 }
 
@@ -773,7 +810,11 @@ void GuestTells(Session& s, Every& bodies, Every& lists, Every& pings) {
     if (Now() - s.host_heard > kHostQuiet && hellos.Due()) Packet(Type::Hello, Now()).SendTo(s.socket, s.host);
     s.chat_lost |= SendChat(s, s.chat, s.host);
     if (bodies.Due()) BodiesPacket(MyBodies(s)).SendTo(s.socket, s.host);
-    if (pings.Due()) Packet(Type::Ping, Now()).SendTo(s.socket, s.host);
+    if (pings.Due()) {
+        Packet ping(Type::Ping, Now());
+        ping.Add(uint16_t(s.trip < 0 ? 0xFFFF : std::min(s.trip, 0xFFFE)));
+        ping.SendTo(s.socket, s.host);
+    }
     if (!lists.Due(s.tell_now)) return;
     s.tell_now = false;
     Packet packet(Type::Players, Now(), s.mine.size());
@@ -920,7 +961,42 @@ bool lan::Connected() {
 }
 
 void lan::Host() { Open(true, 0, 0); }
-void lan::Join(uint32_t ip, uint16_t port) { Open(false, ip, port); }
+void lan::Join(uint32_t ip, uint16_t port) {
+    g_kicked = false;
+    Open(false, ip, port);
+}
+
+bool lan::Kicked() { return g_kicked; }
+
+int lan::Trip(uint8_t peer) {
+    std::lock_guard lock(g_lock);
+    if (!g_on || peer == 0) return -1;
+    if (g_hosting) {
+        auto found = g_session.peers.find(peer);
+        return found == g_session.peers.end() ? -1 : found->second.trip;
+    }
+    if (peer == g_me) return g_session.trip;
+    auto found = g_session.trips.find(peer);
+    return found == g_session.trips.end() ? -1 : found->second;
+}
+
+void lan::Kick(uint8_t peer) {
+    std::lock_guard lock(g_lock);
+    auto found = g_session.peers.find(peer);
+    if (!g_hosting || found == g_session.peers.end()) return;
+    sockaddr_in to = found->second.address;
+    for (int i = 0; i < 3; i++) Packet(Type::Kick, Now()).SendTo(g_session.socket, to);  // a lost one is sent again at its next hello
+    g_session.removed.push_back(to);
+    LOGR("lan: sent guest %u away", peer);
+    Drop(g_session, peer);
+}
+
+void lan::MoveTeam(uint16_t key, uint8_t team) {
+    std::lock_guard lock(g_lock);
+    if (!g_hosting) return;
+    g_session.moves[key] = team;
+    g_session.tell_now = true;
+}
 
 // copies of another version do not meet: the server tells them so
 void lan::HostOnline(bool listed) {
@@ -929,6 +1005,7 @@ void lan::HostOnline(bool listed) {
 }
 
 void lan::JoinOnline(const std::string& code) {
+    g_kicked = false;
     sockaddr_in host = online::HostAddress();
     Open(false, host.sin_addr.s_addr, ntohs(host.sin_port), true);
     if (g_on) online::Join(code, std::to_string(kMagic));

@@ -7,6 +7,9 @@
 namespace chat {
 
 bool Typing();  // the keys write a line, not play
+// who this copy hears from: a player muted says nothing here until unmuted or the session ends; by lan::Key
+void Mute(uint16_t key, bool on);
+bool Muted(uint16_t key);
 
 // window thread: a key pressed, WM_KEYDOWN's; true when the chat has taken it. Then the letters, WM_CHAR's.
 bool KeyDown(int vk, bool first_press);

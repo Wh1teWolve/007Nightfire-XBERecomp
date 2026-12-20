@@ -40,8 +40,9 @@ constexpr Move kMoves[] = {
     {slots::kGameRecords, slots::kGameRecords + slots::kGameSlots * slots::kSize, slots::kRecords - slots::kGameRecords},
     {slots::kGameScores, slots::kGameScores + slots::kGameSlots * slots::kSize, slots::kScores - slots::kGameScores},
     {slots::kGameSetup, slots::kGameSetup + slots::kGameComputers * slots::kSetupSize, slots::kSetup - slots::kGameSetup},
+    {slots::kGameRadarList, slots::kGameRadarListEnd, slots::kRadarList - slots::kGameRadarList},
 };
-constexpr size_t kMoved = 353;  // instructions that name one
+constexpr size_t kMoved = 353 + 29;  // instructions that name one; the radar's list's are the 29
 // the start of a match clears them with what lies behind them, which goes on
 constexpr uint32_t kClears[] = {0x197F4, 0x19800, 0x9CB28, 0x9CB34};
 
@@ -159,9 +160,26 @@ std::vector<Patch> MakePatches() {
     // the pages shown after that stayed without their pictures, or the game crashed for want of a widget
     swap({0x72862, 0x72884, 0x72931, 0x7299A, 0x72A21}, 0x3E8, 0x100000);
 
+    // the radar: everyone on it, not the first ten (its list is moved, above), and no more dots than the half of the
+    // items that is the radar's
+    swap({0x9DAB6}, slots::kGameSlots, slots::kAll);
+    all.push_back({0xB55A6, "", "if ((uint16_t)ctx.esi >= X86_MEM16(ctx.ecx + 0x16u) / 2u) goto loc_000B57A2;"});
+
+    // a computer player's nearest route point (0x48390) tries every point nearby, nearest first, and walks a line to each
+    // across the level's boundary lines (0x441D0). Where none can be reached it tried them all, over and over: on the
+    // PC's Fort Knox, with its many points, the game ran at half speed for seconds at a time. Past sixteen it stops, as
+    // when all of them fail.
+    all.push_back({0x484D9, "", "static uint32_t nearest_tries; nearest_tries = 0;"});
+    all.push_back({0x484E0, "", "if (++nearest_tries > 16u) goto loc_000485FA;"});
+
     // names over the players' heads: no more than the panel has lines for
     all.push_back({0xB59D4, "",
                    "if ((uint16_t)ctx.esi >= X86_MEM16(X86_MEM32(X86_MEM32(ctx.esp + 0x50u)) + 0x16u)) goto loc_000B5AA4;"});
+
+    // a text's dark copies round it (0x6A340 lays it out again with flag 8 and the shadow's colour) leave out its
+    // buttons' and keys' pictures, as it does when it only measures (flag 1): a picture keeps its own colours, so the
+    // copies were the picture again, faded, a stroke round it
+    all.push_back({0x69DFD, "(uint32_t)(0x1u)", "(uint32_t)(0x9u)"});
     return all;
 }
 

@@ -18,6 +18,7 @@
 #include "game/fpsfixes/step.h"
 #include "game/level_start.h"
 #include "game/pc_fighters.h"
+#include "game/round_modes.h"
 #include "game/stains.h"
 #include "kernel/memory.h"
 
@@ -215,10 +216,32 @@ void game::EachPlayerBody(const std::function<void(uint32_t object)>& each) {
     }
 }
 
+namespace {
+
+// A player of this copy comes back by itself (0xAC690) five seconds after a death (its frame at +0xC8, the frames a
+// second at 0x17C0F4): in a mode with objectives, twice that.
+bool WaitsLonger(uint32_t object) {
+    constexpr uint32_t kMode = 0x26003C, kFrame = 0x1F65B4, kRate = 0x17C0F4, kDiedOn = 0xC8;
+    constexpr uint32_t kObjectives[] = {0x20000004, 0x20000040, 0x20000080, 0x20000100, 0x20000200,
+                                        0x60000008, 0x40000800, 0x60001000};  // the flag, targets, blueprints, ...
+    constexpr uint32_t kSeconds = 10;
+    if (!std::ranges::count(kObjectives, R32(kMode))) return false;
+    return R32(kFrame) - R32(object + kDiedOn) < kSeconds * R32(kRate);
+}
+
+}  // namespace
+
 // puts someone back in the match, cdecl (object, number), false if they are out of it
 X86_EXTERN_FUNC(__imp__sub_0009F0B0);
 X86_FUNC(sub_0009F0B0) {
     uint32_t object = R32(ctx.esp + 4), number = G<uint16_t>(ctx.esp + 8);
+    constexpr uint32_t kOwnPlayerBack = 0xAC7D4;  // its caller asks again each frame
+    if (R32(kMultiplayer) && object && R32(ctx.esp) == kOwnPlayerBack &&
+        (WaitsLonger(object) || game::RoundModeHoldsBack(number))) {  // or waits for the next round
+        ctx.eax &= ~0xFFu;
+        ctx.esp += 4;  // ret
+        return;
+    }
     bool body = R32(kMultiplayer) && number < kMostPlayers && object && G<uint8_t>(object + kObjectType) == kDeadPlayer;
     if (body) {
         One& one = g_all[number];

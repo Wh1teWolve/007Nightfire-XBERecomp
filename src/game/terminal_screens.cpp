@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "common/match_slots.h"
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "game/code_page.h"
@@ -43,6 +44,9 @@ constexpr uint32_t kCodeIndex = 0, kTakesUse = 4, kTakesWorm = 5;  // in its dat
 constexpr uint32_t kCodes = 0x29AAF8, kCodeSize = 5;               // the locks' codes: four digits, then if it is known
 constexpr uint32_t kCodeKnown = 4;
 
+constexpr uint32_t kMode = 0x26003C, kEspionage = 0x20000100;  // the match's mode
+constexpr uint16_t kHasBlueprint = 2;                          // in a player's flags
+
 Image Clear(const Scene&) { return {8, 8, std::vector<uint32_t>(64)}; }
 
 struct Kind {
@@ -53,6 +57,7 @@ struct Kind {
     uint32_t only = 0;  // the level with it, when others may have another of the name
 };
 constexpr uint32_t kSide = game::terminal_art::kSide;
+constexpr uint32_t kPenWide = game::terminal_art::kPenWide, kPenTall = game::terminal_art::kPenTall;
 constexpr uint32_t kEquinox = 0x0700001B;
 constexpr Kind kKinds[] = {
     {"ICE_compdesktop", game::terminal_art::Desktop, kSide, kSide, 33},
@@ -65,6 +70,16 @@ constexpr Kind kKinds[] = {
     {"Q", Clear, 8, 8, 0},
     {"GLASS_screentwo", game::terminal_art::Orbit, kSide, kSide, 50, kEquinox},
     {"GLASS_screen", game::terminal_art::Target, kSide, kSide, 50, kEquinox},
+    // the bases' computers in a match, and Phoenix Base's, which has Equinox's two under other names
+    {"GENERIC_Screenred", game::terminal_art::PhoenixBase, kSide, kSide, 50},
+    {"GENERIC_Screenblue", game::terminal_art::Mi6Base, kSide, kSide, 50},
+    {"GENERIC_screentwo", game::terminal_art::Orbit, kSide, kSide, 50},
+    {"GENERIC_screen", game::terminal_art::Target, kSide, kSide, 50},
+    // Sub Pen's by the pens, twice as wide as tall: a submarine in its berth, and the sonar, in each side's colours
+    {"GENERIC_sub", game::terminal_art::Mi6Berth, kPenWide, kPenTall, 50},
+    {"GENERIC_subRED", game::terminal_art::PhoenixBerth, kPenWide, kPenTall, 50},
+    {"GENERIC_subcharts", game::terminal_art::Mi6Sonar, kPenWide, kPenTall, 50},
+    {"GENERIC_subchartsRED", game::terminal_art::PhoenixSonar, kPenWide, kPenTall, 50},
 };
 constexpr size_t kScreens = std::size(kKinds);
 constexpr size_t kDesktop = 0, kKeypad = 6, kSign = 7;  // above
@@ -162,6 +177,14 @@ Scene Now(double time) {
     }
     game::TimeOfDay shown = game::ShownTime();
     s.hour = shown.hour, s.minute = shown.minute;
+    if (R32(kMode) == kEspionage) {  // a side's blueprint is taken while one of the other side holds it
+        for (uint32_t i = 0; i < match_slots::kAll; i++) {
+            if (!R32(match_slots::kObjects + i * match_slots::kSize)) continue;
+            if (!(G<uint16_t>(match_slots::kScores + 0x26 + i * match_slots::kSize) & kHasBlueprint)) continue;
+            uint32_t team = R32(match_slots::kTeams + i * match_slots::kSize);
+            if (team < 2) s.taken[1 - team] = true;
+        }
+    }
     return s;
 }
 

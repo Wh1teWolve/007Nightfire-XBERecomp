@@ -4,7 +4,8 @@
 
 It reads the textures of the world and all in it from the game's files (assets/ by default), on foot and driving, and
 from the PC maps when --maps names their folder. It leaves out the pictures of the menus
-and the loading screens, but for the frame round the pause menu, text, HUD, blood and effects, and writes the words of some small signs again (signs.py). It enlarges each four times with Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the
+and the loading screens, but for the frame round the pause menu, text, HUD, blood and effects, lens flares and glows,
+and writes the words of some small signs again (signs.py) and the keys of Bond's phone (phone.py). It enlarges each four times with Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the
 ncnn-vulkan download for Windows, unpacked into DIR), and saves it compressed under the name the game's HD Textures
 setting looks for. Run again it makes only what is missing, and takes out what it no longer makes. The pack is the
 game's art: it stays on your PC and out of git. Needs numpy and Pillow, and outside a release Visual Studio's C++ tools
@@ -23,6 +24,7 @@ import numpy as np
 from PIL import Image
 
 import bc7
+import phone
 import signs
 import textures
 
@@ -39,6 +41,11 @@ MARGIN = 16  # texels of the picture's other side around it, so that tiles still
 # around it the upscaler draws a line along its edges, and the sky shows where its faces meet.
 SKY = re.compile(r"(newsky\d{4}|jsky$|sky\d$|[Mm]oon(_|$))")
 SAME = 4.0  # the most, out of 255, by which the two sides of a picture that goes round differ
+# The driving missions lay their ground and walls in tiles of different pictures side by side (the snow of Enemies
+# Vanquished): such a picture does not go on at its other side, and wrapped it would meet its neighbour with other colours.
+# Its two sides differ by many times more than two texels next to each other do; in a picture that goes round, by about as
+# much.
+TILES = 3.0
 RIM = 3  # texels at such an edge over which the picture becomes the game's own, the same on both faces
 RIM_MARK = b"RIM1"  # in the file, so that skies made before this are made again
 RIM_AT = 32  # where: the first of the header's unused bytes
@@ -57,11 +64,25 @@ DRIVING_EFFECTS = re.compile(r"(btrc|otrc|wtrc|ytrc|emp\w|fd0\d|fl[23]d|fl[GPT]\
 DRIVING_2D = re.compile(r"chop|MAIN|NFLG")
 HUD = re.compile(r"HUD$|Bond_icon")  # on foot
 DRAWN_ANEW = {"nightfire_logo"}  # a player may have a sharp one of their own in the folder: it is left there
+# the glows of lamps and of the sun, soft light into which enlarging draws hard outlines. Whole names; their keys are in
+# soft_pictures.inc too, so that the game leaves them out of a pack made before this.
+GLOWS = re.compile(r"(Sun|SharpHighlight|lamplight2|thinspot|light3 copy|spotlight|Floorlight1|White1_generic_|"
+                   r"ICE_Red1|WOODTHICK_MEF8E9~1|light_roundhalo|radiolightmap1|STONE_lightmap|"
+                   r"(GENERIC_)?LIGHTMAP_(1|circular)|"
+                   r"lightmap(-circle|-photo|-simple|12|2tnew|3A|7-desat|_pololightmap|_stripey2?|desaturated)?)$")
+DRIVING_GLOWS = re.compile(r"carS$")  # a car's glow
 
 
-# soft shadows and glows, which enlarging gives hard outlines; the game leaves them out too
-with open(os.path.join(textures.REPO, "src", "gpu", "soft_pictures.inc")) as soft:
-    SOFT = {int(k, 16) for k in re.findall(r"0x[0-9a-f]{16}", soft.read())}
+# soft shadows, glows and lens flares, by their keys; the game leaves them out too. The release zip
+# has this one file of src/ (tools/make_release.py); without it they are made all the same, and the game still does not
+# show them. Run again, the pack loses those it has: it takes out what it no longer makes.
+SOFT_LIST = os.path.join(textures.REPO, "src", "gpu", "soft_pictures.inc")
+if os.path.exists(SOFT_LIST):
+    with open(SOFT_LIST) as soft:
+        SOFT = {int(k, 16) for k in re.findall(r"0x[0-9a-f]{16}", soft.read())}
+else:
+    print(f"warning: {SOFT_LIST} is missing, so the soft shadows and glows are made too (the game does not use them)", flush=True)
+    SOFT = set()
 
 
 def wanted(t):
@@ -70,7 +91,8 @@ def wanted(t):
         return False
     if min(t.width, t.height) < SMALLEST or t.key in SOFT:
         return False
-    if any(names.match(t.name) for names in ((DRIVING_2D, DRIVING_EFFECTS) if t.driving else (HUD, EFFECTS))):
+    if any(names.match(t.name) for names in ((DRIVING_2D, DRIVING_EFFECTS, DRIVING_GLOWS) if t.driving
+                                             else (HUD, EFFECTS, GLOWS))):
         return False
     px = textures.picture(t)
     return bool((px.max((0, 1)) - px.min((0, 1))).max() > 8)  # more than one flat colour
@@ -100,10 +122,15 @@ def spread(rgb, seen, steps):
 
 def ends(t, px):
     """For the rows and the columns: whether the picture ends at its edges there, or goes on at its other side."""
-    if not SKY.match(t.name):
+    sky = SKY.match(t.name)
+    if not sky and not t.driving:
         return False, False
     px = px.astype(np.float32)
-    return np.abs(px[0] - px[-1]).mean() > SAME, np.abs(px[:, 0] - px[:, -1]).mean() > SAME
+
+    def ended(axis):
+        jump = np.abs(np.take(px, 0, axis) - np.take(px, -1, axis)).mean()
+        return jump > SAME and (sky or jump > TILES * max(np.abs(np.diff(px, axis=axis)).mean(), 0.5))
+    return ended(0), ended(1)
 
 
 def padded(a, ended):
@@ -129,7 +156,7 @@ def rimmed(big, small, ended):
 
 
 def older(t, path):
-    """Whether a file of a sky is from before its edges were kept."""
+    """Whether a file of a sky or of a driving tile is from before its edges were kept."""
     if not any(ends(t, textures.picture(t))):
         return False
     with open(path, "rb") as f:
@@ -185,6 +212,7 @@ def enlarged(t, folder):
     if any(ended):
         out = rimmed(out, np.dstack([rgb, px[..., 3:]]), ended)
     out = signs.redraw(t.stem, px, out)
+    out = phone.redraw(t.stem, px, out)
     h, w = out.shape[:2]
     if max(w, h) > MAX_SIDE:
         small = MAX_SIDE / max(w, h)
@@ -220,12 +248,20 @@ def finish(job):
     return len(data)
 
 
+SMALL_TILE = 64  # Real-ESRGAN's tile size for a second try: less video memory, where its own choice crashes on some GPUs
+
+
 def upscale(esrgan, source, target):
+    """Real-ESRGAN, and once more with small tiles if it fails. If that fails too there is no pack: it says so and stops."""
     exe = os.path.join(esrgan, "realesrgan-ncnn-vulkan.exe")
-    run = subprocess.run([exe, "-i", source, "-o", target, "-n", MODEL, "-s", str(SCALE), "-f", "png"],
-                         cwd=esrgan, capture_output=True, text=True)
+    command = [exe, "-i", source, "-o", target, "-n", MODEL, "-s", str(SCALE), "-f", "png"]
+    run = subprocess.run(command, cwd=esrgan, capture_output=True, text=True)
     if run.returncode:
-        sys.exit("the upscaler failed:\n" + run.stderr[-2000:])
+        print(f"warning: the upscaler failed (exit {run.returncode}), trying again with tiles of {SMALL_TILE}", flush=True)
+        run = subprocess.run(command + ["-t", str(SMALL_TILE)], cwd=esrgan, capture_output=True, text=True)
+    if run.returncode:
+        sys.exit(f"warning: the upscaler failed again (exit {run.returncode}), so the HD textures are skipped. "
+                 "Real-ESRGAN does not run on this PC's graphics card or driver.\n" + run.stderr[-2000:])
 
 
 def make(todo, esrgan, path, pool):

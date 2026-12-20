@@ -3,7 +3,7 @@
 // The surface pass, after kAoHlsl: waves, reflections, snow and bumps on what the stencil marks (surfaces.h). The
 // water's waves and shading, the snow's sparkle, prints and flakes come from 007 Nightfire Remastered (MIT,
 // third_party/nightfire_remastered).
-// more[0..2]: the view to the world, rows; [3]: seconds, then water, reflections and bumps on or off; [4]: none
+// more[0..2]: the view to the world, rows; [3]: seconds, then water (2 for Caviar's pods, 1000 and its level once its level is known, 3 for Phoenix Base's pool and Sub Pen's pens), reflections' strength (0 for none) and bumps on or off; [4]: none
 // without snow, else 1 and how far off the flakes start, then flakes, wetness, prints; [5]: how far the flakes have come (metres), their brightness; [6] on: kSurfaceLights
 // lights, two each (place in the view and reach, colour). prints: the footprints as occlusion.h has them
 // Each quality (SURFACE QUALITY, kSurfaceEntries) is an entry of its own, so that its loops are as short as they can be.
@@ -109,23 +109,80 @@ float Edge(float2 px, float3 c) {
     return distance(View(px), c) < 0.8 + c.z * 0.02 ? 1 : 0;
 }
 
-// waves, the ground under it bent and darkened with depth, the room's reflection, the lamps' glints and foam
-float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
-    static const float kTurn = 0.0104719755;  // a whole cycle over the clock's 600 seconds
+static const float kTurn = 0.0104719755;  // a whole cycle over the clock's 600 seconds
+
+// the waves' slope at c, in the world's x and z
+float2 Slope(float3 c, int quality) {
     static const float2 kWay[8] = {float2(0.96, 0.28), float2(-0.37, 0.93), float2(0.71, -0.71), float2(-0.98, -0.2),
                                    float2(0.24, -0.97), float2(0.53, 0.85), float2(-0.8, 0.6), float2(0.9, -0.44)};
     static const float kOften[8] = {1.6, 2.7, 4.1, 6.3, 8.9, 11.7, 15.3, 19.9};
     static const float kHigh[8] = {0.05, 0.032, 0.02, 0.012, 0.007, 0.0045, 0.003, 0.002};
     static const float kFast[8] = {90, 130, 170, 230, 290, 350, 410, 470};
+    float2 q = World(c).xz, slope = 0;
+    for (int k = 0; k < (quality == kLow ? 5 : 8); k++) {
+        slope += kWay[k] * kOften[k] * kHigh[k] * cos(dot(q, kWay[k]) * kOften[k] + more[3].x * kTurn * kFast[k] + k * 1.7);
+    }
+    return slope;
+}
+
+// Caviar's deep water seen from under it, as a sheet of light rippling over one: the game's fog under water hides
+// what is over it, so the sheet is its own, brightest looking straight up (where one would see out) and darker toward
+// the sides, where it mirrors the dark water; the pens' ropes and nets, which the game draws faintly over it, are dark
+// against it
+float3 Underside(float2 px, float3 c, float3 col, float3 up, int quality) {
+    float3 v = normalize(c);
+    float facing = saturate(dot(v, up));
+    float2 slope = Slope(c, quality) / (1 + c.z * 0.05);
+    float2 bent = px + slope * 0.5 / max(c.z, 1) * vp.w * float2(1, -1);
+    float3 above = under.Load(int3(Within(bent), 0)).rgb;
+    if (KindAt(Within(bent)) != kWater) above = under.Load(int3(Within(px), 0)).rgb;
+    float window = smoothstep(0.45, 0.85, facing + (slope.x - slope.y) * 0.5);
+    float ripple = saturate(0.5 + (slope.x * 0.8 + slope.y * 0.6) * 4);
+    float3 deep = float3(0.02, 0.06, 0.065), light = float3(0.3, 0.55, 0.55);
+    float3 sheet = lerp(deep, light, window) * (0.55 + 0.9 * ripple) + above * 0.35;
+    float rope = saturate((Luma(col) - Luma(under.Load(int3(Within(px), 0)).rgb)) * 10);
+    return sheet * (1 - 0.75 * rope);
+}
+
+// faint caustics on what lies under Caviar's water, seen from under it: the light the waves gather, in lines that drift
+float3 Caustics(float2 px, float3 c, float3 col) {
+    if (more[3].y < 500 || Character(px)) return col;
+    float level = more[3].y - 1000;
+    float3 w = World(c);
+    if (more[1].w >= level || w.y >= level - 0.05) return col;
+    float t = more[3].x * 0.1;
+    float2 p = w.xz * 1.6;
+    float a = Noise(p + float2(t, t * 0.7)), b = Noise(p * 1.37 + float2(-t * 0.8, t * 0.5) + 17.3);
+    float web = pow(saturate(1 - abs(a - b) * 2.2), 6);
+    float near = saturate(1.4 - c.z / 10) * saturate((level - w.y) * 2);
+    return col + (col * 0.5 + float3(0.015, 0.035, 0.035)) * web * near * 0.4;
+}
+
+// waves, the ground under it bent and darkened with depth, the room's reflection, the lamps' glints and foam
+float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
     float2 q = World(c).xz;
     float3 v = normalize(c);
     float facing = saturate(dot(-v, up)), time = more[3].x;
-    float2 slope = 0;
-    for (int k = 0; k < (quality == kLow ? 5 : 8); k++) {
-        slope += kWay[k] * kOften[k] * kHigh[k] * cos(dot(q, kWay[k]) * kOften[k] + time * kTurn * kFast[k] + k * 1.7);
-    }
-    slope *= lerp(0.45, 1, facing) / (1 + c.z * 0.02);
+    float2 slope = Slope(c, quality) * lerp(0.45, 1, facing) / (1 + c.z * 0.02);
     float3 n = normalize(up - ToView(float3(1, 0, 0)) * slope.x - ToView(float3(0, 0, 1)) * slope.y);
+    if (more[3].y > 1.5) {
+        // Caviar's fish farm (game::PcMapPods): its picture is a pen to each square, rope, buoys and net on black
+        // (tools/pc_maps/convert.py's pod_picture). The water is all of it: rippled, dark looking down into it and
+        // mirroring the room as one looks along it; the pens lie on it, swaying a little with the waves. Where the
+        // mirror finds nothing the water is its own dark, never a colour taken from a few pixels of the view, which
+        // flickered as it turned; and the mirror follows the waves only half, so that it does not jump between things
+        float2 sway = px + slope * 0.12 / max(c.z, 4) * vp.w * float2(1, -1);
+        float3 pen = KindAt(Within(sway)) == kWater ? SceneAt(sway) : col, hit;
+        float3 calm = normalize(up - (ToView(float3(1, 0, 0)) * slope.x + ToView(float3(0, 0, 1)) * slope.y) * 0.5);
+        float met = March(c, reflect(v, calm), px, quality, 40, hit);
+        bool pool = more[3].y > 2.5 && more[3].y < 500;  // Phoenix Base's pool and Sub Pen's pens
+        float fresnel = saturate((pool ? 0.7 : 0.4) + (pool ? 0.3 : 0.6) * pow(1 - saturate(dot(-v, n)), 2));
+        float3 dark = pool ? float3(0.01, 0.03, 0.045) : float3(0.008, 0.022, 0.026);
+        float3 water = lerp(dark, lerp(dark * 2.5, hit * 1.2, met), fresnel);
+        // what of a pen floats there, over the water's mirror; the pool and the pens (3) have none, their picture is the game's ripples
+        float over = pool ? 0 : saturate(Luma(pen) * 6);
+        return lerp(water, pen, over) + Glints(c, n, up) * (0.5 + 0.7 * fresnel) * (1 - over);
+    }
 
     float depth = max(dot(c - ViewOf(px, under.Load(int3(Within(px), 0)).a), up), 0);
     float2 bent = px + slope * min(depth, 2) * 0.06 / max(c.z, 1) * vp.w * float2(1, -1);
@@ -314,7 +371,9 @@ float3 Reflected(float2 px, float3 c, float3 n, float3 up, int kind, float shiny
                  int q) {
     static const float kMirror[8] = {0, 0, 0.6, 0.8, 0, 0.5, 0.5, 0.45};
     if (dot(n, up) < 0.75 && kind != kMetal) return col;
-    float share = kMirror[kind] * shiny * (kind == kGround || kind == kStone ? wet : 1);
+    // a level's strength (Fort Knox's half) leaves its gold bars whole: they go by their colour, yellow over blue
+    float gold = saturate((min(col.r, col.g) - col.b) * 6 - 0.5);
+    float share = kMirror[kind] * shiny * (kind == kGround || kind == kStone ? wet : 1) * lerp(more[3].z, 1, gold);
     if (share < 0.01) return col;
     float3 v = normalize(c), hit;
     float met = March(c, reflect(v, n), px, q, 32, hit);
@@ -332,8 +391,13 @@ float4 Surface(float4 pos, int q) {
     bool late = fog.w > 0;  // only the water drawn since
     if (kind == kWater && more[3].y > 0) {
         // a fall, or water's light on a wall, stays the game's
-        if (dot(Normal(pos.xy, c), up) > 0.9) col = Water(pos.xy, c, col, up, q);
-    } else if (!late && kind > kWater && !near_view && !Character(pos.xy)) {
+        float along = dot(Normal(pos.xy, c), up);
+        if (along > 0.9) col = Water(pos.xy, c, col, up, q);
+        else if (along < -0.9 && more[3].y > 1.5) col = Underside(pos.xy, c, col, up, q);
+    } else if (!late && !near_view && kind != kWater) {
+        col = Caustics(pos.xy, c, col);
+    }
+    if (!late && kind > kWater && !near_view && !Character(pos.xy)) {
         float3 x, y, n = NormalAcross(pos.xy, c, x, y), bump = n, w = World(c);
         float shiny = Shiny(kind, n, up);
         float close = saturate((c.z - 0.75) * 3) * saturate(1.6 - c.z / 12);

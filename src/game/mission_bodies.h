@@ -1,0 +1,25 @@
+#pragma once
+#include <cstdint>
+
+#include "xdk/hle.h"
+
+// The multiplayer characters, and the first-person arms of some, drawn with the missions' finer meshes of them, where
+// the missions have the same character in the same clothes; and textures a level has smaller than another level has
+// the same picture, drawn with the larger (mission_bodies.cpp).
+namespace game {
+
+// a mesh registered (0xDE220): notes it if it is a multiplayer character with a mission mesh, and reads that one
+void NoteMissionMesh(X86Context& ctx, uint32_t mesh, uint32_t record);
+
+// the mission's record to draw for the mesh, made the first time it is asked for; 0 to draw the mesh's own
+uint32_t MissionBody(X86Context& ctx, uint32_t mesh);
+bool HasMissionBody(uint32_t mesh);  // one is drawn for it, made already
+
+// round a character's draw (0x16C20, fov.cpp): the figure drawn, so a player's first-person arms can go with the
+// character they play; 0 after it
+void DrawingFigure(uint32_t object);
+
+void ForgetMissionBuffers();                // every buffer and texture let go by the game (0xE7370)
+void FreeMissionBodies(X86Context& ctx);     // the mesh and texture tables emptied for a level (0xE02E0)
+
+}  // namespace game

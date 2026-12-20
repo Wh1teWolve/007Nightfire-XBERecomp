@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -67,12 +68,21 @@ game::KeyPicture Draw(int width, int height, float wide, float tall, float radiu
     return game::MakePicture(width, height, std::move(bgra));
 }
 
+// a picture that found no memory for its texture is made again, at most once a second, rather than missing for good
+bool MakeAgain(const game::KeyPicture& picture) {
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point last;
+    if (picture.texture || Clock::now() - last < std::chrono::seconds(1)) return false;
+    last = Clock::now();
+    return true;
+}
+
 int Side(int units) { return int(std::bit_ceil(uint32_t(units * 2))); }  // sharp up to twice the console's frame
 
 const game::KeyPicture* Kept(std::map<std::pair<int, int>, game::KeyPicture>& made, int wide, int tall, float radius,
                              const Paint& paint) {
     auto [it, fresh] = made.try_emplace({wide, tall});
-    if (fresh) it->second = Draw(Side(wide), Side(tall), float(wide), float(tall), radius, paint);
+    if (fresh || MakeAgain(it->second)) it->second = Draw(Side(wide), Side(tall), float(wide), float(tall), radius, paint);
     return &it->second;
 }
 
@@ -82,7 +92,8 @@ float CardRound(int tall) { return std::min(12.0f, float(tall) * 0.4f); }
 
 const game::KeyPicture* game::NoticePanel() {
     constexpr float kW = kNoticeWide, kH = kNoticeTall, kRound = 22, kEdge = 2.2f, kBand = 19;
-    static const KeyPicture picture = Draw(1024, 256, kW, kH, kRound, [](float x, float y, float inside) {
+    static KeyPicture picture{};
+    if (!picture.texture && (!picture.width || MakeAgain(picture))) picture = Draw(1024, 256, kW, kH, kRound, [](float x, float y, float inside) {
         if (inside < kEdge) return Mix(kRim, kRimDark, y / kH);
         if (y < kBand) return Mix(Mix(kBandLeft, kGold, x / (kW * 0.45f)), kBandLeft, (x - kW * 0.6f) / (kW * 0.4f));
         if (y < kBand + 1) return kRimDark;
@@ -95,7 +106,8 @@ const game::KeyPicture* game::NoticePanel() {
 
 const game::KeyPicture* game::PauseFrame() {
     constexpr float kW = kPauseFrameWide, kH = kPauseFrameTall, kRound = 52, kEdge = 3.5f;
-    static const KeyPicture picture = Draw(2048, 1024, kW, kH, kRound, [](float x, float y, float inside) {
+    static KeyPicture picture{};
+    if (!picture.texture && (!picture.width || MakeAgain(picture))) picture = Draw(2048, 1024, kW, kH, kRound, [](float x, float y, float inside) {
         if (inside < kEdge) return Mix(kRim, kRimDark, 0.5f * (1 - std::cos(6.2832f * (x / kW + y / kH))));
         if (y > kH - kPauseFoot) {
             float shade = 0.80f + 0.20f * std::sin(3.1416f * (y - (kH - kPauseFoot)) / kPauseFoot);

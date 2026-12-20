@@ -1,7 +1,8 @@
 // Scopes for the guns that shared the sniper rifle's: fine dots on the winter one, a ladder for the bolt's drop on the
 // crossbow, a tiny lit dot with ticks beside and under it on the SG552, a small ring for the grenade launcher, whose ranges
-// sharp_hud.cpp draws under it, and a screen for the rocket launchers: the Scorpion's green with a cross, the
-// Sentinel's red with the ring its missile's camera has. The AIMS-20's is red, with the console's small sight.
+// sharp_hud.cpp draws under it, and a screen for the Scorpion, green with a cross. The Sentinel, the guided one, has
+// none, as on the console: its aim leaves the view as it is (its red screen, the ring its missile's camera has, stays
+// below for when it had). The AIMS-20's is red, with the console's small sight.
 // Lines are thinnest round the middle. Lengths are in halves
 // of the view's height, from the middle, down positive.
 #include "game/scope_pictures.h"
@@ -416,15 +417,15 @@ uint32_t game::ScopeExtent(ScopeStyle style, uint32_t side) {
 }
 
 float game::ScopeGlassSize(ScopeStyle style) {
-    constexpr float kSnipers = 0.831f;  // the radius sharp_hud.cpp's marker says
+    constexpr float kSnipers = 0.831f;  // the radius of the game's own sniper scope, which DrawGlass's sizes count in
     Glass glass = GlassOf(style);
     if (glass.screen) return 0;
-    return style == ScopeStyle::Sniper ? 1 : (glass.radius + glass.soft / 2) / kSnipers;
+    return (glass.radius + glass.soft / 2) / kSnipers;  // the sniper rifle's as large as the covert one's now
 }
 
 float game::ScopeZoomRadius(ScopeStyle style) {
-    constexpr float kSnipers = 0.91f, kOutside = 0.11f;
-    return style == ScopeStyle::Sniper ? kSnipers : GlassOf(style).radius + kOutside;
+    constexpr float kOutside = 0.11f;
+    return GlassOf(style).radius + kOutside;
 }
 
 Picture game::DrawStyledScope(ScopeStyle style, uint32_t side) {
@@ -437,6 +438,8 @@ Picture game::DrawStyledScope(ScopeStyle style, uint32_t side) {
     if (style == ScopeStyle::Aims) DrawAims(canvas);
     return canvas.Finish();
 }
+
+bool game::HasScope(uint32_t weapon) { return (Flags(weapon) & kAimsThroughScope) != 0; }
 
 bool game::LooksThroughScope(uint32_t player) {
     constexpr uint32_t kWeapon = 0xB8, kAims = 0x50, kRecord = 0x52;
@@ -471,6 +474,7 @@ void game::GiveScopes() {
         for (uint32_t at : kHeldForward) G<float>(Record(weapon) + at) = kAimsForward;
     for (uint32_t weapon : kGrenadeLaunchers) Flags(weapon) |= kAimsThroughScope;
     for (uint32_t weapon = kRocketFirst; weapon <= kRocketLast; weapon++) {
+        if (std::ranges::find(kSentinel, weapon) != std::end(kSentinel)) continue;
         Flags(weapon) |= kAimsThroughScope;
         G<float>(Record(weapon) + kRecordZoom) = kRocketZoom;
     }

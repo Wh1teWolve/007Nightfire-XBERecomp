@@ -141,6 +141,54 @@ const game::KeyPicture* game::MenuImage(uint32_t hash, bool dark) {
     return shown.texture ? &shown : nullptr;
 }
 
+const game::KeyPicture* game::RingedMenuImage(uint32_t hash, float part, bool dark) {
+    static std::unordered_map<uint32_t, Image> ringed;
+    auto it = ringed.find(hash);
+    if (it == ringed.end()) {
+        auto ring = g_images.find(kRing), inner = g_images.find(hash);
+        if (ring == g_images.end() || !ring->second.w || inner == g_images.end() || !inner->second.w) return MenuImage(hash, dark);
+        const Image& r = ring->second;
+        const Image& in = inner->second;
+        Image made{r.w, r.h, r.bgra};
+        // set in the middle, its width the part of the ring's, as tall as that keeps it; nearest of four, weighed
+        float wide = float(r.w) * part, high = wide * float(in.h) / float(in.w);
+        float left = (float(r.w) - wide) / 2, top = (float(r.h) - high) / 2;
+        for (uint32_t y = 0; y < r.h; y++) {
+            for (uint32_t x = 0; x < r.w; x++) {
+                float u = (float(x) + 0.5f - left) / wide * float(in.w) - 0.5f, v = (float(y) + 0.5f - top) / high * float(in.h) - 0.5f;
+                if (u < -0.5f || v < -0.5f || u > float(in.w) - 0.5f || v > float(in.h) - 0.5f) continue;
+                int x0 = std::clamp(int(std::floor(u)), 0, int(in.w) - 1), y0 = std::clamp(int(std::floor(v)), 0, int(in.h) - 1);
+                int x1 = std::min(x0 + 1, int(in.w) - 1), y1 = std::min(y0 + 1, int(in.h) - 1);
+                float fx = std::clamp(u - float(x0), 0.0f, 1.0f), fy = std::clamp(v - float(y0), 0.0f, 1.0f);
+                float sum[4] = {};
+                auto add = [&](int px, int py, float weight) {
+                    uint32_t c = in.bgra[size_t(py) * in.w + uint32_t(px)];
+                    float a = float(c >> 24) / 255.0f * weight;
+                    for (int k = 0; k < 3; k++) sum[k] += float(c >> (8 * k) & 0xFF) * a;
+                    sum[3] += a;
+                };
+                add(x0, y0, (1 - fx) * (1 - fy));
+                add(x1, y0, fx * (1 - fy));
+                add(x0, y1, (1 - fx) * fy);
+                add(x1, y1, fx * fy);
+                if (sum[3] <= 0) continue;
+                uint32_t& out = made.bgra[size_t(y) * r.w + x];
+                uint32_t blended = out & 0xFF000000;
+                for (int k = 0; k < 3; k++) {
+                    float over = sum[k] / sum[3], under = float(out >> (8 * k) & 0xFF);
+                    blended |= uint32_t(std::lround(over * sum[3] + under * (1 - sum[3]))) << (8 * k);
+                }
+                out = blended;
+            }
+        }
+        it = ringed.emplace(hash, std::move(made)).first;
+    }
+    Image& image = it->second;
+    KeyPicture& shown = image.shown[dark];
+    if (!shown.texture) shown = MakePicture(int(image.w), int(image.h), dark ? Darkened(image.bgra) : image.bgra);
+    return shown.texture ? &shown : nullptr;
+}
+
 std::optional<game::MenuPixels> game::MenuImagePixels(uint32_t hash) {
     auto it = g_images.find(hash);
     if (it == g_images.end() || !it->second.w) return std::nullopt;
@@ -152,4 +200,64 @@ std::vector<uint32_t> game::RoundPixels(const std::vector<uint8_t>& dxt, uint32_
     std::vector<uint32_t> bgra = Unpack(dxt.data(), side, side);
     CutRound(bgra, side);
     return bgra;
+}
+
+std::optional<std::vector<uint32_t>> game::MedalBadgePixels(int medal, int side, bool dark) {
+    // the rim's colour, and the 007's rows within its 256 x 128
+    constexpr float kRims[4][3] = {{0.78f, 0.52f, 0.28f}, {0.80f, 0.81f, 0.83f}, {0.94f, 0.78f, 0.35f}, {0.72f, 0.82f, 0.88f}};
+    constexpr int kLogoTop = 22, kLogoBottom = 105;
+    auto it = g_images.find(kMedalImages[std::clamp(medal, 0, 3)]);
+    if (medal < 0 || medal > 3 || side < 8 || it == g_images.end() || !it->second.w) return std::nullopt;
+    const Image& logo = it->second;
+    std::vector<uint32_t> out(size_t(side) * size_t(side), 0);
+    float c = side / 2.0f, r = side * 0.48f, rim = side * 0.075f;
+    // the 007 across 80% of the disc, its texels averaged down into each of ours
+    float wide = side * 0.80f, scale = float(logo.w) / wide, high = float(kLogoBottom - kLogoTop) / scale;
+    float left = c - wide / 2, top = c - high / 2;
+    const float* tint = kRims[medal];
+    for (int y = 0; y < side; y++) {
+        for (int x = 0; x < side; x++) {
+            float d = std::hypot(x + 0.5f - c, y + 0.5f - c);
+            float in = std::clamp(r - d + 0.5f, 0.0f, 1.0f);
+            if (in <= 0) continue;
+            float t = (y + 0.5f) / side;
+            float col[3] = {0.11f - 0.05f * t, 0.05f - 0.025f * t, 0.025f - 0.012f * t};
+            float edge = std::clamp(d - (r - rim) + 0.5f, 0.0f, 1.0f);  // the ring, lit from above
+            for (int k = 0; k < 3; k++) col[k] += (tint[k] * (1.15f - 0.45f * t) - col[k]) * edge;
+            float u0 = (x - left) * scale, v0 = (y - top) * scale + kLogoTop;
+            if (u0 > -scale && u0 < logo.w && v0 > kLogoTop - scale && v0 < kLogoBottom) {
+                float sum[4] = {};
+                int n = 0;
+                for (int v = int(std::floor(v0)); v < int(std::ceil(v0 + scale)); v++)
+                    for (int u = int(std::floor(u0)); u < int(std::ceil(u0 + scale)); u++, n++) {
+                        if (u < 0 || v < kLogoTop || u >= int(logo.w) || v >= kLogoBottom) continue;
+                        uint32_t p = logo.bgra[size_t(v) * logo.w + size_t(u)];
+                        float a = float(p >> 24) / 255;
+                        for (int k = 0; k < 3; k++) sum[k] += float(p >> (16 - 8 * k) & 0xFF) / 255 * a;
+                        sum[3] += a;
+                    }
+                if (n && sum[3] > 0) {
+                    float a = sum[3] / float(n);
+                    for (int k = 0; k < 3; k++) col[k] += (sum[k] / sum[3] - col[k]) * a;
+                }
+            }
+            float k = dark ? 0.35f : 1.0f;
+            auto ch = [&](float v) { return uint32_t(std::clamp(v * k, 0.0f, 1.0f) * 255 + 0.5f); };
+            out[size_t(y) * size_t(side) + size_t(x)] = uint32_t(in * 255 + 0.5f) << 24 | ch(col[0]) << 16 | ch(col[1]) << 8 | ch(col[2]);
+        }
+    }
+    return out;
+}
+
+const game::KeyPicture* game::MedalBadge(int medal, bool dark) {
+    constexpr int kSide = 128;
+    static KeyPicture made[4][2] = {};
+    if (medal < 0 || medal > 3) return nullptr;
+    KeyPicture& shown = made[medal][dark];
+    if (!shown.texture) {
+        auto pixels = MedalBadgePixels(medal, kSide, dark);
+        if (!pixels) return nullptr;
+        shown = MakePicture(kSide, kSide, std::move(*pixels));
+    }
+    return shown.texture ? &shown : nullptr;
 }

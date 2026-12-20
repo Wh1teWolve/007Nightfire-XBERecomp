@@ -33,6 +33,7 @@
 #include "game/mission_hands.h"
 #include "game/pc_content.h"
 #include "game/pc_maps.h"
+#include "game/dossier.h"
 #include "game/gun_game.h"
 #include "game/pc_sight.h"
 #include "game/ravine.h"
@@ -412,7 +413,9 @@ bool Reaches(X86Context& ctx, uint32_t who, uint32_t pickup) {
     auto at = [](uint32_t p, float up) { return std::array<float, 3>{G<float>(p), G<float>(p + 4) + up, G<float>(p + 8)}; };
     const X86Context before = ctx;
     bool sees = false;
-    for (float eye : {0.0f, 0.6f}) sees = sees || Sees(ctx, R32(who + kThingRoom), who, at(who + kPlace, eye), at(pickup + kMiddle, 0.15f), 0x725);
+    // over a table's edge too, which hides its middle from the feet beside it
+    for (float eye : {0.0f, 0.6f})
+        for (float over : {0.15f, 0.5f}) sees = sees || Sees(ctx, R32(who + kThingRoom), who, at(who + kPlace, eye), at(pickup + kMiddle, over), 0x725);
     ctx = before;
     return sees;
 }
@@ -494,8 +497,11 @@ uint32_t game::PcMapNumber() {
 
 bool game::OnCustomMap() { return g_name.starts_with(kCustom); }
 
-// Starts the tool that makes the player's own maps ready, if one is new or has changed (custom.py's stale asks the same):
-// it takes minutes, and the map page has them from the next time it opens.
+bool game::PcMapPods() { return g_name == "caviar"; }
+
+// Starts the tool that makes the player's own maps ready, if one is new or has changed (custom.py's stale asks the same),
+// or all of them when the converter makes them otherwise now: converted\made_as.txt has another number than its MADE_AS.
+// It takes minutes, and the map page has them from the next time it opens.
 void game::PrepareCustomMaps() {
     namespace fs = std::filesystem;
     std::error_code error;
@@ -505,7 +511,7 @@ void game::PrepareCustomMaps() {
         fs::file_time_type t = fs::last_write_time(file, none);
         return none ? (fs::file_time_type::min)() : t;
     };
-    bool stale = false;
+    bool stale = false, any = false;
     for (const auto& entry : fs::directory_iterator(folder, error)) {
         if (_wcsicmp(entry.path().extension().c_str(), L".bsp")) continue;
         fs::path stem = folder / entry.path().stem(), made = folder / "converted" / entry.path().stem();
@@ -513,13 +519,24 @@ void game::PrepareCustomMaps() {
         fs::file_time_type put = when(entry.path()), done = (std::max)(when(with(made, L".txt")), when(with(made, L".failed")));
         for (const wchar_t* ending : {L".png", L".txt", L".wpt"}) put = (std::max)(put, when(with(stem, ending)));
         stale |= done < put;
+        any = true;
     }
-    if (!stale) return;
     fs::path tool;
     for (fs::path at = folder.parent_path(); tool.empty(); at = at.parent_path()) {
         if (fs::exists(at / "tools" / "pc_maps" / "custom.py", error)) tool = at / "tools" / "pc_maps" / "custom.py";
         if (at == at.parent_path()) break;
     }
+    // the number on its own line, as "MADE_AS = 3" in convert.py and "3" in made_as.txt
+    auto number = [](const fs::path& file) {
+        std::ifstream in(file);
+        for (std::string line; std::getline(in, line);) {
+            if (line.starts_with("MADE_AS = ")) line.erase(0, 10);
+            if (!line.empty() && line.find_first_not_of("0123456789") == std::string::npos) return line;
+        }
+        return std::string();
+    };
+    if (any && !tool.empty()) stale |= number(tool.parent_path() / "convert.py") != number(folder / "converted" / "made_as.txt");
+    if (!stale) return;
     if (tool.empty()) {
         LOGR("custom maps: one is not ready, and tools\\pc_maps\\custom.py is not here to make it so");
         return;
@@ -618,6 +635,7 @@ X86_FUNC(sub_00087790) {
 // puts a list on the row of a level, cdecl (list, rows, count, level)
 X86_EXTERN_FUNC(__imp__sub_000759D0);
 X86_FUNC(sub_000759D0) {
+    game::CodenameListPlace(ctx);
     if (game::PlaceModeList(ctx, base, __imp__sub_000759D0)) return;
     uint32_t row = R32(ctx.esp + 8) == kRows && R32(ctx.esp + 16) == kBorrowed ? Picked() : 0;
     if (!row || !Rows()) {
@@ -703,16 +721,31 @@ X86_FUNC(sub_0002F070) {
 
 // Whether one place can be seen from another, cdecl (from, to, room, ignore, 0, what counts). A pickup asks before it goes to
 // who is near, and the PC's shelves and tables have walls round them that only stop players: those do not count, and the
-// eyes do as well as the middle.
+// eyes do as well as the middle. The grapple's phone asks before it aims at a point (0xB91E0), and the HUD before it
+// marks one (0xB1F90): the PC's points are close to the wall or ceiling they hang from, which met the look at them, and
+// walls that only stop players stand in front of some. Neither counts: the look ends short of either end.
 X86_EXTERN_FUNC(__imp__sub_0002C5B0);
 X86_FUNC(sub_0002C5B0) {
     uint32_t back = R32(ctx.esp), from = R32(ctx.esp + 4), to = R32(ctx.esp + 8), room = R32(ctx.esp + 12), ignore = R32(ctx.esp + 16);
-    constexpr uint32_t kPickup = 0xA84D0, kPickupEnd = 0xA88D0, kSolid = 0x725;
+    constexpr uint32_t kPickup = 0xA84D0, kPickupEnd = 0xA88D0, kGrappleAim = 0xB94DC, kGrappleMark = 0xB2699, kSolid = 0x725;
+    constexpr float kShortOfPoint = 0.3f;
     __imp__sub_0002C5B0(ctx, base);
-    if (g_name.empty() || back < kPickup || back >= kPickupEnd || (ctx.eax & 0xFF)) return;
+    bool pickup = back >= kPickup && back < kPickupEnd;
+    if (g_name.empty() || !(pickup || back == kGrappleAim || back == kGrappleMark) || (ctx.eax & 0xFF)) return;
     auto at = [](uint32_t p, float up) { return std::array<float, 3>{G<float>(p), G<float>(p + 4) + up, G<float>(p + 8)}; };
     const X86Context after = ctx;
-    bool sees = Sees(ctx, room, ignore, at(from, 0), at(to, 0.1f), kSolid) || Sees(ctx, room, ignore, at(from, 0.6f), at(to, 0.15f), kSolid);
+    bool sees = false;
+    if (pickup) {
+        sees = Sees(ctx, room, ignore, at(from, 0), at(to, 0.1f), kSolid) || Sees(ctx, room, ignore, at(from, 0.6f), at(to, 0.15f), kSolid) ||
+               Sees(ctx, room, ignore, at(from, 0.6f), at(to, 0.5f), kSolid);
+    } else {
+        std::array<float, 3> a = at(from, 0), b = at(to, 0), near_a, near_b;
+        float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        float cut = length > 2 * kShortOfPoint ? kShortOfPoint / length : 0.5f;
+        for (int i = 0; i < 3; i++) near_a[i] = a[i] + d[i] * cut, near_b[i] = b[i] - d[i] * cut;
+        sees = Sees(ctx, room, ignore, near_a, near_b, kSolid);
+    }
     ctx = after;
     if (sees) ctx.eax |= 1;
 }

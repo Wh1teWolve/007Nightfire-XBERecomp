@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "common/save_keep.h"
+#include "driving/explosions.h"
 #include "driving/fpsfixes/frame_rate.h"
 #include "xdk/hle.h"
 
@@ -427,6 +428,7 @@ void DrivingCameraCopy(X86Context& ctx, uint8_t*) {
         tracked.before = tracked.after;
     }
     g_cameras[camera].seen = g_draw;
+    driving::ShakeCamera(ctx.esp + 0x10);  // the copy: the drawn frame's, not the camera's own
 }
 
 // the player's draw, thiscall: frames the tick moved are drawn between its last two ticks, then put back

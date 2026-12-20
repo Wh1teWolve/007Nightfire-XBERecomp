@@ -44,6 +44,13 @@ def tool(*path):
     return os.path.join(TOOLS, *path)
 
 
+def made_as(path, before):
+    """The number a tool keeps for what it makes (MADE_AS = 3 in convert.py), which goes up when it makes it otherwise;
+    before it had one, the version its step had."""
+    found = re.search(r"^MADE_AS = (\d+)", open(path, encoding="utf-8").read(), re.M) if os.path.exists(path) else None
+    return found.group(1) if found else before
+
+
 def steps(args, assets):
     """In the order they need each other: the PC's guns before the pictures of them, the maps before their textures."""
     pc, maps, xray = args.pc or "", os.path.join(RESOURCES, "maps"), os.path.join(RESOURCES, "xray")
@@ -63,11 +70,15 @@ def steps(args, assets):
         Step("famas_hands", "extras", "The FAMAS in the missions", 0.2, "1", [tool("famas", "make_hands.py"), "--assets", assets]),
         Step("pc", "pc", "The PC version's characters, guns and sounds", 3, "1",
              content + ["--only", "characters", "guns"] + (["--esrgan", ESRGAN] if os.path.isdir(ESRGAN) else [])),
-        Step("dossier", "extras", "Pictures for the dossier", 0.5, "1" + guns, [tool("dossier", "make_pictures.py"), "--assets", assets]),
-        Step("wheel", "extras", "Icons for the weapon wheel", 2, "1" + guns, [tool("wheel_icons", "game", "game_icons.py"), "--assets", assets]),
-        Step("custom", "pc", "What your own maps are made with", 1, "1", [tool("pc_maps", "custom.py"), "--setup", pc, "--assets", assets]),
-        Step("maps", "maps", "The PC version's maps", 20, "1", content + ["--only", "maps", "--missing"], r"^map \w+", 12),
-        Step("hd", "hd", "HD textures", 25, "3" + ("+maps" if has["maps"] else ""),
+        Step("dossier", "extras", "Pictures for the dossier", 0.5, "2" + guns, [tool("dossier", "make_pictures.py"), "--assets", assets]),
+        Step("wheel", "extras", "Icons for the weapon wheel", 2, "2" + guns, [tool("wheel_icons", "game", "game_icons.py"), "--assets", assets]),
+        Step("custom", "pc", "What your own maps are made with", 1, "2", [tool("pc_maps", "custom.py"), "--setup", pc, "--assets", assets]),
+        # convert.py's MADE_AS (2 was 1.6's first: props block, Caviar's water, armour and windows). Made before (done names an
+        # older number), every map is made again; a first run cut short carries on with those still missing. The HD textures
+        # stay: what changes in a map is not its pictures, and one it has new goes without
+        Step("maps", "maps", "The PC version's maps", 20, made_as(tool("pc_maps", "convert.py"), "2"),
+             content + ["--only", "maps"] + ([] if done.get("maps") else ["--missing"]), r"^map \w+", 12),
+        Step("hd", "hd", "HD textures", 25, "4" + ("+maps2" if has["maps"] else ""),
              [tool("hd_textures", "make_pack.py"), "--assets", assets, "--esrgan", ESRGAN] + (["--maps", maps] if has["maps"] else []),
              r"^(\d+) of (\d+) done"),
         Step("famas_hd", "hd", "HD textures for the FAMAS", 0.5, "1",

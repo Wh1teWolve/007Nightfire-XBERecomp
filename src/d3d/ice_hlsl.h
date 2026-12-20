@@ -8,7 +8,10 @@ namespace gpu {
 
 inline constexpr const char* kIceHlsl = R"(
 static const float kFarOff = 20000;
-static const float kBumps = 0.04;  // the slope of the steepest
+// The normal map is a fine detail: the mirror stays one clear, level picture, as on the floors on foot, and the frost
+// only stirs it a little and shades it.
+static const float kBumps = 0.008;  // the slope of the steepest
+static const float kShade = 0.35;  // how much the frost lightens and darkens what is mirrored
 float Depth(float2 px) {
     float z = View(px).z;
     return z <= 0 ? kFarOff : min(z, kFarOff);  // the sky
@@ -140,6 +143,19 @@ float Share(int2 px) {
     return n > 0 ? sum / n : 0;
 }
 
+// the frost at px as light on its slopes: 1 level, a little more or less where it leans to or from the view
+float Shade(int2 px) {
+    int2 block = px & ~1;
+    float2 lean = 0;
+    for (int k = 0; k < 2; k++) {
+        int2 q = Within(block + (k ? int2(0, 1) : int2(1, 0)));
+        float l = KindAt(q) == kIce ? scene.Load(int3(q, 0)).a : 0.5;
+        if (k) lean.y = l; else lean.x = l;
+    }
+    float2 d = lean - 0.5;
+    return 1 + clamp((d.x * 0.4 + d.y) * kShade, -0.12, 0.12);
+}
+
 // that laid on the ice, softened
 float4 ice(float4 pos : SV_Position) : SV_Target {
     if (KindAt(int2(pos.xy)) != kIce) discard;
@@ -165,7 +181,7 @@ float4 ice(float4 pos : SV_Position) : SV_Target {
     }
     if (seen.a > 0.001) {
         float fresnel = 0.08 + 0.66 * pow(1 - max(dot(-normalize(c), up), 0.01), 3.5);
-        col = lerp(col, seen.rgb / seen.a, share * fresnel * seen.a / all);
+        col = lerp(col, seen.rgb / seen.a * Shade(int2(pos.xy)), share * fresnel * seen.a / all);
         col = lerp(col, was.rgb, fog.z * saturate(fog.x * c.z + fog.y));
     }
     return float4(col, 1);

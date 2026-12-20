@@ -31,7 +31,10 @@ void UpdateBlood(X86Context& ctx);
 // draws the object if it is blood; from the draw of every object (0xDA750, fov.cpp)
 bool DrawBloodParticle(X86Context& ctx, uint32_t object, uint32_t view);
 
-// a dried splat, one of kSplats
+// the blood's pictures, begun on a thread as a level loads; till they are made no blood is drawn or splashed
+void PrepareBlood();
+bool BloodReady();
+// a dried splat, one of kSplats; only once BloodReady
 const Picture& SplatPicture(int which);
 
 // some of a mesh's triangles with a texture of blood over them

@@ -27,6 +27,8 @@ bool DrawHeldGun(X86Context& ctx, uint32_t item, uint32_t matrix);
 
 // the mesh to draw for a console gun's in others' hands or on the ground while a PC gun stands in for it, else 0
 uint32_t WorldGun(X86Context& ctx, uint32_t mesh);
+// the matrix to draw one of their figures in others' hands or on the ground with, scaled to sit among the console's
+uint32_t WorldGunMatrix(uint32_t item, uint32_t matrix);
 
 uint32_t PcGunText(uint32_t id);  // the text by one of our ids, 0 for the game's own
 
@@ -48,6 +50,7 @@ uint32_t OwnWeaponWord(uint32_t weapon, uint32_t offset);  // of a record, as it
 void HoldFire(X86Context& ctx, uint16_t player, uint32_t action, uint32_t which);
 
 // their sounds (pc_gun_sounds.cpp), from xray\pc_guns.snd
+constexpr float kSpinUpSeconds = 1.764f;  // the minigun's barrels coming up to speed: 1.8 times 0.98 s
 enum class GunSound { kShot, kReload, kReloadEmpty, kDraw, kHolster, kSpinUp, kSpinDown, kCount };
 void StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound kind,
                    uint32_t place);  // in place of that player's last
@@ -56,6 +59,7 @@ void StopGunSound(uint32_t player);
 bool PcGunsInPlay();
 int PcGunAt(uint32_t record);  // the PC gun a weapon record is now, in a match or a mission; -1 if none
 bool PcGunInPlay(size_t gun);
+uint32_t PcGunRecord(size_t gun);  // the record lent to it now, 0 while not in play
 bool IsFamas(int record);  // a weapon record is the FAMAS now, in either mode
 // the first-person weapon was updated (0xBCAA0, reload_cancel.cpp): a reload that takes longer than the lender's is
 // played slower, and its rounds come as it ends

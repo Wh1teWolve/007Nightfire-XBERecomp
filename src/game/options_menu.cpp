@@ -42,6 +42,9 @@ constexpr uint32_t kLegendId = 0x1000006F;  // the bar under the page, its butto
 // the legends OBJECTIVES and SCORE put in the bar as they take the focus (0x80590)
 constexpr uint32_t kStockLegends[] = {0x1000218, 0x100021B};
 constexpr int16_t kTabGap = 10;  // as 0x80030 lays out the multiplayer tabs
+// the tab row, in the page's 640 by 480: the frame's middle, the space a label is given beyond its own width (the
+// mission's five stock tabs have about that), and the most the row may take inside the frame
+constexpr float kFrameMiddle = 320.0f, kTabSpace = 30.0f, kTabsWidest = 500.0f;
 constexpr uint32_t kTabs[] = {0, 1, kControlsTab, kScoreTab, kRecompTab};  // left to right; sub 2 is no tab
 
 // menu records, one a player
@@ -192,9 +195,6 @@ using Pressed = app::RecompPages::Pressed;
 
 struct Tab {
     uint32_t page = 0;  // the pause page, as last opened
-    // where the stock tabs' labels start and end, as the page first opened
-    float strip_left = 0.0f;
-    float strip_right = 0.0f;
     bool shown = false;
     bool away = false;  // on the achievements' page, to come back to the categories as they were
     app::RecompPages pages;
@@ -301,23 +301,18 @@ std::vector<TabLabel> ShownTabs(X86Context& ctx, uint32_t player) {
     return tabs;
 }
 
-void LatchStrip(const std::vector<TabLabel>& tabs) {
-    const TabLabel& last_stock = tabs[tabs.size() - 2];
-    g_tab.strip_left = RectOf(tabs.front().tab).x;
-    g_tab.strip_right = float(RectOf(last_stock.tab).x) + last_stock.width;
-}
-
-// The labels spread evenly over the stock labels' span, the multiplayer pause's too (it moves the tabs as it opens),
-// each tab reaching to the next label.
-void LayOutTabs(X86Context& ctx, uint32_t player, bool latch) {
+// The tabs side by side about the frame's middle, as many as are shown: the mission's five, the multiplayer's four
+// (it has no OBJECTIVES, and moves the tabs as it opens). A tab's label is drawn in the middle of its rect, so each
+// rect is its label and a gap, reaching to the next.
+void LayOutTabs(X86Context& ctx, uint32_t player) {
     std::vector<TabLabel> tabs = ShownTabs(ctx, player);
     bool recomp_last = tabs.size() >= 2 && R32(tabs.back().tab + kSub) == kRecompTab;
     if (!recomp_last) return;
-    if (latch) LatchStrip(tabs);
     float labels = 0.0f;
     for (const TabLabel& t : tabs) labels += t.width;
-    float gap = (g_tab.strip_right - g_tab.strip_left - labels) / float(tabs.size() - 1);
-    float x = g_tab.strip_left;
+    float count = float(tabs.size());
+    float gap = std::clamp((kTabsWidest - labels) / count, 0.0f, kTabSpace);
+    float x = kFrameMiddle - (labels + gap * count) / 2;
     for (const TabLabel& t : tabs) {
         int16_t left = int16_t(std::lround(x));
         x += t.width + gap;
@@ -473,7 +468,7 @@ void OpenTab(X86Context& ctx, uint32_t player, uint32_t page) {
     if (!back) g_tab.pages.Open();
     SetCheckpoints(ctx);
     LatchStockParts(ctx);
-    LayOutTabs(ctx, player, fresh);
+    LayOutTabs(ctx, player);
     uint32_t focus = R32(page + kPageFocus);
     bool focused = focus && R32(focus + kId) == kPauseWidgets && R32(focus + kSub) == kRecompTab;
     ShowTab(ctx, player, focused || back);

@@ -6,10 +6,12 @@
 
 #include "common/options.h"
 #include "d3d/d3d8.h"
+#include "game/explosions.h"
 #include "game/match_end.h"
 #include "game/photo_mode.h"
 #include "game/scope_light.h"
 #include "game/scope_pictures.h"
+#include "game/spectate.h"
 #include "game/space_suit.h"
 #include "game/xray.h"
 #include "game/pc_sight.h"
@@ -71,7 +73,10 @@ X86_EXTERN_FUNC(__imp__sub_000DD950);
 X86_FUNC(sub_000DD950) {
     uint32_t view = R32(ctx.esp + 4);
     game::SeeFrom(view);
+    std::array<float, 15> unshaken;
+    bool shaken = game::ShakeCamera(view, unshaken);  // the picture only: aim and sound stay put
     __imp__sub_000DD950(ctx, base);
+    if (shaken) game::UnshakeCamera(view, unshaken);
     if (gpu::VisionKind kind = game::VisionOf(view); kind && WorldView(view) < kWorldViews) {
         constexpr uint32_t kAhead = 8;  // the camera's third row
         float x = G<float>(kCamera + kAhead * 4), y = G<float>(kCamera + (kAhead + 1) * 4);
@@ -89,10 +94,12 @@ X86_FUNC(sub_000DD950) {
 X86_EXTERN_FUNC(__imp__sub_000DAC20);
 X86_FUNC(sub_000DAC20) {
     game::PhotoBeforeViews(ctx);
+    game::SpectateBeforeViews(ctx);
     // the free camera and the one at a match's end get where rooms are not drawn: the HUD last there would stay, and
     // bloom grow on it
     if (game::PhotoActive() || game::MatchEndCamera()) d3d::ClearPicture();
     __imp__sub_000DAC20(ctx, base);
+    game::SpectateAfterViews();
     game::PhotoAfterViews();
     game::DrawVisor();
     game::EndScene();

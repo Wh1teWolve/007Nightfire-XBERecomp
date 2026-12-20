@@ -8,8 +8,10 @@
 #include <vector>
 
 #include "game/prompts.h"
+#include "game/menu_widgets.h"
 #include "common/key_pictures.h"
 #include "common/mouse_keyboard.h"
+#include "common/options.h"
 #include "common/save_keep.h"
 #include "common/translations.h"
 #include "game/main_menu.h"
@@ -203,6 +205,28 @@ private:
     std::vector<Entry> was_;
 };
 
+// With today's Xbox pictures (src/d3d/button_art.cpp) the triggers are shown as wide as the bumpers, and Menu and View
+// from boxes as A's at A's size; the console's were tall triggers and wider Start and Back pictures
+void TrueSizes() {
+    constexpr uint32_t kAtlas = 0x03000075;  // the buttons' texture
+    struct Size {
+        char code;
+        int16_t ours[6], stock[6];
+    };
+    static const Size sizes[] = {{'L', {52, 48, 14, 23, 17, 20}, {52, 48, 14, 23, 13, 20}},
+                                 {'R', {70, 48, 14, 23, 17, 20}, {70, 48, 14, 23, 13, 20}},
+                                 {'S', {5, 23, 17, 22, 17, 20}, {1, 24, 25, 22, 25, 22}},
+                                 {'T', {32, 23, 17, 22, 17, 20}, {29, 24, 25, 22, 25, 22}}};
+    bool modern = game::Opt().xbox_buttons;
+    for (uint32_t i = 0; i < kPictureCount; i++) {
+        uint32_t at = kPictures + i * kPictureSize;
+        if (kernel::R32(at + kPictureId) != kAtlas) continue;
+        for (const Size& size : sizes) {
+            if (G<char>(at) == size.code) std::memcpy(kernel::HostPtr(at + kPicturePlace), modern ? size.ours : size.stock, sizeof(size.ours));
+        }
+    }
+}
+
 bool Legend(std::string_view text) {
     if (text.rfind("Press ~", 0) == 0 || text.find("  ~") != text.npos) return true;
     size_t buttons = size_t(std::count(text.begin(), text.end(), kGlyph));
@@ -280,8 +304,58 @@ uint32_t game::KeyTexture(uint32_t id) {
 
 uint32_t game::PictureId(const KeyPicture* picture) { return IdOf({}, picture); }
 
+char game::LegendButtonAt(X86Context& ctx, uint32_t widget, int x) {
+    // a text widget's text: given, or the string of its id; its style a code string, 0xFE then how it is aligned
+    constexpr uint32_t kRect = 0x70, kStyle = 0xC0, kStringId = 0xF0, kGiven = 0xF4;
+    constexpr uint32_t kNoStringId = 0xFFFFFFFF;
+    constexpr uint8_t kAlign = 0xFE, kCentered = 3, kRight = 2;
+    constexpr uint32_t kMeasureText = 0x6A5D0;  // (text, style, size out, scale or 0 for 1, characters or -1)
+    uint32_t id = kernel::R32(widget + kStringId);
+    uint32_t at = id != kNoStringId ? kernel::CallGuest(ctx, kStringText, {id, 0, 0}) : kernel::R32(widget + kGiven);
+    std::string_view label = GuestText(at);
+    int count = -1;
+    std::string shown(label);
+    if (std::string quit = QuitLegend(shown, count); !quit.empty()) shown = quit;
+    if (std::string back = OneWayBack(shown, count); !back.empty()) shown = back;
+    if (shown.find(kGlyph) == shown.npos || !Legend(shown)) return 0;
+    uint32_t style = kernel::R32(widget + kStyle);
+    uint8_t align = 0;
+    for (uint32_t i = 0; style && i < 16 && G<uint8_t>(style + i); i += 2)
+        if (G<uint8_t>(style + i) == kAlign) align = G<uint8_t>(style + i + 1);
+    // laid out as 0x69C50 lays it out, with the keys' pictures: n characters, a button one
+    static const uint32_t scratch = mem::AllocSystem(kScratchSize + 8);
+    size_t length = std::min<size_t>(shown.size(), kScratchSize - 1);
+    std::memcpy(kernel::HostPtr(scratch), shown.data(), length);
+    G<char>(scratch + uint32_t(length)) = 0;
+    uint32_t size = scratch + kScratchSize;
+    auto width = [&](size_t upto) {
+        int n = int(upto) - int(std::count(shown.begin(), shown.begin() + std::min(upto, length), kGlyph));
+        G<float>(size) = 0;
+        kernel::CallGuest(ctx, kMeasureText, {scratch, style, size, 0, upto >= length ? 0xFFFFFFFFu : uint32_t(n)});
+        return G<float>(size);
+    };
+    float wide = width(length);
+    if (wide <= 0) return 0;
+    float left = float(G<int16_t>(widget + kRect));
+    float room = float(G<int16_t>(widget + kRect + 4));
+    if (align == kCentered) left += (room - wide) / 2;
+    else if (align == kRight) left += room - wide;
+    if (float(x) < left || float(x) >= left + wide) return 0;
+    char part = 0;
+    for (size_t b = shown.find(kGlyph); b != shown.npos && b + 1 < length; b = shown.find(kGlyph, b + 1)) {
+        float from = left;
+        if (b) {
+            size_t gap = shown.find_last_not_of(' ', b - 1) + 1;
+            from = left + (width(gap) + width(b)) / 2;
+        }
+        if (float(x) >= from) part = shown[b + 1];
+    }
+    return part;
+}
+
 X86_EXTERN_FUNC(__imp__sub_00069C50);
 X86_FUNC(sub_00069C50) {
+    game::TextScaling scaling = game::BeginText(kernel::R32(ctx.esp + kTextArg));
     std::string_view text = GuestText(kernel::R32(ctx.esp + kTextArg));
     int count = int(kernel::R32(ctx.esp + kCountArg));
     std::string changed;
@@ -296,8 +370,13 @@ X86_FUNC(sub_00069C50) {
     bool match_end = game::MatchEndWaits() && input::KeyboardActive();
     if (title || match_end || (input::CursorShown() && Legend(text))) keys = MenuKeys(text);
     if (game::IsOptionsLabel(text)) keys = {{'S', input::FirstKey("settings_panel")}};
-    if (input::CursorShown() && game::IsWeaponSetKeys(text))
-        keys = {{'X', input::FirstKey("action")}, {'Y', input::FirstKey("reload")}};
+    if (input::CursorShown() && game::IsWeaponSetKeys(text)) {  // the menu's own keys, and the reload key for ~Y
+        keys = MenuKeys(text);
+        for (Key& key : keys)
+            if (key.code == 'Y') key.name = input::FirstKey("reload");
+    }
+    TrueSizes();
     ShownKeys shown(keys);
     __imp__sub_00069C50(ctx, base);
+    game::EndText(scaling);
 }

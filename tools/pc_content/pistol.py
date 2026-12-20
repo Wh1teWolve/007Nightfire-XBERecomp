@@ -147,16 +147,36 @@ def between(places, normals, uvs, tris):
     return np.array(out, int).reshape(-1, 3)
 
 
+SMALL_TILE = 64  # Real-ESRGAN's tile size for a second try: less video memory, where its own choice crashes on some GPUs
+esrgan_failed = False  # once it has failed twice it is not tried again
+
+
+def esrgan_run(esrgan, a, b, *more):
+    run = subprocess.run([os.path.join(esrgan, "realesrgan-ncnn-vulkan.exe"), "-i", a, "-o", b, "-n", "realesrgan-x4plus", *more],
+                         capture_output=True)
+    return run.returncode
+
+
 def enlarged(picture, esrgan):
-    """Four times the size, by Real-ESRGAN if its folder is given."""
+    """Four times the size, by Real-ESRGAN if its folder is given. If it fails, once more with small tiles; if that fails too, the
+    picture stays the size it is, with a warning, and the rest is made all the same."""
+    global esrgan_failed
     size = picture.width * LARGER, picture.height * LARGER
     if not esrgan:
         return picture.resize(size, Image.LANCZOS)
+    if esrgan_failed:
+        return picture
     with tempfile.TemporaryDirectory() as d:
         a, b = os.path.join(d, "a.png"), os.path.join(d, "b.png")
         picture.save(a)
-        subprocess.run([os.path.join(esrgan, "realesrgan-ncnn-vulkan.exe"), "-i", a, "-o", b, "-n", "realesrgan-x4plus"],
-                       check=True, capture_output=True)
+        code = esrgan_run(esrgan, a, b)
+        if code:
+            print(f"warning: the upscaler failed (exit {code}), trying again with tiles of {SMALL_TILE}", flush=True)
+            code = esrgan_run(esrgan, a, b, "-t", str(SMALL_TILE))
+        if code:
+            print(f"warning: the upscaler failed again (exit {code}): the PC pistol keeps its own textures, not HD ones", flush=True)
+            esrgan_failed = True
+            return picture
         return Image.open(b).convert("RGB").resize(size, Image.LANCZOS)
 
 

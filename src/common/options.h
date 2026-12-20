@@ -32,7 +32,8 @@ inline constexpr uint32_t kMinRadar = 100;  // percent of the game's size
 inline constexpr uint32_t kMaxRadar = 150;
 // crosshair_type
 inline constexpr uint32_t kCrosshairCross = 0, kCrosshairDot = 1, kCrosshairRing = 2, kCrosshairCrossDot = 3;
-inline constexpr uint32_t kCrosshairTypes = 4;
+inline constexpr uint32_t kCrosshairNoTop = 4;  // the cross without its top arm
+inline constexpr uint32_t kCrosshairTypes = 5;
 inline constexpr uint32_t kDefaultAniso = 16;  // anisotropic filtering with none saved
 inline constexpr uint32_t kGameFov = 75;  // the game's 60 degrees vertical as horizontal degrees on a 4:3 frame
 // the F10 DEBUG page and its cheats, debug builds only
@@ -76,14 +77,15 @@ struct Options {
     bool snow = true;  // more flakes where it snows, footprints, and snow that sparkles
     uint32_t footprint_seconds = 600;  // how long a footprint stays, only in the settings file
     bool bumps = true;  // ground and walls lit as if their textures were raised
+    bool surfaces_chosen = false;  // the SURFACE EFFECTS row was changed in the menu: until then the four stay on
     uint32_t surface_quality = kSurfaceNotChosen;  // of these four: kSurfaceLow and on
     bool hdr_output = true;  // HDR10 on a display with Windows HDR on
     uint32_t colour_blind = 0;  // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     uint32_t fmv_scale = 0;  // the full screen films on a wider screen: 0 fill it, 1 in a 4:3 frame
-    bool sharp_movies = true;  // the films enlarged with a sharper filter than the game's (FilmHlsl)
+    bool sharp_movies = true;  // always, no setting: the films enlarged with a sharper filter than the game's (FilmHlsl)
     bool sharp_flashes = true;  // the muzzle flashes in textures\flashes (src/gpu/texturedumper.cpp)
     bool hd_textures = true;  // the images in textures\hd (src/gpu/texturedumper.cpp)
-    bool sharp_art = true;  // text and HUD enlarged with sharp edges (src/d3d/sharp_art.cpp)
+    bool sharp_art = true;  // always, no setting: text and HUD enlarged with sharp edges (src/d3d/sharp_art.cpp)
     bool xbox_buttons = true;  // the button pictures as today's Xbox controller has them (src/d3d/button_art.cpp)
     bool tight_movement = true;  // quicker jumps and falls, faster grenades (src/game/tight_movement.cpp)
     uint32_t voice_volume = 100;  // percent of the level the game gives the spoken lines, 0 to 100
@@ -104,8 +106,8 @@ struct Options {
     bool feet_on_ground = true;  // characters' feet follow slopes and steps (src/game/feet.cpp)
     bool hit_sound = true;  // a tick when player 1's shot hits a character, resources\hitmarker.wav if there
     bool pc_characters = false;  // the PC version's characters in place of the Xbox's, where xray\ has them (src/game/xray.cpp)
-    bool xray_skeletons = true;  // x-ray shows skeletons inside see-through bodies; off, only the hidden guns
-    bool xray_filter = true;  // x-ray vision looks like x-ray film: grey, hard contrast
+    bool xray_look = true;  // x-ray's film, skeletons and hidden guns; not saved, Numpad 9 flips it (xray.cpp)
+    uint32_t xray_presses = 0;  // of Numpad 9, counted (game_info.cpp) for xray.cpp to take on the game's thread
     uint32_t language = 0;  // 0 the Windows display language, then English, French, German, Italian, Spanish, Dutch, Swedish
     float mouse_sensitivity = 1.8f;  // horizontal
     float mouse_vertical_sensitivity = 1.8f;
@@ -138,11 +140,11 @@ struct Options {
     // the pistol in missions (src/game/pistol_choice.cpp): 0 the last upgrade won, 1 the PPK, 2 the gold
     // PPK, 3 the P99, 4 the gold P99
     uint32_t mission_pistol = 0;
-    bool gold_guns = true;  // in multiplayer, the pistols whose upgrade was won are gold
     bool secrets_warned = false;  // that unlocking from the cheat list skips the progression (src/game/cheats_screen.cpp)
     bool paris_manual = false;  // the last answer to how to drive Paris Prelude (src/game/driving_start.cpp)
     uint32_t driving_mission = 0;  // the level last started from that page, and what was chosen for it:
     uint32_t driving_cheats = 0;   // DrivingCheat (common/driving_cheats.h)
+    bool two_missiles = false;  // the car's missiles two at a time though Q's upgrade for four is won (src/driving/cheats.cpp)
     // the HUD (src/game/sharp_hud.cpp, src/game/health_bar.cpp, src/game/name_colours.cpp)
     uint32_t crosshair_colour = 0;  // 0 the game's red, then green, cyan, blue, yellow, orange, pink, white, black
     uint32_t crosshair_size = 100;  // percent of the game's, 50 to 300
@@ -165,7 +167,7 @@ struct Options {
     bool vehicle_weapon_icons = true;  // beside the weapon's name in the driving missions
     bool vehicle_ammo = true;  // the missiles, torpedoes and the machine gun's belt over the weapon's name
     bool jeep_readouts = true;  // the armoured jeep's compass
-    uint32_t score_edge = 0;  // round the multiplayer score: 0 an outline in the team's colour, 1 a dark shadow
+    uint32_t radar_left = 0;  // the multiplayer radar on the left, the score and the kill feed on the right
     bool gold_shine = true;  // gold guns are metal that mirrors the scene (src/d3d/gold_hlsl.h)
     bool steel_shine = true;  // the other guns' steel mirrors it faintly
     bool glass_shine = true;  // a level's windows and glass walls mirror the room faintly
@@ -193,6 +195,18 @@ struct Options {
     uint32_t subtitle_size = 1;   // small, medium, large
     uint32_t ammo_counter = 1;  // in missions: 0 the game's, 1 modern, 2 flat (src/game/ammo_rounds.cpp, energy_bar.cpp)
     uint32_t ammo_counter_multiplayer = 1;  // 0 the text alone, as the game has it, 1 modern, 2 flat (src/game/match_ammo.cpp)
+    // a match's music (src/game/match_music.cpp): 0 the map's own, 1 a song at random, 2 the one chosen, either one of
+    // the game's ("track:N", N its music number) or a file in custom_music\ beside the exe ("file:NAME")
+    uint32_t match_music = 0;
+    std::string match_song;
+    // explosions throw fire, smoke, sparks and debris that each view draws; the game's fire and smoke stand aside
+    // (src/game/explosions.cpp, from 007 Nightfire Remastered)
+    bool explosions = false;
+    // sounds are panned by level as well as delay, dulled behind the listener and through walls, and the room around
+    // the listener rings (src/game/spatial_sound.cpp and src/dsound/dsound.cpp, from 007 Nightfire Remastered)
+    bool spatial_sound = false;
+    // the views near an explosion shake a little, on foot and driving (common/explosion_fx.cpp)
+    bool explosion_shake = true;
 };
 Options& Opt();
 // the passes over the scene's depth leave characters out, or shade them less (src/game/fov.cpp marks them)

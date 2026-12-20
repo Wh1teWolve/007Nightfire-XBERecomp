@@ -20,7 +20,7 @@ uint32_t AlphaReference(uint32_t asked);
 // are gone
 void DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint32_t matrix);
 
-// the picture in xray\<name>.xrp as the file has it, DXT1
+// the picture in xray\<name>.xrp as the file has it, DXT1 or A8R8G8B8 with its levels as the console keeps them
 struct XrayPicture {
     uint32_t width = 0, height = 0;
     std::vector<uint8_t> dxt;  // empty when there is none
@@ -32,5 +32,8 @@ XrayPicture ReadXrayPicture(const char* name);
 uint32_t PictureFromFile(X86Context& ctx, const char* name, uint32_t like);
 
 bool HasXrayFile(const char* name);  // there is an xray\<name>
+
+// each frame (debug.cpp): Numpad 9's presses, and the bodies swapped in or back
+void XrayFrame();
 
 }  // namespace game

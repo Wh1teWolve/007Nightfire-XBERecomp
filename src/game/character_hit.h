@@ -19,6 +19,9 @@ Wound WoundOf(X86Context& ctx, uint32_t shot, uint32_t contact, uint32_t charact
 // gives bodies no contacts, so this is the way they take hits.
 bool ShotThroughBody(X86Context& ctx, uint32_t shot, uint32_t contact, Wound& wound, uint32_t& body);
 
+// the line of the bullet (shot object) that hit contact: from where it was fired, its way (unit) and how far it went
+bool ShotLine(uint32_t shot, uint32_t contact, float from[3], float way[3], float& length);
+
 // a triangle of a character's skin as it stands now, and where its corners are in its group's texture. All are wound
 // the same way.
 struct SkinTriangle {

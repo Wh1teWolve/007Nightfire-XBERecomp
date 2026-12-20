@@ -150,10 +150,11 @@ float& Value(uint32_t player, uint32_t value) { return G<float>(kPlayer1Actions 
 void PressBinds(uint32_t player, uint32_t held) {
     size_t count = 0;
     const input::PadAction* actions = input::PadActions(&count);
-    for (size_t i = 0; i < count; i++) Value(player, actions[i].value) = 0.0f;
+    for (size_t i = 0; i < count; i++)
+        if (!actions[i].host) Value(player, actions[i].value) = 0.0f;
     float zoom = 0.0f;
     for (size_t i = 0; i < count; i++) {
-        if (!(held & input::PadButtonBit(input::PadBinding(i)))) continue;
+        if (actions[i].host || !(held & input::PadButtonBit(input::PadBinding(i)))) continue;
         Value(player, actions[i].value) = 1.0f;
         zoom += float(actions[i].zoom);
     }
@@ -174,7 +175,7 @@ std::string BoundText(X86Context& ctx, int button) {
     size_t count = 0;
     const input::PadAction* actions = input::PadActions(&count);
     for (size_t i = 0; i < count; i++)
-        if (input::PadBinding(i) == button) return GameString(ctx, actions[i].text);
+        if (!actions[i].host && input::PadBinding(i) == button) return GameString(ctx, actions[i].text);
     return {};
 }
 

@@ -412,7 +412,11 @@ void Describe(X86Context& ctx) {
     if (g) {
         uint32_t mode = TableRow(kModeRows, kModeCount, g->about.mode);
         ShowMap(ctx, s.big, *g);
-        side(MapOf(ctx, *g), g->about.mode == lan::kGunGame ? game::GameText("Gun Game") : mode ? GuestText(ctx, R32(mode + 4)) : " ",
+        const char* ours = g->about.mode == lan::kGunGame          ? "Gun Game"
+                           : g->about.mode == lan::kInfection        ? "Infection"
+                           : g->about.mode == lan::kOneInTheChamber ? "One in the Chamber"
+                                                                     : nullptr;
+        side(MapOf(ctx, *g), ours ? game::GameText(ours) : mode ? GuestText(ctx, R32(mode + 4)) : " ",
              game::GameText(IsFull(*g) ? "Full" : g->about.playing ? "Match under way" : "In the lobby"));
         if (g_failed) return;
         if (!CanPlay(*g)) return Say(ctx, "This game uses content from the PC version that is not installed here.", "To join, install it, or ask the host to turn PC content off.");

@@ -42,6 +42,8 @@ constexpr PadAction kActions[] = {
     {"cycle_gadget_zoom_in", "CYCLE GADGET / ZOOM IN", kPadUp, 11, -1, 0xE4},
     {"cycle_gadget_zoom_out", "CYCLE GADGET / ZOOM OUT", kPadDown, 10, 1, 0xE4},
     {"vision_mode", "VISION MODE", kPadBack, 13, 0, 0xDE},
+    // in a match with loadouts, src/game/loadouts.cpp: only while its prompt shows, when the button's own action waits
+    {"change_loadout", "CHANGE LOADOUT", kPadBack, 0, 0, 0, true},
 };
 constexpr size_t kCount = std::size(kActions);
 std::array<std::atomic<int>, kCount> g_binds{};
@@ -79,6 +81,18 @@ uint32_t PadWord(const Pad& pad) {
 
 }  // namespace
 
+bool PadHeld(std::string_view id, const Pad& pad) {
+    for (size_t i = 0; i < kCount; i++)
+        if (id == kActions[i].id) return (PadWord(pad) & PadButtonBit(g_binds[i])) != 0;
+    return false;
+}
+
+std::string PadButtonOf(std::string_view id) {
+    for (size_t i = 0; i < kCount; i++)
+        if (id == kActions[i].id) return PadBindingName(i);
+    return {};
+}
+
 const PadAction* PadActions(size_t* count) {
     *count = kCount;
     return kActions;
@@ -96,8 +110,9 @@ std::string PadBindingName(size_t action) {
 void BindPad(size_t action, int button) {
     if (action >= kCount || button < 0 || button >= kPadButtonCount) return;
     int old = g_binds[action];
-    for (auto& b : g_binds)
-        if (b == button) b = old;
+    if (!kActions[action].host)
+        for (size_t i = 0; i < kCount; i++)
+            if (!kActions[i].host && g_binds[i] == button) g_binds[i] = old;
     g_binds[action] = button;
     g_version++;
     SaveBinds();
@@ -117,6 +132,10 @@ void LoadPadBindings() {
     for (size_t i = 0; i < kCount; i++) {
         int b = SavedButton(i);
         g_binds[i] = -1;
+        if (kActions[i].host) {  // shares its button
+            g_binds[i] = b;
+            continue;
+        }
         if (b < 0) continue;
         if (taken[size_t(b)]) {
             later.push_back(i);

@@ -1,7 +1,9 @@
+#include <chrono>
 #include <cmath>
 #include <unordered_map>
 
 #include "game/fpsfixes/step.h"
+#include "game/vehicle_detonate.h"
 #include "xdk/hle.h"
 
 // A helicopter (kind 0x3B, 0x6BFB0) flies its path in 0x6BC20: each frame its place on the path goes up by the path's
@@ -118,4 +120,46 @@ bool CopterBob(X86Context& ctx, uint8_t*) {
     G<float>(ctx.esp + kRotorAngleSlot) = float(Turn(G<float>(kRotorRate)));
     ctx.eax = kernel::R32(ctx.esp + kRotorAngleSlot);
     return true;
+}
+
+// A mini-vehicle (kind 0x28, a small helicopter or tank driven by remote) is got into with the action value, and while it
+// is driven (state 1) a press of the same value blows it up (0x27074). The press that got the pilot in could count
+// again, and a second tap soon after, made because the view had not changed yet, did: the vehicle blew up as it was
+// got into. Its detonation now waits a few seconds, and for the value to be let go and pressed again.
+namespace {
+
+constexpr uint32_t kObjectState = 0xD0;  // u16
+constexpr uint16_t kDriven = 1;
+constexpr auto kArming = std::chrono::milliseconds(2000);
+
+struct Driven {
+    std::chrono::steady_clock::time_point since;
+    bool let_go = false;
+};
+
+std::unordered_map<uint32_t, Driven> g_driven;  // by vehicle, while driven
+uint32_t g_updating = 0;                         // the vehicle whose update runs
+
+}  // namespace
+
+bool game::VehicleDetonateHeldBack(bool held) {
+    auto it = g_driven.find(g_updating);
+    if (!g_updating || it == g_driven.end()) return false;
+    Driven& d = it->second;
+    if (!held) d.let_go = true;
+    return !d.let_go || std::chrono::steady_clock::now() - d.since < kArming;
+}
+
+// a mini-vehicle's update, cdecl (vehicle)
+X86_EXTERN_FUNC(__imp__sub_00026F50);
+X86_FUNC(sub_00026F50) {
+    uint32_t vehicle = kernel::R32(ctx.esp + 4);
+    if (G<uint16_t>(vehicle + kObjectState) == kDriven) {
+        g_driven.try_emplace(vehicle, Driven{std::chrono::steady_clock::now()});
+    } else {
+        g_driven.erase(vehicle);
+    }
+    g_updating = vehicle;
+    __imp__sub_00026F50(ctx, base);
+    g_updating = 0;
 }

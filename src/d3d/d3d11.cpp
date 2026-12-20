@@ -380,6 +380,7 @@ private:
     void EnsureVertexShader(const State& s, const Assembled& a, DrawShaders& sh);
     bool BindStageTexturesAndTargets(const State& s, DrawTextures& stages);
     bool BindRoom(const State& s, DrawTextures& stages);
+    void BindSoftDepth(DrawTextures& stages, DrawShaders& sh);
     ID3D11ShaderResourceView* BindTexture(const State& s, int stage, DrawTextures& stages);
     ID3D11ShaderResourceView* BindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t,
                                                 DrawTextures& stages);
@@ -424,6 +425,8 @@ private:
         ID3D11ShaderResourceView* scene = nullptr;
         float step_x = 0;
         float step_y = 0;
+        const char* vs = "vs";
+        uint32_t vertices = 3;
     };
     // what the passes share: kAoHlsl's constants, the scene rectangle and viewport, the depth's sample count
     struct AoFrame {
@@ -440,6 +443,7 @@ private:
     void DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f);
     void DrawLights(Target& rt, Target& ds, const AoFrame& f);
     void DrawSurfaces(Target& rt, Target& ds, const AoFrame& f);
+    void DrawParticles(Target& rt, Target& ds, const AoFrame& f);
     void KeepBeneath();
     bool KeepBeneath(Target& rt, Target& ds, const AoFrame& f, const char* entry);  // what entry draws, in beneath_
     bool DrawAoPass(const AoFrame& f, const AoPass& pass);
@@ -587,7 +591,7 @@ private:
     ComPtr<ID3D11DepthStencilState> clear_depth_[4];  // by kClearZ | kClearStencil
     ComPtr<ID3D11BlendState> over_blend_;
     ComPtr<ID3D11BlendState> no_colour_;
-    ComPtr<ID3D11BlendState> onto_blend_[3];  // by Onto, none for Replace
+    ComPtr<ID3D11BlendState> onto_blend_[4];  // by Onto, none for Replace
     ComPtr<ID3D11SamplerState> blit_samplers_[4];  // linear at slot 0, point at 1 to 3
     std::unordered_map<uint64_t, Pass> passes_;
     ComPtr<ID3D11Query> idle_;  // Flush waits for it
@@ -620,6 +624,19 @@ private:
     Target* bound_ds_ = nullptr;
     Target* draw_rt_ = nullptr;  // the draw's targets, the bound ones go when a texture's copy is drawn
     Target* draw_ds_ = nullptr;
+    // the scene's depth as the fire's and flash's sprites read it (BindSoftDepth): copied again after more was drawn
+    // into it. Two, so that depth buffers of two sizes do not make one anew each draw
+    struct SoftDepth {
+        ComPtr<ID3D11Texture2D> res;
+        ComPtr<ID3D11ShaderResourceView> srv;
+        const Target* from = nullptr;
+        uint64_t frame = UINT64_MAX;
+        uint64_t writes = 0;
+        uint64_t used = 0;  // soft_binds_ when last bound: the older one is replaced
+    };
+    std::array<SoftDepth, 2> soft_{};
+    uint64_t soft_binds_ = 0;
+    uint64_t depth_writes_ = 0;  // draws into a depth buffer so far
     uint32_t guest_w_ = 640;
     uint32_t guest_h_ = 480;
     float scale_ = 1.0f;
@@ -629,7 +646,8 @@ private:
     bool wide_box_ = false;  // draws between the game's 16:9 box marks
     float wide_box_side_ = kBoxMiddle;
     bool characters_ = false;  // draws between the game's character marks
-    bool casts_ = false;       // and between its marks of what casts contact shadows
+    uint32_t fade_ = 0;        // the draws' share in a dither, out of kFadeSteps, 0 whole (d3d::FadeDraws)
+    uint32_t casts_ = 0;       // and between its marks of what casts contact shadows or moves (occlusion.h)
     PassTarget bloom_[kBloomLevels];
     uint32_t bloom_w_ = 0;
     uint32_t bloom_h_ = 0;
@@ -720,6 +738,7 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
     CreateBackBufferView();
     CreateBuffers();
     CreatePassStates();
+    store::Warm(false);  // the effects' shaders, on their own thread
     ui::Prepare();  // before the backend takes the font atlas
     ready_ = ImGui_ImplDX11_Init(dev_.Get(), ctx_.Get());
     LoadSettings();
@@ -856,6 +875,7 @@ void D3D11Backend::CreatePassStates() {
     b.SrcBlendAlpha = D3D11_BLEND_ZERO;
     b.DestBlendAlpha = D3D11_BLEND_ONE;
     dev_->CreateBlendState(&bd, &over_blend_);
+    onto_blend_[int(Onto::Over)] = over_blend_;
     D3D11_BLEND_DESC none = OpaqueBlendDesc();
     none.RenderTarget[0].RenderTargetWriteMask = 0;
     dev_->CreateBlendState(&none, &no_colour_);
@@ -1323,8 +1343,8 @@ void D3D11Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
         sh.vh = vit->second;
         return;
     }
-    std::string src = InsertReversedClip(VertexHlsl(s, a, sh));
-    sh.vs_code = Compile(sh.quad ? QuadHlsl(std::move(src)) : src, "main", "vs_5_0", sh.vh);
+    sh.vs_code = Compile(DrawVertexHlsl(s, a, sh), "main", "vs_5_0", sh.vh);
+    if (sh.vs_code) store::KeepRecipe(store::Code::Dxbc, sh.vh, VertexRecipe(s, a, sh));
     shader_src_[sh.vkey] = sh.vh;
 }
 
@@ -1547,6 +1567,7 @@ void D3D11Backend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo&
     tx.surface = {};
     tx.swap = nullptr;
     uint64_t key = texturedumper::Key(d, fi, p, colours);
+    NoteGlow(d, p);
     texturedumper::Dump(key, d, p, colours);
     // dumping alone keys the bytes too: the pack image is not drawn then
     tx.pack_key = texturedumper::Replacing() ? key : 0;
@@ -1622,7 +1643,49 @@ void D3D11Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
         return;
     }
     sh.ps_code = Compile(DrawPixelHlsl(pk, sh), "main", "ps_5_0", sh.ph);
+    if (sh.ps_code) store::KeepRecipe(store::Code::Dxbc, sh.ph, PixelRecipe(pk, sh));
     shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
+}
+
+// the depth buffer the fire's sprites test against, copied for them to read on kSoftStage; without it they are drawn
+// as the game has them
+void D3D11Backend::BindSoftDepth(DrawTextures& stages, DrawShaders& sh) {
+    if (!bound_ds_ || !bound_ds_->res) return;
+    D3D11_TEXTURE2D_DESC dd;
+    bound_ds_->res->GetDesc(&dd);
+    auto fits = [&](const SoftDepth& c) {
+        if (!c.res) return false;
+        D3D11_TEXTURE2D_DESC cd;
+        c.res->GetDesc(&cd);
+        return cd.Width == dd.Width && cd.Height == dd.Height && cd.SampleDesc.Count == dd.SampleDesc.Count;
+    };
+    bool ms = dd.SampleDesc.Count > 1;
+    SoftDepth* soft = fits(soft_[0]) ? &soft_[0] : fits(soft_[1]) ? &soft_[1] : nullptr;
+    if (!soft) {
+        soft = !soft_[0].res || (soft_[1].res && soft_[0].used <= soft_[1].used) ? &soft_[0] : &soft_[1];
+        *soft = {};
+        D3D11_TEXTURE2D_DESC cd = dd;
+        cd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SHADER_RESOURCE_VIEW_DESC sv{};
+        sv.Format = kDepthRead;
+        sv.ViewDimension = ms ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
+        sv.Texture2D.MipLevels = 1;
+        if (FAILED(dev_->CreateTexture2D(&cd, nullptr, &soft->res)) ||
+            FAILED(dev_->CreateShaderResourceView(soft->res.Get(), &sv, &soft->srv))) {
+            *soft = {};
+            return;
+        }
+    }
+    soft->used = ++soft_binds_;
+    if (soft->from != bound_ds_ || soft->frame != presents_ || soft->writes != depth_writes_) {
+        ctx_->CopyResource(soft->res.Get(), bound_ds_->res.Get());
+        soft->from = bound_ds_;
+        soft->frame = presents_;
+        soft->writes = depth_writes_;
+    }
+    stages.srv[kSoftStage] = soft->srv.Get();
+    stages.levels[kSoftStage] = 1;
+    sh.soft = ms ? 2 : 1;
 }
 
 void D3D11Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
@@ -1974,6 +2037,7 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     DrawRange range{prim, start, count, indices};
     draw_output_ = SceneDrawOutput(s, sh, a, range);
     if (!BindTargets(s)) return;
+    if (bound_ds_ && s.rs[kRsZEnable] && SimpleState(s, kMZWriteEnable)) depth_writes_++;
 
     // vertex shader, a motion draw's with last frame's constants of the draw it matched
     if (sh.prog) EnsureProgramHash(s);
@@ -1988,7 +2052,11 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     if (DrawTextures before; bound_rt_ && gold_.StartsGun(s, presents_) && !BindRoom(s, before)) return;
     sh.metal = bound_rt_ ? gold_.Metal(s, a, stages.surface, count, presents_) : 0;
     sh.glass = bound_rt_ && glass::Glass(s, stages.surface);
+    sh.glow = GlowDraw(s, a);
+    if ((sh.glow == GlowKind::Fire || sh.glow == GlowKind::Flash) && !s.textures[kSoftStage]) BindSoftDepth(stages, sh);
+    if (sh.glow == GlowKind::Fire && !sh.soft) sh.glow = GlowKind::None;
     sh.paint = bound_rt_ ? paint::Mirrors(s, stages, bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_) : paint::kNone;
+    sh.fade = fade_;
     sh.lens = bound_rt_ ? glass::Lens(s, a, stages.surface) : 0;
     if ((sh.metal || sh.glass || sh.lens) && !BindRoom(s, stages)) return;
     sh.sky = bound_rt_ ? sky::Part(s, a, stages.surface) : 0;
@@ -2196,11 +2264,15 @@ void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
         return;
     }
     if (flags == kClearCasts) {
-        casts_ = stencil != 0;
+        casts_ = stencil;
         return;
     }
     if (flags == kClearSteel) {
         gold_.SteelShare(stencil);
+        return;
+    }
+    if (flags == kClearFade) {
+        fade_ = stencil < kFadeSteps ? stencil : 0;
         return;
     }
     if (flags == kClearOwnGun) {
@@ -2266,7 +2338,7 @@ ID3D11ShaderResourceView* D3D11Backend::StencilView(Target& t) {
 bool D3D11Backend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
     const char* hlsl = AoHlsl(pass.depth && f.depth_samples > 1).c_str();
     uint64_t source_seed = uint64_t(reinterpret_cast<uintptr_t>(hlsl));
-    const Pass* shaders = EnsurePass(Hash(pass.entry, std::strlen(pass.entry), source_seed), hlsl, "vs", pass.entry);
+    const Pass* shaders = EnsurePass(Hash(pass.entry, std::strlen(pass.entry), source_seed), hlsl, pass.vs, pass.entry);
     if (!shaders) return false;
     ctx_->OMSetRenderTargets(1, &pass.rtv, nullptr);
     ID3D11ShaderResourceView* depth = pass.depth ? pass.depth->srv.Get() : nullptr;
@@ -2283,7 +2355,7 @@ bool D3D11Backend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
     ctx_->OMSetBlendState(onto_blend_[int(pass.onto)].Get(), nullptr, 0xFFFFFFFF);
     ctx_->RSSetViewports(1, &f.vp);
     ctx_->RSSetScissorRects(1, &f.rect);
-    ctx_->Draw(3, 0);
+    ctx_->Draw(pass.vertices, 0);
     return true;
 }
 
@@ -2315,6 +2387,26 @@ void D3D11Backend::DrawLights(Target& rt, Target& ds, const AoFrame& f) {
     AoPass lights{.entry = kAoEntries[kAoLights], .rtv = rt.rtv.Get(), .onto = Onto::Screen, .depth = &ds,
                   .scene = scene};
     DrawAoPass(f, lights);
+    rt.drawn = true;
+    rt.resolved = false;
+}
+
+// explosions' particles over rt, hidden by ds's depth, reading a copy of it (particles_hlsl.h)
+void D3D11Backend::DrawParticles(Target& rt, Target& ds, const AoFrame& f) {
+    ID3D11ShaderResourceView* scene = f.kind == kAoParticles ? Feedback(rt) : nullptr;
+    if (f.kind == kAoParticles && !scene) return;
+    bound_rt_ = bound_ds_ = nullptr;
+    uint32_t count = uint32_t(f.c[19]);
+    AoPass particles{.entry = kAoEntries[kAoParticles], .rtv = rt.rtv.Get(), .onto = Onto::Over, .depth = &ds,
+                     .scene = scene, .step_x = float(rt.w), .step_y = float(rt.h), .vs = "particle_vs",
+                     .vertices = count * 6};
+    if (f.kind == kAoScorch) {  // the marks they leave, multiplied into the floor
+        particles.entry = kAoEntries[kAoScorch], particles.onto = Onto::Multiply, particles.vs = "vs", particles.vertices = 3;
+    } else {
+        particles.scene = Feedback(rt);  // snow takes its light from the scene round where it came from
+        bound_rt_ = bound_ds_ = nullptr;
+    }
+    DrawAoPass(f, particles);
     rt.drawn = true;
     rt.resolved = false;
 }
@@ -2417,6 +2509,7 @@ void D3D11Backend::Occlusion(const State& s, const float p[kOcclusionMostParams]
         if (!beneath_kept_) return;
     }
     if (f.kind == kAoHaze || f.kind == kAoVisor || f.kind == kAoIce) return DrawSurfaces(*rt, *ds, f);
+    if (f.kind == kAoParticles || f.kind == kAoScorch) return DrawParticles(*rt, *ds, f);
     DrawOcclusionPasses(*rt, *ds, f);
 }
 

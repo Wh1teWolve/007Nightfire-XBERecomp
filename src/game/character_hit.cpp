@@ -285,6 +285,16 @@ game::Wound game::WoundOf(X86Context& ctx, uint32_t shot, uint32_t contact, uint
     return wound;
 }
 
+bool game::ShotLine(uint32_t shot, uint32_t contact, float from[3], float way[3], float& length) {
+    Path path;
+    uint32_t shooter;
+    if (!contact || !PathOf(shot, contact, path, shooter)) return false;
+    Put(from, path.from);
+    Put(way, path.way);
+    length = path.length;
+    return true;
+}
+
 bool game::ShotThroughBody(X86Context& ctx, uint32_t shot, uint32_t contact, Wound& wound, uint32_t& struck) {
     constexpr float kReach = 1.5f;   // a body's furthest from its middle
     constexpr float kSunk = 0.04f;   // a body lies a little into the floor

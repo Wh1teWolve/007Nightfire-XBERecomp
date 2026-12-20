@@ -8,6 +8,7 @@
 #include "common/options.h"
 #include "game/cold_breath.h"
 #include "game/fpsfixes/step.h"
+#include "game/knife.h"
 #include "game/lan_match.h"
 #include "game/pc_guns.h"
 
@@ -200,12 +201,16 @@ X86_FUNC(sub_000DD290) {
     bool changes = !inner && (o.feet_on_ground || o.snow || o.ragdolls || cold || game::LanCrouch(object)) && object && instance &&
                    !(G<uint32_t>(instance + bones::kMade) & bones::kWorldMade) && bones::Human(instance, parents);
     bool arms = !inner && instance && game::PosesHeldArms(object);
-    if (arms) {
+    bool knife = !inner && instance && !arms && game::PosesKnifeArms(object);
+    if (arms || knife) {
+        // paused, the game keeps the bones it made: the arms' pose is on them still, and not put on again
+        const bool made = G<uint32_t>(instance + bones::kMade) & bones::kWorldMade;
         X86Context saved = ctx;
         inner = true;
         kernel::CallGuest(ctx, kPose, {object, instance, 0});
         inner = false;
-        game::PoseHeldArms(instance);
+        if (!made && arms) game::PoseHeldArms(instance);
+        if (!made && knife) game::PoseKnifeArms(instance);
         ctx = saved;
     }
     if (changes) {

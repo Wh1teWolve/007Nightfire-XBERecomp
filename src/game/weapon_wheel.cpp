@@ -16,6 +16,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/weapon_wheel.h"
+#include "game/knife.h"
 #include "game/pc_guns.h"
 #include "game/reload_cancel.h"
 #include "game/weapon_wheel.h"
@@ -155,6 +156,7 @@ void Add(X86Context& ctx, uint32_t controller, int in_hand, int first, int last,
         if (item.name.empty()) item.name = Text(ctx, R32(Record(base) + kRecordName));
         item.silenced = R32(Record(r) + kRecordMode) == kSilenced;
         item.pc_gun = game::PcGunAt(uint32_t(base));
+        item.knife = base == int(game::kKnifeRecord) && game::KnifeInPlay();
         item.scoped = base == kScopedSg5 && item.pc_gun < 0;
         if (item.silenced) item.name += " Silenced";
         if (item.scoped) item.name += " Scoped";
@@ -163,6 +165,7 @@ void Add(X86Context& ctx, uint32_t controller, int in_hand, int first, int last,
             item.name = "Melee";  // the first record, which has no name
             item.ammo.clear();
         }
+        if (item.knife) item.ammo.clear();
         if (item.name.empty()) item.name = "?";
         items.push_back(std::move(item));
     }
@@ -191,6 +194,8 @@ bool game::WeaponWheel(X86Context& ctx, uint32_t player, uint32_t controller) {
         uint32_t weapon = R32(player + kPlayerWeapon);
         int in_hand = G<int8_t>(weapon + kWeaponInHand);
         Add(ctx, controller, in_hand, kFirstWeapon, kLastWeapon, items);
+        // the knife takes the melee slot, the first, at the top
+        std::stable_partition(items.begin(), items.end(), [](const wheel::Item& i) { return i.knife; });
         Add(ctx, controller, in_hand, kFirstGadget, kLastGadget, items);
         input::TakeMouse(dx, dy);
     }

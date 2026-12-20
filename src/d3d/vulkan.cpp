@@ -90,7 +90,7 @@ constexpr VkImageUsageFlags kTextureUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAG
 constexpr VkImageUsageFlags kColorUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 constexpr VkImageUsageFlags kDepthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                          VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+                                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 constexpr VkImageUsageFlags kStorageUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 // FSR: a back buffer sized surface's own target while the scene draws at the render resolution, a key bit between the
 // address and kKeyWidthShift
@@ -669,7 +669,8 @@ private:
     VkShaderModule EnsureModule(uint64_t hash, ID3DBlob* code);
     VkPipeline CreateGraphicsPipeline(const PipelineParts& p);
     VkPipeline EnsurePassPipeline(const PassKey& k);
-    void DrawFullScreen(VkPipeline p, const void* constants, size_t bytes, const VkImageView views[kStages]);
+    void DrawFullScreen(VkPipeline p, const void* constants, size_t bytes, const VkImageView views[kStages],
+                        uint32_t vertices = 3);
     void Blit(VkImageView src, const float uvrect[4], const BlitOptions& o = {});
     bool CreatePassImage(Image& img, DXGI_FORMAT fmt, uint32_t w, uint32_t h);
     void ClearImage(Image& img, VkClearColorValue colour = {});
@@ -702,6 +703,7 @@ private:
     void EnsureVertexShader(const State& s, const Assembled& a, DrawShaders& sh);
     bool BindStageTexturesAndTargets(const State& s, DrawTextures& stages);
     bool BindRoom(const State& s, DrawTextures& stages);
+    void BindSoftDepth(DrawTextures& stages, DrawShaders& sh);
     VkImageView BindTexture(const State& s, int stage, DrawTextures& stages);
     VkImageView BindTargetTexture(const State& s, int stage, const TextureDesc& d, Target& t, DrawTextures& stages);
     VkImageView BindGuestTexture(const State& s, int stage, const TextureDesc& d, const FormatInfo& fi,
@@ -739,6 +741,8 @@ private:
         VkImageView scene = VK_NULL_HANDLE;
         float step_x = 0;
         float step_y = 0;
+        const char* vs = "vs";
+        uint32_t vertices = 3;
     };
     // what the passes share: kAoHlsl's constants, the scene rectangle, the depth's sample count
     struct AoFrame {
@@ -754,6 +758,7 @@ private:
     void DrawOcclusionPasses(Target& rt, Target& ds, const AoFrame& f);
     void DrawLights(Target& rt, Target& ds, const AoFrame& f);
     void DrawSurfaces(Target& rt, Target& ds, const AoFrame& f);
+    void DrawParticles(Target& rt, Target& ds, const AoFrame& f);
     void KeepBeneath();
     bool KeepBeneath(Target& rt, Target& ds, const AoFrame& f, const char* entry);  // what entry draws, in beneath_
     bool DrawAoPass(const AoFrame& f, const AoPass& pass);
@@ -960,6 +965,18 @@ private:
     Target* bound_ds_ = nullptr;
     Target* draw_rt_ = nullptr;  // the draw's targets, the bound ones go when a texture's target is made again
     Target* draw_ds_ = nullptr;
+    // the scene's depth as the fire's and flash's sprites read it (BindSoftDepth): copied again after more was drawn
+    // into it. Two, so that depth buffers of two sizes do not make one anew each draw
+    struct SoftDepth {
+        Image img;
+        const Target* from = nullptr;
+        uint64_t frame = UINT64_MAX;
+        uint64_t writes = 0;
+        uint64_t used = 0;  // soft_binds_ when last bound: the older one is replaced
+    };
+    std::array<SoftDepth, 2> soft_{};
+    uint64_t soft_binds_ = 0;
+    uint64_t depth_writes_ = 0;  // draws into a depth buffer so far
     uint32_t guest_w_ = 640;
     uint32_t guest_h_ = 480;
     float scale_ = 1.0f;
@@ -969,7 +986,8 @@ private:
     bool wide_box_ = false;  // draws between the game's 16:9 box marks
     float wide_box_side_ = kBoxMiddle;
     bool characters_ = false;  // draws between the game's character marks
-    bool casts_ = false;       // and between its marks of what casts contact shadows
+    uint32_t fade_ = 0;        // the draws' share in a dither, out of kFadeSteps, 0 whole (d3d::FadeDraws)
+    uint32_t casts_ = 0;       // and between its marks of what casts contact shadows or moves (occlusion.h)
     Image bloom_[kBloomLevels];
     Image ao_[2];              // occlusion, then blurred across
     Image beneath_;            // the scene and its depth before the view's first water
@@ -1467,6 +1485,7 @@ bool VulkanBackend::InitUi() {
     ii.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
     ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &kSwapFormat;
     std::lock_guard lock(app::UiLock());
+    store::Warm(true);  // the effects' shaders, on their own thread
     ui::Prepare();  // before the backend takes the font atlas
     if (!ImGui_ImplVulkan_LoadFunctions(UiFunction, this) || !ImGui_ImplVulkan_Init(&ii)) {
         LOGE("vulkan: the overlay could not be set up");
@@ -1971,7 +1990,7 @@ VkPipeline VulkanBackend::EnsurePassPipeline(const PassKey& k) {
 
 // the full screen triangle into the open target: constants at b0 and b1, views at t0 to t3, the clamp samplers
 void VulkanBackend::DrawFullScreen(VkPipeline p, const void* constants, size_t bytes,
-                                   const VkImageView views[kStages]) {
+                                   const VkImageView views[kStages], uint32_t vertices) {
     VkDeviceSize held = std::max<VkDeviceSize>(bytes, kPassConstantBytes);
     Alloc cb = Upload(held, ubo_align_);
     if (!cb.cpu) return;
@@ -1982,7 +2001,7 @@ void VulkanBackend::DrawFullScreen(VkPipeline p, const void* constants, size_t b
     for (uint32_t i = 0; i < kStages; i++) b.views[i] = views[i];
     b.samplers[0] = linear_;
     PushBindings(b);
-    vkCmdDraw(Cmd(), 3, 1, 0, 0);
+    vkCmdDraw(Cmd(), vertices, 1, 0, 0);
 }
 
 // into the open target, which SetBlitTarget or the caller set with its viewport; src readable
@@ -2129,6 +2148,10 @@ void VulkanBackend::ReleaseTargets() {
     }
     targets_.clear();
     bound_rt_ = bound_ds_ = nullptr;
+    for (SoftDepth& soft : soft_) {
+        Retire(soft.img);
+        soft = {};
+    }
 }
 
 // the sample count the device has for the screen's colour and depth, the one asked for or the next under it
@@ -2332,8 +2355,8 @@ void VulkanBackend::EnsureVertexShader(const State& s, const Assembled& a, DrawS
         sh.vh = vit->second;
         return;
     }
-    std::string src = InsertReversedClip(VertexHlsl(s, a, sh));
-    sh.vs_code = Compile(sh.quad ? QuadHlsl(std::move(src)) : src, "main", "vs_6_0", sh.vh);
+    sh.vs_code = Compile(DrawVertexHlsl(s, a, sh), "main", "vs_6_0", sh.vh);
+    if (sh.vs_code) store::KeepRecipe(store::Code::Spirv, sh.vh, VertexRecipe(s, a, sh));
     shader_src_[sh.vkey] = sh.vh;
 }
 
@@ -2544,6 +2567,7 @@ void VulkanBackend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo
     tx.surface = {};
     tx.swap = nullptr;
     uint64_t key = texturedumper::Key(d, fi, p, colours);
+    NoteGlow(d, p);
     texturedumper::Dump(key, d, p, colours);
     // dumping alone keys the bytes too: the pack image is not drawn then
     tx.pack_key = texturedumper::Replacing() ? key : 0;
@@ -2625,6 +2649,7 @@ void VulkanBackend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
         return;
     }
     sh.ps_code = Compile(DrawPixelHlsl(pk, sh), "main", "ps_6_0", sh.ph);
+    if (sh.ps_code) store::KeepRecipe(store::Code::Spirv, sh.ph, PixelRecipe(pk, sh));
     shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
 }
 
@@ -2923,6 +2948,45 @@ void VulkanBackend::SetBlendFactorStencilRef(const State& s, const PsoKey& k, ui
     vkCmdSetStencilReference(Cmd(), VK_STENCIL_FACE_FRONT_AND_BACK, ref);
 }
 
+// the depth buffer the fire's sprites test against, copied for them to read on kSoftStage; without it they are drawn
+// as the game has them
+void VulkanBackend::BindSoftDepth(DrawTextures& stages, DrawShaders& sh) {
+    if (!bound_ds_ || !bound_ds_->img.image) return;
+    const Image& ds = bound_ds_->img;
+    auto fits = [&](const SoftDepth& c) {
+        return c.img.image && c.img.w == ds.w && c.img.h == ds.h && c.img.samples == ds.samples && c.img.format == ds.format;
+    };
+    SoftDepth* soft = fits(soft_[0]) ? &soft_[0] : fits(soft_[1]) ? &soft_[1] : nullptr;
+    if (!soft) {
+        // the one bound longest ago, let go of once the GPU is past it
+        soft = !soft_[0].img.image || (soft_[1].img.image && soft_[0].used <= soft_[1].used) ? &soft_[0] : &soft_[1];
+        Retire(soft->img);
+        *soft = {};
+        ImageDesc d{ds.format, ds.w, ds.h, kDepthUsage};
+        d.samples = ds.samples;
+        if (!CreateImage(d, soft->img)) {
+            *soft = {};
+            return;
+        }
+    }
+    soft->used = ++soft_binds_;
+    if (soft->from != bound_ds_ || soft->frame != presents_ || soft->writes != depth_writes_) {
+        EndRendering();
+        Transition(bound_ds_->img, kCopySource);
+        Transition(soft->img, kCopyDest);
+        VkImageSubresourceLayers layer{ds.aspect, 0, 0, 1};
+        VkImageCopy c{layer, {0, 0, 0}, layer, {0, 0, 0}, {ds.w, ds.h, 1}};
+        vkCmdCopyImage(Cmd(), ds.image, kCopySource, soft->img.image, kCopyDest, 1, &c);
+        soft->from = bound_ds_;
+        soft->frame = presents_;
+        soft->writes = depth_writes_;
+    }
+    Transition(soft->img, kReadOnly);
+    stages.view[kSoftStage] = soft->img.view;
+    stages.levels[kSoftStage] = 1;
+    sh.soft = ds.samples > 1 ? 2 : 1;
+}
+
 void VulkanBackend::CaptureTextures(const State& s, const DrawTextures& stages) {
     for (int i = 0; i < int(kStages); i++) {
         TextureDesc d;
@@ -2986,6 +3050,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     DrawRange range{prim, start, count, indices};
     draw_output_ = SceneDrawOutput(s, sh, a, range);
     if (!BindTargets(s)) return;
+    if (bound_ds_ && s.rs[kRsZEnable] && SimpleState(s, kMZWriteEnable)) depth_writes_++;
 
     // vertex shader, a motion draw's with last frame's constants of the draw it matched
     if (sh.prog) EnsureProgramHash(s);
@@ -3000,7 +3065,11 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (DrawTextures before; bound_rt_ && gold_.StartsGun(s, presents_) && !BindRoom(s, before)) return;
     sh.metal = bound_rt_ ? gold_.Metal(s, a, stages.surface, count, presents_) : 0;
     sh.glass = bound_rt_ && glass::Glass(s, stages.surface);
+    sh.glow = GlowDraw(s, a);
+    if ((sh.glow == GlowKind::Fire || sh.glow == GlowKind::Flash) && !s.textures[kSoftStage]) BindSoftDepth(stages, sh);
+    if (sh.glow == GlowKind::Fire && !sh.soft) sh.glow = GlowKind::None;
     sh.paint = bound_rt_ ? paint::Mirrors(s, stages, bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_) : paint::kNone;
+    sh.fade = fade_;
     sh.lens = bound_rt_ ? glass::Lens(s, a, stages.surface) : 0;
     if ((sh.metal || sh.glass || sh.lens) && !BindRoom(s, stages)) return;
     sh.sky = bound_rt_ ? sky::Part(s, a, stages.surface) : 0;
@@ -3178,11 +3247,15 @@ void VulkanBackend::Clear(const State& s, uint32_t count, const uint8_t* rects, 
         return;
     }
     if (flags == kClearCasts) {
-        casts_ = stencil != 0;
+        casts_ = stencil;
         return;
     }
     if (flags == kClearSteel) {
         gold_.SteelShare(stencil);
+        return;
+    }
+    if (flags == kClearFade) {
+        fade_ = stencil < kFadeSteps ? stencil : 0;
         return;
     }
     if (flags == kClearOwnGun) {
@@ -3242,8 +3315,9 @@ VkImageView VulkanBackend::StencilView(Image& img) {
 // false when its shaders can't be made; what it reads is made readable before its target opens
 bool VulkanBackend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
     const char* hlsl = AoHlsl(pass.depth && f.depth_samples > 1).c_str();
-    PassKey k{hlsl, "vs", pass.entry, pass.out->format, pass.out->samples};
-    k.onto = pass.onto;
+    PassKey k{hlsl, pass.vs, pass.entry, pass.out->format, pass.out->samples};
+    k.over = pass.onto == Onto::Over;
+    k.onto = k.over ? Onto::Replace : pass.onto;
     VkPipeline p = EnsurePassPipeline(k);
     if (!p) return false;
     VkImageView views[kStages] = {};
@@ -3267,7 +3341,7 @@ bool VulkanBackend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
     // kAoHlsl's opt.zw: this pass's blur step
     c[14] = pass.step_x;
     c[15] = pass.step_y;
-    DrawFullScreen(p, c, bytes, views);
+    DrawFullScreen(p, c, bytes, views, pass.vertices);
     return true;
 }
 
@@ -3296,6 +3370,24 @@ void VulkanBackend::DrawLights(Target& rt, Target& ds, const AoFrame& f) {
     AoPass lights{.entry = kAoEntries[kAoLights], .out = &rt.img, .onto = Onto::Screen, .depth = &ds,
                   .scene = scene};
     DrawAoPass(f, lights);
+    rt.drawn = true;
+    rt.resolved = false;
+}
+
+// explosions' particles over rt, hidden by ds's depth (particles_hlsl.h)
+void VulkanBackend::DrawParticles(Target& rt, Target& ds, const AoFrame& f) {
+    VkImageView scene = f.kind == kAoParticles ? Feedback(rt) : VK_NULL_HANDLE;
+    if (f.kind == kAoParticles && !scene) return;
+    uint32_t count = uint32_t(f.c[19]);
+    AoPass particles{.entry = kAoEntries[kAoParticles], .out = &rt.img, .onto = Onto::Over, .depth = &ds,
+                     .scene = scene, .step_x = float(rt.w), .step_y = float(rt.h), .vs = "particle_vs",
+                     .vertices = count * 6};
+    if (f.kind == kAoScorch) {  // the marks they leave, multiplied into the floor
+        particles.entry = kAoEntries[kAoScorch], particles.onto = Onto::Multiply, particles.vs = "vs", particles.vertices = 3;
+    } else {
+        particles.scene = Feedback(rt);  // snow takes its light from the scene round where it came from
+    }
+    DrawAoPass(f, particles);
     rt.drawn = true;
     rt.resolved = false;
 }
@@ -3388,6 +3480,7 @@ void VulkanBackend::Occlusion(const State& s, const float p[kOcclusionMostParams
         if (!beneath_kept_) return;
     }
     if (f.kind == kAoHaze || f.kind == kAoVisor || f.kind == kAoIce) return DrawSurfaces(*rt, *ds, f);
+    if (f.kind == kAoParticles || f.kind == kAoScorch) return DrawParticles(*rt, *ds, f);
     DrawOcclusionPasses(*rt, *ds, f);
 }
 

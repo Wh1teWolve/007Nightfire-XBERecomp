@@ -8,11 +8,15 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
+#include <numbers>
 #include <cstdio>
+#include <cstring>
 #include <future>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -23,12 +27,14 @@
 #include "common/guest_call.h"
 #include "common/options.h"
 #include "common/save_keep.h"
+#include "core/log.h"
 #include "game/bar_art.h"
 #include "game/blood_texture.h"
 #include "game/camera_frame.h"
 #include "game/ammo_rounds.h"
 #include "game/energy_bar.h"
 #include "game/flight_view.h"
+#include "game/level_start.h"
 #include "game/hud_marks.h"
 #include "game/name_colours.h"
 #include "game/scope_light.h"
@@ -37,6 +43,7 @@
 #include "game/silo_panel.h"
 #include "game/space_suit.h"
 #include "gpu/fsr.h"
+#include "gpu/texture.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -108,11 +115,13 @@ Picture DrawCross(const game::CrossShape& s) {
 Picture DrawScope(uint32_t side) {
     Picture p = Blank(side);
     float k = float(side) / 256;
-    // the dark past the glass, from 207 texels off the middle to 240
+    // The dark past the glass: the game's goes from 207 texels off the middle to 240. Here it begins and ends where the
+    // covert sniper rifle's does (scope_pictures.cpp, 0.885 of the quarter and 0.05 more), which showed more of the
+    // scene than this one: its fall into the dark the game's, made steeper.
     static constexpr uint8_t kRim[] = {0,   0,   1,   2,   5,   8,   13,  19,  27,  38,  51,  65,
                                        81,  99,  118, 137, 155, 173, 189, 203, 215, 225, 234, 240,
                                        245, 248, 250, 252, 253, 254, 254, 254, 255, 255};
-    constexpr float kRimStart = 207.5f;
+    constexpr float kRimStart = 0.885f * 256, kRimSteeper = (240 - 207.5f) / (0.05f * 256);
     constexpr int kRimSteps = int(std::size(kRim)) - 1;
     auto whole = [](float v) { return std::max(1.0f, std::round(v)); };
     float line = whole(0.6f * k);  // half a line's width: the other quarters have the other halves
@@ -124,7 +133,7 @@ Picture DrawScope(uint32_t side) {
         for (uint32_t x = 0; x < side; x++) {
             float dx = float(side - x) - 0.5f, dy = float(side - y) - 0.5f;
             float r = std::hypot(dx, dy);
-            float at = r / k - kRimStart;
+            float at = (r / k - kRimStart) * kRimSteeper;
             float v = 0;
             if (at > 0) {
                 int i = std::min(int(at), kRimSteps);
@@ -341,6 +350,30 @@ struct Part {
 
 // Part of a picture enlarged to w x h: between texels the alpha changes over one pixel, halfway, and where the texels
 // around are alike it stays as it is.
+// The sign that the crosshair is on someone not to shoot, a ring with a slash, is a picture of 14 by 13 texels from
+// (31, 1) of the game's: drawn here in its own pixels instead of enlarged.
+constexpr float kForbiddenX = 38, kForbiddenY = 7.5f;  // its middle, in texels of the game's picture
+constexpr float kForbiddenRadius = 5.5f, kForbiddenHalf = 1;  // the ring's and the slash's middle and half width
+bool ForbiddenPart(const Part& part) {
+    return part.x >= 28 && part.x <= 32 && part.y <= 1 && part.x + part.w >= 45 && part.y + part.h >= 14 &&
+           part.w <= 18 && part.h <= 17;
+}
+
+Picture DrawForbidden(const Part& part, uint32_t w, uint32_t h, float scale) {
+    Picture out = Blank(std::max(w, h));
+    float mx = (kForbiddenX - float(part.x)) * scale, my = (kForbiddenY - float(part.y)) * scale;
+    float radius = kForbiddenRadius * scale, half = std::max(kForbiddenHalf * scale, 0.75f);
+    for (uint32_t y = 0; y < h; y++) {
+        for (uint32_t x = 0; x < w; x++) {
+            float dx = float(x) + 0.5f - mx, dy = float(y) + 0.5f - my, r = std::hypot(dx, dy);
+            float ring = In(half - std::fabs(r - radius));
+            float slash = In(half - std::fabs(dx + dy) / std::numbers::sqrt2_v<float>) * In(radius - r);  // lower left to upper right
+            out.alpha[size_t(y) * out.width + x] = Byte(std::max(ring, slash));
+        }
+    }
+    return out;
+}
+
 Picture Enlarge(const Picture& from, const Part& part, uint32_t w, uint32_t h) {
     Picture out = Blank(std::max(w, h));
     auto texel = [&](int x, int y) {
@@ -413,15 +446,18 @@ uint64_t g_uses = 0;
 template <class Draw>
 Made* Find(const Key& key, Draw draw) {
     constexpr int kOfOneSize = 24;
+    constexpr auto kRetry = std::chrono::seconds(1);  // after no room for a texture
+    static std::optional<std::chrono::steady_clock::time_point> failed_at;
     auto it = g_made.find(key);
     if (it == g_made.end()) {
+        if (failed_at && std::chrono::steady_clock::now() - *failed_at < kRetry) return nullptr;
         Picture picture = draw();
         if (!picture.width) return nullptr;
         Made made{0, picture.width, 0};
         auto oldest = g_made.end();
         int alike = 0;
         for (auto i = g_made.begin(); i != g_made.end(); ++i) {
-            if (i->second.side != made.side) continue;
+            if (i->second.side != made.side || !i->second.texture) continue;
             alike++;
             if (oldest == g_made.end() || i->second.used < oldest->second.used) oldest = i;
         }
@@ -431,6 +467,12 @@ Made* Find(const Key& key, Draw draw) {
             game::FillGreyTexture(made.texture, std::move(picture));
         } else {
             made.texture = game::MakeGreyTexture(std::move(picture));
+        }
+        // no room: none kept, so it is tried again a moment later rather than never
+        failed_at.reset();
+        if (!made.texture) {
+            failed_at = std::chrono::steady_clock::now();
+            return nullptr;
         }
         it = g_made.emplace(key, made).first;
     }
@@ -453,10 +495,21 @@ const std::shared_future<uint32_t>& ScopeTexture(uint32_t side, game::ScopeStyle
     }
     auto make = [side, style] {
         bool own = style != game::ScopeStyle::Sniper;
-        return game::MakeGreyTexture(own ? game::DrawStyledScope(style, side) : DrawScope(side));
+        uint32_t texture = game::KeepOutOfSaves(game::MakeGreyTexture(own ? game::DrawStyledScope(style, side) : DrawScope(side)));
+        // the game's own scope is drawn then, soft and without the glass
+        if (!texture) LOGE("scope: no room for the picture of scope %d at %u pixels", int(style), side);
+        else LOGR("scope: the picture of scope %d made at %u pixels", int(style), side);
+        return texture;
     };
     g_scopes.push_back({side, style, std::async(std::launch::async, make).share()});
     return g_scopes.back().texture;
+}
+
+// the scope's picture once made, else 0 while it is being made: drawing never waits for it, the game's own scope is
+// drawn till then
+uint32_t ScopeIfMade(uint32_t side, game::ScopeStyle style) {
+    const std::shared_future<uint32_t>& texture = ScopeTexture(side, style);
+    return texture.wait_for(std::chrono::seconds(0)) == std::future_status::ready ? texture.get() : 0;
 }
 
 // of a quarter that high on the frame
@@ -530,7 +583,7 @@ void DrawGlass(X86Context& ctx, float middle_x, float middle_y, float q, float t
         Picture marker = Blank(kSide);
         std::fill(marker.grey.begin(), marker.grey.end(), uint8_t(kRadius));
         for (size_t i = 0; i < marker.alpha.size(); i++) marker.alpha[i] = i % 3 ? 255 : 254;
-        g_glass = game::MakeGreyTexture(std::move(marker));
+        g_glass = game::KeepOutOfSaves(game::MakeGreyTexture(std::move(marker)));
         if (!g_glass) return;
     }
     uint32_t blend = R32(kBlendNow);
@@ -559,7 +612,7 @@ uint32_t BlackTexture() {
     if (!g_black) {
         Picture black = Blank(4);
         std::fill(black.alpha.begin(), black.alpha.end(), uint8_t(255));
-        g_black = game::MakeGreyTexture(std::move(black));
+        g_black = game::KeepOutOfSaves(game::MakeGreyTexture(std::move(black)));
     }
     return g_black;
 }
@@ -636,10 +689,19 @@ void DrawZoom(X86Context& ctx, uint32_t item, float x, float y, float half, floa
     }
     auto [mark_x, mark_y] = at(share, radius);
     p.Draw(game::hud::kRing, mark_x, mark_y);
+    // the zoom beside the mark, outward; but the black beside the scope's square (DrawScopeSide) covers what passes its
+    // edge, which cut "1.6X" down to "1": then it goes on the inner side. At the end MAX goes under it, so that the
+    // number stays where it was
     char text[16];
-    std::snprintf(text, sizeof text, share > kAtEnd ? "%.1fX MAX" : "%.1fX", double(zoom));
-    auto [text_x, text_y] = at(share, radius + 0.045f);
-    p.Text(text, text_x, text_y - p.Small() / 2, -1);
+    std::snprintf(text, sizeof text, "%.1fX", double(zoom));
+    constexpr float kGap = 0.045f;
+    float step = p.Small() * 0.95f, wide = float(std::strlen(text)) * step - step * 0.3f;
+    auto [text_x, text_y] = at(share, radius + kGap);
+    int side = -1;
+    if (text_x + wide > x + size) std::tie(text_x, text_y) = at(share, radius - kGap), side = 1;
+    float top = text_y - p.Small() / 2;
+    p.Text(text, text_x, top, side);
+    if (share > kAtEnd) p.Text("MAX", text_x, top + p.Small() * 1.3f, side);
 }
 
 // Where the grenade comes down to at each distance, as the launcher is held now: the farther, the lower. x, y and half
@@ -705,7 +767,7 @@ bool DrawAimsScope(X86Context& ctx, const game::SharpSprite& s) {
     constexpr game::ScopeStyle kStyle = game::ScopeStyle::Aims;
     Screen screen = TheScreen();
     float half = s.h / 2, x = s.x + s.w / 2, y = s.y + half;
-    uint32_t side = ScopeSide(half, screen), texture = side < 64 ? 0 : ScopeTexture(side, kStyle).get();
+    uint32_t side = ScopeSide(half, screen), texture = side < 64 ? 0 : ScopeIfMade(side, kStyle);
     float middle_x = std::round(x * screen.w / kFrameWidth), middle_y = std::round(y * screen.h / kFrameHeight);
     float kick = game::ScopeKick(ScopeOwner(s.item)), up = std::round(kick * float(side));
     uint32_t blend = R32(kBlendNow);
@@ -740,7 +802,7 @@ bool DrawScopeSprite(X86Context& ctx, const game::SharpSprite& s) {
     uint32_t side = ScopeSide(s.h, screen);
     if (side < 64) return false;
     game::ScopeStyle style = StyleInHand(s.item);
-    uint32_t texture = ScopeTexture(side, style).get();
+    uint32_t texture = ScopeIfMade(side, style);
     if (!texture) return false;
     float middle_x = std::round((s.x + s.w) * screen.w / kFrameWidth);
     float middle_y = std::round((s.y + s.h) * screen.h / kFrameHeight);
@@ -773,7 +835,7 @@ bool DrawScopeSide(X86Context& ctx, const game::SharpSprite& s) {
     Screen screen = TheScreen();
     float half = s.h / 2, q = float(ScopeSide(half, screen)), across = screen.w / kFrameWidth;
     game::ScopeStyle style = StyleInHand(s.item);
-    if (q < 64 || half <= 1 || game::ScopeSurround(style).first >= 1 || !ScopeTexture(uint32_t(q), style).get()) return false;
+    if (q < 64 || half <= 1 || game::ScopeSurround(style).first >= 1 || !ScopeIfMade(uint32_t(q), style)) return false;
     uint32_t surround = SurroundTexture(style);
     if (!surround) return false;
     bool left;
@@ -813,20 +875,10 @@ bool DrawBarSprite(X86Context& ctx, game::Sharp what, const game::SharpSprite& s
     return true;
 }
 
-// in matches with teams; 0 where the player's own choice holds
-uint32_t CrosshairTeamColour(uint32_t item) {
-    std::lock_guard<std::mutex> lock(g_lock);
-    for (uint32_t i = 0; i < g_crosshairs.size(); i++) {
-        if (g_crosshairs[i] == item) return game::TeamColour(i);
-    }
-    return 0;
-}
-
 bool DrawCrosshairSprite(X86Context& ctx, game::SharpSprite& s) {
     const game::Options& options = game::Opt();
-    if (uint32_t team = CrosshairTeamColour(s.item)) {
-        s.colour = 0xFF000000 | team >> 8;  // from red, green, blue, alpha
-    } else if (uint32_t c; game::CrosshairColour(c)) {
+    // CROSSHAIR COLOUR holds in team matches too: the team's colour is for names, the radar and the score
+    if (uint32_t c; game::CrosshairColour(c)) {
         // a sprite's colour is full at half
         s.colour = 0xFF000000 | (c >> 1 & 0x7F7F7F);
     }
@@ -844,11 +896,26 @@ bool DrawCrosshairSprite(X86Context& ctx, game::SharpSprite& s) {
     int steps = int(std::lround(scale * 100));
     bool stroke = options.crosshair_stroke;
     if (part.x < 14 && part.y < 14) {
-        game::CrossShape shape = game::ShapeCross(scale, part.w > 11, options.crosshair_type, options.crosshair_width);
+        // free aim's ring and long arms at 0.7 of the game's, which looked too large, whatever the crosshair's size
+        constexpr float kFreeAimRing = 0.7f;
+        game::CrossShape shape = game::ShapeCross(scale, part.w > 11, options.crosshair_type, options.crosshair_width,
+                                                  scale / size * kFreeAimRing);
         w = h = uint32_t(shape.side);
-        made = Find({shape.ring ? 1 : 2, steps, int(shape.type), int(options.crosshair_width), stroke}, [&] {
+        int ring = shape.ring ? 1000 + int(std::lround(shape.game_scale * 100)) : 2;  // the ring's own size too
+        made = Find({ring, steps, int(shape.type), int(options.crosshair_width), stroke}, [&] {
             Picture cross = DrawCross(shape);
             return stroke ? WithStroke(cross, w, h, shape.Square()) : cross;
+        });
+    } else if (ForbiddenPart(part)) {
+        // in The Exchange the party's guests are only that: the crosshair goes away on them
+        constexpr uint32_t kLevel = 0x1F658C, kMultiplayer = 0x260018, kExchange = 0x07000005, kExchangeEnd = 0x07000008;
+        uint32_t level = R32(kLevel);
+        if (!R32(kMultiplayer) && level >= kExchange && level <= kExchangeEnd) return true;
+        w = std::max(1u, uint32_t(std::lround(float(part.w) * scale)));
+        h = std::max(1u, uint32_t(std::lround(float(part.h) * scale)));
+        made = Find({9, steps, part.x, part.y, stroke}, [&] {
+            Picture icon = DrawForbidden(part, w, h, scale);
+            return stroke ? WithStroke(icon, w, h, false) : icon;
         });
     } else {
         w = std::max(1u, uint32_t(std::lround(float(part.w) * scale)));
@@ -1092,6 +1159,42 @@ game::Sharp game::SharpItem(uint32_t item) {
     return it == g_items.end() ? Sharp::No : it->second;
 }
 
+void game::DrawWheelRim(X86Context& ctx, uint32_t item, float x, float y, float radius, uint32_t rgba) {
+    constexpr uint32_t kFlush = 0xE6030, kBlend = 0xE5060, kBlendNow = 0x2C6F90;  // (mode), 0 over what is there
+    // the wheel's own colour, a little lighter than its pieces show it, as its soft edge was
+    constexpr float kLighter = 1.3f;
+    constexpr uint32_t kOpaque = 0xE0;
+    auto part = [&](int shift) { return uint32_t(std::min(255.0f, float((rgba >> shift) & 0xFF) * kLighter / 2)); };
+    uint32_t colour = kOpaque << 24 | part(24) << 16 | part(16) << 8 | part(8);  // the sprite's ARGB, 0x80 whole
+    constexpr float kLine = 0.03f;            // of the radius, and at least a pixel and a quarter
+    Screen screen = TheScreen();
+    float down = screen.h / kFrameHeight, r = radius * down, line = std::max(r * kLine, 1.25f);
+    int side = int(std::ceil(2 * r)) + 4;
+    Made* made = Find({9, int(std::lround(r * 8)), 0, 0, false}, [&] {
+        Picture p = Blank(uint32_t(side));
+        float mid = float(side) / 2;
+        for (int v = 0; v < side; v++) {
+            for (int u = 0; u < side; u++) {
+                float d = std::hypot(float(u) + 0.5f - mid, float(v) + 0.5f - mid);
+                p.alpha[size_t(v) * p.width + size_t(u)] = Byte(In(r - d) - In(r - line - d));
+            }
+        }
+        return p;
+    });
+    if (!made) return;
+    uint32_t blend = R32(kBlendNow);
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {0});
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    // the ring's middle on the middle of a pixel's corner, as the wheel's own is drawn
+    Pixels p{std::round(x * screen.w / kFrameWidth) - float(side) / 2, std::round(y * down) - float(side) / 2, float(side),
+             float(side)};
+    Queue(ctx, p, screen, float(made->side), item, colour);
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {blend});
+    EndSharp();
+}
+
 bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
     switch (what) {
         case Sharp::Crosshair: return DrawCrosshairSprite(ctx, sprite);
@@ -1123,9 +1226,32 @@ game::Screen game::HudScreen() { return TheScreen(); }
 void game::EndSharp() { kernel::W32(kTextureSet, kNone); }
 
 void game::PrepareScope() {
-    uint32_t side = ScopeSide(kFrameHeight / 2, TheScreen());
-    for (ScopeStyle style : {ScopeStyle::Sniper, ScopeStyle::Winter, ScopeStyle::Crossbow, ScopeStyle::Rifle,
-                             ScopeStyle::Grenade, ScopeStyle::Rocket, ScopeStyle::Sentinel, ScopeStyle::Aims}) {
-        ScopeTexture(side, style);
+    // A level's start (a restart too) lets the last one's go, as its guns may not be this one's. A quick save that holds
+    // one keeps it from being given back until that save is gone (kernel/memory.cpp).
+    static uint32_t level = 0;
+    if (LevelStarts() == level) return;
+    level = LevelStarts();
+    for (ScopeToCome& s : g_scopes) {
+        uint32_t texture = s.texture.get();
+        if (!texture) continue;
+        gpu::MarkDirty(texture);  // a picture made later in the same place is sent to the GPU again
+        mem::FreeSystem(mem::VirtualFromPhysical(R32(texture + 4)));
+        mem::FreeSystem(texture);
+    }
+    g_scopes.clear();
+}
+
+void game::PrepareCarriedScopes(uint32_t controller) {
+    constexpr uint32_t kSlots = 0x15C, kSlotSize = 12, kCarried = 2;  // by weapon record; the byte is 1 for one he has
+    constexpr uint32_t kLastRecord = 0x5E;
+    constexpr uint32_t kViews = 0x1F661C, kPlayerView = 0x8DE, kViewHeight = 0xFC;  // a view's height on the 640x480 frame
+    uint32_t view = R32(kViews + uint32_t(G<int8_t>(controller + kPlayerView)) * 4);
+    float high = view ? G<float>(view + kViewHeight) : 0;
+    if (high <= 0) return;
+    // the size its scope is drawn at: the quarter of the scope's item, half the view's height (DrawScopeSprite)
+    uint32_t side = ScopeSide(high / 2, TheScreen());
+    for (uint32_t record = 1; record <= kLastRecord; record++) {
+        if (!G<uint8_t>(controller + kSlots + record * kSlotSize + kCarried) || !HasScope(record)) continue;
+        ScopeTexture(side, StyleOfScope(record));
     }
 }

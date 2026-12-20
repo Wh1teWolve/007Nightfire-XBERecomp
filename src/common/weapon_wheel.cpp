@@ -20,6 +20,8 @@
 
 #include "common/resources.h"
 #include "common/wheel_icons.h"
+#include "common/knife_icon.h"  // ours: drawn from the knife's model, whichever icons the others have
+#include "common/remote_icon.h"  // ours too: the Phoenix Ronin's remote
 
 // Each ring has a fixed number of slots, the items filling them clockwise from the top and the rest drawn empty, so
 // the wheel keeps its shape however much the player carries; a ring with more items than slots grows to fit.
@@ -241,7 +243,11 @@ const ImU32 kMark = IM_COL32(236, 172, 96, 255);
 
 // Icons: game-icons.net masks (src/common/wheel_icons.h), or ones drawn from the game's models on the player's PC
 // (resources\wheel_icons.bin, tools/wheel_icons/game), in the font atlas, so they draw as the text does. The kind comes from the item's name, as the game's text has it.
-std::array<int, wheel_icons::kCount> g_rects{};
+constexpr int kKnifeIcon = wheel_icons::kCount;  // after theirs
+constexpr int kRemoteIcon = kKnifeIcon + 1;
+constexpr int kLastIcon = kRemoteIcon;
+constexpr int kRoninRemote = 0x53;  // the Phoenix Ronin's second record, its remote; the first (0x52) is the case
+std::array<int, kLastIcon + 1> g_rects{};
 bool g_icons = false;
 
 bool Has(const std::string& lower, std::initializer_list<const char*> words) {
@@ -255,18 +261,24 @@ int IconFor(const Item& item) {
     using namespace wheel_icons;
     std::string n = item.name;
     for (char& ch : n) ch = char(std::tolower(uint8_t(ch)));
+    // every language's spelling, as the game's text tables have it (English, French, German, Italian, Spanish,
+    // Dutch, Swedish); the order matters where one word is in two names
     if (item.gadget) {
-        if (Has(n, {"camera"})) return kCamera;
-        if (Has(n, {"laser", "watch"})) return kWatch;
-        if (Has(n, {"stun"})) return kCarKey;
-        if (Has(n, {"grapple", "grappling"})) return kGrapple;
-        if (Has(n, {"decrypt", "card"})) return kCard;
+        if (Has(n, {"ronin"})) return item.record == kRoninRemote ? kRemoteIcon : kSuitcase;  // past the weapons' records
+        if (Has(n, {"camera", "kamera", "appareil photo", "cámara"})) return kCamera;
+        if (Has(n, {"laser", "láser", "watch"})) return kWatch;
+        if (Has(n, {"stun", "tazer", "taser", "schock", "stordit", "aturdidor", "detonador", "schoks"})) return kCarKey;
+        if (Has(n, {"grapple", "grappling", "grappin", "nterhake", "rampino", "gancho", "garfio", "grijphaak"}))
+            return kGrapple;
+        if (Has(n, {"decrypt", "card", "codeur", "dechiffr", "decript", "descodific", "decod", "dekrypt"})) return kCard;
         if (Has(n, {"lighter"})) return kLighter;
         if (Has(n, {"phone", "pda"})) return kPhone;
-        if (Has(n, {"dart", "pen"})) return kPen;
-        if (Has(n, {"shaver"})) return kShaver;
-        if (Has(n, {"worm", "virus"})) return kWorm;
-        if (Has(n, {"spec", "glasses", "vision", "goggle"})) return kSpecs;
+        if (Has(n, {"dart", "pen", "stylo", "stift", "bolígrafo"})) return kPen;
+        if (Has(n, {"shaver", "rasoi", "rasierer", "maquinilla", "scheerapparaat", "verblinding", "rakapparat"}))
+            return kShaver;
+        if (Has(n, {"worm", "virus", "wurm"})) return kWorm;
+        if (Has(n, {"spec", "glasses", "vision", "goggle", "lunettes", "brille", "occhiali", "gafas", "bril", "glasö"}))
+            return kSpecs;
         if (Has(n, {"key"})) return kKey;
         return kGear;
     }
@@ -275,28 +287,32 @@ int IconFor(const Item& item) {
     const bool silenced = item.silenced;
     constexpr int kPcGuns[] = {kP90, kMp9Silenced, kMinigun};
     if (item.pc_gun >= 0 && item.pc_gun < int(std::size(kPcGuns))) return kPcGuns[item.pc_gun];
+    if (item.knife) return kKnifeIcon;
     if (item.scoped) return kRifle;
-    if (Has(n, {"melee", "unarmed", "fist"})) return kMelee;
-    if (Has(n, {"golden gun"})) return kGoldenGun;
-    if (Has(n, {"hat"})) return kHat;
+    if (Has(n, {"melee", "unarmed", "fist", "corps à corps", "nahkampf", "corpo a corpo", "cuerpo a cuerpo", "närstrid"})) return kMelee;
+    if (Has(n, {"golden gun", "d'or", "goldener colt", "d'oro", "de oro", "gyllene"})) return kGoldenGun;
+    if (Has(n, {"hat", "oddjob", "chapeau"})) return kHat;
     if (Has(n, {"ronin"})) return kSuitcase;
     if (Has(n, {"samurai"})) return kSamurai;
-    if (Has(n, {"repeater", "crossbow"})) return kCrossbow;
-    if (Has(n, {"aims"})) return kAims;
+    if (Has(n, {"repeater", "crossbow", "armbrust", "kruisboog"})) return kCrossbow;
+    if (Has(n, {"aims", "xm-29"})) return kAims;
     if (Has(n, {"korsakov", "k5", "flare"})) return kDart;
     if (Has(n, {"mgl", "grenade launcher"})) return kMgl;
-    if (Has(n, {"torpedo"})) return kTorpedo;
-    if (Has(n, {"tripbomb"})) return kTripbomb;
-    if (Has(n, {"mine"})) return kMine;
-    if (Has(n, {"flash", "stun", "smoke"})) return kFlash;
-    if (Has(n, {"grenade"})) return kGrenade;
-    if (Has(n, {"satchel", "charge", "bomb", "c4"})) return kExplosive;
-    if (Has(n, {"covert"})) return kCovertSniper;
-    if (Has(n, {"sniper", "scope"})) return kSniper;
+    if (Has(n, {"torpedo", "torpill", "silur", "torped", "bazooka"})) return kTorpedo;
+    if (Has(n, {"tripbomb", "laser", "láser", "trampa", "kontakt bombe"})) return kTripbomb;
+    if (Has(n, {"satchel", "charge", "sac à dos", "rucksack", "cartera", "zware", "buntladd"})) return kExplosive;
+    if (Has(n, {"mine", "mina", "mijn"})) return kMine;
+    if (Has(n, {"flash", "stun", "smoke", "étourd", "betäub", "stordent", "detonadora", "flits", "chock", "fumig",
+                "rauch", "fumogen", "humo", "rook", "rök"}))
+        return kFlash;
+    if (Has(n, {"grenade", "granat", "granad", "granaa", "splitter"})) return kGrenade;
+    if (Has(n, {"bomb", "c4"})) return kExplosive;
+    if (Has(n, {"covert", "furtif", "verdeckt", "mimetico", "camuflado", "covertura", "sneeuw"})) return kCovertSniper;
+    if (Has(n, {"sniper", "scope", "scharfsch", "präzision", "fucile di prec", "francotirador"})) return kSniper;
     if (Has(n, {"launcher", "rocket", "at-420", "sentinel", "at-600", "scorpion", "missile"})) return kLauncher;
-    if (Has(n, {"shotgun", "frinesi", "auto 12", "spas"})) return kShotgun;
+    if (Has(n, {"shotgun", "frinesi", "auto 12", "automatik 12", "spas"})) return kShotgun;
     if (Has(n, {"commando", "sg5", "sg 552", "bullpup"})) return kBullpup;
-    if (Has(n, {"storm", "m32", "uzi", "mac"})) return kUzi;
+    if (Has(n, {"storm", "sturm", "m32", "uzi", "mac"})) return kUzi;
     if (Has(n, {"m9k", "smg", "mp5", "mp9"})) return silenced ? kSmgSilenced : kSmg;
     if (Has(n, {"famas"})) return kFamas;
     if (Has(n, {"rifle", "assault", "carbine"})) return kRifle;
@@ -415,7 +431,7 @@ void Draw(const std::string& key) {
 
 void ReserveIcons(ImFontAtlas* atlas) {
     g_icons = false;
-    for (int i = 0; i < wheel_icons::kCount; i++) {
+    for (int i = 0; i <= kLastIcon; i++) {
         g_rects[size_t(i)] = atlas->AddCustomRectRegular(wheel_icons::kWidth, wheel_icons::kHeight);
     }
 }
@@ -451,10 +467,15 @@ void FillIcons(ImFontAtlas* atlas) {
     unsigned char* pixels = nullptr;
     int width = 0, height = 0;
     atlas->GetTexDataAsAlpha8(&pixels, &width, &height);
-    for (int i = 0; i < wheel_icons::kCount; i++) {
+    static_assert(sizeof knife_icon::kMask == sizeof wheel_icons::kMasks[0]);
+    static_assert(sizeof remote_icon::kMask == sizeof wheel_icons::kMasks[0]);
+    for (int i = 0; i <= kLastIcon; i++) {
         const ImFontAtlasCustomRect* rect = atlas->GetCustomRectByIndex(g_rects[size_t(i)]);
         if (!rect || !rect->IsPacked()) return;
-        const uint8_t* mask = own.masks[size_t(i)] ? own.masks[size_t(i)] : wheel_icons::kMasks[i];
+        const uint8_t* mask = i == kKnifeIcon    ? knife_icon::kMask
+                              : i == kRemoteIcon ? remote_icon::kMask
+                              : own.masks[size_t(i)] ? own.masks[size_t(i)]
+                                                     : wheel_icons::kMasks[i];
         for (int y = 0; y < wheel_icons::kHeight; y++) {
             for (int x = 0; x < wheel_icons::kWidth; x++) {
                 int at = y * wheel_icons::kWidth + x;

@@ -23,11 +23,11 @@ float Grain(float2 p) {
     n = (n ^ (n >> 15)) * 2246822519u;
     return float(n >> 8) / 16777215.0;
 }
-// The night vision (3) and infrared (4) glasses: what their tubes and their lens do to the scene. colour[0]: seconds,
+// The night vision (3), infrared (4) and x-ray (6) glasses: what their tubes and their lens do to the scene. colour[0]: seconds,
 // the turn and the pitch of the view, which; [1]: the view in the target, 0 to 1; [2]: its width by its height, and
 // its height in pixels
 float3 Goggles(float2 uv, float2 pixel) {
-    bool night = colour[0].w < 3.5;
+    bool night = colour[0].w < 3.5, xray = colour[0].w > 5.5;
     float2 size = colour[1].zw * 0.5, mid = colour[1].xy + size, q = (uv - mid) / size;
     // the lens is as wide as the view, with round corners, and bends and splits the light toward its edge
     float r = pow(pow(abs(q.x), 3.2) + pow(abs(q.y), 3.2), 1 / 3.2), r3 = r * r * r;
@@ -46,7 +46,7 @@ float3 Goggles(float2 uv, float2 pixel) {
     // bright lights bloom in the tube
     float frame = floor(colour[0].x * 30), turn = Grain(pixel + frame * 17) * 6.2831853;
     float3 glow = 0;
-    for (int k = 0; k < 24; k++) {
+    for (int k = 0; k < (xray ? 0 : 24); k++) {
         float f = (k + 0.5) / 24, a = k * 2.3999632 + turn;
         float2 p = clamp(at + float2(cos(a), sin(a) * colour[2].x) * (f * 0.11 / colour[2].x * 2 * size.x), colour[1].xy + texel, colour[1].xy + colour[1].zw - texel);
         float3 s = img.SampleLevel(ls, p, 0).rgb;
@@ -56,7 +56,10 @@ float3 Goggles(float2 uv, float2 pixel) {
     // grain about two console pixels wide, anew thirty times a second
     float2 speck = floor(pixel / max(colour[2].y / 480, 1));
     float grain = Grain(speck + frame * float2(37, 91)) + Grain(speck + frame * float2(53, 29) + 400) - 1;
-    if (night) {
+    if (xray) {  // the film of colour[0].w 2 below, a little grain on it
+        float v = smoothstep(0.02, 0.58, dot(c, float3(0.3, 0.59, 0.11)));
+        c = float3(0.005, 0.012, 0.022) + v * lerp(float3(0.78, 0.94, 1.08), float3(1, 1, 1), v) + grain * 0.03;
+    } else if (night) {
         float v = 1 - exp(-min(1.05 / (mean + 0.08), 5) * dot(c, float3(0.35, 0.5, 0.15))) + dot(glow, float3(0.35, 0.5, 0.15));
         v += grain * lerp(0.13, 0.05, saturate(v));
         c = float3(0.14, 1, 0.3) * v + 0.4 * pow(saturate(v), 6);
@@ -72,7 +75,8 @@ float3 Goggles(float2 uv, float2 pixel) {
     float gleam = pow(saturate(cos(around)), 4) + 0.35 * pow(saturate(cos(around + 3.6)), 8);
     float ring = exp(-pow((r - 0.975) / 0.032, 2)) * (1 - smoothstep(0.3, 0.7, min(abs(q.x), abs(q.y))));
     c = saturate(c) * lerp(1, 0.58, smoothstep(0.9, 1.25, r));
-    return c + ring * gleam * 0.6 * (night ? float3(0.5, 1, 0.6) : float3(0.55, 0.7, 1));
+    float3 tint = xray ? float3(0.8, 0.9, 1) : night ? float3(0.5, 1, 0.6) : float3(0.55, 0.7, 1);
+    return c + ring * gleam * 0.6 * tint;
 }
 // A scope zooming (5): the scene as it went by since a moment ago, smeared towards the view's middle or away from it.
 // colour[0].y: how many times as large it is now as then; [1]: the view in the target
@@ -92,6 +96,7 @@ float3 Zooming(float2 uv, float2 pixel) {
     return c / all;
 }
 float4 psmain(O i) : SV_Target {
+    if (colour[0].w > 5.5) return float4(saturate(Goggles(i.uv, i.p.xy)), img.SampleLevel(ls, i.uv, 0).a);
     if (colour[0].w > 4.5) return float4(Zooming(i.uv, i.p.xy), img.SampleLevel(ls, i.uv, 0).a);
     if (colour[0].w > 2.5) return float4(saturate(Goggles(i.uv, i.p.xy)), img.SampleLevel(ls, i.uv, 0).a);
     float4 c = 0;

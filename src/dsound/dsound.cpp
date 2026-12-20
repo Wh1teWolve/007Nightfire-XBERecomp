@@ -6,13 +6,16 @@
 #include <condition_variable>
 #include <deque>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <vector>
 
+#include "common/options.h"
 #include "common/save_keep.h"
 #include "dsound/dsound.h"
 #include "audio/audio.h"
 #include "audio/output.h"
+#include "audio/reverb.h"
 #include "xbe/xbe.h"
 #include "xdk/hle.h"
 #include "xdk/dsp_image.h"
@@ -162,6 +165,10 @@ struct Voice {
     float p[3] = {}, min_dist = 1, max_dist = 1e9f;
     Gains gain = {};  // the last block's gains, the next block ramps from them
     bool has_gain = false;
+    // 3D SOUND (game::Opt().spatial_sound): how much a wall is between it and the listener, as the game asked (0 to 1)
+    // and as heard, eased toward it; each channel's low-pass, two one-poles
+    float occlusion = 0, occluded = 0;
+    float lp[kMaxChannels][2] = {};
     // a mono 3D voice's interaural delay in samples and its recent samples
     float itd = 0;
     float ear[kEarLength] = {};
@@ -196,6 +203,29 @@ struct Segment {
 };
 std::vector<Segment> g_effect_states;  // each effect's state segment of the downloaded image
 save::Keep g_keep{g_voices, g_listener, g_front, g_top, g_done, g_bin_headroom, g_effect_states};
+// 3D SOUND: the room round the listener the game measured (dsound::SetRoom), and the one heard, eased toward it
+float g_room_indoor = 0, g_room_size = 0, g_heard_indoor = 0, g_heard_size = 0;
+float g_boom = 0;  // an explosion's bass still to come, eased off over a second or so
+
+// the bass of an explosion: the mix's low end, under some 90 Hz, added to the subwoofer while it lasts
+void AddBoom(float* bins, uint32_t frames) {
+    static float lp[2] = {};
+    constexpr float kCut = 1 - 0.0117f;  // a one-pole at about 90 Hz, twice
+    constexpr float kGain = 1.8f;
+    const float fade = std::exp(-1.0f / (0.9f * float(audio::kRate)));
+    if (g_boom < 1e-4f || !audio::IsSurround() || !game::Opt().spatial_sound) {
+        g_boom = 0, lp[0] = lp[1] = 0;
+        return;
+    }
+    for (uint32_t i = 0; i < frames; i++) {
+        float* b = &bins[size_t(i) * kBins];
+        float x = (b[kFrontLeft] + b[kFrontRight] + b[kCentre]) * (1.0f / 3);
+        lp[0] = lp[0] * kCut + x * (1 - kCut);
+        lp[1] = lp[1] * kCut + lp[0] * (1 - kCut);
+        b[kSub] += lp[1] * g_boom * kGain;
+        g_boom *= fade;
+    }
+}
 
 void ForgetBlocks(Voice& v) {
     v.block[0] = -1;
@@ -341,6 +371,9 @@ struct Place {
     float room = 1;     // I3DL2 send
     float azimuth = 0;  // degrees, plus to the right
     float elevation = 0;
+    // 3D SOUND: where it is across, -1 left to 1 right, and how far behind, 0 to 1
+    float pan = 0;
+    float behind = 0;
 };
 
 float Dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -442,6 +475,10 @@ Place Locate(const Voice& v) {
     const float* top = relative ? kUp : g_top;
     at.azimuth = Azimuth(d, front, side);
     at.elevation = Elevation(d, front, side, top);
+    if (dist > 1e-3f) {
+        at.pan = std::clamp(Dot(d, side) / dist, -1.0f, 1.0f);
+        at.behind = std::clamp(-Dot(d, front) / dist, 0.0f, 1.0f);
+    }
     // a surround console splits the crosstalk pairs, a stereo one plays the front alone
     if (audio::IsSurround()) {
         float back = BackShare(at.azimuth, at.elevation, dist);
@@ -472,12 +509,26 @@ void SplitEars(Gains& g) {
     }
 }
 
+// 3D SOUND, from 007 Nightfire Remastered's mixer (MIT, third_party/nightfire_remastered): the ears apart by level as
+// well as delay, equal power across (the far ear never quite silent: the head shades it), a little quieter behind
+// and quieter through a wall. The ears go to the crosstalk pairs, so 5.1's back pair has the same.
+void Spatial(const Voice& v, const Place& at, Gains& g) {
+    float placed = (1 - 0.15f * at.behind) * (1 - 0.45f * v.occluded);
+    float k = 0.85f * at.pan, ears[2] = {std::sqrt(1 - k), std::sqrt(1 + k)};
+    for (uint32_t r = 0; r < kRows; r++) {
+        float scale = placed;
+        if (v.channels == 1 && (r == kLeftEar || r == kRightEar)) scale *= ears[r - kLeftEar];
+        for (float& gain : g.bin[r]) gain *= scale;
+    }
+}
+
 Gains Levels(const Voice& v, const Place& at) {
     Gains g = SlotGains(v);
     for (auto& row : g.bin) {
         for (uint32_t b = 0; b < kBins; b++) row[b] *= BinScale(at, b);
     }
     if (at.on && v.channels == 1) SplitEars(g);
+    if (at.on && game::Opt().spatial_sound) Spatial(v, at, g);
     if (!dsp::Loaded()) RouteWithoutImage(v, g);
     // a sound placed at NaN goes silent alone; its NaN gain would silence the whole mix
     for (auto& row : g.bin) {
@@ -589,10 +640,30 @@ std::optional<Cursor> BufferFrame(Voice& v) {
     return at;
 }
 
-// adds the voice to the bins, frames of kBins interleaved, its levels ramped across the block
-void MixVoice(Voice& v, float* bins, uint32_t frames) {
+// 3D SOUND: what the room hears of a voice, its level before the distance and walls took their part, square rooted
+// (the room carries a far sound on); none for the music and speech streams
+float RoomShare(const Voice& v, const Place& at) {
+    if (!v.is3d && v.stream) return 0;
+    if (!at.on) return 1;
+    float placed = at.att * (1 - 0.15f * at.behind) * (1 - 0.45f * v.occluded);
+    return placed > 1e-6f ? std::min(8.0f, std::sqrt(at.att) / placed) : 0.0f;
+}
+
+// 3D SOUND: the low-pass's step, 1 none: 18 kHz clear, 700 Hz behind a wall, lower still behind the listener
+float LowPass(const Voice& v, const Place& at) {
+    float fc = 18000.0f * std::pow(700.0f / 18000.0f, v.occluded) * (1 - 0.6f * (at.on ? at.behind : 0.0f));
+    return fc < 16000 ? 1 - std::exp(-6.2831853f * fc / audio::kRate) : 1.0f;
+}
+
+// adds the voice to the bins, frames of kBins interleaved, its levels ramped across the block; send: the room's, or
+// null
+void MixVoice(Voice& v, float* bins, uint32_t frames, float* send) {
+    bool spatial = game::Opt().spatial_sound;
+    v.occluded += ((spatial ? v.occlusion : 0.0f) - v.occluded) * std::min(1.0f, frames / (0.12f * audio::kRate));
     Place at = Locate(v);
     Gains target = Levels(v, at);
+    float lp = spatial ? LowPass(v, at) : 1.0f;
+    float to_room = send ? RoomShare(v, at) * 0.5f : 0.0f;
     float itd = Itd(at.azimuth);
     if (!v.has_gain) {
         v.gain = target;
@@ -618,6 +689,14 @@ void MixVoice(Voice& v, float* bins, uint32_t frames) {
             if (!(read >> c & 1)) continue;
             float x = Sample(v, cursor->data, cursor->f, int(c));
             row[c] = x + (Sample(v, cursor->next_data, cursor->next_f, int(c)) - x) * t;
+            float* f = v.lp[c];
+            if (lp < 1) {
+                f[0] += (row[c] - f[0]) * lp;
+                f[1] += (f[0] - f[1]) * lp;
+                row[c] = f[1];
+            } else {
+                f[0] = f[1] = row[c];  // ready for when it dulls
+            }
         }
         if (ears) {
             v.itd += itd_step;
@@ -626,10 +705,13 @@ void MixVoice(Voice& v, float* bins, uint32_t frames) {
             row[kRightEar] = EarAt(v, -v.itd);
         }
         float* frame = bins + size_t(i) * kBins;
+        float was = 0;
+        if (to_room > 0) was = std::accumulate(frame, frame + kCrosstalkBackRight + 1, 0.0f);
         for (Lane& lane : lanes) {
             lane.gain += lane.step;
             frame[lane.bin] += row[lane.row] * lane.gain;
         }
+        if (to_room > 0) send[i] += (std::accumulate(frame, frame + kCrosstalkBackRight + 1, 0.0f) - was) * to_room;
         v.pos += rate;
     }
     v.gain = target;
@@ -639,15 +721,59 @@ void MixVoice(Voice& v, float* bins, uint32_t frames) {
 static_assert(audio::Centre == kCentre && audio::Sub == kSub && audio::BackRight == kBackRight);
 static_assert(audio::kChannels == kCrosstalkFrontLeft);
 
+// 3D SOUND's room, from 007 Nightfire Remastered (MIT, third_party/nightfire_remastered): eased toward the game's
+// in half a second, a reverb of the sound effects whose wetness and length follow it, none out of play (the menus).
+// The game has no effects image of its own, so no reverb of the console's. Its two sides go to the front pair and,
+// on 5.1, crossed to the back pair as well. False when it is quiet.
+bool RoomWanted(uint32_t frames, audio::Reverb& reverb, float& wet) {
+    bool spatial = game::Opt().spatial_sound;
+    float ease = std::min(1.0f, frames / (0.5f * audio::kRate));
+    g_heard_indoor += ((spatial ? g_room_indoor : 0.0f) - g_heard_indoor) * ease;
+    g_heard_size += ((spatial ? g_room_size : 0.0f) - g_heard_size) * ease;
+    float room = std::clamp(g_heard_size / 25.0f, 0.0f, 1.0f);
+    // the reverb gives back 0.3 of what it takes, so 3 is about the dry sound's level; a little out in the open
+    wet = (g_heard_indoor * (0.22f + 0.13f * room) + (1 - g_heard_indoor) * 0.04f) * 3.0f *
+          std::clamp(g_heard_size, 0.0f, 1.0f);
+    static bool had = false;
+    bool on = wet > 0.003f;
+    if (had && !on) reverb.Clear();
+    had = on;
+    if (on) reverb.Set(0.6f + 0.3f * room * g_heard_indoor, 0.25f + 0.25f * room, 0.003f + 0.025f * room);
+    return on;
+}
+
+void AddRoom(audio::Reverb& reverb, const float* send, float* bins, uint32_t frames, float wet) {
+    static std::vector<float> two;
+    two.assign(size_t(frames) * 2, 0.0f);
+    reverb.Process(send, two.data(), frames, wet);
+    bool surround = audio::IsSurround();
+    float front = surround ? 0.7071f : 1.0f;
+    for (uint32_t i = 0; i < frames; i++) {
+        float* b = bins + size_t(i) * kBins;
+        b[kFrontLeft] += two[i * 2] * front;
+        b[kFrontRight] += two[i * 2 + 1] * front;
+        if (!surround) continue;
+        b[kBackLeft] += two[i * 2 + 1] * front;
+        b[kBackRight] += two[i * 2] * front;
+    }
+}
+
 // the speaker bins out; the output folds them for a stereo device, which clips once after the fold
 void Render(float* out, uint32_t frames) {
     static std::vector<float> bins;  // the output thread alone renders
+    static std::vector<float> send;
+    static audio::Reverb reverb(audio::kRate);
     bins.assign(size_t(frames) * kBins, 0.0f);
     std::lock_guard<std::recursive_mutex> lock(g_lock);
+    float wet = 0;
+    bool room = RoomWanted(frames, reverb, wet);
+    if (room) send.assign(frames, 0.0f);
     for (auto& [obj, v] : g_voices) {
         if (v.paused || v.sync || (!v.stream && !v.playing)) continue;
-        MixVoice(v, bins.data(), frames);
+        MixVoice(v, bins.data(), frames, room ? send.data() : nullptr);
     }
+    if (room) AddRoom(reverb, send.data(), bins.data(), frames, wet);
+    AddBoom(bins.data(), frames);
     if (dsp::Loaded()) dsp::Run(bins.data(), frames);
     for (uint32_t i = 0; i < frames; i++) {
         const float* b = &bins[size_t(i) * kBins];
@@ -867,6 +993,33 @@ HLE_STDCALL(IDirectSound_SetI3DL2Listener, 3) {
     dsp::SetListener(p);
     return 0;
 }
+// 3D SOUND, from the game (dsound.h)
+bool dsound::Sources(float listener[3], std::vector<Source>& out) {
+    out.clear();
+    if (!game::Opt().spatial_sound) return false;
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    for (int i = 0; i < 3; i++) listener[i] = g_listener[i];
+    for (auto& [obj, v] : g_voices) {
+        if (!v.is3d || v.mode != 0 || v.paused || v.sync || (!v.stream && !v.playing) || (v.stream && v.packets.empty()))
+            continue;
+        out.push_back({obj, {v.p[0], v.p[1], v.p[2]}});
+    }
+    return true;
+}
+void dsound::SetOcclusion(uint32_t voice, float amount) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (Voice* v = Find(voice)) v->occlusion = std::clamp(amount, 0.0f, 1.0f);
+}
+void dsound::Boom(float strength) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    g_boom = std::max(g_boom, std::clamp(strength, 0.0f, 1.0f));
+}
+void dsound::SetRoom(float indoor, float size) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    g_room_indoor = std::clamp(indoor, 0.0f, 1.0f);
+    g_room_size = std::max(size, 0.0f);
+}
+
 HLE_STDCALL(IDirectSound_SetPosition, 5) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     for (int i = 0; i < 3; i++) g_listener[i] = F32(a[1 + i]);
@@ -1018,6 +1171,7 @@ BUFFER(SetBufferData, 3) {
     return 0;
 }
 BUFFER(Play, 4) {
+    if (!v.playing) v.occlusion = v.occluded = 0;  // another sound in a reused buffer: clear until the game says
     v.has_gain = false;  // a new sound does not ramp from the last one's levels
     v.playing = true;
     v.looping = a[3] & 1;

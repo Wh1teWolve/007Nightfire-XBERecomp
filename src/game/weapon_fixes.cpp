@@ -1,0 +1,514 @@
+// Weapons as the fork has them, apart from the game's records:
+// - The MP5K's two modes both fired bursts of three. Its first, silenced mode fires as long as the trigger is held; the
+//   second stays the burst.
+// - A player's punch reaches the one nearest the aim within its reach, as the round the game makes for it is thin.
+// - The knife's strike at someone a few steps ahead carries the player there first, as Halo's sword does.
+// - The frag, stun and smoke grenades are thrown sooner, and a press only takes the pin out and the arm back: held, the arm stays back
+//   until fire is let go, a press and release throws at once.
+//   The frag's world model (on the ground, in flight, in others' hands) is drawn at two thirds of the game's size.
+// - The SPAS-12's shot spreads 15% wider in both its modes.
+// The throw itself, faster and flatter, is in tight_movement.cpp beside the other grenades'.
+#include "game/weapon_fixes.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+#include "common/guest_call.h"
+#include "common/match_slots.h"
+#include "core/log.h"
+#include "game/bones.h"
+#include "game/fpsfixes/step.h"
+#include "game/gun_look.h"
+#include "game/knife.h"
+#include "game/lan_match.h"
+#include "kernel/memory.h"
+#include "xdk/hle.h"
+
+namespace {
+
+using namespace bones;
+using kernel::W32;
+
+constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C;
+constexpr uint32_t kRecordBase = 0x02;    // word
+constexpr uint32_t kRecordRounds = 0x28;  // word: rounds a press, 999 while held
+constexpr uint32_t kRecordName = 0x38;
+constexpr uint32_t kRecordRange = 0x1C;   // float
+constexpr uint32_t kRecordSpread = 0x24;  // float
+constexpr uint32_t kRecordWorldMesh = 0x80;
+constexpr uint16_t kUntilReleased = 0x3E7;
+uint32_t Record(uint32_t weapon) { return kRecords + weapon * kRecordSize; }
+
+constexpr uint32_t kMp5k = 0x14;            // silenced; 0x15 is the other mode, the burst
+constexpr uint32_t kMp5kName = 0x5000034;   // a record lent to a PC gun has another
+constexpr uint16_t kUnarmed = 0x01;
+constexpr uint32_t kFrag = 0x34;
+constexpr uint32_t kSmoke = 0x36;  // the stun grenade between them: all three are held ready and thrown alike
+constexpr uint32_t kSpas = 0x1C, kSpasName = 0x500003D;  // and 0x1D, its other mode
+constexpr float kSpasSpread[] = {32 * 1.15f, 96 * 1.15f};  // the game's, 15% wider
+
+constexpr uint32_t kPlayers = 0x1F6654;  // the four players' objects
+constexpr uint32_t kObjects = 0x1DF34C, kNextObject = 0x14;
+constexpr uint32_t kPlayerController = 0xBC;
+constexpr uint32_t kWeaponInHand = 0x52;  // signed byte, in the +0xB8
+constexpr uint32_t kControllerHand = 0x778, kHandState = 0xD0;  // the first-person figure, its state: 9 fires
+constexpr uint32_t kMultiplayer = 0x260018;
+constexpr uint32_t kSide = 0x44;  // byte, in a character's data
+constexpr uint8_t kFriend = 2, kBystander = 3;
+
+bool IsMelee(uint16_t base) { return base == kUnarmed || (base == game::kKnifeRecord && game::KnifeInPlay()); }
+
+bool IsPlayer(uint32_t object) {
+    for (uint32_t i = 0; object && i < 4; i++)
+        if (R32(kPlayers + i * 4) == object) return true;
+    return false;
+}
+
+// ---- the punch
+
+constexpr float kCone = 0.766f;    // the cosine of the most a punch turns towards someone, 40 degrees
+constexpr float kBodyRadius = 0.3f;  // the round stops at a character's edge, not its middle
+constexpr float kBelow = 0.45f, kAbove = 0.55f;  // the part of a character's upright line that may be aimed at
+
+// a team game's side of one in the match, or -1
+int SideOf(uint32_t object) {
+    constexpr uint32_t kMode = 0x26003C, kTeamMode = 0x20000000;
+    if (!object || !(R32(kMode) & kTeamMode)) return -1;
+    for (uint32_t slot = 0; slot < match_slots::kAll; slot++)
+        if (R32(match_slots::kObjects + slot * match_slots::kSize) == object)
+            return int(R32(match_slots::kTeams + slot * match_slots::kSize));
+    return -1;
+}
+
+bool Fair(uint32_t object, uint32_t shooter) {
+    uint8_t type = G<uint8_t>(object + kObjectType);
+    uint32_t data = R32(object + kObjectData);
+    if (object == shooter || !data || (type != kCharacter && type != kPlayer)) return false;
+    if (const int side = SideOf(shooter); side >= 0 && side == SideOf(object)) return false;  // one's own side
+    if (G<float>(data + (type == kPlayer ? kPlayerHealth : kHealth)) <= 0) return false;
+    if (type == kCharacter && !R32(kMultiplayer)) {
+        uint8_t side = G<uint8_t>(data + kSide);
+        if (side == kFriend || side == kBystander) return false;
+    }
+    return true;
+}
+
+// A ray from a character: one that passes a computer player meets nothing at all, so a computer player's starts from
+// its room and passes nobody.
+Hit RayOf(X86Context& ctx, uint32_t from, V a, V b, uint32_t passes) {
+    return IsPlayer(from) ? bones::Ray(ctx, from, a, b, passes) : bones::RayFrom(ctx, R32(from + kRoom), a, b, passes);
+}
+
+// the one within reach nearest the aim, past no wall, and the way to it
+struct Aimed {
+    uint32_t object = 0;
+    V way{};
+    float far = 0;
+};
+Aimed Nearest(X86Context& ctx, uint32_t shooter, V from, V way, float reach, float cone) {
+    Aimed best;
+    float most = cone;
+    const X86Context before = ctx;
+    for (uint32_t object = R32(kObjects); object; object = R32(object + kNextObject)) {
+        if (!Fair(object, shooter)) continue;
+        // the point of its upright line nearest the aim
+        V middle = G<V>(object + kPosition);
+        float t = std::clamp(Dot(from + way * Dot(middle - from, way) - middle, kUp), -kBelow, kAbove);
+        V at = middle + kUp * t;
+        V off = at - from;
+        float far = Length(off);
+        float along = Dot(off, way) / far;
+        bool met = RayOf(ctx, shooter, from, at, kLevelOnly).met;
+        if (far > reach || far < 1e-3f) continue;
+        if (along <= most || met) continue;
+        most = along;
+        best = {object, off * (1 / far), far};
+    }
+    ctx = before;
+    return best;
+}
+
+// ---- the knife's lunge: a strike at someone a few steps ahead carries the player to them first, the way of Halo's
+// sword, and lands there; never through a wall, up or down a ledge or over an edge
+
+constexpr float kLungeReach = 4.5f;   // metres from the eyes
+constexpr float kLungeCone = 0.94f;   // the cosine of the most off the aim, 20 degrees
+constexpr float kLungeSpeed = 15.0f;  // metres a second as it starts, a jolt that slows to
+constexpr float kLungeSlowest = 0.5f; // this part of it by its end
+constexpr float kLungeTime = 0.55f;   // seconds at most
+constexpr float kElbowRoom = 0.7f;    // how near another may be to the step before it stops the lunge
+constexpr float kLungeRise = 1.0f;    // the most the one struck is above or below
+constexpr float kLedge = 1.6f;        // how far below the middle a floor is, at most
+constexpr float kKnee = 0.5f;         // a computer player's place is at its feet: this above them clears the floor
+constexpr uint32_t kStepTime = 0x17C104;  // float, seconds this frame
+constexpr uint32_t kPosture = 0xD2;       // s16, a player's: standing, crouching
+constexpr int16_t kStanding = 0, kCrouching = 4;
+
+struct Lunge {
+    uint32_t object = 0, target = 0;
+    float left = 0;
+    std::array<uint32_t, 7> args{};  // the strike's round, as it was asked for
+    V from{};                        // a computer player's: where its round started, from its middle
+};
+std::array<Lunge, 16> g_lunges{};  // the players' and the computer players'
+bool g_lunge_strike = false;       // the round a lunge ends in is being made
+
+// Each one's knife rests after a strike, its slash and then game::kKnifeResting, and after a lunge's cut: no strike or
+// lunge before. The game's own pause between strikes does most of it; this the rest, a lunge's and a computer player's.
+struct Rested {
+    uint32_t object = 0;
+    float ready = 0, struck = -1;  // on game::KnifeClock
+};
+std::array<Rested, 16> g_rested{};
+
+Rested* RestOf(uint32_t object, bool make) {
+    Rested* free = nullptr;
+    for (Rested& r : g_rested) {
+        if (r.object == object) return &r;
+        if (!free && (!r.object || r.ready < game::KnifeClock() - 60)) free = &r;
+    }
+    if (!make || !free) return nullptr;
+    return &(*free = {object, 0, -1});
+}
+
+bool Ready(uint32_t object) {
+    const Rested* r = RestOf(object, false);
+    return !r || game::KnifeClock() >= r->ready;
+}
+
+void Rest(uint32_t object, float seconds, bool struck) {
+    if (Rested* r = RestOf(object, true)) {
+        r->ready = game::KnifeClock() + seconds;
+        if (struck) r->struck = game::KnifeClock();
+    }
+}
+
+Lunge* LungeOf(uint32_t object) {
+    for (Lunge& l : g_lunges)
+        if (object && l.object == object) return &l;
+    return nullptr;
+}
+
+Lunge* NewLunge(uint32_t object) {
+    for (Lunge& l : g_lunges)
+        if (!l.object || !l.target) return &(l = Lunge{.object = object});
+    return nullptr;
+}
+
+// someone else than these two in the way of the next step
+// a character's middle: a player's place is there, a computer player's at its feet
+V Middle(uint32_t object) {
+    constexpr float kHips = 0.8f;
+    const V at = G<V>(object + kPosition);
+    return G<uint8_t>(object + kObjectType) == kPlayer ? at : at + kUp * kHips;
+}
+
+bool InTheWay(uint32_t object, uint32_t target, V next) {
+    for (uint32_t other = R32(kObjects); other; other = R32(other + kNextObject)) {
+        if (other == object || other == target || !Fair(other, object)) continue;
+        V off = Middle(other) - next;
+        if (std::fabs(off.y) > kLungeRise) continue;
+        off.y = 0;
+        if (Length(off) < kElbowRoom) return true;
+    }
+    return false;
+}
+
+bool OnFoot(uint32_t object) {
+    int16_t posture = G<int16_t>(object + kPosture);
+    return posture == kStanding || posture == kCrouching;
+}
+
+// the way there is clear and level enough: no wall, no drop
+bool MayLunge(X86Context& ctx, uint32_t shooter, uint32_t target) {
+    const V from = Middle(shooter), to = Middle(target);
+    if (std::fabs(to.y - from.y) > kLungeRise) return false;
+    if (G<uint8_t>(shooter + kObjectType) == kPlayer && !OnFoot(shooter)) return false;
+    const X86Context before = ctx;
+    bool clear = !RayOf(ctx, shooter, from, to, kLevelOnly).met;
+    V flat = to - from;
+    flat.y = 0;
+    const float far = Length(flat);
+    for (float part = 0.5f; clear && far > 1e-3f && part < 1.0f; part += 0.5f) {  // floors on the way
+        const V at = from + flat * part;
+        clear = RayOf(ctx, shooter, at, at - kUp * kLedge, kFloorPasses).met;
+    }
+    ctx = before;
+    return clear;
+}
+
+// the lunge ends in its strike, at whoever is in reach then
+void Strike(X86Context& ctx, uint32_t object, Lunge& l) {
+    static const uint32_t start = mem::AllocSystem(16), heading = mem::AllocSystem(16);
+    const Lunge was = l;
+    std::array<uint32_t, 7> args = l.args;
+    l = {};
+    Rest(object, game::kKnifeCutTime + game::kKnifeResting, false);
+    float from[3], way[3];
+    if (game::KnifeAim(object, from, way)) {
+        G<V>(start) = {from[0], from[1], from[2]};
+        G<V>(heading) = {way[0], way[1], way[2]};
+    } else {  // a computer player's, from where its round would have started, at the one it lunged at
+        const V at = G<V>(object + kPosition) + was.from;
+        G<V>(start) = at;
+        G<V>(heading) = Unit(Middle(was.target) - at);
+        if (!Finite(G<V>(heading))) return;
+    }
+    args[4] = start;
+    args[5] = heading;
+    constexpr uint32_t kMakeRound = 0x211F0;
+    const X86Context before = ctx;
+    g_lunge_strike = true;
+    kernel::CallGuest(ctx, kMakeRound, {args[0], args[1], args[2], args[3], args[4], args[5], args[6]});
+    g_lunge_strike = false;
+    ctx = before;
+}
+
+// ---- the frag grenade
+
+// the animation of a player's throw, and its own speed
+struct Prime {
+    uint32_t animation = 0;
+    int16_t state = 0;
+    float speed = 0;
+};
+Prime g_prime[4];
+
+uint32_t g_frag_mesh = 0;  // its slot of the mesh table; kTableSize when the level hasn't it
+float g_frag_scale = 1;
+constexpr uint32_t kMeshes = 0x2A0E68, kTableSize = 0x800;
+constexpr uint32_t kFindResource = 0x6B610;  // (id), what it is loaded as or 0
+constexpr uint32_t kMeshCount = 0x08, kMeshVertices = 0x60, kVertexSize = 28;
+constexpr float kDrawnSize = 0.165f;  // its longest side: a real one's 0.11 read too small beside the game's guns
+constexpr float kLeastScale = 0.35f;
+
+}  // namespace
+
+void game::TuneWeapons() {
+    uint32_t r = Record(kMp5k);
+    if (R32(r + kRecordName) == kMp5kName && G<uint16_t>(r + kRecordBase) == kMp5k)
+        G<uint16_t>(r + kRecordRounds) = kUntilReleased;
+    for (uint32_t mode : {0u, 1u}) {
+        uint32_t spas = Record(kSpas + mode);
+        if (R32(spas + kRecordName) == kSpasName && G<uint16_t>(spas + kRecordBase) == kSpas)
+            G<float>(spas + kRecordSpread) = kSpasSpread[mode];
+    }
+}
+
+bool game::AimMelee(X86Context& ctx) {
+    uint32_t shooter = R32(ctx.esp + 8), record = R32(ctx.esp + 0x10);
+    uint32_t origin = R32(ctx.esp + 0x14), direction = R32(ctx.esp + 0x18);
+    if (!record || !origin || !direction || !IsMelee(G<uint16_t>(record + kRecordBase))) return false;
+    const bool knife = G<uint16_t>(record + kRecordBase) == game::kKnifeRecord;
+    const float reach = G<float>(record + kRecordRange) + kBodyRadius;
+    float knife_from[3], knife_way[3];
+    if (knife && !g_lunge_strike && !Ready(shooter)) return true;  // resting: no round
+    if (knife && !IsPlayer(shooter) && !game::LanPuppet(shooter)) {  // a computer player lunges as a player does
+        const V from = G<V>(origin), way = Unit(G<V>(direction));
+        if (g_lunge_strike || LungeOf(shooter) || !Finite(from) || !Finite(way)) return false;
+        const Aimed a = Nearest(ctx, shooter, from, way, kLungeReach + kBodyRadius, kLungeCone);
+        if (!a.object || a.far <= reach || !MayLunge(ctx, shooter, a.object)) return false;
+        Lunge* l = NewLunge(shooter);
+        if (!l) return false;
+        l->target = a.object;
+        l->left = kLungeTime;
+        l->from = from - G<V>(shooter + kPosition);
+        for (uint32_t k = 0; k < l->args.size(); k++) l->args[k] = R32(ctx.esp + 4 + k * 4);
+        Rest(shooter, kLungeTime + 1, true);  // till its strike
+        return true;
+    }
+    if (knife && !g_lunge_strike) Rest(shooter, game::kKnifeSlashTime + game::kKnifeResting, true);
+    if (!IsPlayer(shooter)) return false;
+    if (game::KnifeAim(shooter, knife_from, knife_way)) {  // the fist is posed elsewhere: from the eyes, along the view
+        static const uint32_t start = mem::AllocSystem(16), heading = mem::AllocSystem(16);
+        // a punch's round starts at the fist, about a step ahead, and goes no further than a reach: the same for the
+        // knife, short of a wall between
+        constexpr float kAhead = 0.9f;
+        const V eyes{knife_from[0], knife_from[1], knife_from[2]}, along{knife_way[0], knife_way[1], knife_way[2]};
+        // one a few steps ahead: the strike waits for the lunge there
+        if (!g_lunge_strike && !LungeOf(shooter)) {
+            const Aimed a = Nearest(ctx, shooter, eyes, along, kLungeReach + kBodyRadius, kLungeCone);
+            Lunge* l = a.object && a.far > reach && MayLunge(ctx, shooter, a.object) ? NewLunge(shooter) : nullptr;
+            if (l) {
+                Rest(shooter, kLungeTime + 1, true);  // till its strike
+                l->target = a.object;
+                l->left = kLungeTime;
+                for (uint32_t k = 0; k < l->args.size(); k++) l->args[k] = R32(ctx.esp + 4 + k * 4);
+                return true;
+            }
+        }
+        const V fist = eyes + along * kAhead;
+        const X86Context saved = ctx;
+        const bool blocked = RayOf(ctx, shooter, eyes, fist, kLevelOnly).met;
+        ctx = saved;
+        G<V>(start) = blocked ? eyes : fist;
+        G<V>(heading) = along;
+        W32(ctx.esp + 0x14, origin = start);
+        W32(ctx.esp + 0x18, direction = heading);
+    }
+    V from = G<V>(origin), way = Unit(G<V>(direction));
+    if (!Finite(from) || !Finite(way)) return false;
+    const Aimed a = Nearest(ctx, shooter, from, way, reach, kCone);
+    if (!a.object) return false;
+    static const uint32_t turned = mem::AllocSystem(16);
+    G<V>(turned) = a.way;
+    W32(ctx.esp + 0x18, turned);
+    return false;
+}
+
+// the game moves a player, or a computer player, its own way: the lunge moves it on after that, a step a frame, a jolt
+// that slows
+void game::KnifeLunged(X86Context& ctx, uint32_t object) {
+    Lunge* found = LungeOf(object);
+    if (!found) return;
+    Lunge& l = *found;
+    if (!Fair(object, 0)) return void(l = {});  // the one lunging is dead (or gone): no lunge, no strike
+    const float step = G<float>(kStepTime);
+    const float speed = kLungeSpeed * std::max(kLungeSlowest, l.left / kLungeTime);
+    l.left -= step;
+    const float reach = G<float>(Record(game::kKnifeRecord) + kRecordRange) + kBodyRadius;
+    const V at = G<V>(object + kPosition), mid = Middle(object);
+    V to = Middle(l.target) - mid;
+    to.y = 0;
+    const float far = Length(to) - kBodyRadius;
+    const bool player = IsPlayer(object);
+    if (!Fair(l.target, object) || (player && !OnFoot(object)) || far <= reach * 0.8f || l.left <= 0)
+        return Strike(ctx, object, l);
+    const V way = Unit(to);
+    const V next = at + way * std::min(speed * step, far - reach * 0.6f);
+    // no wall before the next step, nobody else in it, a floor under it; or the lunge ends where it is: all from its
+    // middle
+    const V rise = mid - at, middle_next = next + rise;
+    const X86Context before = ctx;
+    const bool wall = RayOf(ctx, object, mid, middle_next + way * kBodyRadius, kLevelOnly).met;
+    const bool crowd = !wall && InTheWay(object, l.target, middle_next);
+    const bool floor = !wall && !crowd && RayOf(ctx, object, middle_next, middle_next - kUp * kLedge, kFloorPasses).met;
+    const uint32_t room = floor ? RoomAt(ctx, middle_next) : 0;
+    ctx = before;
+    if (!floor) return Strike(ctx, object, l);
+    G<V>(object + kPosition) = next;
+    if (room) W32(object + kRoom, room);
+}
+
+// Computer players never strike with the knife of their own: they would not come close enough. One carrying it lunges at
+// whoever is fair game a few steps away, from any side, no more often than a strike takes.
+void game::KnifeBot(X86Context& ctx, uint32_t object) {
+    constexpr uint32_t kHand = 0xB8, kHandWeapon = 0x52;  // the object's weapon in hand, and its number
+    constexpr float kChest = 0.5f;                        // its strike starts this far above its middle
+    if (!object || IsPlayer(object) || game::LanPuppet(object) || LungeOf(object) || !Fair(object, 0)) return;
+    const uint32_t hand = R32(object + kHand);
+    if (!hand || G<uint8_t>(hand + kHandWeapon) != game::kKnifeRecord || !Ready(object)) return;
+    const V feet = G<V>(object + kPosition), from = feet + kUp * kChest;
+    const X86Context before = ctx;
+    const bool standing = RayOf(ctx, object, Middle(object), feet - kUp * kLedge, kFloorPasses).met;  // not in the air: a running one's place may be well above the floor
+    ctx = before;
+    if (!standing) return;
+    // the nearest it may lunge at, of the other side in a team game
+    Aimed a;
+    float nearest = kLungeReach + kBodyRadius;
+    for (uint32_t other = R32(kObjects); other; other = R32(other + kNextObject)) {
+        if (!Fair(other, object)) continue;
+        const float far = Length(Middle(other) - from);
+        if (far >= nearest || far < 1e-3f) continue;
+        const X86Context saved = ctx;
+        const bool may = MayLunge(ctx, object, other);
+        ctx = saved;
+        if (!may) continue;
+        nearest = far;
+        a = {other, Unit(Middle(other) - from), far};
+    }
+    if (!a.object) return;
+    Lunge* l = NewLunge(object);
+    if (!l) return;
+    Rest(object, kLungeTime + 1, true);  // till its strike
+    l->target = a.object;
+    l->left = kLungeTime;
+    l->from = kUp * kChest;
+    // as a player's strike asks, with the knife's record: the round is then the knife's, and kills as the player's does
+    l->args = {0, object, object, Record(game::kKnifeRecord), 0, 0, 0xFFFF};
+}
+
+bool game::KnifeLunge(uint32_t object) { return LungeOf(object) != nullptr; }
+
+float game::KnifeStruckAt(uint32_t object) {
+    const Rested* r = RestOf(object, false);
+    return r ? r->struck : -1;
+}
+
+void game::RestKnife(uint32_t object, float seconds) {
+    if (Rested* r = object ? RestOf(object, true) : nullptr) r->ready = std::max(r->ready, game::KnifeClock() + seconds);
+}
+
+namespace {
+bool Thrown(int8_t weapon) { return weapon >= int8_t(kFrag) && weapon <= int8_t(kSmoke); }
+}  // namespace
+
+void game::PrimeFrags(float* actions, uint32_t block_bytes) {
+    constexpr uint32_t kFire = 9;
+    constexpr uint32_t kFigureBody = 0xB8, kAnimation = 0x7C;  // the figure's animation
+    constexpr uint32_t kAnimationId = 0x70, kAnimationFrame = 0x8C, kAnimationSpeed = 0x94, kAnimationFrames = 0xAC;
+    constexpr int16_t kWindUp = 11, kThrow = 12;  // the hand's states: the pin out and the arm back, the throw
+    constexpr float kFaster = 1.5f;
+    constexpr float kHeldAt = 2;  // frames before the wind-up's end
+    for (uint32_t player = 0; player < 4; player++) {
+        Prime& p = g_prime[player];
+        float& fire = actions[player * block_bytes / 4 + kFire];
+        uint32_t object = R32(kPlayers + player * 4), hand = object ? R32(object + kHolder) : 0;
+        uint32_t controller = object ? R32(object + kPlayerController) : 0;
+        uint32_t figure = controller ? R32(controller + kControllerHand) : 0;
+        uint32_t body = figure ? R32(figure + kFigureBody) : 0, animation = body ? R32(body + kAnimation) : 0;
+        int16_t state = figure ? G<int16_t>(figure + kHandState) : 0;
+        if (!hand || !animation || !Thrown(G<int8_t>(hand + kWeaponInHand)) || (state != kWindUp && state != kThrow)) {
+            p = {};
+            continue;
+        }
+        uint32_t id = R32(animation + kAnimationId);
+        float& speed = G<float>(animation + kAnimationSpeed);
+        if (id != p.animation || state != p.state) p = {id, state, speed};
+        bool held = fire > 0.5f;
+        float frames = float(G<uint16_t>(animation + kAnimationFrames));
+        bool at_end = G<float>(animation + kAnimationFrame) >= frames - kHeldAt;
+        speed = state == kWindUp && held && at_end ? 0.0f : p.speed * kFaster;
+    }
+}
+
+uint32_t game::FragMatrix(X86Context& ctx, uint32_t item, uint32_t matrix) {
+    uint32_t mesh = item && matrix ? R32(item + 4) : 0;
+    if (!mesh || mesh >= kTableSize || game::DrawingOwnGun()) return matrix;  // the one in a player's view stays
+    if (!g_frag_mesh) {
+        const X86Context before = ctx;
+        uint32_t id = R32(Record(kFrag) + kRecordWorldMesh);
+        uint32_t found = id ? kernel::CallGuest(ctx, kFindResource, {id}) : 0;
+        ctx = before;
+        g_frag_mesh = found ? R32(found + 4) : kTableSize;
+        uint32_t own = g_frag_mesh < kTableSize ? R32(kMeshes + g_frag_mesh * 4) : 0;
+        if (!own) return matrix;
+        V low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
+        for (uint32_t i = 0, n = std::min(R32(own + kMeshCount), 4096u); i < n; i++) {
+            V v = G<V>(own + kMeshVertices + i * kVertexSize);
+            low = {std::min(low.x, v.x), std::min(low.y, v.y), std::min(low.z, v.z)};
+            high = {std::max(high.x, v.x), std::max(high.y, v.y), std::max(high.z, v.z)};
+        }
+        float size = std::max({high.x - low.x, high.y - low.y, high.z - low.z});
+        g_frag_scale = size > 0 ? std::clamp(kDrawnSize / size, kLeastScale, 1.0f) : 1.0f;
+        LOGR("frag grenade: mesh %X, %.3f long, drawn at %.2f", g_frag_mesh, size, g_frag_scale);
+    }
+    if (mesh != g_frag_mesh || g_frag_scale >= 1) return matrix;
+    constexpr uint32_t kMatrixBytes = 0x3C, kRing = 64;  // the last word of 0x40 is past a matrix's end
+    static const uint32_t ring = mem::AllocSystem(0x40 * kRing);
+    static uint32_t next = 0;
+    uint32_t out = ring + (next++ % kRing) * 0x40;
+    for (uint32_t at = 0; at < kMatrixBytes; at += 4) {
+        float v = G<float>(matrix + at);
+        G<float>(out + at) = at < 0x30 && at % 16 < 12 ? v * g_frag_scale : v;
+    }
+    return out;
+}
+
+void game::ForgetFragMesh() { g_frag_mesh = 0; }
+
+void game::ForgetKnifeFights() {
+    g_lunges = {};
+    g_rested = {};
+}

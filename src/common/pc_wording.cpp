@@ -42,8 +42,10 @@ constexpr Swap kGunNames[] = {
     {"Kowloon type 40", "Glock 17"},         {"Kowloon Typ 40", "Glock 17"},
     {"Kowloon Tipo 40", "Glock 17"},         {"Kowloon tipo 40", "Glock 17"},
     {"Deutsche M9K", "MP5K"},                {"M9K Alemana", "MP5K"},
-    {"Storm M32", "MAC-11"},                 {"Sturm M32", "MAC-11"},
+    {"Storm M32", "Ruger MP9"},                 {"Sturm M32", "Ruger MP9"},
     {"SG5 Commando", "SG 552"},              {"FA1 Clarion", "FAMAS"},
+    {"AIMS-20", "XM-29"},
+    {"Winter Tactical Sniper", "Tactical Sniper"},  // the English and Swedish texts'; the others are translated
     {"Frinesi Special A3", "SPAS-12"},       {"Frinesi Spezial A3", "SPAS-12"},
     {"Frinesi Auto 12", "SPAS-12"},          {"Frinesi auto 12", "SPAS-12"},
     {"Frinesi Automatic 12", "SPAS-12"},     {"Frinesi Automatic-12", "SPAS-12"},
@@ -53,7 +55,7 @@ constexpr Swap kGunNames[] = {
 constexpr Swap kShortGunNames[] = {
     {"Raptor", "Desert Eagle .357"}, {"Raptor .50", "Desert Eagle .50"}, {"K-40", "Glock 17"},
     {"M9K", "MP5K"},
-    {"Storm", "MAC-11"},        {"SG5", "SG 552"},                  {"Auto 12", "SPAS-12"},
+    {"Storm", "Ruger MP9"},        {"SG5", "SG 552"},                  {"Auto 12", "SPAS-12"},
     {"Frinesi ", "SPAS-12"},  // the Dutch dossier's
 };
 // what Y does on a match's results, the only legend with the word

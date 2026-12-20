@@ -8,6 +8,7 @@
 #include "common/options.h"
 #include "gpu/fsr.h"
 #include "kernel/memory.h"
+#include "kernel/snapshot.h"
 #include "xdk/hle.h"
 
 namespace {
@@ -52,6 +53,7 @@ driving::Picture driving::MakePicture(float w, float h, const AlphaAt& alpha) {
     made.texture = mem::AllocSystem(20);
     made.reference = mem::AllocSystem(kReferenceSize + kSharedSize);
     if (!texels || !made.texture || !made.reference) return {};
+    mem::LeaveOutOfSaves(texels);  // only our drawing reads them
     uint32_t* out = &G<uint32_t>(texels);
     for (uint32_t y = 0; y < made.h; y++) {
         for (uint32_t x = 0; x < made.w; x++) {

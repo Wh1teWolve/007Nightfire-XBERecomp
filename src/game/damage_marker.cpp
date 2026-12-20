@@ -13,6 +13,8 @@
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "game/blood_texture.h"
+#include "game/knife.h"
+#include "game/knife_slash.h"
 #include "game/hud_marks.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -151,6 +153,12 @@ Picture Glow(const Marks& m, uint32_t view) {
 X86_EXTERN_FUNC(__imp__sub_000ADD00);
 X86_FUNC(sub_000ADD00) {
     uint32_t object = R32(ctx.esp + 4), controller = R32(ctx.esp + 8), contact = R32(ctx.esp + 12);
+    // the knife's round kills a player as it kills anyone else (feats.cpp's 0x3D900 for the others)
+    constexpr uint32_t kContactDamage = 0x08;
+    if (contact && game::KnifeRound(R32(contact + kContactObject))) {
+        G<float>(contact + kContactDamage) = game::kKnifeKills;
+        if (uint32_t data = R32(R32(contact + kContactObject) + kObjectData)) game::KnifeSlashed(R32(data + kShooter), object);
+    }
     uint32_t player = 0;
     while (player < kPlayers && R32(kPlayerObjects + player * 4) != object) player++;
     if (!game::Opt().damage_marker || player == kPlayers || !object || !controller || !contact) {

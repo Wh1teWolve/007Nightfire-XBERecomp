@@ -5,6 +5,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "game/ladder_climb.h"
 #include "game/scope_recoil.h"
 #include "game/weapon_wheel.h"
 #include "xdk/hle.h"
@@ -234,6 +235,7 @@ X86_FUNC(sub_000B7610) {
     if (keyboard && !game::WeaponWheel(ctx, player, controller)) MouseLook(player, controller, aim);
     if (G<int8_t>(controller + kControllerPlayer) == kPlayer1) GyroLook(player, controller);
     game::AddScopeKick(controller);
+    game::LadderStep(player);
 }
 
 // the sight's pull onto targets each frame (player): the mouse aims for itself, so on the keyboard and mouse it runs
