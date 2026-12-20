@@ -26,6 +26,7 @@ What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Reco
 - **3D Sound** (General, off by default): sounds are panned by loudness, duller behind you and muffled behind walls, and rooms echo by their size, from 007 Nightfire Remastered. It works with Mono, Stereo and 5.1 Surround; in 5.1 explosions also send their bass to the subwoofer.
 - **Explosion Shake** (Effects, on by default): a very light shake of the view near an explosion, on foot and driving.
 - Explosions: a soft round glow, their light fades out, scorch marks lie on slopes, debris settles on the ground and the fire is smaller. Blood, scope blur and explosion shaders are made before they are first needed, so the first splash or zoom no longer stutters.
+- **Cross without top**: a new crosshair type, the cross with no upper arm, so nothing covers what you aim at. It takes the colours, size, width and outline as the others do.
 - **Match Music**: a new row on the Game Rules page. Play the map's own music, a random song each match, or one you pick from a list of the game's pieces and your own songs. Put mp3, wav, wma, m4a, aac or flac files in the `custom_music` folder beside the exe, which the game makes. The PC and custom maps get a random piece when the map's own is chosen. Songs follow MUSIC VOLUME.
 - **A lobby like the original's**: framed portraits and large names, one box for everyone in a free-for-all, MI6 and Phoenix boxes with their logos for teams, see-through boxes over the dancer, the chat in a box of its own and signal bars for each player's connection. The mouse wheel scrolls the lists and the chat.
 - **Lobby actions**: right-click a player, or press X on a controller. The host can kick a player, move one to the other team or remove a computer player. Anyone can mute a player's chat.
@@ -47,7 +48,6 @@ What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Reco
 - **Guided missiles** show the seconds left before they break up. Once Q's upgrade is won, the car's missiles can be fired two or four at a time.
 - The x-ray view always shows skeletons, hidden guns and its film look, and takes Better Goggles' lens; its two rows are gone. The laser watch blinds civilians too, and blinding one fails the mission. Bond's phone keys are drawn anew in the HD pack.
 - The Phoenix Ronin's case and its remote have their own wheel icons.
-- A new crosshair type, Cross without top.
 
 ### Fixed
 - A match on one map after a match on another could crash as it began (Sub Pen, then Phoenix Base).
@@ -75,6 +75,7 @@ What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Reco
 - The achievements list scrolls smoothly in list view too.
 - Enter on the bots page no longer adds a second bot.
 - Picking the Default codename names you "Player 1" in matches; a codename you chose still shows after a match.
+- Deep Descent's checkpoints: the submarine starts still after a load, and the checkpoint before the second minefield is at its laser gate.
 - Getting into a mini-vehicle in a match could set it off at once: it now waits 2 seconds and a fresh press.
 - Gun Game has the AT-420 Sentinel after the Scorpion and the XM-29's grenades; the PC minigun does a little over half its damage; the SPAS-12 spreads 15% wider; a player with every weapon empty switches to a new one; objective modes respawn after 10 seconds.
 - Three-player split screen leaves the empty quarter black. The score always has the plain black outline, and its style row is gone.

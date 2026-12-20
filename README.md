@@ -16,7 +16,9 @@ Running the Xbox game on a PC at all, with its renderers, widescreen, mouse and 
 
 ### Single player
 - **[Checkpoints](#general)**: go back to the last one, or start from any part of a mission, from the pause menu.
+- **[Checkpoints in Deep Descent](#general)**: the submarine mission starts you again at the beginning of the stage you died in, not of the whole mission: pick LAST CHECKPOINT on the failure screen or in the pause menu.
 - **Quick saves**: <kbd>F4</kbd> saves and <kbd>F5</kbd> loads, anywhere in a mission, on foot and driving.
+- **[A new Dossier](#characters)**: each mission's records and your own best runs, and its rewards as foil cards that lean toward the mouse and catch the light.
 - **53 achievements**, with a Bond moment to find in almost every mission, a photo mode and a list of every cheat.
 - **Ways to play the driving missions**: the assisted or the manual Paris drive, an SUV or a bonus race in Enemies Vanquished, and modifiers such as super bullets and double speed for all of them.
 - **The laser watch blinds enemies** for a moment when its beam hits their face.
@@ -28,6 +30,10 @@ Running the Xbox game on a PC at all, with its renderers, widescreen, mouse and 
 | Checkpoints | Achievements |
 |---|---|
 | ![The list of a mission's parts in the pause menu](docs/screenshots/checkpoints.jpg) | ![The achievements page](docs/screenshots/achievements.jpg) |
+
+| The Dossier's rewards |
+|---|
+| ![The Dossier's Rewards page on four missions: the reward card in a gold frame beside the other rewards and their medals](docs/screenshots/dossier-rewards.jpg) |
 
 ### Scopes
 Every scoped weapon now has a sight of its own, drawn at your screen's resolution. The SG 552 and the grenade and rocket launchers had none before. Scopes that zoom show how far, their glass catches the light around you, and a shot kicks the sight up.
@@ -95,8 +101,8 @@ The rounds of each weapon drawn sharp, in the original's colours or in one pale 
 ![The modern rounds, the flat ones and the laser's bar](docs/screenshots/ammo-counter.jpg)
 
 ### Crosshair and radar
-Both are yours to set up, along with the health bars, name colours and score style, under HUD in the game's settings. The edge of the screen also shows which side a hit came from.
-- **Crosshair**: cross, dot, ring, or cross and dot, in nine colours, at any size and line width, with an optional outline.
+Both are yours to set up, along with the health bars and name colours, under HUD in the game's settings. The edge of the screen also shows which side a hit came from.
+- **Crosshair**: cross, dot, ring, cross and dot, or the new cross without its top arm, in nine colours, at any size and line width, with an optional outline.
 - **Multiplayer radar**: the original or two modern styles, in five colours and up to 150% in size, with white or red dots.
 
 ![The HUD options in the pause menu](docs/screenshots/hud-options.jpg)
@@ -223,7 +229,7 @@ When it is done you can let it delete the compiler files, about 300 MB, which ar
 - **Anisotropic Filtering** - Forces the selected anisotropic filtering level on all textures.
 
 ### HUD
-- **Crosshair Type** - Cross (the original), dot, ring, or cross and dot.
+- **Crosshair Type** - Cross (the original), dot, ring, cross and dot, or cross without top: the cross with no upper arm, so nothing covers what you aim at.
 - **Crosshair Colour** - Red (the original), green, cyan, blue, yellow, orange, pink, white or black. In multiplayer games with teams it is the player's team's colour instead.
 - **Crosshair Size** - From 50% to 300% of the original. The crosshair settings apply on foot, in multiplayer, and in Alpine Escape, where Bond shoots while another drives. The sights of the vehicles themselves keep their own look.
 - **Crosshair Width** - How thick the lines are, from 1 to 12 pixels whatever the size, or Automatic, which follows the size. 2 by default. The dot has no lines, so it follows the size alone.
