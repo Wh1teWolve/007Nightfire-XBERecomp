@@ -1,5 +1,5 @@
-// The end of mission screen (page 0x40000036) comes on piece by piece: the medal settles into its place and a glint of
-// light crosses it once, the lines under it come up in turn and the score counts up to what it is. It is the game's own
+// The end of mission screen (page 0x40000036) comes on piece by piece: the medal's 007 slams down into its place from
+// large, gives a little and settles, flashes where it lands and a glint of light crosses it, then shimmers now and then; the lines under it come up in turn and the score counts up to what it is. It is the game's own
 // page and pictures throughout; only its sprites are changed on their way to the queue.
 #include "game/results_screen.h"
 
@@ -29,11 +29,14 @@ constexpr uint32_t kBlend = 0xE5060, kFlush = 0xE6030, kBlendNow = 0x2C6F90;
 constexpr uint32_t kOver = 0, kAdd = 1;
 
 // seconds from the page's first frame
-constexpr float kMedalTakes = 0.45f;
-constexpr float kGlintFrom = 0.5f, kGlintTakes = 0.75f;
-constexpr float kLinesFrom = 0.35f, kLineStep = 0.16f, kLineTakes = 0.3f;
-constexpr float kCountFrom = 0.85f, kCountTakes = 0.9f;
-constexpr float kEnd = 2;
+constexpr float kSlamFrom = 0.1f, kSlamTakes = 0.25f, kSlamLarge = 1.9f;  // how much larger it comes from
+constexpr float kLand = kSlamFrom + kSlamTakes, kGive = 0.06f, kGiveTakes = 0.35f;  // squashed by kGive, then settled
+constexpr float kFlashTakes = 0.4f, kFlashGrows = 0.35f, kFlashBright = 0.75f;  // a copy of it added, growing, fading
+constexpr float kGlintFrom = kLand + 0.15f, kGlintTakes = 0.7f, kGlintBright = 0.6f;
+constexpr float kShimmerEvery = 3.5f, kShimmerTakes = 0.9f, kShimmerBright = 0.3f;
+constexpr float kLinesFrom = kLand + 0.1f, kLineStep = 0.16f, kLineTakes = 0.3f;
+constexpr float kCountFrom = kLand + 0.5f, kCountTakes = 0.9f;
+constexpr float kEnd = 2;  // the lines and the count are done
 
 // the page on the 640x480 frame
 constexpr float kLinesTop = 260, kLinesBottom = 380, kLineHigh = 31.5f;
@@ -52,6 +55,7 @@ constexpr Digit kDigits[] = {{123, 10}, {134, 9}, {144, 10}, {155, 9}, {165, 11}
 constexpr float kComma = 98;
 
 float g_age = -1;  // below 0: the page has not come since the last mission
+bool g_here = false;  // the page is in front
 Clock::time_point g_last;
 bool g_own = false;  // a sprite queued from here
 
@@ -78,8 +82,9 @@ bool OnResults() {
         return false;
     }
     uint32_t page = R32(kRecord + kRecordPage);
-    if (!page || R32(page + kPageId) != kResults) {
-        if (g_age >= 0) g_age = kEnd;  // it stays as it was for who comes back to it from the statistics
+    g_here = page && R32(page + kPageId) == kResults;
+    if (!g_here) {
+        if (g_age >= 0) g_age = std::max(g_age, kEnd);  // it stays as it was for who comes back to it from the statistics
         return false;
     }
     Clock::time_point now = Clock::now();
@@ -90,7 +95,7 @@ bool OnResults() {
         g_age += std::min(std::chrono::duration<float>(now - g_last).count(), 0.05f);
     }
     g_last = now;
-    return g_age < kEnd;
+    return true;
 }
 
 void Queue(X86Context& ctx, const Sprite& s) {
@@ -100,9 +105,9 @@ void Queue(X86Context& ctx, const Sprite& s) {
 }
 
 // a slanted band of light over the medal: its own picture added to itself, in small pieces
-void DrawGlint(X86Context& ctx, const Sprite& medal, float t) {
+void DrawGlint(X86Context& ctx, const Sprite& medal, float t, float kBright) {
     constexpr int kRows = 48, kStrips = 24;
-    constexpr float kWide = 0.17f, kSlant = 0.22f, kBright = 0.55f;
+    constexpr float kWide = 0.17f, kSlant = 0.22f;
     uint32_t blend = R32(kBlendNow);
     kernel::CallGuest(ctx, kFlush, {});
     kernel::CallGuest(ctx, kBlend, {kAdd});
@@ -167,20 +172,54 @@ bool game::AnimateResults(X86Context& ctx) {
     Sprite& s = G<Sprite>(ctx.esp + 4);
     constexpr float kMedalWide = 300, kMedalTop = 60, kMedalLow = 120, kMedalHigh = 250;
     if (s.w > kMedalWide && s.w < 600 && s.h < kMedalHigh && s.y > kMedalTop && s.y < kMedalLow) {
-        constexpr float kLarger = 0.07f;
-        float shown = Smooth(g_age / kMedalTakes), grown = kLarger * (1 - Settle(g_age / kMedalTakes));
-        Sprite medal = s;
-        medal.x -= s.w * grown / 2, medal.w += s.w * grown;
-        medal.y -= s.h * grown / 2, medal.h += s.h * grown;
-        Fade(medal.colour, shown);
+        float t = g_age;
+        // coming down: from large and faint, faster as it comes; then pressed a little flat where it lands, and back
+        float scale = 1, wide = 1;
+        if (t < kLand) {
+            float u = std::clamp((t - kSlamFrom) / kSlamTakes, 0.0f, 1.0f);
+            scale = kSlamLarge + (1 - kSlamLarge) * u * u;
+        } else if (t < kLand + kGiveTakes) {
+            float u = (t - kLand) / kGiveTakes;
+            float give = kGive * std::exp(-4 * u) * std::cos(u * 9.5f);
+            scale = 1 - give, wide = 1 + give * 0.6f;
+        }
+        auto sized = [&](float sw, float sh) {
+            Sprite m = s;
+            m.x = s.x + s.w * (1 - sw) / 2, m.w = s.w * sw;
+            m.y = s.y + s.h * (1 - sh) / 2, m.h = s.h * sh;
+            return m;
+        };
+        Sprite medal = sized(scale * wide, scale);
+        Fade(medal.colour, t < kSlamFrom ? 0 : Smooth((t - kSlamFrom) / (kSlamTakes * 0.7f)));
         X86Context before = ctx;
         Queue(ctx, medal);
-        float glint = (g_age - kGlintFrom) / kGlintTakes;
-        if (glint > 0 && glint < 1) DrawGlint(ctx, medal, glint);
+        // the flash where it lands: a copy of it added over it, growing and fading
+        float flash = (t - kLand) / kFlashTakes;
+        if (flash > 0 && flash < 1) {
+            uint32_t blend = R32(kBlendNow);
+            kernel::CallGuest(ctx, kFlush, {});
+            kernel::CallGuest(ctx, kBlend, {kAdd});
+            for (float grow : {kFlashGrows, kFlashGrows * 0.45f}) {
+                Sprite ring = sized(1 + grow * Settle(flash), 1 + grow * Settle(flash));
+                Fade(ring.colour, kFlashBright * (1 - flash) * (1 - flash));
+                Queue(ctx, ring);
+            }
+            kernel::CallGuest(ctx, kFlush, {});
+            kernel::CallGuest(ctx, kBlend, {blend});
+        }
+        float glint = (t - kGlintFrom) / kGlintTakes;
+        if (glint > 0 && glint < 1) DrawGlint(ctx, medal, glint, kGlintBright);
+        // and now and then a softer shimmer
+        float since = t - kGlintFrom - kGlintTakes - 1.5f;
+        if (since > 0) {
+            float shimmer = std::fmod(since, kShimmerEvery) / kShimmerTakes;
+            if (shimmer < 1) DrawGlint(ctx, medal, shimmer, kShimmerBright);
+        }
         ctx = before;
         kernel::Return(ctx, ctx.eax, 0);
         return true;
     }
+    if (g_age >= kEnd) return false;
     if (s.y < kLinesTop || s.y > kLinesBottom || s.h > kLineHigh) return false;
     float line = std::floor((s.y - kLinesTop) / kLineHigh);
     if (s.y >= kScoreTop && s.y <= kScoreBottom && s.x >= kScoreLeft) Count(s);

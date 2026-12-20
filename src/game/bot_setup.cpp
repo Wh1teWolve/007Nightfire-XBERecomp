@@ -45,6 +45,7 @@ constexpr uint32_t kBonds[] = {0, 12, 14};    // in his suits: the game has one 
 constexpr uint32_t kMi6Taken = 0x2456B0;      // byte: without teams the one of MI6, a player + 1 or a bot from 10
 constexpr uint32_t kBondTaken = 0x2456B1;     // byte: by a player + 1, or by a bot from 10
 constexpr uint32_t kFirstBotOwner = 10;
+constexpr uint32_t kIsMi6 = 0x7EAE0;           // (character): one of MI6's own
 
 constexpr uint32_t kMode = 0x26003C, kTeamMode = 0x20000000;
 constexpr uint32_t kJoined = 0x245240, kJoinSize = 0x10, kJoinTeam = 4, kJoinCharacter = 8, kPlaces = 4;
@@ -115,13 +116,25 @@ uint32_t RowOf(X86Context& ctx, uint32_t character) {
     return kernel::CallGuest(ctx, kCharacterRow, {kCharacterRows, character, kCharacters});
 }
 
-bool BondFree(int bot) {
+// whether Bond is free for this one: a player + 1, or a bot from 10
+bool BondFreeFor(uint32_t one) {
     uint8_t owner = G<uint8_t>(kBondTaken);
-    return !owner || owner == kFirstBotOwner + uint32_t(bot);
+    return !owner || owner == one;
+}
+bool BondFree(int bot) { return BondFreeFor(kFirstBotOwner + uint32_t(bot)); }
+
+// Without teams the game has one person of MI6's (the rules page refuses "good players playing against each other"):
+// whether one besides this place is, as the character page marks them (0x888FF)
+bool Mi6TakenBesides(int place) {
+    for (int i = 0; i < int(kPlaces); i++) {
+        uint32_t joined = kJoined + uint32_t(i) * kJoinSize;
+        if (i != place && G<uint8_t>(joined) && R32(joined + kJoinTeam)) return true;
+    }
+    return false;
 }
 
-// those to choose from, in the menus' order
-std::vector<uint32_t> Offered(X86Context& ctx, int bot) {
+// those to choose from, in the menus' order, for a bot or for a person (place + 1 as kBondTaken has it)
+std::vector<uint32_t> Offered(X86Context& ctx, int bot, uint32_t person = 0) {
     std::vector<uint32_t> all;
     constexpr uint32_t kEveryProfile = 0xFF;
     kernel::CallGuest(ctx, kApplyUnlocks, {kEveryProfile});
@@ -129,7 +142,8 @@ std::vector<uint32_t> Offered(X86Context& ctx, int bot) {
     for (uint32_t c = 0; c < kCharacters || (fighters && game::PcFighterName(c)); c++) {
         uint32_t row = RowOf(ctx, c);
         if (!row || !(G<uint8_t>(row + kRowUnlocked) || G<uint8_t>(kAllUnlocked))) continue;
-        if (IsBond(c) && !BondFree(bot)) continue;
+        if (IsBond(c) && !(person ? BondFreeFor(person) : BondFree(bot))) continue;
+        if (person && !game::bots::TeamGame() && OwnSideMi6(ctx, c) && Mi6TakenBesides(person - 1)) continue;
         all.push_back(c);
     }
     return all;
@@ -344,6 +358,45 @@ void Settle(X86Context& ctx) {
     }
     for (int i = 0; i < count; i++) G<uint8_t>(Record(i) + kTeam) = TeamGame() && g_mi6[size_t(i)];
 }
+
+std::string CharacterName(X86Context& ctx, uint32_t character) {
+    uint32_t row = RowOf(ctx, character);
+    uint32_t text = row ? kernel::CallGuest(ctx, kTextOf, {R32(row + kRowName), 0}) : 0;
+    return text ? std::string(&G<char>(text), strnlen(&G<char>(text), 31)) : std::string();
+}
+
+uint32_t PersonCharacter(int place) { return R32(kJoined + uint32_t(place) * kJoinSize + kJoinCharacter); }
+
+// as the bots' own: the next one unlocked, Bond only while nobody else is him
+void ChangePersonCharacter(X86Context& ctx, int place, int step) {
+    uint32_t me = uint32_t(place) + 1;
+    std::vector<uint32_t> all = Offered(ctx, -1, me);
+    if (all.empty()) return;
+    auto now = std::ranges::find(all, PersonCharacter(place));
+    int at = now == all.end() ? 0 : int(now - all.begin()) + step, count = int(all.size());
+    uint32_t character = all[size_t((at % count + count) % count)];
+    uint32_t joined = kJoined + uint32_t(place) * kJoinSize;
+    kernel::W32(joined + kJoinCharacter, character);
+    // as the character page does (0x888FF): without teams the side is the character's, and an MI6 one is noted
+    if (!TeamGame()) {
+        bool mi6 = kernel::CallGuest(ctx, kIsMi6, {character}) & 0xFF;
+        kernel::W32(joined + kJoinTeam, mi6);
+        uint8_t& taken = G<uint8_t>(kMi6Taken);
+        if (mi6) taken = uint8_t(me);
+        else if (taken == me) taken = 0;
+    }
+    uint8_t& owner = G<uint8_t>(kBondTaken);
+    if (IsBond(character)) owner = uint8_t(me);
+    else if (owner == me) owner = 0;
+    Settle(ctx);
+}
+
+void SetPersonTeam(X86Context& ctx, int place, bool mi6) {
+    kernel::W32(kJoined + uint32_t(place) * kJoinSize + kJoinTeam, mi6 ? 1 : 0);
+    Settle(ctx);
+}
+
+bool PersonOnMi6(int place) { return R32(kJoined + uint32_t(place) * kJoinSize + kJoinTeam) != 0; }
 
 OpenList::OpenList(X86Context& ctx, uint32_t args) : ctx_(ctx) {
     if (TeamGame()) return;

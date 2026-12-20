@@ -95,7 +95,7 @@ struct Tune {
     float at[3] = {0, 0, 0};            // and moved from its middle, in the fist's space (see FistOf)
     ArmTurn rest{-10, -30, -10, 20};
     float left_away = 1.0f;             // how far down the left arm goes, out of sight
-    float size = 1.6f;
+    float size = 1.6f * 1.22f;          // the model's metres, 22% larger than first set (his ask: it read too small)
     float hold[3] = {-0.05f, 0.1f, 0.9f};   // where the fist is at rest, from the eyes: left, up, ahead (near as a gun's)
     float motion = 1.3f;                // the strikes' moves made this much larger, from their arms to ours
     float lunge_at = 0.3f;              // the part of the slash a lunge holds, drawn back, until it cuts
@@ -520,6 +520,59 @@ bool game::KnifeAim(uint32_t player, float from[3], float way[3]) {
     return true;
 }
 
+bool game::PersonEyes(uint32_t object, float from[3], float way[3], float right[3], float up[3]) {
+    constexpr uint32_t kViews = 0x1F661C;  // one per person, as kPlayers
+    constexpr uint32_t kViewPosition = 0xB8, kViewAxes = 0x180;  // right, up, forward, 0x10 apart
+    uint32_t view = 0;
+    for (uint32_t i = 0; object && i < 4 && !view; i++)
+        if (R32(kPlayers + i * 4) == object) view = R32(kViews + i * 4);
+    if (!view) return false;
+    const V at = G<V>(view + kViewPosition), r = bones::Unit(G<V>(view + kViewAxes)),
+            u = bones::Unit(G<V>(view + kViewAxes + 0x10)), ahead = bones::Unit(G<V>(view + kViewAxes + 0x20));
+    if (!bones::Finite(at) || !(bones::Length(ahead) > 0.5f) || !(bones::Length(r) > 0.5f) || !(bones::Length(u) > 0.5f))
+        return false;
+    for (int i = 0; i < 3; i++)
+        from[i] = (&at.x)[i], way[i] = (&ahead.x)[i], right[i] = (&r.x)[i], up[i] = (&u.x)[i];
+    return true;
+}
+
+// The slash's blade crosses the middle of the view near this part of it (between kKnifeSlash's 10th and 11th frames,
+// going right and down): where it meets whoever it hits.
+constexpr float kCrossPart = 0.47f;
+
+float game::KnifeCutIn(uint32_t object) {
+    for (uint32_t i = 0; object && i < 4; i++) {
+        if (R32(kPlayers + i * 4) != object || G<uint8_t>(object + kType) != kPlayer) continue;
+        const Lunged& l = g_lunged[i];
+        const Tune& t = g_tune;
+        if (l.on || l.cut > 0) {  // a lunge's cut: from where it is held, part lunge_at, on over kCutTime
+            const float done = l.on ? 0 : kCutTime - l.cut;
+            return std::max(0.0f, (kCrossPart - t.lunge_at) / (1 - t.lunge_at) * kCutTime - done);
+        }
+        // the slash starts with the figure's punch, which may be drawn after its round hits
+        const float done = std::max(l.slash, 0.0f);
+        return std::max(0.0f, kCrossPart * game::kKnifeSlashTime - done);
+    }
+    return 0;
+}
+
+bool game::KnifeAxes(uint32_t object, float right[3], float up[3]) {
+    V r{}, u{0, 1, 0};
+    uint32_t controller = object && G<uint8_t>(object + kType) == kPlayer ? R32(object + kOwn) : 0;
+    uint32_t figure = controller ? R32(controller + kControllerHand) : 0;
+    if (figure) {  // the eyes': left, up, ahead
+        r = Row(figure + kObjectMatrix, 0) * -1.0f;
+        u = Row(figure + kObjectMatrix, 1);
+    } else if (object) {
+        r = Row(object + kObjectMatrix, 0) * -1.0f;
+    }
+    r = bones::Unit(r), u = bones::Unit(u);
+    if (!(bones::Length(r) > 0.5f) || !(bones::Length(u) > 0.5f) || !bones::Finite(r) || !bones::Finite(u)) return false;
+    right[0] = r.x, right[1] = r.y, right[2] = r.z;
+    up[0] = u.x, up[1] = u.y, up[2] = u.z;
+    return true;
+}
+
 void game::EndKnife() { g_drawing = {}; }
 
 bool game::PosesKnifeArms(uint32_t object) { return g_drawing.figure && g_drawing.figure == object; }
@@ -678,7 +731,8 @@ uint32_t game::KnifeWorldMatrix(uint32_t item, uint32_t matrix) {
     }
     if (!holder) return matrix;
     const V row[3] = {Row(matrix, 0), Row(matrix, 1), Row(matrix, 2)};
-    const float size = (bones::Length(row[0]) + bones::Length(row[1]) + bones::Length(row[2])) / 3;
+    constexpr float kLarger = 1.22f;  // as in first person: about the grip, the model's middle, so it stays in the fist
+    const float size = (bones::Length(row[0]) + bones::Length(row[1]) + bones::Length(row[2])) / 3 * kLarger;
     if (!(size > 0) || !bones::Finite(row[0]) || !bones::Finite(row[1]) || !bones::Finite(row[2])) return matrix;
     // the hand's axes squared: ahead as it is, up made square to it, left square to both on the side the game has it
     const V ahead = bones::Unit(row[2]);

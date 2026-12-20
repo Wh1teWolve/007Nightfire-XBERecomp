@@ -217,27 +217,27 @@ uint32_t Spawn(X86Context& ctx, uint32_t room, Vec at, const Blood& blood) {
     return particle;
 }
 
-void SpawnSpray(X86Context& ctx, uint32_t room, Vec at, Vec way, float size, float life) {
+void SpawnSpray(X86Context& ctx, uint32_t room, Vec at, Vec way, float size, float life, float delay = 0.0f) {
     // seen nearly along its way it is a burst towards the eye, from the side a jet
     uint32_t view = R32(kPlayer1View);
     Vec sight = view ? Unit(G<Vec>(view + kViewPosition) - at) : way;
     bool jet = std::abs(Dot(sight, way)) < 0.78f;
     Spawn(ctx, room, at,
           {.kind = jet ? Kind::kJet : Kind::kBurst, .velocity = way * (jet ? 0.3f : 0.8f), .drag = 5.0f,
-           .gravity = 1.5f, .size = jet ? size * 1.25f : size, .life = life, .age = 0.0f,
+           .gravity = 1.5f, .size = jet ? size * 1.25f : size, .life = life, .age = -delay,
            .roll = jet ? Signed() * 0.2f : Unit() * 6.2831853f, .shade = Between(0.8f, 1.0f), .normal = way,
            .picture = 0});
 }
 
 void SpawnDrops(X86Context& ctx, uint32_t room, Vec at, Vec along, int count, float slow, float fast, float spread,
-                float lift) {
+                float lift, float delay = 0.0f, float larger = 1.0f, float longer = 1.0f) {
     for (int i = 0; i < count; i++) {
         float speed = Between(slow, fast);
         Vec aside{Signed(), Signed(), Signed()};
         Spawn(ctx, room, at,
               {.kind = Kind::kDrop, .velocity = along * speed + aside * (spread * speed) + Vec{0.0f, lift * Unit(), 0.0f},
-               .drag = 1.6f, .gravity = kGravity, .size = 0.0018f + 0.0042f * Unit() * Unit(),
-               .life = Between(16.0f, 34.0f), .age = 0.0f, .roll = 0.0f, .shade = Between(0.7f, 1.0f), .normal = {},
+               .drag = 1.6f, .gravity = kGravity, .size = (0.0018f + 0.0042f * Unit() * Unit()) * larger,
+               .life = Between(16.0f, 34.0f) * longer, .age = -delay, .roll = 0.0f, .shade = Between(0.7f, 1.0f), .normal = {},
                .picture = 0});
     }
 }
@@ -452,6 +452,71 @@ void game::SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound, uint32
     if (Unit() < 0.5f) ThrowDown(room, at + out * Between(0.1f, 0.35f), Between(0.07f, 0.14f));
 }
 
+void game::SlashBlood(X86Context& ctx, uint32_t room, const float at_[3], const float normal[3], const float sweep[3],
+                      uint32_t of) {
+    constexpr size_t kPlenty = 110, kThrowsAtOnce = 5;
+    constexpr int kAlong = 6;           // places along the cut the blood comes from, one after another
+    constexpr float kHalf = 0.13f;      // of the cut's length, either side of where the blade met the body
+    constexpr float kSweepTime = 4.0f;  // sixtieths from the first place to the last, as the edge goes through
+    if (!room) return;
+    ForgetLastLevel();
+    g_of = of;
+    const Vec at{at_[0], at_[1], at_[2]}, out = Unit(Vec{normal[0], normal[1], normal[2]});
+    // the striker's swing as it is in the world: the blood goes on the way the edge went, a little off the skin
+    Vec along = Unit(Vec{sweep[0], sweep[1], sweep[2]});
+    if (!(Dot(along, along) > 0.5f)) along = out;
+    const Vec flung = Unit(along + out * 0.35f);
+    const bool crowded = g_blood.size() - std::min(g_splats.size(), g_blood.size()) > kPlenty;
+    const int share = crowded ? 3 : 1;
+    // the edge opens the cut from its start to its end: each place sprays and throws drops as the blade passes it,
+    // fastest and most where it went deepest, in the middle
+    for (int k = 0; k < kAlong; k++) {
+        const float t = float(k) / float(kAlong - 1), from_middle = std::abs(t * 2 - 1);
+        const Vec place = at + along * (kHalf * (t * 2 - 1)) + out * 0.02f;
+        const float delay = kSweepTime * t, strength = 1.0f - 0.5f * from_middle;
+        if (k % 2 == 0) SpawnSpray(ctx, room, place, flung, Between(0.1f, 0.15f) * strength + 0.04f, 11.0f, delay);
+        SpawnDrops(ctx, room, place, flung, std::max(1, int(6 * strength) / share), 1.8f * strength + 0.6f,
+                   5.5f * strength + 1.0f, 0.28f, 0.5f, delay);
+    }
+    // a burst out of the deepest part, and a few drops that run down from it
+    SpawnSpray(ctx, room, at + out * 0.02f, out, Between(0.1f, 0.13f), 9.0f, kSweepTime * 0.5f);
+    SpawnDrops(ctx, room, at, Unit(out - Vec{0.0f, 0.6f, 0.0f}), 6 / share, 0.4f, 1.2f, 0.4f, 0.0f, kSweepTime);
+    if (g_throws.size() >= kThrowsAtOnce) return;
+    // what is flung lands: on a wall near enough the way the blade went, on the floor along its way and under the cut
+    constexpr float kWallReach = 2.4f;
+    const Vec wide = Unit(flung + Vec{Signed() * 0.12f, Signed() * 0.1f - 0.1f, Signed() * 0.12f});
+    g_throws.push_back({room, at, at + wide * kWallReach, Between(0.16f, 0.26f), 8.0f, g_of});
+    const Vec level = Unit(Vec{flung.x, 0.0f, flung.z});
+    ThrowDown(room, at + level * Between(0.4f, 0.9f), Between(0.12f, 0.2f));
+    ThrowDown(room, at + level * Between(0.9f, 1.5f), Between(0.08f, 0.14f));
+    ThrowDown(room, at + out * Between(0.05f, 0.2f), Between(0.07f, 0.12f));
+}
+
+void game::StrikeBlood(X86Context& ctx, uint32_t room, const float at_[3], const float eye_[3], const float sweep[3],
+                       uint32_t of) {
+    constexpr float kLife = 27.0f;   // sixtieths: the bursts open and fade over some 0.45 s
+    constexpr float kFront = 0.05f;  // m: before the skin, towards the eye, so the body never hides it
+    if (!room) return;
+    ForgetLastLevel();
+    g_of = of;
+    const Vec eye{eye_[0], eye_[1], eye_[2]};
+    const Vec toward = Unit(eye - Vec{at_[0], at_[1], at_[2]});
+    const Vec at = Vec{at_[0], at_[1], at_[2]} + toward * kFront;
+    Vec along = Unit(Vec{sweep[0], sweep[1], sweep[2]});
+    if (!(Dot(along, along) > 0.5f)) along = Vec{0.0f, -1.0f, 0.0f};
+    along = Unit(along - toward * Dot(along, toward));  // across the striker's view
+    // a burst at the eye, then jets on either side of it along the swing and up out of the cut
+    SpawnSpray(ctx, room, at, toward, Between(0.26f, 0.32f), kLife);
+    SpawnSpray(ctx, room, at + along * 0.04f, Unit(along + toward * 0.25f), Between(0.3f, 0.36f), kLife - 3.0f, 1.0f);
+    SpawnSpray(ctx, room, at - along * 0.03f, Unit(along * -0.6f + toward * 0.4f + Vec{0.0f, 0.5f, 0.0f}),
+               Between(0.22f, 0.28f), kLife - 6.0f, 2.0f);
+    SpawnSpray(ctx, room, at, Unit(toward * 0.5f + Vec{0.0f, 0.8f, 0.0f}), Between(0.2f, 0.25f), kLife - 4.0f, 3.0f);
+    // drops: thick, flung along the swing and at the eye, then falling
+    SpawnDrops(ctx, room, at, Unit(along + toward * 0.3f), 16, 1.6f, 5.0f, 0.35f, 1.0f, 0.0f, 2.4f, 1.3f);
+    SpawnDrops(ctx, room, at, Unit(toward + along * 0.2f), 10, 1.0f, 3.2f, 0.45f, 1.4f, 1.0f, 2.2f, 1.3f);
+    SpawnDrops(ctx, room, at, Unit(along * -0.5f + Vec{0.0f, 0.6f, 0.0f}), 8, 1.2f, 3.0f, 0.4f, 0.8f, 2.0f, 2.0f, 1.3f);
+}
+
 void game::ClearBlood(uint32_t of) {
     std::erase_if(g_throws, [of](const Throw& t) { return t.of == of; });
     std::erase_if(g_splats, [of](uint32_t splat) {
@@ -540,6 +605,7 @@ X86_FUNC(sub_000CD560) {
     float dt = G<float>(game::kFrameTime);
     b.age += G<float>(game::kStepScale);
     if (b.kind == Kind::kSplat && b.age < b.life) return;
+    if (b.age < 0.0f) return;  // not there yet: it waits where it is to come
     if (b.age >= b.life) {
         G<uint32_t>(object + kFlags) |= kHidden;
         G<uint8_t>(object + kState) |= kRemove;

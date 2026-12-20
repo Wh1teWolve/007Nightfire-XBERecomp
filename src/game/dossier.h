@@ -19,6 +19,7 @@ bool CodenameListPlace(X86Context& ctx);  // 0x759D0 is to put that list on a ro
 // Records and Rewards laid over the game's pages: made and kept up each frame one of them takes input
 void UpdateDossierPages(X86Context& ctx, uint32_t record, uint32_t page);
 bool DrawRewardCard(X86Context& ctx);  // a sprite about to be queued (hud.cpp): the reward card's is drawn tilted
+bool AnimateWonRewards(X86Context& ctx);  // and the rows of the Rewards page after a mission come in one by one
 // the mouse at x, y of the page, for the card to lean toward: -1 or 1 over the mission row's left or right arrow
 int PointAtDossier(uint32_t page, int x, int y);
 void DossierPointerGone();

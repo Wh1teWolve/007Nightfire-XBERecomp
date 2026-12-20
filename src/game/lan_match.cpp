@@ -23,6 +23,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "common/chat.h"
 #include "common/guest_call.h"
@@ -74,6 +75,7 @@ constexpr uint32_t kCodenameLoaded = 0x17D550, kCodename = 0x17D558;
 // objects
 constexpr uint32_t kRoom = 0x20, kPosition = 0x24, kYaw = 0x40, kHitList = 0xAC, kAnimation = 0xB8, kData = 0xBC, kType = 0xDB;
 constexpr uint8_t kPlayerType = 3, kRoundType = 5;
+constexpr uint32_t kFindRoom = 0x21110, kRooms = 0x1F6674;  // cdecl (object, 0, rooms): the room it stands in
 constexpr uint32_t kInHand = 0x52;  // in what is at kAnimation
 // a player's data, a bot's, a round's
 constexpr uint32_t kPitch = 0x838, kEyeDrop = 0x89C;
@@ -108,6 +110,7 @@ std::optional<OwnSetup> g_own_setup;  // the host's bots as it chose them
 bool g_replaying = false;
 bool g_own_posture = false;
 std::array<bool, kSlots> g_own_doing{};  // whose last death was
+std::vector<uint32_t> g_rooms;  // things moved, whose room is to be found again
 
 void Put(uint32_t at, float x, float y, float z) {
     G<float>(at) = x;
@@ -559,6 +562,295 @@ void TakeEvents(X86Context& ctx) {
     }
 }
 
+// ---- the modes' things ----
+
+// Flags, Uplink's dishes, Espionage's blueprint, GoldenEye's halves and the targets of Demolition and Protection are the
+// host's alone. A guest's own copy of each still does what the game does with it, the messages, the sounds and the flag
+// on a carrier's back, but only as the host has decided: when its code asks who touches one (0x9C880) it is told whom
+// the host's has gone to, its timers never run out but for one sent home there, a carrier brings one home only when the
+// host's did, and one carried by another there is dropped first. A guest's own players touching one, or bringing a
+// blueprint to its place, are told to the host, which takes them for its puppets' touches. A target's health is the
+// host's, and it is destroyed when the host's is; GoldenEye's strike starts when the host's has, on the host's victim.
+constexpr uint32_t kThingList = 0x263640, kThingSlots = 64;  // the objects of them all
+constexpr uint32_t kThingState = 0xD0, kThingAt = 0xA0;      // in an object: a short, and its matrix's place
+constexpr uint32_t kThingKind = 0x00, kThingTeam = 0x02, kThingTimer = 0x04, kThingHolder = 0x08, kThingOwner = 0x4E;  // in its data
+constexpr uint16_t kFlagKind = 0, kDishKind = 2, kTargetKind = 3, kBlueprintKind = 5, kHalfKind = 6, kOtherHalfKind = 7,
+                   kProtectedKind = 8;
+constexpr int16_t kStriking = 3;      // GoldenEye's halves, while its strike falls
+constexpr uint32_t kDestroyed = 0xD2;  // a target's short; GoldenEye's: which half it is
+constexpr uint32_t kHalves = 0x261678, kStrike = 0x261700, kStruck = 0x261744, kGoldenEye = 0x20000200;  // objects
+constexpr uint32_t kBlownUp = 1, kHeldOut = 2, kTargetDown = 6;  // a target's end, as the host sends it; the match step after it
+constexpr uint32_t kDropPoints = 0x261A70;  // Espionage's, the team's place to bring a blueprint, by kModeRecord
+constexpr int16_t kHome = 0, kCarried = 1, kDropped = 2;
+constexpr uint32_t kReturnSeconds = 0x17C0F4;  // a dropped one's, of 30 frames
+constexpr uint32_t kBases = 0x261BD0, kModeRecord = 0x44, kOverBase = 0x15D334;  // the flags' bases; how high one is brought
+constexpr uint32_t kMarked = 0x261788, kAssassin = 0x26178C, kAssassination = 0x400;  // objects: the target, its hunter
+constexpr uint16_t kAnyTeam = 2;
+
+std::array<std::optional<lan::Thing>, kThingSlots> g_host_things;  // a guest's: as the host has them
+std::vector<lan::Touch> g_touches;      // a guest's, this frame's
+std::vector<lan::Touch> g_net_touches;  // the host's, from the guests
+std::array<uint32_t, kThingSlots> g_taken_of{}, g_taken{};  // how often each was brought home, for the object it was
+enum class Bring { Free, Deny, Force };
+Bring g_bring = Bring::Free;  // a guest's flag being carried: the host's decides whether it is brought home
+uint32_t g_bring_thing = 0;
+bool g_moved = false;
+float g_carried_at[3];
+bool g_may_score = false;  // a guest brings a blueprint home as the host's was
+uint32_t g_struck = 0;       // a guest's: whom the host's GoldenEye strike is on
+bool g_striking = false;     // in a guest's GoldenEye half's frame, where the strike may start
+bool g_struck_here = false;  // and it has, for the host's strike now falling: not again once it is over here
+
+uint32_t ThingAt(uint32_t index) { return R32(kThingList + index * 4); }
+uint32_t ThingData(uint32_t thing) { return R32(thing + kData); }
+uint16_t KindOf(uint32_t thing) { return ThingData(thing) ? G<uint16_t>(ThingData(thing) + kThingKind) : 0xFFFF; }
+int16_t StateOf(uint32_t thing) { return G<int16_t>(thing + kThingState); }
+
+int ThingIndex(uint32_t thing) {
+    for (uint32_t i = 0; thing && i < kThingSlots; i++)
+        if (ThingAt(i) == thing) return ThingData(thing) ? int(i) : -1;
+    return -1;
+}
+
+uint32_t& TakenOf(int index) {
+    if (g_taken_of[size_t(index)] != ThingAt(uint32_t(index))) {
+        g_taken_of[size_t(index)] = ThingAt(uint32_t(index));
+        g_taken[size_t(index)] = 0;
+    }
+    return g_taken[size_t(index)];
+}
+
+uint16_t KeyOfObject(uint32_t object) {
+    uint8_t peer, local;
+    return object && WhoIs(SlotOf(object), peer, local) ? lan::Key(peer, local) : lan::kNoOne;
+}
+
+uint32_t ObjectOfKey(uint16_t key) {
+    int slot = key == lan::kNoOne ? -1 : SlotOf(uint8_t(key >> 8), uint8_t(key & 0xFF));
+    return slot >= 0 ? ObjectIn(slot) : 0;
+}
+
+int TeamOf(uint32_t object) {
+    int slot = SlotOf(object);
+    return slot >= 0 ? int(R32(match_slots::kTeams + uint32_t(slot) * kSlotSize)) : -1;
+}
+
+// standing, as 0x9C880 has those it may give a thing to
+bool Alive(uint32_t object) {
+    constexpr uint8_t kComputerType = 2;
+    constexpr int16_t kDying = 2, kDead = 3;
+    uint8_t type = object ? G<uint8_t>(object + kType) : 0;
+    uint32_t data = object ? R32(object + kData) : 0;
+    if (type == kPlayerType) return G<int16_t>(object + kThingState) != kDying && G<int16_t>(object + kThingState) != kDead;
+    return type == kComputerType && data && G<float>(data + kHealth) > 0;
+}
+
+bool Fits(uint32_t object, uint16_t team, uint32_t except) {
+    return object && object != except && (team == kAnyTeam || TeamOf(object) == team) && Alive(object);
+}
+
+uint32_t AnyOf(uint16_t team, uint32_t except) {
+    for (int slot = 0; slot < kSlots; slot++)
+        if (Fits(ObjectIn(slot), team, except)) return ObjectIn(slot);
+    return 0;
+}
+
+// the ones that are carried or taken, which go to whom the host's say; and all the host's
+bool Golden(uint16_t kind) { return kind == kHalfKind || kind == kOtherHalfKind; }
+bool Target(uint16_t kind) { return kind == kTargetKind || kind == kProtectedKind; }
+bool Driven(uint16_t kind) { return kind == kFlagKind || kind == kDishKind || kind == kBlueprintKind || Golden(kind); }
+bool Shared(uint16_t kind) { return Driven(kind) || Target(kind); }
+// carried there: GoldenEye's halves stay with their carriers while the strike falls
+bool HeldThere(const lan::Thing& t) { return t.state == kCarried || (Golden(t.kind) && t.state == kStriking); }
+
+// whom a guest's thing goes to now, as the host's did; 0 for nobody
+uint32_t HostsToucher(int index, uint32_t thing, uint16_t team, uint32_t except) {
+    const std::optional<lan::Thing>& host = g_host_things[size_t(index)];
+    if (!host) return 0;
+    int16_t here = StateOf(thing);
+    uint32_t holder = ObjectOfKey(host->holder);
+    uint32_t found = 0;
+    if (host->kind == kDishKind)
+        found = host->state == team && here != host->state ? (Fits(holder, team, except) ? holder : AnyOf(team, except)) : 0;
+    else if (HeldThere(*host) && here != kCarried && !(host->state == kStriking && g_struck_here) && Fits(holder, team, except))
+        found = holder;
+    else if (here == kHome && host->state == kDropped)
+        found = AnyOf(team, except);  // taken there and dropped again
+    if (found) LOGR("lan: thing %d goes to slot %d as the host's", index, SlotOf(found));
+    return found;
+}
+
+// a guest's player touching a puppet's thing there, for the host's code that asks who touches it; only where its
+// puppet is near it here, for a touch can come before the puppet's place
+uint32_t NetworkToucher(int index, uint32_t thing, uint16_t team, uint32_t except) {
+    constexpr float kNear = 4;  // metres
+    for (const lan::Touch& t : g_net_touches) {
+        int slot = t.index == index ? SlotOf(t.peer, t.local) : -1;
+        uint32_t object = Puppet(slot) ? ObjectIn(slot) : 0;
+        bool close_by = object && std::ranges::all_of(std::array{0u, 4u, 8u}, [&](uint32_t k) {
+            return std::abs(G<float>(object + kPosition + k) - G<float>(thing + kThingAt + k)) < kNear;
+        });
+        if (close_by && Fits(object, team, except)) {
+            LOGR("lan: thing %d touched by %u:%u there", index, t.peer, t.local);
+            return object;
+        }
+    }
+    return 0;
+}
+
+// a guest's target where the host's stands, as each round makes them again; its own frame takes the host's (0x9FF70)
+int SameTarget(lan::Thing& t) {
+    constexpr float kSamePlace = 1;  // metres
+    int found = -1;
+    for (uint32_t i = 0; i < kThingSlots; i++) {
+        uint32_t thing = ThingAt(i);
+        if (!thing || !ThingData(thing) || KindOf(thing) != t.kind) continue;
+        bool there = true;
+        for (uint32_t k = 0; k < 3; k++) there = there && std::abs(G<float>(thing + kThingAt + k * 4) - t.at[k]) < kSamePlace;
+        if (there && (found < 0 || !G<int16_t>(thing + kDestroyed))) found = int(i);  // the one still standing, of an old and a new
+    }
+    if (found >= 0) t.index = uint8_t(found);
+    return found;
+}
+
+// what the host has, sent each frame; what a guest takes of it
+void ShareThings() {
+    const bool assassination = R32(kMode) == kAssassination;
+    if (lan::Hosting()) {
+        g_net_touches = lan::Touches();
+        lan::Objectives all;
+        if (assassination) {
+            all.target = KeyOfObject(R32(kMarked));
+            all.assassin = KeyOfObject(R32(kAssassin));
+        }
+        if (R32(kMode) == kGoldenEye && R32(kStrike)) all.target = KeyOfObject(R32(kStruck));
+        for (uint32_t i = 0; i < kThingSlots && all.things.size() < lan::kMostThings; i++) {
+            uint32_t thing = ThingAt(i), data = thing ? ThingData(thing) : 0;
+            if (!data || !Shared(KindOf(thing))) continue;
+            lan::Thing t{uint8_t(i), uint8_t(KindOf(thing)), uint8_t(G<uint16_t>(data + kThingTeam)), 0, StateOf(thing), lan::kNoOne,
+                         TakenOf(int(i)), {}};
+            if (t.kind == kDishKind) {
+                int16_t owner = G<int16_t>(data + kThingOwner);
+                if (owner >= 0 && owner < kSlots) t.holder = KeyOfObject(ObjectIn(owner));
+            } else if (Target(t.kind) && G<int16_t>(thing + kDestroyed)) {
+                t.taken = t.state <= 0 ? kBlownUp : kHeldOut;
+            } else if (HeldThere(t)) {
+                t.holder = KeyOfObject(R32(data + kThingHolder));
+            }
+            for (uint32_t k = 0; k < 3; k++) t.at[k] = G<float>(thing + kThingAt + k * 4);
+            all.things.push_back(t);
+        }
+        if (all.things.empty() && all.target == lan::kNoOne) return;
+        return lan::SetObjectives(all);
+    }
+    lan::SetTouches(g_touches);
+    g_touches.clear();
+    g_host_things = {};
+    g_struck = 0;
+    lan::Objectives all;
+    if (!lan::HostObjectives(all)) return;
+    if (R32(kMode) == kGoldenEye) g_struck = ObjectOfKey(all.target);
+    if (!std::ranges::any_of(all.things, [](const lan::Thing& t) { return Golden(t.kind) && t.state == kStriking; })) g_struck_here = false;
+    for (lan::Thing t : all.things) {
+        if (Target(t.kind)) {  // made again for each round, maybe in another place in the list: the one standing there
+            if (int here = SameTarget(t); here >= 0) g_host_things[size_t(here)] = t;
+            continue;
+        }
+        uint32_t thing = ThingAt(t.index);
+        if (!thing || KindOf(thing) != t.kind) continue;
+        if (t.kind == kFlagKind && G<uint16_t>(ThingData(thing) + kThingTeam) != t.team) continue;
+        g_host_things[t.index] = t;
+        int16_t here = StateOf(thing);
+        bool agree = here == t.state && (here != kCarried || ObjectOfKey(t.holder) == R32(ThingData(thing) + kThingHolder));
+        if (agree && (t.kind == kFlagKind || t.kind == kBlueprintKind)) TakenOf(t.index) = t.taken;
+        // one lying about, where the host's lies: dropped, or put back at a place of its own choosing
+        float apart = 0;
+        for (uint32_t k = 0; k < 3; k++) apart = std::max(apart, std::abs(G<float>(thing + kThingAt + k * 4) - t.at[k]));
+        if (agree && here != kCarried && t.kind != kDishKind && apart > 0.3f) {
+            for (uint32_t k = 0; k < 3; k++) G<float>(thing + kThingAt + k * 4) = G<float>(thing + kPosition + k * 4) = t.at[k];
+            g_rooms.push_back(thing);
+        }
+    }
+    if (assassination) {
+        uint32_t target = ObjectOfKey(all.target), assassin = ObjectOfKey(all.assassin);
+        if (target && assassin && (R32(kMarked) != target || R32(kAssassin) != assassin)) {
+            W32(kMarked, target);
+            W32(kAssassin, assassin);
+            for (int slot = 0; slot < kSlots; slot++)  // the assassin alone stands on the other side, as 0xA1620 has it
+                if (ObjectIn(slot)) W32(match_slots::kTeams + uint32_t(slot) * kSlotSize, ObjectIn(slot) == assassin);
+        }
+    }
+}
+
+// a guest's flag or blueprint about to be gone over by its own code (its object, data and the byte that drops it)
+void GuestCarry(X86Context& ctx, uint8_t* base, uint32_t thing, uint32_t data, int index, uint32_t drop,
+                void (*original)(X86Context&, uint8_t*)) {
+    constexpr uint32_t kScore = 0xA0EC0;  // cdecl (thing, data, 0): Espionage's, brought home
+    const std::optional<lan::Thing>& host = g_host_things[size_t(index)];
+    const bool flag = KindOf(thing) == kFlagKind;
+    const int16_t here = StateOf(thing);
+    G<uint16_t>(data + kThingTimer) = 0;  // the host's clock alone sends one home
+    if (host && here == kDropped && host->state == kHome) {
+        G<uint16_t>(data + kThingTimer) = uint16_t(R32(kReturnSeconds) * 30 + 1);
+        LOGR("lan: thing %d sent back as the host's", index);
+    }
+    if (host && here == kCarried && !G<uint8_t>(drop)) {
+        bool same = HeldThere(*host) && ObjectOfKey(host->holder) == R32(data + kThingHolder);
+        uint32_t& taken = TakenOf(index);
+        if (same) {
+            g_bring = Bring::Deny;
+        } else if (host->taken > taken && host->state != kCarried) {
+            g_bring = Bring::Force;
+            taken = host->taken;
+            LOGR("lan: thing %d brought home as the host's", index);
+            if (!flag) {  // its code goes on to the score only where the carrier stands at the place
+                g_may_score = true;
+                Aside(ctx, [&] { kernel::CallGuest(ctx, kScore, {thing, data, 0}); });
+                g_may_score = false;
+                g_bring = Bring::Free;
+                return kernel::Return(ctx, 0, 0);
+            }
+        } else {
+            G<uint8_t>(drop) = 1;
+            LOGR("lan: thing %d dropped as the host's (state %d)", index, host->state);
+        }
+    }
+    if (!host && here == kCarried) g_bring = Bring::Deny;
+    g_bring_thing = thing;
+    original(ctx, base);
+    if (g_moved && StateOf(thing) == kCarried)
+        for (uint32_t k = 0; k < 3; k++) G<float>(thing + kThingAt + k * 4) = g_carried_at[k];
+    g_bring = Bring::Free;
+    g_bring_thing = 0;
+    g_moved = false;
+}
+
+// a guest's player has brought the blueprint its puppet carries here to its team's place there
+bool Delivered(int index, uint32_t thing, uint32_t holder) {
+    constexpr float kNear = 6;  // metres
+    uint32_t data = ThingData(thing);
+    for (const lan::Touch& t : g_net_touches) {
+        int slot = t.index == (index | lan::kTouchDelivers) ? SlotOf(t.peer, t.local) : -1;
+        if (!Puppet(slot) || ObjectIn(slot) != holder) continue;
+        uint32_t point = R32(kDropPoints + G<uint16_t>(data + kThingTeam) * kModeRecord);
+        return !point || std::ranges::all_of(std::array{0u, 4u, 8u}, [&](uint32_t k) {
+            return std::abs(G<float>(holder + kPosition + k) - G<float>(point + kThingAt + k)) < kNear;
+        });
+    }
+    return false;
+}
+
+void ForgetThings() {
+    g_host_things = {};
+    g_touches.clear();
+    g_net_touches.clear();
+    g_taken_of = {};
+    g_taken = {};
+    g_rooms.clear();
+    g_struck = 0;
+    g_struck_here = false;
+}
+
 // ---- places ----
 
 lan::Body BodyOf(uint32_t object, bool person) {
@@ -715,6 +1007,7 @@ void EndMatch() {
     g_last_seats = std::exchange(g_seats, {});
     g_pending.clear();
     g_hitters = {};
+    ForgetThings();
     if (g_own_setup) {
         std::memcpy(&G<uint8_t>(kBotRecords), g_own_setup->bots.data(), kSetupSize);
         G<uint8_t>(kSetupCount) = g_own_setup->count;
@@ -725,8 +1018,8 @@ void EndMatch() {
     LOGR("lan: the match is over");
 }
 
-// What a mode counts besides kills happens in each copy by itself, flags carried and ground held, and can differ a
-// little: the host's count goes for all.
+// What a mode counts besides kills is counted in each copy too, ground held and dishes owned (whose state is the host's,
+// see the modes' things), and can differ a little in time: the host's count goes for all.
 void ShareScores() {
     constexpr uint32_t kTeamScores = 0x262918, kArena = 1, kTeamArena = 0x20000002;
     const bool rounds = game::RoundModeOn();  // their points for a round, and the rounds themselves, are the host's
@@ -1034,6 +1327,9 @@ void game::LanFrame(X86Context& ctx) {
         TellDeaths();
         KeepClock();
         if (!R32(kMatchStep) || GunGame() || RoundModeOn()) ShareScores();  // its winner's last point ends it; the last round
+        if (!R32(kMatchStep) || R32(kMatchStep) == kTargetDown) ShareThings();  // and a target's end, which ends its round
+        for (uint32_t thing : std::exchange(g_rooms, {}))  // its room, for where it was put
+            if (ThingIndex(thing) >= 0) Aside(ctx, [&] { kernel::CallGuest(ctx, kFindRoom, {thing, 0, R32(kRooms)}); });
     } else if (!g_on && menus) {
         KeepToPcContent();
         TakeHostTeams();
@@ -1148,4 +1444,136 @@ X86_FUNC(sub_00019A10) {
     PutUnlocks(true);
     __imp__sub_00019A10(ctx, base);
     PutUnlocks(false);
+}
+
+// who touches one of the modes' things, (eax the thing, cx a team or 2 for any, one to pass over, where to put its team);
+// over the network the host's say goes (ShareThings)
+X86_EXTERN_FUNC(__imp__sub_0009C880);
+X86_FUNC(sub_0009C880) {
+    const uint32_t thing = ctx.eax, except = R32(ctx.esp + 4), team_at = R32(ctx.esp + 8);
+    const uint16_t team = uint16_t(ctx.ecx);
+    const int index = g_playing && lan::On() ? ThingIndex(thing) : -1;
+    const uint16_t team_before = team_at ? G<uint16_t>(team_at) : 0;
+    __imp__sub_0009C880(ctx, base);
+    if (index < 0 || !Driven(KindOf(thing))) return;
+    uint32_t found = ctx.eax;
+    if (lan::Hosting()) {
+        if (!found) found = NetworkToucher(index, thing, team, except);
+    } else {
+        uint8_t peer, local;
+        int slot = SlotOf(found);
+        if (found && slot >= 0 && slot < kFirstBot && WhoIs(slot, peer, local) && g_touches.size() < lan::kMostThings)
+            g_touches.push_back({peer, local, uint8_t(index)});
+        found = HostsToucher(index, thing, team, except);
+    }
+    if (team_at) G<uint16_t>(team_at) = found ? uint16_t(TeamOf(found)) : team_before;
+    ctx.eax = found;
+}
+
+// a flag's frame, (eax the flag, edi its data, a byte: its carrier died)
+X86_EXTERN_FUNC(__imp__sub_0009F2C0);
+X86_FUNC(sub_0009F2C0) {
+    const uint32_t thing = ctx.eax, data = ctx.edi, drop = ctx.esp + 4;
+    const int index = g_playing && lan::On() ? ThingIndex(thing) : -1;
+    if (index < 0) return __imp__sub_0009F2C0(ctx, base);
+    if (!lan::Hosting()) return GuestCarry(ctx, base, thing, data, index, drop, __imp__sub_0009F2C0);
+    const bool carried = StateOf(thing) == kCarried && !G<uint8_t>(drop);
+    __imp__sub_0009F2C0(ctx, base);
+    if (carried && StateOf(thing) == kHome) LOGR("lan: thing %d brought home, %u times", index, ++TakenOf(index));
+}
+
+// Espionage's blueprint's, cdecl (data, a byte: its carrier died), the object in eax: on the host a puppet brings it to
+// its place where its player has there, as puppets touch nothing
+X86_EXTERN_FUNC(__imp__sub_000A19F0);
+X86_FUNC(sub_000A19F0) {
+    constexpr uint32_t kScore = 0xA0EC0;  // cdecl (thing, data, 0)
+    const uint32_t thing = ctx.eax, data = R32(ctx.esp + 4), drop = ctx.esp + 8;
+    const int index = g_playing && lan::On() ? ThingIndex(thing) : -1;
+    if (index < 0) return __imp__sub_000A19F0(ctx, base);
+    if (!lan::Hosting()) return GuestCarry(ctx, base, thing, data, index, drop, __imp__sub_000A19F0);
+    const bool carried = StateOf(thing) == kCarried && !G<uint8_t>(drop);
+    const uint32_t holder = R32(data + kThingHolder);
+    __imp__sub_000A19F0(ctx, base);
+    if (!carried || StateOf(thing) != kCarried || R32(data + kThingHolder) != holder || !Delivered(index, thing, holder)) return;
+    LOGR("lan: thing %d brought to its place by slot %d there", index, SlotOf(holder));
+    Aside(ctx, [&] { kernel::CallGuest(ctx, kScore, {thing, data, 0}); });
+}
+
+// one of GoldenEye's halves', cdecl (data, a byte: its carrier died), the object in eax: on a guest its strike starts only
+// once the host's has, which the other half's team being no team holds back
+X86_EXTERN_FUNC(__imp__sub_000A0370);
+X86_FUNC(sub_000A0370) {
+    const uint32_t thing = ctx.eax, data = R32(ctx.esp + 4), drop = ctx.esp + 8;
+    const int index = g_playing && lan::Guest() ? ThingIndex(thing) : -1;
+    if (index < 0) return __imp__sub_000A0370(ctx, base);
+    const std::optional<lan::Thing>& host = g_host_things[size_t(index)];
+    const bool strike = host && host->state == kStriking && g_struck && !g_struck_here;
+    uint32_t other = R32(kHalves + (G<int16_t>(thing + kDestroyed) == 0 ? kModeRecord : 0));
+    uint32_t other_data = other ? ThingData(other) : 0;
+    const uint16_t team = other_data ? G<uint16_t>(other_data + kThingTeam) : 0;
+    if (other_data && !strike) G<uint16_t>(other_data + kThingTeam) = 0xFFFF;
+    g_striking = strike;
+    GuestCarry(ctx, base, thing, data, index, drop, __imp__sub_000A0370);
+    g_striking = false;
+    if (other_data && G<uint16_t>(other_data + kThingTeam) == 0xFFFF) G<uint16_t>(other_data + kThingTeam) = team;
+}
+
+// whom a GoldenEye strike falls on, cdecl (team, one to pass over, a byte), at random: on a guest the host's
+X86_EXTERN_FUNC(__imp__sub_0009C980);
+X86_FUNC(sub_0009C980) {
+    if (!g_striking || !g_struck) return __imp__sub_0009C980(ctx, base);
+    LOGR("lan: the strike falls on slot %d as the host's", SlotOf(g_struck));
+    g_struck_here = true;
+    kernel::Return(ctx, g_struck, 0);
+}
+
+// a Demolition or Protection target's frame, (ax its team, ebx the object, its data): on a guest its health is the host's,
+// and it ends as the host's did, blown up or held to the end of the time, and not before
+X86_EXTERN_FUNC(__imp__sub_0009FF70);
+X86_FUNC(sub_0009FF70) {
+    constexpr int16_t kUnhurt = 32000;  // more than any shot takes in a frame
+    const uint32_t thing = ctx.ebx;
+    const int index = g_playing && lan::Guest() ? ThingIndex(thing) : -1;
+    const std::optional<lan::Thing> host = index >= 0 ? g_host_things[size_t(index)] : std::nullopt;
+    if (!host || !Target(host->kind) || G<int16_t>(thing + kDestroyed)) return __imp__sub_0009FF70(ctx, base);
+    const float played = G<float>(kPlayed);  // past the limit, its code has it held to the end
+    G<float>(kPlayed) = G<float>(kLimit) + (host->taken == kHeldOut ? 1.0f : 0.0f);
+    G<int16_t>(thing + kThingState) = host->taken == kBlownUp ? 0 : kUnhurt;
+    if (host->taken) LOGR("lan: thing %d ends as the host's (%u)", index, host->taken);
+    __imp__sub_0009FF70(ctx, base);
+    G<float>(kPlayed) = played;
+    if (!G<int16_t>(thing + kDestroyed)) G<int16_t>(thing + kThingState) = host->state;
+}
+
+// a carried thing put at its carrier's hand, (eax the bone, ebx the carrier, esi the thing, its data): where a guest's flag
+// is not to be brought home it is taken away from the base for the test that follows, and put back after
+X86_EXTERN_FUNC(__imp__sub_0009C7E0);
+X86_FUNC(sub_0009C7E0) {
+    const uint32_t thing = ctx.esi;
+    __imp__sub_0009C7E0(ctx, base);
+    if (g_bring == Bring::Free || thing != g_bring_thing || KindOf(thing) != kFlagKind) return;
+    for (uint32_t k = 0; k < 3; k++) g_carried_at[k] = G<float>(thing + kThingAt + k * 4);
+    g_moved = true;
+    constexpr float kAway = 10000;
+    if (g_bring == Bring::Deny) {
+        G<float>(thing + kThingAt + 4) += kAway;
+        return;
+    }
+    uint16_t team = G<uint16_t>(ThingData(thing) + kThingTeam);  // the carrier's base is the other team's
+    uint32_t home = R32(kBases + (team == 0 ? kModeRecord : 0));
+    if (!home) return;
+    for (uint32_t k = 0; k < 3; k++) G<float>(thing + kThingAt + k * 4) = G<float>(home + kThingAt + k * 4);
+    G<float>(thing + kThingAt + 4) += G<float>(kOverBase);
+}
+
+bool game::LanMayScore(uint32_t thing) {
+    const int index = g_playing && lan::On() ? ThingIndex(thing) : -1;
+    if (index < 0) return true;
+    if (lan::Hosting()) TakenOf(index)++;
+    uint8_t peer, local;
+    const int slot = SlotOf(R32(ThingData(thing) + kThingHolder));
+    if (!lan::Hosting() && !g_may_score && KindOf(thing) == kBlueprintKind && slot >= 0 && slot < kFirstBot && WhoIs(slot, peer, local) &&
+        g_touches.size() < lan::kMostThings)
+        g_touches.push_back({peer, local, uint8_t(index | lan::kTouchDelivers)});  // the host's puppet brings it there
+    return lan::Hosting() || g_may_score;
 }

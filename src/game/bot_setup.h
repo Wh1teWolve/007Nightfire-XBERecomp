@@ -44,6 +44,13 @@ void SetSides(X86Context& ctx, Sides sides);
 int PeopleOn(bool mi6);
 void Settle(X86Context& ctx);  // the sides after the mode, the people or the bots changed
 
+// the people of this PC, by their place on the join page (0 to 3), as the local lobby changes them
+std::string CharacterName(X86Context& ctx, uint32_t character);  // Latin-1, empty for none
+uint32_t PersonCharacter(int place);
+void ChangePersonCharacter(X86Context& ctx, int place, int step);  // to the next one unlocked; one Bond in a match
+bool PersonOnMi6(int place);
+void SetPersonTeam(X86Context& ctx, int place, bool mi6);
+
 // While a player's list of characters is filled (0x7F3D0: page, player, MI6 barred, ?). Without teams the game lets one
 // person in the match be of MI6 and makes everyone else choose among Phoenix's; all fight all there all the same. This
 // offers every character, but Bond in his suits, of whom there is one in a match as with teams.

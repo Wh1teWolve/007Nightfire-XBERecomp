@@ -41,6 +41,10 @@ bool MatchMapWeapons();
 // a match's weapons are picked (0xA8030, weapon_sets.cpp): the set's as records, the PC guns' lent
 void PrepareLoadouts(const MatchWeapons& set);
 
+// in a match with loadouts, the record the starting weapon's places on the map have: the first loadout's first weapon
+// when it is not the set's own, else 0 (the set's, as the game lays it)
+uint32_t LoadoutStartWeapon();
+
 // each frame, once the players' input is read (keyboard.cpp): weapons given, the list opened and taken from
 void LoadoutsFrame(X86Context& ctx);
 

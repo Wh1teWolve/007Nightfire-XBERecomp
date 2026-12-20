@@ -30,6 +30,7 @@
 #include "d3d/sky.h"
 #include "d3d/surface_hlsl.h"
 #include "d3d/surfaces.h"
+#include "d3d/tv_static.h"
 #include "d3d/visor_hlsl.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
@@ -636,7 +637,8 @@ std::string VertexHlslOf(const std::vector<uint32_t>& program, uint16_t regs, bo
         if (sh.output == SceneOutput::Motion) return MotionVertexHlsl(std::move(src));
         return sh.sprite ? SpriteSizeHlsl(std::move(src)) : src;
     }
-    return FixedVertexHlsl(regs, pretransformed, decode, sh.fk);
+    std::string src = FixedVertexHlsl(regs, pretransformed, decode, sh.fk);
+    return sh.sky && !pretransformed ? sky::VertexHlsl(std::move(src)) : src;  // a screen with static (tv_static.h)
 }
 
 std::string DrawVertexHlslOf(const std::vector<uint32_t>& program, uint16_t regs, bool pretransformed, uint64_t decode,
@@ -879,6 +881,7 @@ std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
     if (sh.lights) src = lights::PixelHlsl(std::move(src));
     if (sh.fade) src = FadeHlsl(std::move(src), sh.fade);
     src = ScenePixelHlsl(std::move(src), sh.output);
+    if (sh.sky == sky::kTvStatic && sh.output != SceneOutput::None) src = tv::CoverHlsl(std::move(src));
     return sh.glow != GlowKind::None ? GlowPixelHlsl(std::move(src), sh.glow, sh.soft) : src;
 }
 

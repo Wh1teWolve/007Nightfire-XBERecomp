@@ -12,7 +12,6 @@
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
 #include "game/knife.h"
-#include "game/knife_slash.h"
 #include "game/lan_match.h"
 #include "game/match_stats.h"
 #include "game/pc_guns.h"
@@ -304,7 +303,6 @@ X86_FUNC(sub_0003D900) {
     if (who && round) SawHit(R32(who), round);
     if (hit && game::KnifeRound(round)) {
         G<float>(hit + kHitDamage) = game::kKnifeKills;
-        if (who && R32(round + kObjectData)) game::KnifeSlashed(R32(R32(round + kObjectData) + kShooter), R32(who));
     }
     __imp__sub_0003D900(ctx, base);
 }

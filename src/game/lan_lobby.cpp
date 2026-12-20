@@ -20,6 +20,7 @@
 #include "core/log.h"
 #include "game/lan_match.h"
 #include "game/lan_screen.h"
+#include "game/local_lobby.h"
 #include "game/menu_widgets.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
@@ -391,10 +392,12 @@ std::optional<scoreboard::Board> game::LanLobbyBoard() {
     return board;
 }
 
+void game::PressLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, uint8_t*)) { Press(ctx, base, page); }
+
 // the page's own boxes stay, under our rows (scoreboard.cpp's DrawLobby): cut short for the chat's box under them, and
 // for everyone for themselves the left one goes across both. Their own rows, faces and bots' bar go. Again on each
 // update, as the game shows its widgets again as it fills them.
-static void LayOut(X86Context& ctx, uint32_t page) {
+void game::LayOutLobby(X86Context& ctx, uint32_t page) {
     constexpr uint32_t kFirstChild = 0x94, kChildLink = 0xA0, kRect = 0x70, kClass = 0x7B, kRegion = 13;
     constexpr int kTop = 162, kBottom = 412, kTitles = 171, kMiddle = 320, kAcross = 273;  // the right box is 273 on
     const X86Context before = ctx;
@@ -420,14 +423,14 @@ static void LayOut(X86Context& ctx, uint32_t page) {
 void game::LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, uint8_t*)) {
     uint32_t message = R32(ctx.esp + 0x10);
     if (message == kOpened) PutMinutesBack();
-    if (!lan::On()) return message == kPressed ? Press(ctx, base, page) : page(ctx, base);
+    if (!lan::On()) return LocalLobby(ctx, base, page);  // a match of this PC's own: local_lobby.cpp
     const X86Context before = ctx;
     if (message == kOpened) {
         g_refill = true;  // once it is shown
         g_player = R32(ctx.esp + 4) & 0xFF;
         g_page = R32(ctx.esp + 8);
         Fill(ctx, base, page);
-        return LayOut(ctx, g_page);
+        return LayOutLobby(ctx, g_page);
     }
     if (message == kUpdate) {
         if (g_told && kernel::CallGuest(ctx, kTakeAnswer, {0})) g_told = false;
@@ -445,7 +448,7 @@ void game::LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, ui
     }
     if (R32(ctx.esp + 0x10) == kPressed) return Press(ctx, base, page);
     page(ctx, base);
-    if (message == kUpdate) LayOut(ctx, g_page);
+    if (message == kUpdate) LayOutLobby(ctx, g_page);
 }
 
 void game::LanLobbyFrame(X86Context& ctx) {

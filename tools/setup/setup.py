@@ -70,7 +70,7 @@ def steps(args, assets):
         Step("famas_hands", "extras", "The FAMAS in the missions", 0.2, "1", [tool("famas", "make_hands.py"), "--assets", assets]),
         Step("pc", "pc", "The PC version's characters, guns and sounds", 3, "1",
              content + ["--only", "characters", "guns"] + (["--esrgan", ESRGAN] if os.path.isdir(ESRGAN) else [])),
-        Step("dossier", "extras", "Pictures for the dossier", 0.5, "2" + guns, [tool("dossier", "make_pictures.py"), "--assets", assets]),
+        Step("dossier", "extras", "Pictures for the dossier", 0.5, "3" + guns, [tool("dossier", "make_pictures.py"), "--assets", assets]),
         Step("wheel", "extras", "Icons for the weapon wheel", 2, "2" + guns, [tool("wheel_icons", "game", "game_icons.py"), "--assets", assets]),
         Step("custom", "pc", "What your own maps are made with", 1, "2", [tool("pc_maps", "custom.py"), "--setup", pc, "--assets", assets]),
         # convert.py's MADE_AS (2 was 1.6's first: props block, Caviar's water, armour and windows). Made before (done names an

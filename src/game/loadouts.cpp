@@ -153,6 +153,7 @@ void Hold(X86Context& ctx, uint32_t who, bool player, uint32_t weapon) {
 
 // from one loadout to another: what the last one gave goes, unless the new one has it too
 uint32_t g_set_start = 0;  // the set's starting weapon, which the game gives at each spawn
+uint32_t g_lay_start = 0;  // the first loadout's first, laid in the starting weapon's places, 0 for the set's
 constexpr int kFromSet = -2;
 
 void Rearm(X86Context& ctx, uint32_t who, int from, int to) {
@@ -316,6 +317,7 @@ void game::PrepareLoadouts(const MatchWeapons& set) {
     g_items.clear();
     g_named = false;
     g_players = {};
+    g_lay_start = 0;
     g_active = rules.on && !ModeSpawnWeapons() && R32(kMultiplayer);
     if (!g_active) return;
     // the PC guns among them, by their numbers, become records lent them; the set's and the console weapons the
@@ -346,8 +348,13 @@ void game::PrepareLoadouts(const MatchWeapons& set) {
     }
     if (g_match.empty()) g_match.push_back({set[0], 0});
     g_set_start = set[0];
+    // the knife lies nowhere: its places keep the set's
+    bool knife_first = !rules.loadouts.empty() && rules.loadouts[0].first == kKnife;
+    g_lay_start = g_match[0].first != set[0] && !knife_first ? g_match[0].first : 0;
     LOGR("loadouts: %zu in the match, the first %X and %X", g_match.size(), g_match[0].first, g_match[0].second);
 }
+
+uint32_t game::LoadoutStartWeapon() { return g_active ? g_lay_start : 0; }
 
 uint32_t game::SpawnFirstWeapon(uint32_t slot) {
     if (!g_active || g_match.empty() || slot >= slots::kAll || !InMatch()) return 0;

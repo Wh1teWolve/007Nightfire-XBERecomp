@@ -15,8 +15,8 @@
 // IMPACT EFFECTS gives every solid material dust and smoke in its colour and sizes them, and the flash less, by IMPACT
 // SIZE; with IMPROVED EXPLOSIONS snow sprays flakes in place of its puff.
 // BLOOD makes a bullet's contact with a character (object type 2) as the unused LAST entry (22), which has nothing,
-// for the call, and sprays blood (blood.cpp) in its place. HIT SOUND plays a short tick on the host when player 1's
-// shot hits a character, resources\hitmarker.wav in place of the built in one.
+// for the call, and sprays blood (blood.cpp) in its place. HIT SOUND plays, on the host when player 1's
+// shot hits a character, resources\hitmarker.wav if the player put one there; none comes with the game.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -44,11 +44,14 @@
 
 #include "common/explosion_fx.h"
 #include "common/guest_call.h"
+#include "game/mission_tally.h"
 #include "game/blood.h"
 #include "game/bones.h"
 #include "game/character_hit.h"
 #include "game/feats.h"
 #include "game/impacts.h"
+#include "game/knife.h"
+#include "game/knife_slash.h"
 #include "game/match_stats.h"
 #include "game/pc_guns.h"
 #include "game/pc_maps.h"
@@ -468,6 +471,17 @@ float game::SplashBlast(X86Context& ctx, uint32_t owner, const float (&at)[3], f
         std::optional<bones::V> met = water(from, from - bones::V{0, radius * kOver + 0.3f, 0});
         if (!met) met = water(c + bones::V{0, deepest, 0}, c);
         if (!met) met = water(c, c + bones::V{0, deepest, 0});
+        // one that sank against a wall under its lip (Phoenix Base's pool): straight above it is the lip, so the
+        // water is looked for from above a little way off it, round it, for the open water beside it
+        constexpr float kAside[] = {0.75f, 1.5f};
+        constexpr int kWays = 8;
+        for (float aside : kAside) {
+            for (int i = 0; i < kWays && !met; i++) {
+                float a = float(i) / kWays * 6.2831853f;
+                bones::V p = c + bones::V{std::cos(a) * aside, 0, std::sin(a) * aside};
+                met = water(p + bones::V{0, deepest, 0}, p);
+            }
+        }
         if (!met) return kNoSplash;
         middle = {met->x, met->y, met->z};
         deep = met->y - c.y;
@@ -561,6 +575,12 @@ X86_FUNC(sub_00070430) {
         G<uint8_t>(contact + kContactMaterial) = material;
         kernel::W32(ctx.esp + 12, flags);
     }
+    // the knife's strike is the fists' round, which makes no blood of its own: it bleeds where the blade cut
+    if (character && o.blood && game::KnifeRound(shot)) {
+        const X86Context after = ctx;
+        game::KnifeCut(ctx, shot, contact, struck);
+        ctx = after;
+    }
     if (through) {
         G<Vec>(contact + kContactPosition) = position;
         G<Vec>(contact + kContactNormal) = normal;
@@ -574,5 +594,6 @@ X86_FUNC(sub_00070430) {
     bool body = object && (R32(object + kObjectFlags) & kDeadFlag);
     if (character && !body) game::StatsContact(shot, object, contact);
     if (character && !body && ShotByPlayer1(shot)) game::SawContact(shot);
+    if (character && !body && ShotByPlayer1(shot)) game::HeadContact(shot, object, contact);
     if (character && !body && o.hit_sound && ShotByPlayer1(shot) && !GadgetShot(shot)) PlayHitSound();
 }

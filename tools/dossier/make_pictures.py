@@ -6,7 +6,7 @@ Every gun on the dossier's weapons page is drawn the same way, from its model: s
 green dial of the game's own pictures (found by what those have in common), at the size the page shows them and many
 times finer inside, without the console's compression. The game's guns come from its own models with their pictures,
 the Glock 17 with its parts from src/game/glock.cpp, the guns of the .pcg files in the xray folder (tools/xray,
-tools/famas) from theirs. Grenades, gadgets and the car's weapons keep the game's own pictures. Writes dossier_*.xrp
+tools/famas) from theirs, and gold PPK and P99 for the pistol upgrades. Grenades, gadgets and the car's weapons keep the game's own pictures. Writes dossier_*.xrp
 beside the .pcg files, in resources/xray, where nightfire.exe looks for them (src/game/dossier.cpp). They are the game's art: they stay
 out of git, and only your own build has them.
 """
@@ -159,6 +159,20 @@ def on_dial(dial, gun, mask):
     return Image.fromarray(np.clip(out + 0.5, 0, 255).astype("u1"))
 
 
+# the pistol upgrades of the end-of-mission Rewards page (src/game/dossier.cpp): its first a gold PPK, its third a gold
+# P99, drawn as the others and their metal turned to gold
+GOLD_PISTOLS = {"gold_ppk": "Ppk_3rd_LOD0", "gold_p99": "Handgun_3rd_LOD0"}
+GOLD = [(0.0, (34, 20, 4)), (0.3, (128, 84, 22)), (0.62, (214, 166, 66)), (0.85, (246, 216, 130)), (1.0, (255, 246, 205))]
+
+
+def gilded(gun, mask):
+    """The gun's colours as gold: their lightness along a ramp of gold, a little brighter."""
+    light = np.clip((gun @ [0.3, 0.59, 0.11]) / 255.0 * 1.35 + 0.05, 0, 1)
+    at, colours = [g[0] for g in GOLD], np.array([g[1] for g in GOLD], float)
+    out = np.stack([np.interp(light, at, colours[:, k]) for k in range(3)], -1)
+    return out, mask
+
+
 def write(path, image):
     """XRP2: the picture's size and then its texels, A8R8G8B8 row by row (src/game/xray.cpp)."""
     rgb = np.asarray(image.convert("RGB")).astype(np.uint32)
@@ -187,6 +201,9 @@ def main():
         before[f"{number:x}"] = own[number]
     eagle, _ = game_guns.model(found, "Deagle_3rd_LOD0")
     made["eagle50"] = on_dial(dial, *drawn(eagle, True))
+    for name, model_name in GOLD_PISTOLS.items():
+        model, _ = game_guns.model(found, model_name)
+        made[name] = on_dial(dial, *gilded(*drawn(model, True)))
     made["glock"] = on_dial(dial, *drawn(Glock(found).model, True))
     before["glock"] = own[0x30000EE]
     for name in PC_GUNS:

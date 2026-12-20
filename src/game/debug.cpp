@@ -4,6 +4,7 @@
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "d3d/sharp_art.h"
+#include "game/mission_tally.h"
 #include "game/bot_routes.h"
 #include "game/feats.h"
 #include "game/pc_maps.h"
@@ -88,6 +89,7 @@ void DebugFrame(X86Context& ctx, uint8_t*) {
     [[maybe_unused]] static const bool once = (game::PrepareCustomMaps(), true);
     game::AchievementsFrame();
     game::FeatsFrame();
+    game::HeadshotsFrame();
     game::PianoFrame();
     game::XrayFrame();
     game::MatchMusicFrame();

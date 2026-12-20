@@ -13,6 +13,7 @@
 #include "game/bones.h"
 #include "game/cold_breath.h"
 #include "game/impacts.h"
+#include "game/knife_slash.h"
 #include "game/level_start.h"
 #include "game/mp_bodies.h"
 #include "game/stains.h"
@@ -219,6 +220,7 @@ X86_FUNC(sub_0002DD00) {
         if (model && G<float>(model + kModelShown) == 0.0f) G<float>(model + kModelShown) = 1.0f;
     }
     game::UpdateMatchBodies(ctx);
+    game::UpdateKnifeCuts(ctx);
     game::UpdateBlood(ctx);
     game::BreatheInTheCold(ctx);
     game::PrepareHitSound();

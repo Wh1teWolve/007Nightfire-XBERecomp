@@ -35,6 +35,7 @@
 #include "game/gun_game.h"
 #include "game/spawn_weapons.h"
 #include "game/knife.h"
+#include "game/lan_match.h"
 #include "game/loadouts.h"
 #include "game/menu_widgets.h"
 #include "game/pc_guns.h"
@@ -337,6 +338,10 @@ void SmallRows(X86Context& ctx, uint32_t page) {
 
 // a mode with its own weapons (spawn_weapons.cpp): the page shows only that, nothing to choose
 bool Locked() { return game::ModeSpawnWeapons(); }
+
+// With loadouts on, everyone starts with a loadout's first weapon (loadouts.cpp), the first loadout's unless chosen
+// otherwise: the set's START card shows that one and is changed only through the loadout, not among the set's.
+bool StartFromLoadout() { return game::OwnLoadoutsOn() && !Locked(); }
 
 // the weapon set and its cards are for the weapons about the map: gone while those are off, the loadouts up in their room
 bool SetShownOnPage() { return game::OwnMapWeapons(); }
@@ -812,9 +817,19 @@ X86_FUNC(sub_000A7380) {
 
 // and one of the set's, cdecl (matrix, where, its place in the set from 7), which looks it up among the set's words
 X86_EXTERN_FUNC(__imp__sub_000A80B0);
+// With loadouts on, the starting weapon's places have the first loadout's first weapon, as the page's START card shows.
 X86_FUNC(sub_000A80B0) {
     if (g_laying_sixth) W32(ctx.esp + 0x0C, kSixthPlace);
+    uint32_t start = R32(kMultiplayer) && R32(ctx.esp + 0x0C) == kFirstPlace ? game::LoadoutStartWeapon() : 0;
+    if (!start) return __imp__sub_000A80B0(ctx, base);
+    LOGR("weapon sets: a starting weapon's place has the first loadout's %X", start);
+    uint32_t set = R32(kWeaponSet);
+    uint16_t first = G<uint16_t>(kRandomWeapons);
+    W32(kWeaponSet, kRandomSet);
+    G<uint16_t>(kRandomWeapons) = uint16_t(start);
     __imp__sub_000A80B0(ctx, base);
+    W32(kWeaponSet, set);
+    G<uint16_t>(kRandomWeapons) = first;
 }
 
 // a team scores, cdecl (what with, the score, ...): who did it gets the set's next weapon, the sixth after the others
@@ -822,6 +837,7 @@ X86_EXTERN_FUNC(__imp__sub_000A0EC0);
 X86_FUNC(sub_000A0EC0) {
     constexpr uint32_t kScorer = 0x08, kState = 0xD0, kUp = 1;
     constexpr uint32_t kIsDown = 0x1A190;  // (a computer player)
+    if (!game::LanMayScore(R32(ctx.esp + 4))) return kernel::Return(ctx, 0, 0);  // the host's, over the network
     uint32_t who = R32(R32(ctx.esp + 8) + kScorer), sixth = SixthWeapon();
     uint8_t type = who ? G<uint8_t>(who + kType) : 0;
     if (!sixth || (type != kPlayer && type != kComputer)) return __imp__sub_000A0EC0(ctx, base);
@@ -887,7 +903,9 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
     } else if (id == kSpawnsWidget) {
         text = Text("Choose whether weapons lie about the map. Ammo stays.");
     } else if (id == kCardsWidget) {
-        text = Text(g_card_open ? "Left and right change the weapon. Keep it, or cancel." : "The set's weapons. Choose one to change it.");
+        text = Text(g_card_open                ? "Left and right change the weapon. Keep it, or cancel."
+                    : StartFromLoadout() ? "The set's weapons. The starting weapon is Loadout 1's first."
+                                         : "The set's weapons. Choose one to change it.");
     } else if (id == kLoadoutsWidget) {
         text = Text("Choose whether players pick the weapons they spawn with.");
     } else if (id >= kBarWidgets && id < kBarWidgets + game::kMostLoadouts) {
@@ -1033,7 +1051,9 @@ void FillCards(X86Context& ctx, uint32_t player) {
         for (uint32_t weapon : CardChoices(g_card)) kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kAddRow, Text(" "), weapon});
         kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kSelect, ChoiceLike(g_card_was), 0});
     } else {
-        for (uint32_t i = 0; i < kPlaces; i++) kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kAddRow, Text(" "), i});
+        uint32_t first = StartFromLoadout() ? 1 : 0;  // the START card is the loadout's, not to be chosen
+        g_card = std::max(g_card, int(first));
+        for (uint32_t i = first; i < kPlaces; i++) kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kAddRow, Text(" "), i});
         kernel::CallGuest(ctx, kTellWidget, {player, kCardsWidget, kSelect, uint32_t(g_card), 0});
     }
     ctx = before;
@@ -1067,6 +1087,7 @@ void KeepCard(X86Context& ctx, uint32_t player, uint32_t page, uint32_t set, uin
 }
 
 void OpenCard(X86Context& ctx, uint32_t player, uint32_t set) {
+    if (g_card == 0 && StartFromLoadout()) return;
     g_open_from = SetNow(ctx, set);
     g_card_was = g_open_from[size_t(g_card)];
     g_card_open = true;
@@ -1080,7 +1101,7 @@ void CloseCard(X86Context& ctx, uint32_t player) {
 
 // the mouse's arrows and wheel: the card's weapon goes to the one before or after it at once
 void StepCard(X86Context& ctx, uint32_t player, uint32_t page, uint32_t set, int card, int by) {
-    if (game::ModeSpawnWeapons()) return;
+    if (game::ModeSpawnWeapons() || (card == 0 && StartFromLoadout())) return;
     if (g_card_open && card != g_card) CloseCard(ctx, player);
     g_card = card;
     std::vector<uint32_t> choices = CardChoices(card);
@@ -1177,6 +1198,15 @@ void ShowOverlay(X86Context& ctx, uint32_t page, uint32_t set, uint32_t focus_id
             p.cards.push_back(item);
         }
     }
+    std::vector<game::Loadout> loadouts = game::OwnLoadouts();
+    game::MatchWeapons now = SetShown(set);
+    if (StartFromLoadout() && !p.cards.empty()) {
+        // the first loadout's first weapon, the set's own while the loadout has the set's
+        bool random_start = !loadouts[0].first && set == kRandom && !IsEdited(set);
+        p.cards[0] = PageItem(ctx, LoadoutWeapons(loadouts[0], now).first);
+        if (random_start) p.cards[0].name = "?";
+        p.start_locked = true;
+    }
     p.start_text = game::GameText("START");
     bool on_cards = focus_id == kCardsWidget;
     if (on_cards) {
@@ -1190,8 +1220,6 @@ void ShowOverlay(X86Context& ctx, uint32_t page, uint32_t set, uint32_t focus_id
     p.bars_top = float(kBarsY - Up());
     p.bar_pitch = kBarPitch;
     p.bar_high = kBarHigh;
-    std::vector<game::Loadout> loadouts = game::OwnLoadouts();
-    game::MatchWeapons now = SetShown(set);
     for (size_t i = 0; i < loadouts.size(); i++) {
         game::Loadout l = LoadoutWeapons(loadouts[i], now);
         loadouts_ui::Loadout shown{PageItem(ctx, l.first), PageItem(ctx, l.second)};
@@ -1371,6 +1399,8 @@ void game::UpdateWeaponSetKeys(X86Context& ctx, uint32_t record, uint32_t page, 
         } else if (on != game::OwnLoadoutsOn()) {
             game::SetOwnLoadoutsOn(on);
             LayModRows(ctx, page, false);
+            g_card_open = false;
+            FillCards(ctx, player);  // the START card can be chosen again, or no longer
         }
     }
     count = LoadoutCount();
@@ -1390,6 +1420,10 @@ bool game::PointAtLoadouts(X86Context& ctx, uint32_t page, int x, int y, bool cl
     constexpr float kGap = 4;
     float wide = (kPartRight - kPartLeft - kGap * (kPlaces - 1)) / float(kPlaces);
     int card = std::clamp(int(float(x - kPartLeft) / (wide + kGap)), 0, int(kPlaces) - 1);
+    if (card == 0 && StartFromLoadout()) {  // the loadout's: nothing to point at
+        g_card_hovered = -1;
+        return true;
+    }
     float left = kPartLeft + float(card) * (wide + kGap), right = left + wide;
     g_card_hovered = card;
     g_hovered_at = NowMs();

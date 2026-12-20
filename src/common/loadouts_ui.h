@@ -25,6 +25,7 @@ struct Page {
     float cards_top = 0, cards_high = 40;
     std::vector<wheel::Item> cards;
     std::string start_text;
+    bool start_locked = false;  // the first is a loadout's (Loadouts on): dimmer, a small lock, not chosen here
     int card_focus = -1;    // -1 while their row is not chosen
     bool card_open = false;  // its weapon changes with left and right
     int card_hovered = -1;   // by the mouse, which shows its arrows

@@ -430,7 +430,8 @@ void driving::DrawHealthRim(X86Context& ctx) {
     constexpr uint32_t kNone = 0x189DEC;
     constexpr uint32_t kSteady = 0x431, kShowing = 0x2D0, kFading = 0x2D4, kFadeLength = 0x19FE9C;  // the HUD's
     constexpr Point kAt = {217.5f, 886};
-    constexpr float kRadius = 95.5f, kWidth = 2.6f, kLighter = 1.15f, kOpaque = 0.88f;
+    // as thin as the one round the wheel on foot (a fiftieth of its radius); the rim stays on the picture's edge
+    constexpr float kRadius = 95.5f, kWidth = 1.9f, kLighter = 1.15f, kOpaque = 0.88f;
     uint32_t hud = R32(kHud), player = R32(kPlayer);
     if (!hud || !player || !Shown(ctx)) return;
     float most = G<float>(player + kMost), none = G<float>(kNone);

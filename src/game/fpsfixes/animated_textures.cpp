@@ -10,6 +10,7 @@
 #include "game/gadget_screens.h"
 #include "game/mission_time.h"
 #include "game/photo_mode.h"
+#include "game/screen_static.h"
 #include "game/terminal_screens.h"
 #include "xdk/hle.h"
 
@@ -80,6 +81,7 @@ X86_FUNC(sub_0006ACA0) {
     game::UpdateCutsceneFade();
     game::UpdateGadgetScreens();
     game::UpdateTerminalScreens();
+    game::UpdateScreenStatic();
     bool photo = game::PhotoActive();
     game::StateFrame(ctx, !photo && game::MissionToSave(), !photo);
 }

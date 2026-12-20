@@ -81,13 +81,18 @@ void DrawLine(ImDrawList* list, const Line& line, const View& view, float y, flo
     for (const Piece& p : pieces) {
         if (p.kind == Piece::Mark) {
             // a ring with four ticks across it, as a sight's
-            float r = kMarkHigh * unit / 2, cx = x + r, line_wide = std::max(1.5f, 2 * unit);
+            // on whole pixels, the middle on a pixel's middle for an odd line and its corner for an even one, so the
+            // ring and the ticks come out alike on every side
+            float line_wide = std::max(2.0f, std::round(2 * unit));
+            float r = std::round(kMarkHigh * unit / 2), half = std::fmod(line_wide, 2.0f) == 1.0f ? 0.5f : 0.0f;
+            float cx = std::floor(x + r) + half, cy = std::floor(middle) + half;
+            float ring = std::round(r * 0.62f), inner = std::round(r * 0.3f);
             ImU32 c = Faded(p.colour, fade);
-            list->AddCircle({cx, middle}, r * 0.62f, c, 20, line_wide);
-            for (int i = 0; i < 4; i++) {
-                float dx = i == 0 ? -1.f : i == 1 ? 1.f : 0.f, dy = i == 2 ? -1.f : i == 3 ? 1.f : 0.f;
-                list->AddLine({cx + dx * r * 0.3f, middle + dy * r * 0.3f}, {cx + dx * r, middle + dy * r}, c, line_wide);
-            }
+            list->AddCircle({cx, cy}, ring, c, 48, line_wide);
+            list->AddLine({cx - r, cy}, {cx - inner, cy}, c, line_wide);
+            list->AddLine({cx + inner, cy}, {cx + r, cy}, c, line_wide);
+            list->AddLine({cx, cy - r}, {cx, cy - inner}, c, line_wide);
+            list->AddLine({cx, cy + inner}, {cx, cy + r}, c, line_wide);
         } else if (p.kind == Piece::Icon) {
             wheel::DrawItemIcon(list, x, middle, icon, *p.item, Faded(kSoft, fade));
         } else if (size == 1.0f || !font) {
@@ -137,7 +142,8 @@ void Draw() {
     auto now = Clock::now();
     for (const View& view : views) {
         // a view of half the screen's height has its lines smaller, less than by half
-        float scale = std::clamp(0.4f + 0.6f * (view.bottom - view.top), 0.6f, 1.0f), unit = ui::Unit() * scale;
+        constexpr float kLarger = 1.2f;  // the lines, their letters and icons, a fifth larger than at first
+        float scale = std::clamp(0.4f + 0.6f * (view.bottom - view.top), 0.6f, 1.0f) * kLarger, unit = ui::Unit() * scale;
         list->PushClipRect({view.left * display.x, view.top * display.y}, {view.right * display.x, view.bottom * display.y}, true);
         float y = view.y * display.y;
         for (const Kept& kept : lines) {

@@ -39,6 +39,8 @@ bool game::TextureNamed(uint32_t record, const char* name) {
     return record && R32(record) == kRecordMagic && !std::strncmp(&G<char>(record + kRecordName), name, kNameSize);
 }
 
+uint32_t game::TextureOf(const FoundTexture& f, uint32_t picture) { return picture < f.count ? Texture(f, picture) : 0; }
+
 bool game::StillThere(const FoundTexture& f, const char* name) {
     if (!f.record || !mem::IsCommitted(f.record) || !TextureNamed(f.record, name)) return false;
     for (uint32_t i = 0; i < f.count; i++) {

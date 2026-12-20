@@ -67,6 +67,28 @@ struct Scores {
     uint32_t infected, out;
 };
 
+// The modes' things, flags, dishes, blueprints, targets and GoldenEye's halves, as the host has them: theirs go for all (game/lan_match.cpp).
+// By their place in the game's list of them, which every copy fills in the same order from the map.
+constexpr uint16_t kNoOne = 0xFFFF;  // for a Key
+constexpr size_t kMostThings = 40;
+struct Thing {
+    uint8_t index;  // in the game's list, below 64
+    uint8_t kind, team;
+    uint8_t pad;
+    int16_t state;    // a target's: its health
+    uint16_t holder;  // who carries or holds it, kNoOne for nobody
+    uint32_t taken;   // how often it was brought home; a target's end: 1 blown up, 2 held to the end of the time
+    float at[3];
+};
+struct Objectives {
+    uint16_t target = kNoOne, assassin = kNoOne;  // Assassination's; GoldenEye's target is the one its strike is on
+    std::vector<Thing> things;
+};
+struct Touch {  // a guest's player touches one, which only the host may act on
+    uint8_t peer, local, index;  // index | kTouchDelivers: a blueprint brought to its place there
+};
+constexpr uint8_t kTouchDelivers = 0x40;
+
 enum class Kind : uint8_t { Hit = 1, Death, Shot };
 constexpr uint8_t kNobody = 0xFF;
 struct Event {
@@ -130,6 +152,8 @@ void SetRules(const Rules& rules, const std::string& map);
 void StartMatch(const Rules& rules);
 void SetMatchTime(float played, float limit);
 void SetScores(const Scores& scores);
+void SetObjectives(const Objectives& objectives);  // the host's
+void SetTouches(const std::vector<Touch>& touches);  // a guest's, those of this frame
 
 // what the others told
 std::vector<Player> Players();  // everyone's, in the host's order
@@ -137,6 +161,8 @@ bool HostRules(Rules& rules);   // a guest's, false until they came
 Match LastMatch();
 bool MatchTime(float& played, float& limit);
 bool HostScores(Scores& scores);  // false unless they came lately
+bool HostObjectives(Objectives& objectives);  // a guest's, the same
+std::vector<Touch> Touches();  // the host's: the guests' players touching things lately
 bool HasLeft(uint8_t peer);
 // where a player is drawn now: a little in the past, so that there is a later place to move towards; ago is in ms
 bool Where(uint16_t key, int64_t ago, Body& body);

@@ -10,6 +10,7 @@
 #include "game/kill_feed.h"
 #include "game/knife.h"
 #include "game/lan_lobby.h"
+#include "game/local_lobby.h"
 #include "game/lan_match.h"
 #include "game/loadouts.h"
 #include "game/weapon_sets.h"
@@ -93,6 +94,8 @@ X86_EXTERN_FUNC(__imp__sub_00072E20);
 X86_FUNC(sub_00072E20) {
     g_menu_ms = NowMs();
     if (game::LanLobbyHolds(kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8))) return kernel::Return(ctx, 0, 0);  // player options there
+    if (game::LocalLobbyHolds(kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8))) return kernel::Return(ctx, 0, 0);
+    kernel::W32(ctx.esp + 4, game::LocalLobbyPort(kernel::R32(ctx.esp + 4)));  // its reads of any port are player 1's
     if (game::WeaponSetHolds(kernel::R32(ctx.esp + 8))) return kernel::Return(ctx, 0, 0);  // the Weapons and Loadout page's
     __imp__sub_00072E20(ctx, base);
 }

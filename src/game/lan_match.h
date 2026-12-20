@@ -33,6 +33,9 @@ void LanShot(const LanRound& round);
 // a round, or 0 for a blast, about to hurt a character: false when that is settled on another copy
 bool LanMayHurt(uint32_t character, uint32_t round);
 
+// one of the modes' things is brought home, Espionage's blueprint: false on a guest, where the host's decides it
+bool LanMayScore(uint32_t thing);
+
 // the lobby's
 lan::Rules LanRules();                       // the match as it is chosen here, but for Random's weapons
 bool TakeLanRules(const lan::Rules& rules);  // false without the host's map

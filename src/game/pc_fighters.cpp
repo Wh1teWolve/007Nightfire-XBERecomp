@@ -6,6 +6,7 @@
 // is told by the number in the character's record.
 #include "common/match_slots.h"
 #include "common/save_keep.h"
+#include "game/mission_tally.h"
 #include "game/pc_fighters.h"
 #include "game/lan_lobby.h"
 
@@ -245,6 +246,7 @@ X86_FUNC(sub_00072820) {
             W32(ours + i * kRowSize + kRowUnlocked, R32(kShownRows + kTraitsOf * kRowSize + kRowUnlocked));
         W32(ctx.esp + 20, kLast);
     }
+    game::NoteStatsMessage(ctx);
     if (game::TellGunGamePoints(ctx)) return;
     game::TellWeaponSets(ctx, base, __imp__sub_00072820);
 }

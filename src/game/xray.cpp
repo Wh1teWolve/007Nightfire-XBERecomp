@@ -897,6 +897,20 @@ game::XrayPicture game::ReadXrayPicture(const char* name) {
     return in ? picture : XrayPicture{};
 }
 
+std::vector<uint32_t> game::ReadXrayPixels(const char* name, uint32_t& width, uint32_t& height) {
+    constexpr uint32_t kPlain = 0x32505258;
+    std::ifstream in(Folder() + std::wstring(name, name + std::strlen(name)) + L".xrp", std::ios::binary);
+    uint32_t head[4] = {};
+    in.read(reinterpret_cast<char*>(head), sizeof head);
+    if (!in || head[0] != kPlain || !head[1] || !head[2] || head[1] > 1024 || head[2] > 1024 || head[3] != head[1] * head[2] * 4)
+        return {};
+    std::vector<uint32_t> pixels(size_t(head[1]) * head[2]);
+    in.read(reinterpret_cast<char*>(pixels.data()), head[3]);
+    if (!in) return {};
+    width = head[1], height = head[2];
+    return pixels;
+}
+
 uint32_t game::PictureFromFile(X86Context& ctx, const char* name, uint32_t like) {
     static std::unordered_map<std::string, Body::Texture> files;
     auto [it, fresh] = files.try_emplace(name);

@@ -24,6 +24,8 @@ struct Row {
     uint16_t key = 0;   // the lobby's: lan::Key
     bool muted = false;  // its chat is not heard here
     int bars = -1;       // how good its connection is, 1 to 4, -1 none shown
+    int pad = 0;          // the local lobby's: whose controller plays it, 1 to 4, 0 for none
+    std::string handicap;  // and its health handicap, as "+25", empty for none
 };
 // what a player of this screen did in the match, under its results
 struct Own {
@@ -55,6 +57,14 @@ struct Board {
     int picked = -1;  // of rows
     std::vector<std::string> choices;
     int choice = -1;  // -1 while they are closed
+    // the local lobby's: what the other players of this PC have open on their own rows, in their controllers' colours
+    struct Open {
+        int row = -1, pad = 0;
+        std::vector<std::string> choices;
+        int choice = -1;  // -1 while they are closed: the cursor alone
+    };
+    std::vector<Open> others;
+    std::string hint, hint_right;  // the strip where the network's lobby has its chat
 };
 
 void Show(Board board);  // game thread, each frame it is to be there
@@ -76,10 +86,13 @@ bool Wheel(float x, float y, int notches);
 bool Click(float x, float y, bool right);
 // game thread: what the last click took, once. row and choice -1 where it was neither, both -1 for beside them
 bool TakeClick(int& row, int& choice, bool& right);
+// the last click taken was on a choice's "<" (-1), its ">" (1) or elsewhere (0)
+int ClickStep();
 // window thread: the mouse moved there; game thread: the row or choice it came onto since the last call, once
 void Hover(float x, float y);
 bool TakeHover(int& row, int& choice);
 bool LobbyUp();  // drawn just now: its right button is the lobby's, not the menus' back
+bool LocalLobbyUp();  // and it is the local one, without a network: its Start is Space on the keyboard
 std::string LobbyHint();  // what the host presses to pick a row, empty for none
 void Draw();  // the host's interface frame (app::DrawUi)
 

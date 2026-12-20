@@ -12,6 +12,7 @@
 #include <iterator>
 #include <map>
 #include <numbers>
+#include <tuple>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,7 @@
 #include "d3d/strokes.h"
 #include "game/menu_images.h"
 #include "game/menu_widgets.h"
+#include "game/mission_tally.h"
 #include "game/pc_guns.h"
 #include "game/xray.h"
 #include "kernel/memory.h"
@@ -293,6 +295,12 @@ constexpr uint32_t kMissionRecord = 0xB1200;  // (level): +0x30 the high score, 
 constexpr uint32_t kMedals = 0x7F500;         // (level): bytes, bronze +4, silver +0x10, gold +0x1C, platinum +0x28
 constexpr uint32_t kMedalAt[] = {0x04, 0x10, 0x1C, 0x28};
 constexpr uint32_t kUpgrade = 0xB1740, kUpgrades = 0x25D6E8;  // (upgrades, level, which 1..4, 0, out): out 4 when had
+// its out: +0 the reward's kind (4 an upgrade), +8 how many of that upgrade are had, +0xC a byte, had
+constexpr uint32_t kUpgradeOut = 0x10, kUpgradeHad = 0xC;
+// each mission's rewards by medal from +8 of its row: a bit's number, then its kind. The pistol's upgrade is three rows'
+// gold, one tier each in the order of the rows: a gold PPK, the P99, a gold P99
+constexpr uint32_t kRewardBits = 8, kPistolUpgrade = 0x40000;
+constexpr const char* kPistolPictures[] = {"dossier_gold_ppk", "dossier_30000f2", "dossier_gold_p99"};
 constexpr uint32_t kTextOf = 0x6D460;                         // (id, 0)
 constexpr uint32_t kMedalNames[] = {0x309, 0x308, 0x307, 0x306};  // BRONZE MEDAL .. PLATINUM MEDAL
 // the rewards, a row a mission: its first level, then by medal their texts and pictures; bronze's is the reward card
@@ -310,16 +318,17 @@ constexpr float kHeadingSize = 0.78f, kSmallSize = 0.72f, kCountSize = 0.87f;
 
 // Records, page units, as the mockup has them
 constexpr int kLeftBox = 68, kRightBox = 320, kBoxTop = 159, kLeftWide = 243, kRightWide = 253, kBoxTall = 197;
-constexpr int kRowTop = kBoxTop + 30, kRowStep = 27, kLineAt = 51, kTextTall = 17, kInset = 12;
+constexpr int kRowTop = kBoxTop + 30, kRowStep = 27, kBestStep = 23, kLineAt = 51, kTextTall = 17, kInset = 12;
 constexpr int kGoalsTop = 362, kGoalsWide = 505, kGoalsTall = 54, kGoal = 32, kGoalStep = 42, kGoalsX = kLeftBox + 138;
 // Rewards
 constexpr int kRewardsTop = 124, kRewardsTall = 284;
 constexpr int kCardX = 84, kCardY = 141, kCardW = 170, kCardH = 250;
 constexpr int kOtherX = 272, kOtherTop = 136, kOtherStep = 90, kOtherPicture = 60, kOtherMedal = 24, kOtherText = 344;
 
-constexpr int kMissionRows = 5, kBestRows = 6, kGoals = 6, kOthers = 3;
+constexpr int kMissionRows = 6, kBestRows = 7, kGoals = 6, kOthers = 3;
+constexpr int kTokenRow = 3, kToken = 15;  // the 007 Tokens row and its token's side, units
 constexpr uint32_t kMaxText = 96;
-constexpr int kSlots = 64;
+constexpr int kSlots = 136;
 
 uint32_t Slot(int slot) {
     static const uint32_t base = mem::AllocSystem(kMaxText * kSlots);
@@ -618,6 +627,39 @@ const game::KeyPicture* PlatePicture(const std::string& name, bool locked, const
     return &made.emplace(key, game::MakePicture(kCardSide, kCardSide, std::move(bgra))).first->second;
 }
 
+// a 007 token as the levels have them: a gold coin with the medals' gold 007 on it. Four texels a unit.
+const game::KeyPicture* TokenPicture() {
+    static game::KeyPicture made{};
+    if (made.texture) return &made;
+    auto word = game::MenuImagePixels(game::kMedalImages[2]);
+    if (!word || !word->width || !word->height) return nullptr;
+    constexpr int kSide = 64;
+    Paint coin(kSide);
+    float c = kSide / 2.0f;
+    for (int y = 0; y < kSide; y++) {
+        for (int x = 0; x < kSide; x++) {
+            float d = std::hypot(x + 0.5f - c, y + 0.5f - c);
+            coin.Over(x, y, 0.48f, 0.31f, 0.09f, Cover(d - c + 0.5f));            // its dark rim
+            coin.Over(x, y, 0.91f, 0.75f, 0.38f, Cover(d - c * 0.88f));           // the lit ring
+            float shade = 0.85f + 0.15f * (1 - (x + y) / float(2 * kSide));
+            coin.Over(x, y, 0.77f * shade, 0.55f * shade, 0.2f * shade, Cover(d - c * 0.74f));  // its face
+        }
+    }
+    // the 007 across 72% of it, its own picture's shape kept
+    float w = kSide * 0.72f, h = w * float(word->height) / float(word->width);
+    for (int y = 0; y < kSide; y++) {
+        for (int x = 0; x < kSide; x++) {
+            float u = (x + 0.5f - (kSide - w) / 2) / w, v = (y + 0.5f - (kSide - h) / 2) / h;
+            if (u < 0 || v < 0 || u >= 1 || v >= 1) continue;
+            uint32_t p = word->bgra[size_t(v * float(word->height)) * word->width + size_t(u * float(word->width))];
+            float a = float(p >> 24) / 255;
+            coin.Over(x, y, float(p >> 16 & 0xFF) / 255, float(p >> 8 & 0xFF) / 255, float(p & 0xFF) / 255, a);
+        }
+    }
+    made = Upload(coin);
+    return &made;
+}
+
 // --- the card drawn in perspective: its pieces queued as the game's sprites, flat, and their corners moved where the
 // tilted card has them as the game hands them to DrawVerticesUP
 
@@ -737,6 +779,195 @@ void UpdateTilt() {
     g_tilt.y += (gy - g_tilt.y) * k;
 }
 
+// --- the Rewards page after a mission (0x40000038), over the game's: what the run unlocked, each in its row, and the
+// mission's reward card big beside them. A new card comes up out of the box's foot face down, fading in, turns one and
+// a half times to its face, settles with a wobble and its foil shimmers once; the rows come in one after another, each
+// picture with a pop and a glint.
+
+constexpr uint32_t kWonPage = 0x40000038;
+// page units, as the mockup has them
+// the mission's name in a bar on top as on Records, then the box: the card at its left, the rewards in rows at its right
+constexpr int kWonBarY = 86, kWonBarH = 30;
+constexpr int kWonBoxX = 60, kWonBoxY = 122, kWonBoxW = 520, kWonBoxH = 289;
+constexpr int kWonCardX = 88, kWonCardY = 141;
+constexpr int kWonLineGap = 17, kWonTextMiddle = 12, kWonBadge = 12;  // the rows' three lines, the medal's badge
+constexpr int kWonHeadY = 122;  // UNLOCKED over the rows
+constexpr int kWonX = 300, kWonRowsTop = 158, kWonStep = 80, kWonPicture = 62, kWonText = 375, kWonLineW = 260;
+// seconds from the page's first frame
+constexpr float kRise = 0.6f, kFadeIn = 0.5f, kRiseFrom = 130;  // units below its place
+constexpr float kSpinFrom = 0.5f, kSpinTakes = 0.9f, kTurns = 1.5f, kWobble = 0.45f, kWobbleDegrees = 8;
+constexpr float kSweepFrom = kSpinFrom + kSpinTakes + 0.3f, kSweepTakes = 0.8f, kShadowIn = 0.25f;
+constexpr float kRowFrom = 0.35f, kRowEvery = 0.3f, kRowTakes = 0.45f, kRowSlide = 20, kGlintAfter = 0.25f, kGlintTakes = 0.35f;
+constexpr float kRevealEnd = kSweepFrom + kSweepTakes;
+
+// what 0x7CBF0 gave last: a mission's rewards newly unlocked, 0 bronze (the reward card) to 3 platinum
+struct WonRewards {
+    uint32_t level = 0;
+    std::vector<int> medals;
+    int best = -1;  // the medal won, 0 bronze to 3 platinum
+};
+WonRewards g_won;
+
+struct WonPage {
+    uint32_t page = 0, card = 0;
+    float age = -1;  // seconds since it came
+    std::chrono::steady_clock::time_point last{};
+    bool reveal = false;  // the card is new
+    int rows = 0, step = kWonStep, side = kWonPicture;
+    std::array<uint32_t, 4> textures{};  // the rows' pictures'
+    std::vector<std::pair<uint32_t, uint32_t>> colours;  // its texts': the page sets them its own as it comes in
+};
+WonPage g_wonpage;
+
+float EaseOut(float t, float p) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return 1 - std::pow(1 - t, p);
+}
+
+// the card's back: dark red with a fine lattice, two gold lines round it and the medals' gold 007 in the middle; the
+// size of the plate, inside the frame
+const game::KeyPicture* BackPicture() {
+    static game::KeyPicture made{};
+    if (made.texture) return &made;
+    auto word = game::MenuImagePixels(game::kMedalImages[2]);
+    if (!word || !word->width) return nullptr;
+    namespace s = gpu::strokes;
+    s::Canvas c{1, kCardSide, std::vector<std::array<float, 4>>(size_t(kCardSide) * kCardSide, {0, 0, 0, 0})};
+    float w = (kCardW - 2 * kFrame) * kTwice, h = (kCardH - 2 * kFrame) * kTwice;
+    auto over = [&](int x, int y, float cr, float cg, float cb, float a) {
+        if (x < 0 || y < 0 || x >= kCardSide || y >= kCardSide || a <= 0) return;
+        auto& p = c.px[size_t(y) * kCardSide + size_t(x)];
+        p = {cr * a + p[0] * (1 - a), cg * a + p[1] * (1 - a), cb * a + p[2] * (1 - a), a + p[3] * (1 - a)};
+    };
+    constexpr float kLattice = 7 * kTwice, kLine = 0.6f * kTwice;
+    for (int y = 0; y < int(h); y++) {
+        for (int x = 0; x < int(w); x++) {
+            float in = Cover(Inside(x + 0.5f, y + 0.5f, 0, 0, w, h, 7.5f * kTwice));
+            if (!in) continue;
+            float glow = 1 - std::hypot(x / w - 0.5f, y / h - 0.5f) * 1.6f;
+            float r = (58 + 30 * glow) / 255, g = (14 + 8 * glow) / 255, b = (10 + 4 * glow) / 255;
+            float a1 = std::fmod(float(x + y), kLattice), a2 = std::fmod(float(x - y) + 4096 * kLattice, kLattice);
+            if (a1 < kLine || a2 < kLine) r = r * 1.35f + 8 / 255.0f, g = g * 1.35f + 8 / 255.0f, b = b * 1.35f + 8 / 255.0f;
+            over(x, y, r, g, b, in);
+            for (auto [inset, cr, cg, cb] : {std::tuple{7.0f, 214, 170, 92}, std::tuple{10.0f, 120, 80, 30}}) {
+                float k = inset * kTwice;
+                float d = std::abs(Inside(x + 0.5f, y + 0.5f, k, k, w - k, h - k, 5 * kTwice));
+                if (d < kTwice / 2.0f + 0.5f) over(x, y, cr / 255.0f, cg / 255.0f, cb / 255.0f, Cover(d - kTwice / 2.0f) * in);
+            }
+        }
+    }
+    float ww = 100 * kTwice, wh = ww * float(word->height) / float(word->width);
+    for (int y = 0; y < int(wh); y++) {
+        for (int x = 0; x < int(ww); x++) {
+            uint32_t p = word->bgra[size_t((y + 0.5f) / wh * float(word->height)) * word->width + size_t((x + 0.5f) / ww * float(word->width))];
+            over(int((w - ww) / 2) + x, int((h - wh) / 2) + y, float(p >> 16 & 0xFF) / 255, float(p >> 8 & 0xFF) / 255,
+                 float(p & 0xFF) / 255, float(p >> 24) / 255);
+        }
+    }
+    constexpr s::Colour kGoldText = {214, 170, 92, 255};
+    // small and fine as the concept has them: REWARD CARD at its top, MI6 · CLASSIFIED at its foot
+    constexpr float kLetters = 5.5f * kTwice, kStroke = 0.8f * kTwice, kGap = 4 * kTwice;
+    s::Text(c, "REWARD CARD", w / 2, 23 * kTwice, kLetters, kStroke, kGoldText);
+    float left = s::TextWidth("MI6", kLetters), right = s::TextWidth("CLASSIFIED", kLetters);
+    float start = w / 2 - (left + right + 2 * kGap) / 2, foot = h - 23 * kTwice;
+    s::Text(c, "MI6", start + left / 2, foot, kLetters, kStroke, kGoldText);
+    s::Text(c, "CLASSIFIED", start + left + 2 * kGap + right / 2, foot, kLetters, kStroke, kGoldText);
+    float dot_x = start + left + kGap, dot_r = 0.75f * kTwice;
+    for (int y = int(foot - 2 * dot_r); y <= int(foot + 2 * dot_r); y++)
+        for (int x = int(dot_x - 2 * dot_r); x <= int(dot_x + 2 * dot_r); x++)
+            over(x, y, 214 / 255.0f, 170 / 255.0f, 92 / 255.0f, Cover(std::hypot(x + 0.5f - dot_x, y + 0.5f - foot) - dot_r));
+    std::vector<uint32_t> bgra(c.px.size());
+    for (size_t i = 0; i < c.px.size(); i++) {
+        float a = c.px[i][3];
+        auto ch = [&](int k) { return uint32_t(std::clamp(a > 0 ? c.px[i][size_t(k)] / a : 0.0f, 0.0f, 1.0f) * 255 + 0.5f); };
+        bgra[i] = uint32_t(std::clamp(a, 0.0f, 1.0f) * 255 + 0.5f) << 24 | ch(0) << 16 | ch(1) << 8 | ch(2);
+    }
+    made = game::MakePicture(kCardSide, kCardSide, std::move(bgra));
+    return &made;
+}
+
+// the card small for its row: its picture in a gold rim, in the middle of a square
+const game::KeyPicture* ThumbPicture(uint32_t hash) {
+    static std::map<uint32_t, game::KeyPicture> made;
+    if (auto it = made.find(hash); it != made.end()) return &it->second;
+    auto pixels = game::MenuImagePixels(hash);
+    if (!pixels || pixels->width < kArtW + 1 || pixels->height < kArtH + 1) return nullptr;
+    constexpr int kSide = 256;
+    constexpr float kTall = kSide, kWide = kTall * kCardW / kCardH, kRim = 4 * kTall / kCardH;
+    float left = (kSide - kWide) / 2;
+    Paint p(kSide);
+    for (int y = 0; y < kSide; y++) {
+        for (int x = 0; x < kSide; x++) {
+            float px = x + 0.5f - left, py = y + 0.5f;
+            float in = Cover(Inside(px, py, 0, 0, kWide, kTall, 11 * kTall / kCardH));
+            if (!in) continue;
+            float t = std::clamp((px / kWide + py / kTall) / 2, 0.0f, 1.0f);
+            p.Over(x, y, 0.91f - 0.3f * t, 0.75f - 0.3f * t, 0.44f - 0.25f * t, in);
+            float inner = Inside(px, py, kRim, kRim, kWide - kRim, kTall - kRim, 7.5f * kTall / kCardH);
+            float a = Cover(inner);
+            if (!a) continue;
+            float u = (px - kRim) / (kWide - 2 * kRim), v = (py - kRim) / (kTall - 2 * kRim);
+            uint32_t c = pixels->bgra[size_t(1 + std::clamp(v, 0.0f, 0.999f) * kArtH) * pixels->width + size_t(1 + std::clamp(u, 0.0f, 0.999f) * kArtW)];
+            p.Over(x, y, float(c >> 16 & 0xFF) / 255, float(c >> 8 & 0xFF) / 255, float(c & 0xFF) / 255, a);
+        }
+    }
+    return &made.emplace(hash, Upload(p)).first->second;
+}
+
+const game::KeyPicture* LinePicture() {
+    static game::KeyPicture made{};
+    if (made.texture) return &made;
+    Paint p(4);
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) p.Over(x, y, 0x6B / 255.0f, 0x3A / 255.0f, 0x1C / 255.0f, 0.63f);
+    made = Upload(p);
+    return &made;
+}
+
+// a picture of xray\<name>.xrp cut round as the game's reward pictures are, darker when locked; null without it
+const game::KeyPicture* RoundXray(const std::string& name, bool dark) {
+    static std::map<std::pair<std::string, bool>, game::KeyPicture> made;
+    if (auto it = made.find({name, dark}); it != made.end()) return it->second.texture ? &it->second : nullptr;
+    game::KeyPicture& shown = made[{name, dark}];
+    uint32_t w = 0, h = 0;
+    std::vector<uint32_t> px = game::ReadXrayPixels(name.c_str(), w, h);
+    if (px.empty() || w != h) return nullptr;
+    float c = w / 2.0f, r = c - 0.5f;
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++) {
+            uint32_t& p = px[size_t(y) * w + x];
+            float in = std::clamp(r - std::hypot(x + 0.5f - c, y + 0.5f - c) + 0.5f, 0.0f, 1.0f);
+            uint32_t rgb = p & 0xFFFFFF;
+            if (dark) {
+                auto d = [&](int shift) { return uint32_t(float(rgb >> shift & 0xFF) * 0.35f) << shift; };
+                rgb = d(16) | d(8) | d(0);
+            }
+            p = uint32_t(in * 255 + 0.5f) << 24 | rgb;
+        }
+    shown = game::MakePicture(int(w), int(h), std::move(px));
+    return shown.texture ? &shown : nullptr;
+}
+
+// a reward's picture: the game's, or the Dossier's sharper one of the same gun (tools/dossier draws them); the pistol's
+// upgrade the gun of its tier
+const game::KeyPicture* RewardPicture(uint32_t row, int medal, bool dark) {
+    uint32_t picture = R32(row + kRewardPictures + uint32_t(medal) * 4);
+    uint32_t bits = R32(row + kRewardBits + uint32_t(medal) * 4);
+    std::string file;
+    if (bits == kPistolUpgrade) {
+        int tier = 0;
+        for (uint32_t other = kRewards; other < row; other += kRewardsSize)
+            for (uint32_t k = 0; k < 4; k++)
+                if (R32(other + kRewardBits + k * 4) == bits) tier++;
+        file = kPistolPictures[std::min(tier, int(std::size(kPistolPictures)) - 1)];
+    } else {
+        for (const Redrawn& r : kRedrawn)
+            if (r.picture == picture) file = r.file;
+    }
+    const game::KeyPicture* shown = file.empty() ? nullptr : RoundXray(file, dark);
+    return shown ? shown : game::MenuImage(picture, dark);
+}
+
 }  // namespace pages
 }  // namespace
 
@@ -752,10 +983,44 @@ bool game::DrawRewardCard(X86Context& ctx) {
     // the menus' colours are half of full, their pictures shown twice as bright
     uint32_t tint = R32(ctx.esp + 36), alpha = tint >> 24;
     if (W <= 0 || H <= 0) return false;
-    UpdateTilt();
-    float ry = (g_tilt.x - 0.5f) * 36 * std::numbers::pi_v<float> / 180;
-    float rx = -(g_tilt.y - 0.5f) * 30 * std::numbers::pi_v<float> / 180;
-    float fade = float(alpha) / 255;
+    // on the Rewards page after a mission a new card comes in turning: where it is in that, and the box's foot below
+    // which it is hidden
+    constexpr float kPi = std::numbers::pi_v<float>;
+    bool coming = g_card.page && g_card.page == g_wonpage.page && g_wonpage.reveal && g_wonpage.age < kRevealEnd;
+    float age = coming ? std::max(g_wonpage.age, 0.0f) : 99;
+    float unit = H / kCardH;
+    float show = 1, turn = 0, sweep = -1, boost = 0, shadow = 1, foot = 1e9f;
+    if (coming) {
+        show = EaseOut(age / kFadeIn, 2);
+        foot = Y + float(kWonBoxY + kWonBoxH - kWonCardY) * unit;
+        Y += kRiseFrom * (1 - EaseOut(age / kRise, 2)) * unit;
+        turn = kTurns * 2 * kPi * (1 - EaseOut((age - kSpinFrom) / kSpinTakes, 2.4f));
+        float end = kSpinFrom + kSpinTakes;
+        if (age >= end && age < end + kWobble) {
+            float u = (age - end) / kWobble;
+            turn += kWobbleDegrees * kPi / 180 * std::sin(u * 2 * kPi) * (1 - u);
+        }
+        shadow = std::clamp((age - kRise) / kShadowIn, 0.0f, 1.0f);
+        if (float u = age - kSweepFrom; u >= 0 && u < kSweepTakes) {
+            sweep = -0.2f + 1.8f * u / kSweepTakes;
+            boost = 0.12f * std::sin(kPi * u / kSweepTakes);
+        }
+    }
+    if (coming && age < kSweepFrom) {  // it leans only once it has settled
+        g_tilt = {.px = g_tilt.px, .py = g_tilt.py};
+    } else {
+        UpdateTilt();
+    }
+    float ry = (g_tilt.x - 0.5f) * 36 * kPi / 180 + turn;
+    float rx = -(g_tilt.y - 0.5f) * 30 * kPi / 180;
+    bool facing = std::cos(ry) >= 0;
+    float fade = float(alpha) / 255 * show;
+    tint = (tint & 0xFFFFFF) | uint32_t(std::lround(float(alpha) * show)) << 24;
+    float below = std::clamp((foot - Y) / H, 0.0f, 1.0f);  // the share of the card above the foot
+    if (below <= 0) {  // still under the box's foot
+        kernel::Return(ctx, ctx.eax, 0);
+        return true;
+    }
     X86Context before = ctx;
     drawing = true;
     kernel::CallGuest(ctx, kFlush, {});
@@ -766,26 +1031,51 @@ bool game::DrawRewardCard(X86Context& ctx) {
     auto layer = [&](const game::KeyPicture& p) {
         kernel::CallGuest(ctx, kSetTexture, {0, p.texture});
     };
+    // a piece of the card, what of it is below the foot left out
+    auto piece = [&](float s0, float t0, float s1, float t1, float u0, float v0, float u1, float v1, int cols, int rows,
+                     const std::function<uint32_t(float, float)>& colour) {
+        if (t0 >= below) return;
+        if (t1 > below) {
+            float k = (below - t0) / (t1 - t0);
+            v1 = v0 + (v1 - v0) * k;
+            rows = std::max(1, int(std::ceil(float(rows) * k)));
+            t1 = below;
+        }
+        // turned away its triangles would face from us and not be drawn: laid the other way along, they still are
+        if (!facing) std::swap(s0, s1), std::swap(u0, u1);
+        Queue(ctx, X, Y, W, H, ry, rx, s0, t0, s1, t1, u0, v0, u1, v1, cols, rows, colour);
+        kernel::CallGuest(ctx, kFlush, {});
+    };
     // its shadow, flat on the page under it
-    float m = kShadowMargin * W / kCardW;
-    layer(card.shadow);
-    Queue(ctx, X - m, Y - m + 12 * H / kCardH, W + 2 * m, H + 2 * m, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 1, plain, true);
-    kernel::CallGuest(ctx, kFlush, {});
+    if (shadow > 0) {
+        float m = kShadowMargin * W / kCardW;
+        uint32_t dark = (tint & 0xFFFFFF) | uint32_t(std::lround(float(tint >> 24) * shadow)) << 24;
+        layer(card.shadow);
+        Queue(ctx, X - m, Y - m + 12 * H / kCardH, W + 2 * m, H + 2 * m, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 1,
+              [&](float, float) { return dark; }, true);
+        kernel::CallGuest(ctx, kFlush, {});
+    }
     float fs = kFrame / kCardW, ft = kFrame / kCardH;
+    float plate_u = (kCardW - 2 * kFrame) * kTwice / kCardSide, plate_v = (kCardH - 2 * kFrame) * kTwice / kCardSide;
     layer(card.frame);
-    Queue(ctx, X, Y, W, H, ry, rx, 0, 0, 1, 1, 0, 0, float(kCardW * kTwice) / kCardSide, float(kCardH * kTwice) / kCardSide, 8, 12, plain);
-    kernel::CallGuest(ctx, kFlush, {});
-    layer(*g_card.art);
-    Queue(ctx, X, Y, W, H, ry, rx, fs, ft, 1 - fs, 1 - ft, 0, 0, float(kArtW) / kArtSide, float(kArtH) / kArtSide, 8, 12, plain);
-    kernel::CallGuest(ctx, kFlush, {});
-    layer(*g_card.plate);
-    Queue(ctx, X, Y, W, H, ry, rx, fs, ft, 1 - fs, 1 - ft, 0, 0, (kCardW - 2 * kFrame) * kTwice / kCardSide,
-          (kCardH - 2 * kFrame) * kTwice / kCardSide, 8, 12, plain);
-    kernel::CallGuest(ctx, kFlush, {});
-    if (!g_card.locked) {
-        // the foil: a light rainbow that shifts as the card leans, a glare where the mouse is and a sheen across
+    piece(0, 0, 1, 1, 0, 0, float(kCardW * kTwice) / kCardSide, float(kCardH * kTwice) / kCardSide, 8, 12, plain);
+    if (!facing) {
+        // its back, read the right way round from behind
+        if (const game::KeyPicture* back = BackPicture()) {
+            layer(*back);
+            piece(fs, ft, 1 - fs, 1 - ft, plate_u, 0, 0, plate_v, 8, 12, plain);  // read the right way from behind
+        }
+    } else {
+        layer(*g_card.art);
+        piece(fs, ft, 1 - fs, 1 - ft, 0, 0, float(kArtW) / kArtSide, float(kArtH) / kArtSide, 8, 12, plain);
+        layer(*g_card.plate);
+        piece(fs, ft, 1 - fs, 1 - ft, 0, 0, plate_u, plate_v, 8, 12, plain);
+    }
+    if (!g_card.locked && facing) {
+        // the foil: a light rainbow that shifts as the card leans, a glare where the mouse is and a sheen across; once
+        // as a new card settles, a brighter sheen sweeps over it
         float tx = g_tilt.x, ty = g_tilt.y;
-        float strength = 0.05f + 0.22f * std::hypot(tx - 0.5f, ty - 0.5f);
+        float strength = 0.05f + 0.22f * std::hypot(tx - 0.5f, ty - 0.5f) + boost;
         auto foil = [&](float s, float t) {
             float r, g, b;
             Rainbow(0.9f * s + 0.6f * t + 1.5f * tx + 1.0f * ty, r, g, b);
@@ -793,6 +1083,7 @@ bool game::DrawRewardCard(X86Context& ctx) {
             glare = 0.26f * glare * glare;
             float band = std::abs(0.8f * s + 0.6f * t - (0.7f + (tx - 0.5f) * 0.8f + (ty - 0.5f) * 0.4f));
             float sheen = 0.09f * std::max(0.0f, 1 - band / 0.12f);
+            if (sweep > -1) sheen += 2.5f * boost * std::max(0.0f, 1 - std::abs(0.8f * s + 0.6f * t - sweep) / 0.15f);
             float white = glare + sheen;
             float half = 0.5f * fade;
             return Argb((r * strength + white) * half, (g * strength + white) * half, (b * strength + white) * half, 1);
@@ -800,8 +1091,7 @@ bool game::DrawRewardCard(X86Context& ctx) {
         uint32_t blend = R32(kBlendNow);
         kernel::CallGuest(ctx, kBlend, {kAdd});
         layer(card.mask);
-        Queue(ctx, X, Y, W, H, ry, rx, 0, 0, 1, 1, 0, 0, float(kCardW) / kMaskSide, float(kCardH) / kMaskSide, 12, 18, foil);
-        kernel::CallGuest(ctx, kFlush, {});
+        piece(0, 0, 1, 1, 0, 0, float(kCardW) / kMaskSide, float(kCardH) / kMaskSide, 12, 18, foil);
         kernel::CallGuest(ctx, kBlend, {blend});
     }
     d3d::EditUpVertices(nullptr);
@@ -825,6 +1115,7 @@ struct Records {
     uint32_t page = 0, mission = 0, level = ~0u;
     Row rows[kMissionRows + kBestRows];
     uint32_t medal = 0;  // the best medal's 007, before its name
+    uint32_t token = 0;  // a 007 token, before the best count of them
     uint32_t goals[kGoals] = {}, goals_text = 0;
 };
 
@@ -837,9 +1128,10 @@ struct Rewards {
 Records g_records;
 Rewards g_rewards;
 
-// the slots of the texts: Records' rows' labels 0.., values 11.., small parts 22..; its achievements' text, its titles;
-// Rewards' from 40
-constexpr int kGoalsSlot = 33, kTitleSlots = 34, kRewardSlots = 40;
+// the slots of the texts: Records' rows' labels 0.., values 13.., small parts 26..; its achievements' text, its titles;
+// Rewards' from 43, the Rewards page after a mission's from 52
+constexpr int kValueSlots = 13, kMoreSlots = 26, kGoalsSlot = 39, kTitleSlots = 40, kRewardSlots = 43, kWonSlots = 52;
+constexpr int kStatsSlots = 72;  // Mission Stats': its titles, then four a row
 
 // the menus' styles, in guest memory
 uint32_t Style(const char* style) {
@@ -925,9 +1217,9 @@ std::vector<uint32_t> Pictures() {
     return hashes;
 }
 
-std::vector<int> Lines(int rows) {
+std::vector<int> Lines(int rows, int step = kRowStep) {
     std::vector<int> lines;
-    for (int i = 0; i + 1 < rows; i++) lines.push_back(kLineAt + i * kRowStep);
+    for (int i = 0; i + 1 < rows; i++) lines.push_back(kLineAt - (kRowStep - step) / 2 + i * step);
     return lines;
 }
 
@@ -936,22 +1228,22 @@ void BuildRecords(X86Context& ctx, uint32_t record, uint32_t page) {
     r.page = page;
     r.mission = WidgetOf(page, kRecordsMission);
     Image(ctx, record, kLeftBox, kBoxTop, kLeftWide, kBoxTall, BoxPicture(kLeftWide, kBoxTall, Lines(kMissionRows)), 30);
-    Image(ctx, record, kRightBox, kBoxTop, kRightWide, kBoxTall, BoxPicture(kRightWide, kBoxTall, Lines(kBestRows)), 30);
+    Image(ctx, record, kRightBox, kBoxTop, kRightWide, kBoxTall, BoxPicture(kRightWide, kBoxTall, Lines(kBestRows, kBestStep)), 30);
     Image(ctx, record, kLeftBox, kGoalsTop, kGoalsWide, kGoalsTall, BoxPicture(kGoalsWide, kGoalsTall, {}), 30);
     Text(ctx, record, kTitleSlots, kLeftBox + 11, kBoxTop + 6, 200, game::GameText("MISSION"), kOrange);
     Text(ctx, record, kTitleSlots + 1, kRightBox + 11, kBoxTop + 6, 200, game::GameText("YOUR BEST"), kOrange);
     Text(ctx, record, kTitleSlots + 2, kLeftBox + 11, kGoalsTop + (kGoalsTall - kTextTall) / 2, 110, game::GameText("ACHIEVEMENTS"), kOrange);
     for (int t = 0; t < 3; t++) SetTextScale(Slot(kTitleSlots + t), kHeadingSize);
-    for (int t = 0; t < kMissionRows + kBestRows; t++) SetTextScale(Slot(22 + t), kSmallSize);
+    for (int t = 0; t < kMissionRows + kBestRows; t++) SetTextScale(Slot(kMoreSlots + t), kSmallSize);
     SetTextScale(Slot(kGoalsSlot), kCountSize);
     for (int i = 0; i < kMissionRows + kBestRows; i++) {
         bool left = i < kMissionRows;
         int box = left ? kLeftBox : kRightBox, wide = left ? kLeftWide : kRightWide;
-        int y = kRowTop + (left ? i : i - kMissionRows) * kRowStep;
+        int y = kRowTop + (left ? i * kRowStep : (i - kMissionRows) * kBestStep);
         Row& row = r.rows[i];
         row.label_slot = i;
-        row.value_slot = 11 + i;
-        row.more_slot = 22 + i;
+        row.value_slot = kValueSlots + i;
+        row.more_slot = kMoreSlots + i;
         row.right = box + wide - kInset;
         row.y = y;
         row.label = Text(ctx, record, row.label_slot, box + kInset, y, 160, " ", kLabel, kBigFont);
@@ -959,6 +1251,7 @@ void BuildRecords(X86Context& ctx, uint32_t record, uint32_t page) {
         row.more = Text(ctx, record, row.more_slot, row.right - 20, y, 20, " ", kSmallText);
     }
     r.medal = Image(ctx, record, 0, kRowTop + kRowStep, 44, 22, nullptr, 24);
+    r.token = Image(ctx, record, 0, kRowTop + kTokenRow * kRowStep + 1, kToken, kToken, nullptr, 24);
     for (int i = 0; i < kGoals; i++)
         r.goals[i] = Image(ctx, record, kGoalsX + i * kGoalStep, kGoalsTop + (kGoalsTall - kGoal) / 2, kGoal, kGoal, nullptr, 24);
     r.goals_text = Text(ctx, record, kGoalsSlot, kGoalsX, kGoalsTop + (kGoalsTall - kTextTall) / 2, 200, " ", kBright, kBigFont);
@@ -1060,8 +1353,15 @@ void ShowRecords(X86Context& ctx, Records& r, uint32_t level) {
     ShowPicture(ctx, r.medal, medals.best < 0 ? nullptr : game::MenuImage(game::kMedalImages[medals.best]));
     if (of) row(2, game::GameText("Bond Moves"), std::to_string(found), false, of_text + std::to_string(of));
     else row(2, game::GameText("Bond Moves"), "-", true);
-    row(3, game::GameText("Upgrades Unlocked"), std::to_string(upgrades));
-    row(4, game::GameText("Rewards"), std::to_string(medals.count), false, of_text + "4");
+    // the most 007 tokens found in a run, a token before the count
+    uint32_t tokens = game::MissionTokens(level);
+    bool counted = tokens && runs.completed;
+    if (counted) row(kTokenRow, game::GameText("007 Tokens"), std::to_string(runs.tokens), false, of_text + std::to_string(tokens));
+    else row(kTokenRow, game::GameText("007 Tokens"), "-", true);
+    if (counted) MoveTo(r.token, G<int16_t>(r.rows[kTokenRow].value + kRect) - kToken - 4, r.rows[kTokenRow].y + 1);
+    ShowPicture(ctx, r.token, counted ? TokenPicture() : nullptr);
+    row(4, game::GameText("Upgrades Unlocked"), std::to_string(upgrades));
+    row(5, game::GameText("Rewards"), std::to_string(medals.count), false, of_text + "4");
     bool done = runs.completed != 0;
     const std::string none = "-";
     int i = kMissionRows;
@@ -1073,9 +1373,11 @@ void ShowRecords(X86Context& ctx, Records& r, uint32_t level) {
         row(i++, game::GameText("Damage Taken"), done ? std::to_string(100 - std::min(runs.health, 100u)) + "%" : none, !done);
         row(i++, game::GameText("Accuracy"), none, true);
         row(i++, " ", " ");
+        row(i++, " ", " ");
     } else {
         row(i++, game::GameText("Best Accuracy"), done ? std::to_string(runs.accuracy) + "%" : none, !done);
         row(i++, game::GameText("Enemies Down"), done ? std::to_string(runs.kills) : none, !done);
+        row(i++, game::GameText("Headshots"), done ? std::to_string(runs.Headshots()) : none, !done);
         row(i++, game::GameText("Subdued"), done ? std::to_string(runs.subdued) : none, !done);
         row(i++, game::GameText("Times Completed"), std::to_string(runs.completed), !done);
         row(i++, game::GameText("Deaths"), std::to_string(runs.deaths), !done && !runs.deaths);
@@ -1109,7 +1411,7 @@ void ShowRewards(X86Context& ctx, Rewards& r, uint32_t level) {
         int medal = i + 1;
         bool won = medals.won[medal];
         uint32_t picture = R32(row + kRewardPictures + uint32_t(medal) * 4);
-        ShowPicture(ctx, r.pictures[i], game::MenuImage(picture, !won));
+        ShowPicture(ctx, r.pictures[i], RewardPicture(row, medal, !won));
         ShowPicture(ctx, r.medals[i], game::MedalBadge(medal, !won));
         int slot = kRewardSlots + i * 3;
         SetText(ctx, r.titles[i], slot, TextOf(ctx, R32(row + kRewardTexts + uint32_t(medal) * 4)), won ? kBright : kDimText);
@@ -1118,8 +1420,387 @@ void ShowRewards(X86Context& ctx, Rewards& r, uint32_t level) {
     }
 }
 
+
+// a bar as Records' with a name in its middle
+void NameBar(X86Context& ctx, uint32_t record, int slot, int x, int y, int w, int h, const std::string& name) {
+    constexpr float kNameSize = 1.15f;
+    Image(ctx, record, x, y, w, h, BarPicture(w, h), 30);
+    uint32_t text = Text(ctx, record, slot, x, y, w, name, kBright, kBigFont);
+    SetTextScale(Slot(slot), kNameSize);
+    int wide = int(Measure(ctx, Slot(slot), false) * kNameSize + 0.5f);
+    MoveTo(text, x + (w - wide) / 2, y + (h - int(kTextTall * kNameSize)) / 2, int(Measure(ctx, Slot(slot), false)) + 2);
+}
+
+// the Rewards page after a mission, laid over the game's: the box, the card big at its left, the rewards unlocked in
+// rows at its right under YOU'VE UNLOCKED: and the mission's name
+void BuildWon(X86Context& ctx, uint32_t record, uint32_t page) {
+    WonPage w;
+    auto Text = [&](X86Context& c, uint32_t rec, int slot, int x, int y, int wd, const std::string& t, uint32_t colour,
+                    const char* font = kSmallFont) {
+        uint32_t widget = pages::Text(c, rec, slot, x, y, wd, t, colour, font);
+        w.colours.push_back({widget, colour});
+        return widget;
+    };
+    w.page = page;
+    uint32_t row = RewardsRow(g_won.level);
+    Image(ctx, record, kWonBoxX, kWonBoxY, kWonBoxW, kWonBoxH, BoxPicture(kWonBoxW, kWonBoxH, {}, kWideShade), 30);
+    w.card = Image(ctx, record, kWonCardX, kWonCardY, kCardW, kCardH, &Card().frame, 26);
+    std::string mission;
+    for (const game::Achievement& a : game::Achievements())
+        if (a.mission == g_won.level && mission.empty()) mission = a.title;
+    NameBar(ctx, record, kWonSlots, kWonBoxX, kWonBarY, kWonBoxW, kWonBarH, mission);
+    if (g_won.best >= 0) {  // and the medal won at its right: its badge, its name
+        static constexpr uint32_t kBarMedal[] = {0x6B4628FF, 0x64666BFF, 0x786228FF, 0x6E7075FF};
+        std::string won = TextOf(ctx, kMedalNames[g_won.best]);
+        for (char& ch : won) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+        uint32_t text = Text(ctx, record, kWonSlots + 1, 0, kWonBarY, 200, won, kBarMedal[g_won.best], kBigFont);
+        SetTextScale(Slot(kWonSlots + 1), 0.85f);
+        int wide = int(Measure(ctx, Slot(kWonSlots + 1), false) * 0.85f + 0.5f), right = kWonBoxX + kWonBoxW - 14;
+        MoveTo(text, right - wide, kWonBarY + (kWonBarH - 15) / 2, int(Measure(ctx, Slot(kWonSlots + 1), false)) + 2);
+        constexpr int kSide = 20;
+        Image(ctx, record, right - wide - kSide - 5, kWonBarY + (kWonBarH - kSide) / 2, kSide, kSide, game::MedalBadge(g_won.best), 24);
+    }
+    Text(ctx, record, kWonSlots + 15, kWonX, kWonHeadY, 200, game::GameText("UNLOCKED"), kOrange, kBigFont);
+    SetTextScale(Slot(kWonSlots + 15), kHeadingSize);
+    Image(ctx, record, kWonX, kWonHeadY + 20, kWonLineW, 1, LinePicture(), 27);  // above the rows' animated band
+    g_card = {};
+    if (row) {
+        std::string name = TextOf(ctx, R32(row + kRewardTexts));
+        if (size_t at = name.find('\n'); at != std::string::npos) name = name.substr(at + 1);
+        g_card.page = page;
+        g_card.locked = false;
+        g_card.art = ArtPicture(R32(row + kRewardPictures), false);
+        g_card.plate = PlatePicture(name, false, "");
+    }
+    w.rows = row ? int(std::min<size_t>(g_won.medals.size(), 4)) : 0;
+    w.step = w.rows > 3 ? 62 : kWonStep;
+    w.side = std::min(kWonPicture, w.step - 8);
+    w.reveal = std::find(g_won.medals.begin(), g_won.medals.end(), 0) != g_won.medals.end();
+    static constexpr uint32_t kMedalColours[] = {0x6B4628FF, 0x64666BFF, 0x786228FF, 0x6E7075FF};  // halves of full
+    for (int i = 0; i < w.rows; i++) {
+        int medal = g_won.medals[size_t(i)];
+        int y = kWonRowsTop + i * w.step;
+        uint32_t picture = R32(row + kRewardPictures + uint32_t(medal) * 4);
+        const game::KeyPicture* shown = medal == 0 ? ThumbPicture(picture) : RewardPicture(row, medal, false);
+        if (shown) w.textures[size_t(i)] = shown->texture;
+        Image(ctx, record, kWonX, y + (kWonPicture - w.side) / 2, w.side, w.side, shown, 26);
+        if (i) Image(ctx, record, kWonX, y + kWonPicture / 2 - w.step / 2, kWonLineW, 1, LinePicture(), 27);  // between rows
+        std::string text = TextOf(ctx, R32(row + kRewardTexts + uint32_t(medal) * 4)), kind, name = text;
+        if (size_t at = text.find('\n'); at != std::string::npos) {
+            kind = text.substr(0, at), name = text.substr(at + 1);
+            if (!kind.empty() && kind.back() == ':') kind.pop_back();
+        } else if (size_t dash = text.find(" - "); dash != std::string::npos) {  // "Upgrade - Pistol"
+            kind = text.substr(0, dash), name = text.substr(dash + 3);
+        }
+        for (char& ch : name) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+        std::string medal_name = TextOf(ctx, kMedalNames[medal]);
+        for (char& ch : medal_name) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+        // kind, name and medal one under the other, each clear of the next; the medal's badge before its name
+        // the three lines' middles kWonLineGap apart, the middle one level with the picture's; a text's letters are
+        // centred kWonTextMiddle below its widget's top at any size
+        int middle = y + kWonPicture / 2, slot = kWonSlots + 2 + i * 3;
+        int kind_y = middle - kWonLineGap - kWonTextMiddle, name_y = middle - kWonTextMiddle,
+            medal_y = middle + kWonLineGap + 1 - kWonTextMiddle;
+        Text(ctx, record, slot, kWonText, kind_y, 200, kind, kSmallText, kBigFont);
+        Text(ctx, record, slot + 1, kWonText, name_y, 200, name, kBright, kBigFont);
+        Image(ctx, record, kWonText, medal_y + kWonTextMiddle - kWonBadge / 2, kWonBadge, kWonBadge, game::MedalBadge(medal), 24);
+        Text(ctx, record, slot + 2, kWonText + kWonBadge + 4, medal_y, 200, medal_name, kMedalColours[medal], kBigFont);
+        SetTextScale(Slot(slot), 0.74f);
+        SetTextScale(Slot(slot + 1), 1.0f);
+        SetTextScale(Slot(slot + 2), 0.72f);
+    }
+    HideTheGames(page, kOurId, 70, 418);
+    LOGR("rewards: %zu unlocked in %08X, the card %s", g_won.medals.size(), g_won.level, w.reveal ? "new" : "had");
+    g_wonpage = w;
+    g_wonpage.age = 0;
+}
+
+// --- Mission Stats after a mission (0x40000037), laid over the game's list as the mockup has it: the mission's name in
+// a bar, then a box of its rows, RESULT and POINTS, and under a gold line the totals. The rows are the game's own
+// (mission_tally.cpp keeps them as it makes them), with ours of Headshots.
+constexpr uint32_t kStatsPage = 0x40000037, kStatsList = 0x10000022;  // and the game's list of its rows
+constexpr uint32_t kMissionNow = 0x25D7D0;  // the mission's record the tally gave, +0 its first level
+constexpr int kStatsBoxY = 122, kStatsBoxH = 289, kStatsLabel = 76, kResultRight = 430, kPointsRight = 564;
+constexpr int kStatsHeadY = 129, kStatsTop = 146, kStatsStep = 17, kTotalsGap = 8, kMostStatsRows = 15, kIndent = 16;
+constexpr float kCountFrom = 0.3f, kCountTakes = 1.2f;  // the total counted up, seconds from the page's first frame
+constexpr uint32_t kGold = 0x7F6A3BFF;
+constexpr float kTotalSize = 1.15f;
+constexpr uint32_t kStatsOf = 0x5A5040FF;  // "of 30" after a result
+constexpr int kTotalGap = 6;  // TOTAL a little apart from the totals above it
+
+struct StatsPage {
+    uint32_t page = 0, first = 0;  // its first widget of ours, to know ours are still there
+    size_t made = ~size_t(0);      // how many rows it shows
+    Row rows[kMostStatsRows], points[kMostStatsRows];
+    uint32_t token = 0;
+    uint32_t total = 0;  // its widget
+    int total_slot = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> colours;  // its texts': the page sets them its own as it comes in
+    uint64_t total_value = 0;
+    float age = 0;
+    std::chrono::steady_clock::time_point last{};
+};
+StatsPage g_stats;
+
+uint64_t Number(const std::string& text) {
+    uint64_t n = 0;
+    for (char c : text)
+        if (c >= '0' && c <= '9') n = n * 10 + uint64_t(c - '0');
+    return n;
+}
+
+std::string Grouped(uint64_t n) {  // 4,207,144
+    std::string digits = std::to_string(n), out;
+    for (size_t i = 0; i < digits.size(); i++) {
+        if (i && (digits.size() - i) % 3 == 0) out += ',';
+        out += digits[i];
+    }
+    return out;
+}
+
+// the total as counted so far, at the right of its column
+void ShowTotal(X86Context& ctx, StatsPage& st) {
+    if (!st.total) return;
+    float u = std::clamp((st.age - kCountFrom) / kCountTakes, 0.0f, 1.0f);
+    float eased = 1 - (1 - u) * (1 - u) * (1 - u);
+    uint64_t shown = u >= 1 ? st.total_value : uint64_t(double(st.total_value) * eased);
+    SetText(ctx, st.total, st.total_slot, Grouped(shown), kGold);
+    int wide = int(Measure(ctx, Slot(st.total_slot), false) * kTotalSize + 0.5f);
+    MoveTo(st.total, kPointsRight - wide, G<int16_t>(st.total + kRect + 2), int(Measure(ctx, Slot(st.total_slot), false)) + 2);
+}
+
+std::string Trimmed(const std::string& text) {
+    size_t from = text.find_first_not_of(' '), to = text.find_last_not_of(' ');
+    return from == std::string::npos ? std::string() : text.substr(from, to - from + 1);
+}
+
+bool Whole(const std::string& text) {
+    return !text.empty() && std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+const game::KeyPicture* GoldLinePicture() {
+    static game::KeyPicture made{};
+    if (made.texture) return &made;
+    Paint p(4);
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) p.Over(x, y, 0xD9 / 255.0f, 0x8A / 255.0f, 0x2E / 255.0f, 0.9f);
+    made = Upload(p);
+    return &made;
+}
+
+// the rows as shown: label, result, the small part after it, points; which are the totals, which the 007 Bonus
+struct StatsLine {
+    std::string label, result, more, points;
+    bool total = false, bonus = false, indented = false, heading = false;
+};
+
+std::vector<StatsLine> StatsShown() {
+    const std::vector<game::StatsRow>& rows = game::MissionStatsRows();
+    std::vector<StatsLine> out;
+    bool totals = false;
+    const std::string of = game::GameText("of") + " ";
+    for (size_t i = 1; i < rows.size(); i++) {  // the first is the game's column titles
+        const game::StatsRow& r = rows[i];
+        std::string label = Trimmed(r.cells[0]), current = Trimmed(r.cells[1]), target = Trimmed(r.cells[2]),
+                    points = Trimmed(r.cells[3]);
+        bool indented = !r.cells[0].empty() && r.cells[0][0] == ' ';
+        if (label.empty() && current.empty() && points.empty()) {  // the gap before the totals
+            totals = true;
+            continue;
+        }
+        StatsLine s{label};
+        s.indented = indented;
+        s.heading = !totals && current.empty() && points.empty();  // over the rows after it, Opponents
+        s.total = totals;
+        s.bonus = r.label == game::kBonusRow;
+        if (!totals) {
+            s.result = current;
+            if (Whole(target) && Whole(current)) s.more = of + target;
+        }
+        s.points = points;
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+void BuildStats(X86Context& ctx, uint32_t record, uint32_t page, const std::vector<StatsLine>& shown) {
+    StatsPage st;
+    st.page = page;
+    int body = int(std::count_if(shown.begin(), shown.end(), [](const StatsLine& s) { return !s.total; }));
+    std::vector<int> lines;
+    // under each row's letters, which are centred kWonTextMiddle below its top
+    for (int i = 0; i + 1 < body; i++) lines.push_back(kStatsTop - kStatsBoxY + i * kStatsStep + kWonTextMiddle + kStatsStep / 2 + 1);
+    std::string mission;
+    uint32_t level = R32(kMissionNow) ? R32(R32(kMissionNow)) : 0;
+    for (const game::Achievement& a : game::Achievements())
+        if (a.mission == level && mission.empty()) mission = a.title;
+    st.first = Image(ctx, record, kWonBoxX, kStatsBoxY, kWonBoxW, kStatsBoxH, BoxPicture(kWonBoxW, kStatsBoxH, lines, kWideShade), 30);
+    NameBar(ctx, record, kStatsSlots, kWonBoxX, kWonBarY, kWonBoxW, kWonBarH, mission);
+    auto heading = [&](int slot, const std::string& text, int right) {
+        uint32_t t = Text(ctx, record, slot, right - 80, kStatsHeadY, 80, text, kOrange);
+        st.colours.push_back({t, kOrange});
+        SetTextScale(Slot(slot), kHeadingSize);
+        int wide = int(Measure(ctx, Slot(slot), true) * kHeadingSize + 0.5f);
+        MoveTo(t, right - wide, kStatsHeadY);
+    };
+    heading(kStatsSlots + 1, game::GameText("RESULT"), kResultRight);
+    heading(kStatsSlots + 2, game::GameText("POINTS"), kPointsRight);
+    int y = kStatsTop, n = std::min<int>(int(shown.size()), kMostStatsRows);
+    bool past = false;
+    for (int i = 0; i < n; i++) {
+        const StatsLine& s = shown[size_t(i)];
+        if (s.total && !past) {
+            past = true;
+            y += kTotalsGap;
+            Image(ctx, record, kStatsLabel - 4, y - 2, kPointsRight - kStatsLabel + 8, 1, GoldLinePicture(), 27);
+        }
+        bool last = i + 1 == n && s.total;
+        if (last) y += kTotalGap;
+        int slot = kStatsSlots + 3 + i * 4;
+        Row& r = st.rows[i];
+        r.label_slot = slot, r.value_slot = slot + 1, r.more_slot = slot + 2, r.right = kResultRight, r.y = y;
+        r.label = Text(ctx, record, slot, kStatsLabel + (s.indented ? kIndent : 0), y, 250, s.label,
+                       last ? kGold : s.heading ? kOrange : kLabel, kBigFont);
+        st.colours.push_back({r.label, last ? kGold : s.heading ? kOrange : kLabel});
+        if (last) SetTextScale(Slot(slot), kTotalSize);
+        r.value = Text(ctx, record, slot + 1, kResultRight - 40, y, 40, " ", kBright, kBigFont);
+        r.more = Text(ctx, record, slot + 2, kResultRight - 20, y, 20, " ", kStatsOf, kBigFont);
+        if (!s.result.empty()) {  // "0 of 30": the value bright, what it is of the same size but darker
+            SetText(ctx, r.more, r.more_slot, s.more.empty() ? " " : " " + s.more, kStatsOf);
+            int more_wide = s.more.empty() ? 0 : int(Measure(ctx, Slot(r.more_slot), false) + 0.5f);
+            MoveTo(r.more, kResultRight - more_wide, y, more_wide + 2);
+            SetText(ctx, r.value, r.value_slot, s.result, kBright);
+            int wide = int(Measure(ctx, Slot(r.value_slot), false) + 0.5f);
+            MoveTo(r.value, kResultRight - more_wide - wide, y, wide + 2);
+            st.colours.push_back({r.more, kStatsOf});
+            st.colours.push_back({r.value, kBright});
+        }
+        Row& p = st.points[i];
+        p.value_slot = slot + 3, p.more_slot = slot + 2, p.right = kPointsRight, p.y = y;
+        p.value = Text(ctx, record, slot + 3, kPointsRight - 60, y, 60, " ", last ? kGold : kBright, kBigFont);
+        if (last) {
+            SetTextScale(Slot(slot + 3), kTotalSize);
+            st.total = p.value, st.total_slot = slot + 3, st.total_value = Number(s.points);
+        } else if (!s.points.empty()) {
+            SetText(ctx, p.value, p.value_slot, s.points, kBright);
+            int wide = int(Measure(ctx, Slot(p.value_slot), false) + 0.5f);
+            MoveTo(p.value, kPointsRight - wide, y, wide + 2);
+        }
+        if (s.bonus && r.value) {
+            int left = G<int16_t>(r.value + kRect);
+            st.token = Image(ctx, record, left - kToken - 5, y + 1, kToken, kToken, TokenPicture(), 24);
+        }
+        y += kStatsStep + (last ? 2 : 0);
+    }
+    st.made = shown.size();
+    HideTheGames(page, kOurId, 70, 418);
+    LOGR("stats: %zu rows for %08X", shown.size(), level);
+    st.last = std::chrono::steady_clock::now();
+    ShowTotal(ctx, st);
+    g_stats = st;
+}
+
+// a sprite of the rewards' rows on its way to the queue: faded in and slid from the right as its row comes, a picture
+// grown a little past its size and back, then a glint across it. False where it goes on as it is.
+bool g_won_own = false;
+
+void QueueSprite(X86Context& ctx, const float s[8], uint32_t colour) {
+    g_won_own = true;
+    kernel::CallGuest(ctx, kSprite, {game::Bits(s[0]), game::Bits(s[1]), game::Bits(s[2]), game::Bits(s[3]), game::Bits(s[4]),
+                                     game::Bits(s[5]), game::Bits(s[6]), game::Bits(s[7]), colour});
+    g_won_own = false;
+}
+
+uint32_t Faded(uint32_t colour, float by) {
+    return (colour & 0xFFFFFF) | uint32_t(std::lround(float(colour >> 24) * std::clamp(by, 0.0f, 1.0f))) << 24;
+}
+
 }  // namespace pages
 }  // namespace
+
+bool game::AnimateWonRewards(X86Context& ctx) {
+    using namespace pages;
+    const WonPage& w = g_wonpage;
+    if (g_won_own || !w.page || w.age < 0 || w.age > kRowFrom + 4 * kRowEvery + kRowTakes + 1) return false;
+    float* s = &G<float>(ctx.esp + 4);  // x, y, w, h, u, v, uw, vh, then the colour
+    if (s[0] < kWonX - 8 || s[1] < kWonRowsTop - 14) return false;
+    int i = int(std::floor((s[1] - (kWonRowsTop - 14)) / float(w.step)));
+    if (i < 0 || i >= w.rows) return false;
+    float u = (w.age - kRowFrom - float(i) * kRowEvery) / kRowTakes;
+    float a = EaseOut(u, 2);
+    uint32_t colour = R32(ctx.esp + 36);
+    uint32_t number = R32(kTextureSet);
+    bool picture = number < kMostTextures && w.textures[size_t(i)] && R32(kTextures + number * kTextureSize) == w.textures[size_t(i)];
+    if (!picture) {
+        s[0] += kRowSlide * (1 - a);
+        W32(ctx.esp + 36, Faded(colour, a));
+        return false;
+    }
+    if (u <= 0) {
+        kernel::Return(ctx, ctx.eax, 0);
+        return true;
+    }
+    float pop = u < 0.85f ? 1 + 0.12f * std::sin(std::numbers::pi_v<float> * std::min(1.0f, u * 1.2f)) : 1;
+    float grow = (0.6f + 0.4f * a) * pop;
+    float sprite[8] = {s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]};
+    float cx = s[0] + s[2] / 2 + kRowSlide * (1 - a), cy = s[1] + s[3] / 2;
+    sprite[2] = s[2] * grow, sprite[3] = s[3] * grow;
+    sprite[0] = cx - sprite[2] / 2, sprite[1] = cy - sprite[3] / 2;
+    X86Context before = ctx;
+    QueueSprite(ctx, sprite, Faded(colour, a));
+    // a slanted band of light across it once: its own picture added to itself in thin strips
+    float g = (w.age - kRowFrom - float(i) * kRowEvery - kGlintAfter) / kGlintTakes;
+    if (g > 0 && g < 1) {
+        constexpr int kStrips = 20, kBands = 24;
+        constexpr float kWide = 0.17f, kSlant = 0.5f, kBright = 0.6f;
+        uint32_t blend = R32(kBlendNow);
+        kernel::CallGuest(ctx, kFlush, {});
+        kernel::CallGuest(ctx, kBlend, {kAdd});
+        for (int band = 0; band < kBands; band++) {
+            float top = float(band) / kBands;
+            float middle = -kWide + (1 + kSlant + 2 * kWide) * g - kSlant * top;
+            for (int k = 0; k < kStrips; k++) {
+                float from = std::max(middle + (float(k) / kStrips * 2 - 1) * kWide, 0.0f);
+                float to = std::min(middle + (float(k + 1) / kStrips * 2 - 1) * kWide, 1.0f);
+                if (to <= from) continue;
+                float off = (float(k) + 0.5f) / kStrips * 2 - 1;
+                float piece[8] = {sprite[0] + from * sprite[2], sprite[1] + top * sprite[3], (to - from) * sprite[2], sprite[3] / kBands,
+                                  sprite[4] + from * sprite[6], sprite[5] + top * sprite[7], (to - from) * sprite[6], sprite[7] / kBands};
+                float t = 1 - std::fabs(off);
+                QueueSprite(ctx, piece, Faded(colour, kBright * t * t * (3 - 2 * t)));
+            }
+            kernel::CallGuest(ctx, kFlush, {});
+        }
+        kernel::CallGuest(ctx, kBlend, {blend});
+    }
+    ctx = before;
+    kernel::Return(ctx, ctx.eax, 0);
+    return true;
+}
+
+// the rewards of a mission are given, cdecl (its first level, its best medal 1 to 4, ...): those new now are kept for the
+// Rewards page that follows
+X86_EXTERN_FUNC(__imp__sub_0007CBF0);
+X86_FUNC(sub_0007CBF0) {
+    using namespace pages;
+    uint32_t level = R32(ctx.esp + 4);
+    static const uint32_t out = mem::AllocSystem(kUpgradeOut);
+    auto had = [&](uint32_t which) {
+        std::memset(kernel::HostPtr(out), 0, kUpgradeOut);
+        kernel::CallGuest(ctx, kUpgrade, {kUpgrades, level, which, 0, out});
+        return G<uint8_t>(out + kUpgradeHad) != 0;
+    };
+    X86Context before = ctx;
+    std::array<bool, 4> was{};
+    for (uint32_t which = 1; which <= 4; which++) was[which - 1] = had(which);
+    ctx = before;
+    __imp__sub_0007CBF0(ctx, base);
+    X86Context after = ctx;
+    g_won = {level, {}, int(std::clamp<uint32_t>(R32(before.esp + 8), 1, 4)) - 1};
+    for (uint32_t which = 1; which <= 4; which++)
+        if (!was[which - 1] && had(which)) g_won.medals.push_back(int(which) - 1);
+    ctx = after;
+}
 
 namespace {
 namespace pages {
@@ -1143,6 +1824,52 @@ void game::UpdateDossierPages(X86Context& ctx, uint32_t record, uint32_t page) {
     bool again = page != last;
     last = page;
     uint32_t id = page ? R32(page + kId) : 0;
+    if (id != kWonPage) g_wonpage = {};
+    if (id != kStatsPage) g_stats = {};
+    if (id == kStatsPage) {
+        std::vector<StatsLine> shown = StatsShown();
+        // once the game has told its list all the rows, the totals' last
+        static uint32_t told = 0;
+        static size_t told_rows = ~size_t(0);
+        if (told != page || told_rows != game::MissionStatsRows().size()) {
+            told = page, told_rows = game::MissionStatsRows().size();
+            const auto& rows = game::MissionStatsRows();
+            LOGR("stats: page %08X, %zu rows kept, %zu shown, last %s|%s, widget %d", page, rows.size(), shown.size(),
+                 rows.empty() ? "" : rows.back().cells[0].c_str(), rows.empty() ? "" : rows.back().cells[3].c_str(),
+                 int(WidgetOf(page, kStatsList) != 0));
+            for (const StatsLine& l : shown) LOGR("stats:   %s | %s %s | %s%s", l.label.c_str(), l.result.c_str(), l.more.c_str(), l.points.c_str(), l.total ? " (total)" : "");
+        }
+        if (!WidgetOf(page, kStatsList) || shown.empty() || !shown.back().total || shown.back().points.empty()) return;
+        const X86Context before = ctx;
+        if (g_stats.page != page || g_stats.made != shown.size() || !OnPage(page, g_stats.first)) {
+            BuildStats(ctx, record, page, shown);
+        } else if (g_stats.age < kCountFrom + kCountTakes + 0.1f) {
+            auto now = std::chrono::steady_clock::now();
+            g_stats.age += std::min(std::chrono::duration<float>(now - g_stats.last).count(), 0.05f);
+            g_stats.last = now;
+            ShowTotal(ctx, g_stats);
+            for (auto [widget, colour] : g_stats.colours) Colour(ctx, widget, colour);
+        }
+        HideTheGames(page, kOurId, 70, 418);
+        ctx = before;
+        return;
+    }
+    if (id == kWonPage) {
+        if (!WidgetOf(page, id) || !g_won.level) return;
+        const X86Context before = ctx;
+        static bool loaded = false;
+        if (!loaded) game::LoadMenuImages(ctx, Pictures());
+        loaded = true;
+        auto now = std::chrono::steady_clock::now();
+        if (g_wonpage.page != page || !OnPage(page, g_wonpage.card)) BuildWon(ctx, record, page);
+        else g_wonpage.age += std::min(std::chrono::duration<float>(now - g_wonpage.last).count(), 0.05f);
+        g_wonpage.last = now;
+        if (g_wonpage.age < 2.5f)
+            for (auto [widget, colour] : g_wonpage.colours) Colour(ctx, widget, colour);
+        HideTheGames(page, kOurId, 70, 418);  // and what the game puts there after
+        ctx = before;
+        return;
+    }
     if (id != kRecordsPage && id != kRewardsPage) return;
     // once the page has its own widgets, ours after them
     if (!WidgetOf(page, id) || !WidgetOf(page, id == kRecordsPage ? kRecordsMission : kRewardsMission)) return;
@@ -1176,6 +1903,13 @@ int game::PointAtDossier(uint32_t page, int x, int y) {
     using namespace pages;
     uint32_t id = page ? R32(page + kId) : 0;
     g_tilt.pointed = false;
+    if (id == kWonPage && g_wonpage.page == page && !(g_wonpage.reveal && g_wonpage.age < kSweepFrom)) {
+        float sx = float(x - kWonCardX) / kCardW, sy = float(y - kWonCardY) / kCardH;
+        g_tilt.pointed = sx > -0.25f && sx < 1.25f && sy > -0.15f && sy < 1.15f;
+        g_tilt.px = std::clamp(sx, 0.0f, 1.0f);
+        g_tilt.py = std::clamp(sy, 0.0f, 1.0f);
+        return 0;
+    }
     if (id != kRecordsPage && id != kRewardsPage) return 0;
     if (id == kRewardsPage) {
         float sx = float(x - kCardX) / kCardW, sy = float(y - kCardY) / kCardH;

@@ -215,6 +215,10 @@ void Load() {
             g_runs[i] = {m["completed"].value_or(0u), m["deaths"].value_or(0u), m["best_time"].value_or(0u),
                          m["accuracy"].value_or(0u), m["kills"].value_or(0u), m["subdued"].value_or(0u),
                          m["health"].value_or(0u), m["crashes"].value_or(0u)};
+            g_runs[i].tokens = m["tokens"].value_or(0u);
+            if (const toml::array* heads = m["headshots"].as_array())
+                for (size_t d = 0; d < heads->size() && d < g_runs[i].headshots.size(); d++)
+                    g_runs[i].headshots[d] = (*heads)[d].value_or(0u);
         }
     } catch (const std::exception& e) {
         LOGE("achievements: the file could not be read: %s", e.what());
@@ -235,10 +239,13 @@ void Save() {
     for (size_t i = 0; i < kMissionCount; i++) {
         const MissionRuns& r = g_runs[i];
         if (!r.completed && !r.deaths && !r.crashes) continue;
+        toml::array heads;
+        for (uint32_t h : r.headshots) heads.push_back(int64_t(h));
         missions.insert(kMissions[i].id, toml::table{{"completed", int64_t(r.completed)}, {"deaths", int64_t(r.deaths)},
                                                      {"best_time", int64_t(r.best_time)}, {"accuracy", int64_t(r.accuracy)},
                                                      {"kills", int64_t(r.kills)}, {"subdued", int64_t(r.subdued)},
-                                                     {"health", int64_t(r.health)}, {"crashes", int64_t(r.crashes)}});
+                                                     {"health", int64_t(r.health)}, {"crashes", int64_t(r.crashes)},
+                                                     {"tokens", int64_t(r.tokens)}, {"headshots", heads}});
     }
     toml::table all{{"unlocked", unlocked}, {"progress", progress}, {"counted", counted}, {"missions", missions}};
     if (!g_codename.empty()) all.insert("last_codename", g_codename);
@@ -255,6 +262,7 @@ std::string Today() {
 // the run's results, as the Results page reads them from its categories: dispatched, subdued, accuracy, health left
 // and time, each its value 8 past its start
 constexpr uint32_t kKills = 0x1C, kSubdued = 0x30, kAccuracy = 0x6C, kHealthLeft = 0x80, kTime = 0x94;
+constexpr uint32_t kTokens = 0xA8, kTokensNeeded = 0xA0;  // the 007 Bonus's found and needed
 
 // each frame the page is up, as the scores may be written after it opens: the bests only grow
 bool KeepRun(int mission, bool first) {
@@ -271,14 +279,17 @@ bool KeepRun(int mission, bool first) {
     most(r.subdued, R32(stats + kSubdued));
     most(r.accuracy, std::min(R32(stats + kAccuracy), 100u));
     most(r.health, std::min(R32(stats + kHealthLeft), 100u));
+    most(r.tokens, std::min(R32(stats + kTokens), R32(stats + kTokensNeeded)));
+    most(r.headshots[std::min<size_t>(R32(kDifficulty), r.headshots.size() - 1)], RunHeadshots());
     uint32_t time = R32(stats + kTime);
     if (time && (!r.best_time || time < r.best_time)) {
         r.best_time = time;
         changed = true;
     }
     if (first)
-        LOGR("achievements: run of %s: time %u, accuracy %u, dispatched %u, subdued %u, health %u", kMissions[size_t(mission)].id,
-             time, R32(stats + kAccuracy), R32(stats + kKills), R32(stats + kSubdued), R32(stats + kHealthLeft));
+        LOGR("achievements: run of %s: time %u, accuracy %u, dispatched %u, subdued %u, health %u, tokens %u of %u, headshots %u at difficulty %u",
+             kMissions[size_t(mission)].id, time, R32(stats + kAccuracy), R32(stats + kKills), R32(stats + kSubdued),
+             R32(stats + kHealthLeft), R32(stats + kTokens), R32(stats + kTokensNeeded), RunHeadshots(), R32(kDifficulty));
     return changed;
 }
 
@@ -418,6 +429,12 @@ MissionRuns MissionRunsOf(uint32_t level) {
     for (size_t i = 0; i < kMissionCount; i++)
         if (kMissions[i].level == level) return g_runs[i];
     return {};
+}
+
+uint32_t MissionTokens(uint32_t level) {
+    for (size_t i = 0; i < kMissionCount; i++)
+        if (kMissions[i].level == level) return R32(kStats + kStatsSize * uint32_t(i) + kTokensNeeded);
+    return 0;
 }
 
 std::vector<Achievement> Achievements() {

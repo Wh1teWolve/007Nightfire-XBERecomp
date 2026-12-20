@@ -2,6 +2,31 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.6.2
+
+New mission results and rewards, a local lobby like the online one, objectives shared over the network, and livelier knife fights. LAN and online matches need 1.6.2 on every PC.
+
+### New
+- **Mission results redrawn**: the medal's 007 slams onto the Results page and shimmers; Mission Stats is laid out anew with headshots counted for each mission, the 007 tokens found, and the total counting up; the Rewards page lists what you unlocked with medal badges.
+- **A new reward card is revealed**: the first time you earn one, the card rises, spins over and shimmers before it lands. The pistol upgrades each show their own gun, gold PPK, P99 and gold P99.
+- **007 tokens pay by share**: each token you find gives its part of the 007 bonus, not only all of them together. Records has a row for the tokens and your best headshots.
+- **A local lobby like the online one**: on one PC the lobby shows one table for free-for-all or a box per team, computer players in line with the people, and a list of actions on each row (team, handicap, remove a computer player), with a cursor for each controller.
+- **Objectives over the network**: in LAN and online matches the host decides Capture the Flag, Uplink, Espionage, Demolition, Protection, GoldenEye Strike and Assassination, so every PC sees the same flags, dishes, targets and halves.
+- **Knife blood**: a knife hit throws a burst of blood out of the cut where your slash crosses the middle of the screen, with drops that fall and splash; whoever is knifed sees a short spray across their view.
+- **Live static on monitors**: the static screens of Atlantis, Paris and the Phoenix levels show new TV snow every frame, with scanlines, a rolling bar and now and then a tear, a roll, colour bars or NO SIGNAL. Part of GADGET SCREENS AND TERMINALS.
+
+### Changed
+- **Kill feed**: its lines, letters and icons are a fifth larger, and the headshot mark is centred.
+- **Knife**: 22% larger in your hand.
+- **Thrown grenades**: the stun and smoke grenades are drawn as much smaller as the frag.
+- **Loadouts**: with loadouts on, the weapon set's START card is the first loadout's weapon.
+- **Uplink**: its dish icon on the HUD is smaller and clear of its neighbours.
+- **Driving missions**: the health ring is as thin as the one on foot.
+- **Lobby portraits** are drawn sharp at any size.
+
+### Fixed
+- **Grenades under a pool's lip** burst as under water.
+
 ## 1.6.1
 
 A fix release. It plays LAN and online matches with 1.6.

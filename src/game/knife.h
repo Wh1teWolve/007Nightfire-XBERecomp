@@ -47,6 +47,14 @@ uint32_t KnifeStrikeRecord(uint32_t record);
 void KnifeStruck(uint32_t record, uint32_t round);
 constexpr float kKnifeKills = 1000;  // the damage of its hit, past any health and armour
 bool KnifeAim(uint32_t player, float from[3], float way[3]);
+// seconds till the blade of a strike that has just hit reaches the middle of the view, as a player's slash is drawn: 0
+// for anyone else
+float KnifeCutIn(uint32_t object);
+// one of the four people's eyes: their view's place and axes, whatever they hold; false for anyone else (a bot,
+// another copy's player)
+bool PersonEyes(uint32_t object, float from[3], float way[3], float right[3], float up[3]);
+// a striker's right and up: a player's eyes', another's body's (up is then the world's)
+bool KnifeAxes(uint32_t object, float right[3], float up[3]);
 
 // first person: round a figure's draw (0x16C20, fov.cpp), its bones just posed (bones.cpp), a mesh of it about to draw
 // (0xDDE50, xray.cpp), before the hand's own

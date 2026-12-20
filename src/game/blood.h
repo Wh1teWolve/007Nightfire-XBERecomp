@@ -21,6 +21,13 @@ struct Wound {
 // a wound's blood: a spray, loose drops, and splats on the floor and walls it reaches; of is whose it is
 void SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound, uint32_t of);
 
+// a knife's cut at at, on skin facing normal: blood sprays and is flung from along the cut, from its start to its end
+// as the edge passes, the way sweep, the blade's, went; the drops fall and land as splats
+void SlashBlood(X86Context& ctx, uint32_t room, const float at[3], const float normal[3], const float sweep[3], uint32_t of);
+// a person's own knife strike, as they see it: a large, longer burst and thick drops on the skin where their view's
+// middle meets it, a little before it towards their eye
+void StrikeBlood(X86Context& ctx, uint32_t room, const float at[3], const float eye[3], const float sweep[3], uint32_t of);
+
 // someone's splats: they go, or are another's from now on
 void ClearBlood(uint32_t of);
 void ClearAllBlood();  // every splat on the ground fades, as a new round starts

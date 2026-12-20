@@ -19,6 +19,7 @@ Running the Xbox game on a PC at all, with its renderers, widescreen, mouse and 
 - **[Checkpoints in Deep Descent](docs/FEATURES.md#general)**: the submarine mission starts you again at the beginning of the stage you died in, not of the whole mission: pick LAST CHECKPOINT on the failure screen or in the pause menu.
 - **Quick saves**: <kbd>F4</kbd> saves and <kbd>F5</kbd> loads, anywhere in a mission, on foot and driving.
 - **[A new Dossier](docs/FEATURES.md#characters)**: each mission's records and your own best runs, and its rewards as foil cards that lean toward the mouse and catch the light.
+- **New mission results**: a 007 medal that slams in, Mission Stats with headshots and the 007 tokens you found, each token paying its share of the bonus, and a new reward card that spins into view the first time you earn it.
 - **53 achievements**, with a Bond moment to find in almost every mission, a photo mode and a list of every cheat.
 - **Ways to play the driving missions**: the assisted or the manual Paris drive, an SUV or a bonus race in Enemies Vanquished, and modifiers such as super bullets and double speed for all of them.
 - **The laser watch blinds enemies** for a moment when its beam hits their face.
@@ -115,14 +116,15 @@ Both are yours to set up, along with the health bars and name colours, under HUD
 ### Multiplayer
 - **Gun Game**: a new mode. Every kill gets you the next weapon, from the P99 to the Golden Gun.
 - **Infection and One in the Chamber**: two more modes. In Infection the infected, with only a knife, turn whoever they kill; in One in the Chamber everyone has a Golden Gun with one bullet, and a kill gives it back. Players who are out watch the others.
-- **A knife** for multiplayer that kills with one cut and lunges at an enemy a few steps ahead.
+- **A knife** for multiplayer that kills with one cut, lunges at an enemy a few steps ahead and throws blood from the cut.
 - **Loadouts**: up to five pairs of weapons to pick from after each spawn, and the weapons on the map can be turned off.
 - **A kill feed** with weapon icons and headshots, the missions' detailed character models in matches, and every character open in free-for-all.
 - **Sixteen in a match**: up to eight people and eight computer players over LAN or online, or up to four people and eight computer players on one PC.
 - **Split screen** with more to set up: your own six weapons for a match, changes to any weapon set, a choice of [radar](#crosshair-and-radar), and name colours for friends and enemies.
 - **Computer players set up at once**: their number, difficulty, teams and characters on one page.
 - **[LAN and online](docs/FEATURES.md#general)** for up to eight PCs, with a list of the games to join. A game is open to everyone online, to friends with its eight-letter code, or to your own network. With a code the PCs connect directly where they can, so the players can learn each other's IP address; OBFUSCATE MY IP hides yours, and adds lag.
-- **A lobby like the original's**, with portraits, team boxes and signal bars. The host can kick a player, move one to the other team or remove a computer player, and anyone can mute a player's chat.
+- **A lobby like the original's**, with portraits, team boxes and signal bars, online and on one PC. The host can kick a player, move one to the other team or remove a computer player, and anyone can mute a player's chat; on one PC each controller has its own cursor.
+- **Objectives shared over the network**: the host decides flags, dishes, targets and GoldenEye halves for every PC.
 - **Match music**: the map's own, a random song, or one you choose, the game's or your own from a `custom_music` folder.
 - **A scoreboard** on <kbd>Caps Lock</kbd>, new match results with your own accuracy, favourite weapon and longest kill streak, and text chat with <kbd>Y</kbd> and <kbd>T</kbd>.
 - **A FAMAS to carry**, made from your own Xbox game files.

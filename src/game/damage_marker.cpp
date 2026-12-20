@@ -14,7 +14,6 @@
 #include "common/save_keep.h"
 #include "game/blood_texture.h"
 #include "game/knife.h"
-#include "game/knife_slash.h"
 #include "game/hud_marks.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -157,7 +156,6 @@ X86_FUNC(sub_000ADD00) {
     constexpr uint32_t kContactDamage = 0x08;
     if (contact && game::KnifeRound(R32(contact + kContactObject))) {
         G<float>(contact + kContactDamage) = game::kKnifeKills;
-        if (uint32_t data = R32(R32(contact + kContactObject) + kObjectData)) game::KnifeSlashed(R32(data + kShooter), object);
     }
     uint32_t player = 0;
     while (player < kPlayers && R32(kPlayerObjects + player * 4) != object) player++;

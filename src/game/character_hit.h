@@ -1,6 +1,8 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <span>
 
 #include "game/blood.h"
 #include "xdk/hle.h"
@@ -21,6 +23,19 @@ bool ShotThroughBody(X86Context& ctx, uint32_t shot, uint32_t contact, Wound& wo
 
 // the line of the bullet (shot object) that hit contact: from where it was fired, its way (unit) and how far it went
 bool ShotLine(uint32_t shot, uint32_t contact, float from[3], float way[3], float& length);
+
+// The first of the lines from `from` along ways (each unit, reach long) that meets the character's model, its number
+// or -1, and the wound there (no way out of it).
+int FirstMeeting(X86Context& ctx, uint32_t character, const float from[3], std::span<const std::array<float, 3>> ways,
+                 float reach, Wound& wound);
+
+// a place on a character as its nearest bone carries it, to be found again as the character moves or falls
+struct BonePlace {
+    uint32_t bone;
+    float at[3], normal[3];  // in the bone's own space
+};
+bool PlaceOnBone(X86Context& ctx, uint32_t character, const float at[3], const float normal[3], BonePlace& out);
+bool PlaceNow(X86Context& ctx, uint32_t character, const BonePlace& place, float at[3], float normal[3]);
 
 // a triangle of a character's skin as it stands now, and where its corners are in its group's texture. All are wound
 // the same way.

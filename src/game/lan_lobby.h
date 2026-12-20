@@ -18,5 +18,8 @@ uint32_t LanPage(uint32_t id);  // the page to show for one asked for: a guest c
 // the menu's key (0x72E20's port and action) is the lobby's player options', not the page's: the arrows of the port
 // the lobby is picking a player on
 bool LanLobbyHolds(uint32_t port, uint32_t action);
+// both lobbies': the page's own boxes cut and widened for our rows, its own rows hidden (after each of its updates)
+void LayOutLobby(X86Context& ctx, uint32_t page);
+void PressLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, uint8_t*));  // its start, minutes kept
 
 }  // namespace game

@@ -282,12 +282,12 @@ struct Prime {
 Prime g_prime[4];
 
 uint32_t g_frag_mesh = 0;  // its slot of the mesh table; kTableSize when the level hasn't it
-float g_frag_scale = 1;
-constexpr uint32_t kMeshes = 0x2A0E68, kTableSize = 0x800;
+uint32_t g_thrown_meshes[2] = {};  // the stun and smoke grenades', drawn smaller as the frag is
+constexpr uint32_t kTableSize = 0x800;  // of the mesh table
 constexpr uint32_t kFindResource = 0x6B610;  // (id), what it is loaded as or 0
-constexpr uint32_t kMeshCount = 0x08, kMeshVertices = 0x60, kVertexSize = 28;
-constexpr float kDrawnSize = 0.165f;  // its longest side: a real one's 0.11 read too small beside the game's guns
-constexpr float kLeastScale = 0.35f;
+// the frag's model is 0.251 long, drawn 0.165 (a real one's 0.11 read too small beside the game's guns); the stun and
+// smoke grenades by as much
+constexpr float kThrownScale = 0.165f / 0.251f;
 
 }  // namespace
 
@@ -483,32 +483,23 @@ void game::PrimeFrags(float* actions, uint32_t block_bytes) {
 uint32_t game::FragMatrix(X86Context& ctx, uint32_t item, uint32_t matrix) {
     uint32_t mesh = item && matrix ? R32(item + 4) : 0;
     if (!mesh || mesh >= kTableSize || game::DrawingOwnGun()) return matrix;  // the one in a player's view stays
-    if (!g_frag_mesh) {
-        const X86Context before = ctx;
-        uint32_t id = R32(Record(kFrag) + kRecordWorldMesh);
-        uint32_t found = id ? kernel::CallGuest(ctx, kFindResource, {id}) : 0;
-        ctx = before;
-        g_frag_mesh = found ? R32(found + 4) : kTableSize;
-        uint32_t own = g_frag_mesh < kTableSize ? R32(kMeshes + g_frag_mesh * 4) : 0;
-        if (!own) return matrix;
-        V low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
-        for (uint32_t i = 0, n = std::min(R32(own + kMeshCount), 4096u); i < n; i++) {
-            V v = G<V>(own + kMeshVertices + i * kVertexSize);
-            low = {std::min(low.x, v.x), std::min(low.y, v.y), std::min(low.z, v.z)};
-            high = {std::max(high.x, v.x), std::max(high.y, v.y), std::max(high.z, v.z)};
+    if (!g_frag_mesh) {  // the frag's, stun's and smoke's world models, each found by itself: a level may have any of them
+        for (uint32_t i = 0; i < 3; i++) {
+            const X86Context before = ctx;
+            uint32_t id = R32(Record(kFrag + i) + kRecordWorldMesh);
+            uint32_t found = id ? kernel::CallGuest(ctx, kFindResource, {id}) : 0;
+            ctx = before;
+            (i ? g_thrown_meshes[i - 1] : g_frag_mesh) = found ? R32(found + 4) : kTableSize;
         }
-        float size = std::max({high.x - low.x, high.y - low.y, high.z - low.z});
-        g_frag_scale = size > 0 ? std::clamp(kDrawnSize / size, kLeastScale, 1.0f) : 1.0f;
-        LOGR("frag grenade: mesh %X, %.3f long, drawn at %.2f", g_frag_mesh, size, g_frag_scale);
     }
-    if (mesh != g_frag_mesh || g_frag_scale >= 1) return matrix;
+    if (mesh != g_frag_mesh && mesh != g_thrown_meshes[0] && mesh != g_thrown_meshes[1]) return matrix;
     constexpr uint32_t kMatrixBytes = 0x3C, kRing = 64;  // the last word of 0x40 is past a matrix's end
     static const uint32_t ring = mem::AllocSystem(0x40 * kRing);
     static uint32_t next = 0;
     uint32_t out = ring + (next++ % kRing) * 0x40;
     for (uint32_t at = 0; at < kMatrixBytes; at += 4) {
         float v = G<float>(matrix + at);
-        G<float>(out + at) = at < 0x30 && at % 16 < 12 ? v * g_frag_scale : v;
+        G<float>(out + at) = at < 0x30 && at % 16 < 12 ? v * kThrownScale : v;
     }
     return out;
 }

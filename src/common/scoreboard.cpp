@@ -44,7 +44,9 @@ constexpr float kMenuWide = 640, kMenuHigh = 480;
 // inside the page's own boxes (lan_lobby.cpp's LayOut), under their title bars
 constexpr float kBoxLeft[] = {52.5f, 324.5f}, kBoxWide = 264, kBoxTop = 192.5f, kBoxBottom = 409;
 constexpr float kChatHigh = 70, kChatGap = 6;  // the chat's own box under the lists
-constexpr float kListRow = 26, kListPad = 5, kFace = 24, kFaceWide = 30;  // a list's rows, as the page's own but closer
+constexpr float kStripHigh = 18;                // online without the chat: a strip of hints
+constexpr float kHandicapSize = 13;             // menu units, a local player's health handicap
+constexpr float kListRow = 26, kListPad = 5;  // a list's rows, as the page's own but closer
 constexpr float kNameSize = 17, kTagSize = 11;             // menu units, as the page's own names
 // see-through, for the dancer behind
 constexpr ImU32 kBoxes[] = {IM_COL32(84, 8, 8, 175), IM_COL32(24, 30, 104, 175)};  // Phoenix, MI6
@@ -65,6 +67,10 @@ constexpr ImU32 kFaceFrames[] = {IM_COL32(170, 30, 30, 255), IM_COL32(40, 70, 17
 constexpr ImU32 kSoft = IM_COL32(190, 180, 164, 255);
 constexpr ImU32 kGold = IM_COL32(244, 198, 112, 255);
 constexpr ImU32 kTeam[] = {IM_COL32(226, 62, 72, 255), IM_COL32(74, 128, 236, 255)};  // Phoenix, MI6
+// the local lobby's controllers 1 to 4
+constexpr ImU32 kPads[] = {IM_COL32(120, 200, 95, 255), IM_COL32(95, 165, 245, 255), IM_COL32(240, 110, 90, 255),
+                           IM_COL32(240, 205, 80, 255)};
+ImU32 PadColour(int pad) { return kPads[std::clamp(pad, 1, 4) - 1]; }
 
 std::mutex g_lock;
 Board g_board;
@@ -82,6 +88,7 @@ Scrollable g_scroll[kScrolled];
 struct Hit {
     Area area;
     int row, choice;
+    float less = 0, more = 0;  // where a choice's "<" and ">" are, for a click that steps it down or up (0: none)
 };
 std::vector<Hit> g_hits;
 bool g_host_picks = false;
@@ -89,10 +96,12 @@ struct Clicked {
     int row = -1, choice = -1;
     bool right = false;
     bool new_one = false;
+    int step = 0;  // on a choice's "<": -1, its ">": 1
 } g_clicked, g_hovered;
 bool g_open = false;  // what can be done to the row picked is shown
 const Row* g_rows_base = nullptr;  // the drawn board's, rows' index from their pointers
 int g_picked = -1;
+std::vector<int> g_cursors;  // rows the other controllers are on, marked as player 1's
 Clock::time_point g_lobby_drawn;
 bool g_shown = false;
 Clock::time_point g_since, g_updated;
@@ -348,10 +357,13 @@ private:
 
 // who is to play: by team in two boxes, MI6's on the left, or in one box with the people on the left and the bots on
 // the right; the chat has a box of its own under them. The wheel over a list or the chat scrolls it.
-float ChatHigh() {  // the box's, as the page's are cut short for it by its height and a gap
+bool ChatOn() {
     constexpr uint32_t kChatOff = 2;
-    return lan::On() && game::Opt().text_chat != kChatOff ? kChatHigh : 0;
+    return lan::On() && game::Opt().text_chat != kChatOff;
 }
+// the chat's box, or the strip of hints in its place, as the page's are cut short for it by its height and a gap
+// what the foot of the lobby takes under the lists: the chat's box, else online the strip of hints; the local lobby has neither
+float FootHigh() { return ChatOn() ? kChatHigh + kChatGap : lan::On() ? kStripHigh + kChatGap : 0; }
 
 int TakeNotches(Scrolled which, const Area& area) {
     std::lock_guard lock(g_scroll_lock);
@@ -384,7 +396,7 @@ void RowText(ImDrawList* list, float x, float y, float size, uint32_t colour, co
 // as many as fit from the one scrolled to. The box is the game's; a team's emblem stands for its name on the title bar.
 void DrawList(ImDrawList* list, Scrolled which, const Area& box, const std::vector<const Row*>& rows, float scale,
               float fade, const std::string& title, ImU32 title_colour, uint32_t emblem, ImU32 above, ImU32 below, ImU32 edge, ImU32 frame) {
-    float unit = ui::Unit(), pad = std::round(kListPad * scale), high = kListRow * scale;
+    float pad = std::round(kListPad * scale), high = kListRow * scale;
     // the box in its colours under the page's title bar, its edge over the page's own
     float head = std::round(24 * scale);
     list->AddRectFilledMultiColor({box.left, box.top}, {box.right, box.bottom}, Faded(above, fade), Faded(above, fade),
@@ -422,20 +434,27 @@ void DrawList(ImDrawList* list, Scrolled which, const Area& box, const std::vect
     }
     for (size_t i = first; i < rows.size() && i < first + shown; i++) {
         const Row& row = *rows[i];
-        float top = std::round(rows_at.top + float(i - first) * high), face = std::round(kFace * scale);
-        Area row_at{rows_at.left, top - 2 * scale, rows_at.right - bar, top + high - 2 * scale};
+        float top = std::round(rows_at.top + float(i - first) * high);
+        Area row_at{rows_at.left, top - 2 * scale, rows_at.right - bar, std::round(top + high - 2 * scale)};
+        const int at_row = int(rows[i] - g_rows_base);
         {
             std::lock_guard lock(g_scroll_lock);
-            g_hits.push_back({row_at, int(rows[i] - g_rows_base), -1});
+            g_hits.push_back({row_at, at_row, -1});
         }
-        if (rows[i] - g_rows_base == g_picked) {
+        // player 1's row and the other controllers' own, all alike
+        bool marked = at_row == g_picked || std::ranges::find(g_cursors, at_row) != g_cursors.end();
+        if (marked)
             list->AddRectFilled({row_at.left, row_at.top}, {row_at.right, row_at.bottom}, Faded(IM_COL32(230, 170, 60, 70), fade), 2 * scale);
-            list->AddRect({row_at.left, row_at.top}, {row_at.right, row_at.bottom}, Faded(kGold, fade), 2 * scale, 0, std::max(1.0f, scale));
-        }
-        float wide = std::round(kFaceWide * scale), y = top + face / 2, x = rows_at.left + 2 * scale;
-        list->AddRectFilled({x - unit, top - unit}, {x + wide + unit, top + face + unit}, Faded(frame, fade));
-        ui::DrawFaceMiddle(list, row.character, x, top, wide, face, Faded(IM_COL32_WHITE, fade));
-        float name = x + wide + 8 * scale, end = rows_at.right - bar - 4 * scale;
+        // a square face in its frame, inside the row's outline with room around it
+        float line = std::max(1.0f, std::round(scale)), inset = std::round(3 * scale);
+        float face = row_at.bottom - row_at.top - 2 * inset, y = (row_at.top + row_at.bottom) / 2;
+        float x = row_at.left + inset + line, face_top = row_at.top + inset;
+        list->AddRectFilled({x - line, face_top - line}, {x + face + line, face_top + face + line}, Faded(frame, fade));
+        ui::DrawFaceMiddle(list, row.character, x, face_top, face, face, Faded(IM_COL32_WHITE, fade));
+        list->AddRect({x - line, face_top - line}, {x + face + line, face_top + face + line}, Faded(frame, fade), 0, 0, line);
+        if (marked)
+            list->AddRect({row_at.left, row_at.top}, {row_at.right, row_at.bottom}, Faded(kGold, fade), 2 * scale, 0, line);
+        float name = x + face + line + 8 * scale, end = rows_at.right - bar - 4 * scale;
         if (row.bars > 0) {  // as a phone's signal, at the end
             float step = std::round(3 * scale), foot = top + face - 7 * scale, bars_x = end - 4 * step;
             ImU32 lit = row.bars >= 3 ? IM_COL32(70, 160, 60, 255) : row.bars == 2 ? IM_COL32(190, 150, 40, 255) : IM_COL32(180, 50, 40, 255);
@@ -445,6 +464,35 @@ void DrawList(ImDrawList* list, Scrolled which, const Area& box, const std::vect
                 list->AddRectFilled({bx, foot - bh}, {bx + step - std::max(1.0f, scale), foot}, Faded(colour, fade));
             }
             end = bars_x - 8 * scale;
+        }
+        if (row.pad > 0) {  // whose controller, in a frame of its colour, ending where a bot's tag ends
+            std::string tag = "P" + std::to_string(row.pad);
+            float tag_wide = ui::Font(Letters::Large)->CalcTextSizeA(tag_size, FLT_MAX, 0, tag.c_str()).x;
+            float margin = std::round(3 * scale), half = std::round(tag_size / 2 + scale), line = std::max(1.0f, std::round(scale));
+            ImVec2 from{std::round(end - tag_wide - 2 * margin), std::round(y - half)}, to{std::round(end), std::round(y + half)};
+            list->AddRectFilled(from, to, Faded(IM_COL32(0, 0, 0, 90), fade), 2 * scale);
+            list->AddRect(from, to, Faded(PadColour(row.pad), fade), 2 * scale, 0, line);
+            RowText(list, end - margin, y, tag_size, Faded(PadColour(row.pad), fade), tag, true);
+            end = from.x - 8 * scale;
+        }
+        if (!row.handicap.empty()) {  // a plain cross as tall as the number's figures beside it, on their middle
+            float size = kHandicapSize * scale;
+            ImFont* font = ui::Font(Letters::Large);
+            RowText(list, end, y, size, Faded(kSoft, fade), row.handicap, true);
+            end -= font->CalcTextSizeA(size, FLT_MAX, 0, row.handicap.c_str()).x + 4 * scale;
+            float text_top = std::round(y - size / 2), top = text_top + size * 0.15f, bottom = text_top + size * 0.85f;  // RowText's
+            if (const ImFontGlyph* figure = font->FindGlyph('0')) {
+                float share = size / font->FontSize;
+                top = text_top + figure->Y0 * share;
+                bottom = text_top + figure->Y1 * share;
+            }
+            float side = std::round(bottom - top), arm = std::max(2.0f, std::round(side / 3));
+            if (int(side - arm) % 2) side += 1;  // the bars on whole pixels in the middle
+            float x0 = std::round(end - side), y0 = std::round((top + bottom - side) / 2), mid = (side - arm) / 2;
+            ImU32 green = Faded(IM_COL32(64, 196, 92, 255), fade);
+            list->AddRectFilled({x0 + mid, y0}, {x0 + mid + arm, y0 + side}, green);
+            list->AddRectFilled({x0, y0 + mid}, {x0 + side, y0 + mid + arm}, green);
+            end = x0 - 8 * scale;
         }
         std::string bot = row.bot ? game::PanelText("BOT") : row.muted ? game::PanelText("MUTED") : "";
         if (!bot.empty()) RowText(list, end, y, tag_size, Faded(kSoft, fade), bot, true);
@@ -458,44 +506,107 @@ void DrawList(ImDrawList* list, Scrolled which, const Area& box, const std::vect
 }
 
 // what the host can do to the row it picked, in a box under it, or over it near the foot
-void DrawChoices(ImDrawList* list, const Board& board, float fade) {
-    if (board.choice < 0 || board.choices.empty()) return;
-    Area row{};
-    {
-        std::lock_guard lock(g_scroll_lock);
-        auto at = std::ranges::find_if(g_hits, [&](const Hit& h) { return h.row == board.picked; });
-        if (at == g_hits.end()) return;
-        row = at->area;
-    }
-    // smaller than the rows' names, so that the box keeps clear of the rows around the one it is for
-    constexpr float kChoiceSize = 13, kChoiceHigh = 18, kChoiceMargin = 9;
+// smaller than the rows' names, so that the box keeps clear of the rows around the one it is for
+constexpr float kChoiceSize = 13, kChoiceHigh = 18, kChoiceMargin = 9;
+
+bool RowArea(int picked, Area& row) {
+    std::lock_guard lock(g_scroll_lock);
+    auto at = std::ranges::find_if(g_hits, [&](const Hit& h) { return h.row == picked && h.choice < 0; });
+    if (at == g_hits.end()) return false;
+    row = at->area;
+    return true;
+}
+
+// where a row's list goes: player 1's hangs at the row's left, the other controllers' at its right; below the row
+// unless that runs into the foot, or (for another controller) into player 1's open list, then above it
+Area ChoicesArea(const Area& row, const std::vector<std::string>& choices, bool lead, const Area* avoid) {
     float scale = ImGui::GetIO().DisplaySize.y / kMenuHigh, high = std::round(kChoiceHigh * scale), pad = std::round(3 * scale);
     float size = std::round(kChoiceSize * scale), wide = 0;
-    for (const std::string& c : board.choices) wide = std::max(wide, ui::Font(Letters::Large)->CalcTextSizeA(size, FLT_MAX, 0, c.c_str()).x);
+    for (const std::string& c : choices) wide = std::max(wide, ui::Font(Letters::Large)->CalcTextSizeA(size, FLT_MAX, 0, c.c_str()).x);
     wide += 2 * kChoiceMargin * scale;
-    float all = high * float(board.choices.size()) + 2 * pad;
-    float left = std::round(row.left + 40 * scale), top = row.bottom + scale;
-    float chat = ChatHigh(), foot = (kBoxBottom - (chat ? chat + kChatGap : 0)) * scale;  // over the chat's box, not under it
-    if (top + all > foot) top = row.top - all - scale;
-    list->AddRectFilled({left, top}, {left + wide, top + all}, Faded(IM_COL32(20, 14, 8, 245), fade), 3 * scale);
-    list->AddRect({left, top}, {left + wide, top + all}, Faded(kFreeEdge, fade), 3 * scale, 0, std::max(1.0f, scale));
-    for (size_t i = 0; i < board.choices.size(); i++) {
-        float y = top + pad + high * float(i);
-        Area at{left, y, left + wide, y + high};
-        if (int(i) == board.choice)
+    float all = high * float(choices.size()) + 2 * pad;
+    float left = std::round(lead ? row.left + 40 * scale : row.right - wide - 40 * scale);
+    float foot = (kBoxBottom - FootHigh()) * scale;  // over the chat's box or the strip, not under it
+    Area below{left, row.bottom + scale, left + wide, row.bottom + scale + all};
+    Area above{left, row.top - all - scale, left + wide, row.top - scale};
+    auto meets = [&](const Area& x) {
+        return avoid && x.left < avoid->right && avoid->left < x.right && x.top < avoid->bottom && avoid->top < x.bottom;
+    };
+    if (below.bottom > foot || (meets(below) && !meets(above))) return above;
+    return below;
+}
+
+void DrawChoices(ImDrawList* list, int picked, const std::vector<std::string>& choices, int chosen, ImU32 edge, bool hits,
+                 float fade, const Area* avoid = nullptr) {
+    if (hits && (chosen < 0 || choices.empty())) return;
+    Area row{};
+    if (!RowArea(picked, row)) return;
+    if (chosen < 0 || choices.empty()) return;
+    float scale = ImGui::GetIO().DisplaySize.y / kMenuHigh, high = std::round(kChoiceHigh * scale), pad = std::round(3 * scale);
+    float size = std::round(kChoiceSize * scale);
+    Area box = ChoicesArea(row, choices, hits, avoid);
+    list->AddRectFilled({box.left, box.top}, {box.right, box.bottom}, Faded(IM_COL32(20, 14, 8, 245), fade), 3 * scale);
+    list->AddRect({box.left, box.top}, {box.right, box.bottom}, Faded(edge, fade), 3 * scale, 0, std::max(1.0f, scale));
+    for (size_t i = 0; i < choices.size(); i++) {
+        float y = box.top + pad + high * float(i);
+        Area at{box.left, y, box.right, y + high};
+        if (int(i) == chosen)
             list->AddRectFilled({at.left + pad, at.top}, {at.right - pad, at.bottom}, Faded(IM_COL32(230, 170, 60, 90), fade), 2 * scale);
-        RowText(list, at.left + kChoiceMargin * scale, y + high / 2, size, Faded(int(i) == board.choice ? kGold : kText, fade), board.choices[i]);
+        RowText(list, at.left + kChoiceMargin * scale, y + high / 2, size, Faded(int(i) == chosen ? kGold : kText, fade), choices[i]);
+        if (!hits) continue;
+        Hit hit{at, picked, int(i)};
+        size_t less = choices[i].find("< "), more = choices[i].rfind(" >");
+        if (less != std::string::npos && more != std::string::npos && more > less) {  // the arrows' middles
+            ImFont* font = ui::Font(Letters::Large);
+            auto x = [&](size_t n) { return font->CalcTextSizeA(size, FLT_MAX, 0, choices[i].c_str(), choices[i].c_str() + n).x; };
+            float left = at.left + kChoiceMargin * scale;
+            hit.less = left + (x(less) + x(less + 1)) / 2;
+            hit.more = left + (x(more + 1) + x(more + 2)) / 2;
+        }
         std::lock_guard lock(g_scroll_lock);
-        g_hits.push_back({at, board.picked, int(i)});
+        g_hits.push_back(hit);
     }
 }
 
-void DrawLobby(const Board& board, float fade) {
+void DrawChoices(ImDrawList* list, const Board& board, float fade) {
+    Area lead{}, *avoid = nullptr;
+    if (board.choice >= 0 && !board.choices.empty() && RowArea(board.picked, lead)) {
+        lead = ChoicesArea(lead, board.choices, true, nullptr);
+        avoid = &lead;
+    }
+    for (const Board::Open& open : board.others)
+        DrawChoices(list, open.row, open.choices, open.choice, kFreeEdge, false, fade, avoid);
+    DrawChoices(list, board.picked, board.choices, board.choice, kFreeEdge, true, fade);
+}
+
+// the hints, in a strip where the network's lobby has its chat: the local lobby's, and the network's with no chat
+void DrawStrip(ImDrawList* list, const Board& board, float fade) {
+    if (ChatOn() || (board.hint.empty() && board.hint_right.empty())) return;
+    ImVec2 display = ImGui::GetIO().DisplaySize;
+    float scale = display.y / kMenuHigh, left = (display.x - kMenuWide * scale) / 2, unit = ui::Unit();
+    Area at{std::round(left + kBoxLeft[0] * scale), std::round((kBoxBottom - kStripHigh) * scale),
+            std::round(left + (kBoxLeft[1] + kBoxWide) * scale), std::round(kBoxBottom * scale)};
+    list->AddRectFilled({at.left, at.top}, {at.right, at.bottom}, Faded(IM_COL32(16, 14, 12, 215), fade));
+    list->AddRect({at.left, at.top}, {at.right, at.bottom}, Faded(IM_COL32(244, 198, 112, 150), fade));
+    float middle = (at.top + at.bottom) / 2;
+    if (!board.hint.empty()) ui::Text(list, Letters::Small, at.left + 8 * unit, middle, Faded(kSoft, fade), board.hint);
+    if (!board.hint_right.empty())
+        ui::Text(list, Letters::Small, at.right - 8 * unit, middle, Faded(kSoft, fade), board.hint_right, ui::Side::Right);
+}
+
+std::string OptionsHint(bool host) {
+    if (!host) return {};
+    std::string key = input::KeyboardActive() ? input::FirstKey("menu_x") : "X";
+    return key.empty() ? std::string() : key + ": " + game::PanelText("PLAYER OPTIONS");
+}
+
+void DrawLobby(const Board& given, float fade) {
+    Board board = given;
+    if (lan::On() && !ChatOn() && board.hint_right.empty()) board.hint_right = OptionsHint(board.host);  // the chat's foot had it
     ImDrawList* list = ImGui::GetForegroundDrawList();
     ImVec2 display = ImGui::GetIO().DisplaySize;
     float scale = display.y / kMenuHigh, left = (display.x - kMenuWide * scale) / 2;
-    float chat = ChatHigh();
-    float bottom = std::round((kBoxBottom - (chat ? chat + kChatGap : 0)) * scale), top = std::round(kBoxTop * scale);
+    float bottom = std::round((kBoxBottom - FootHigh()) * scale), top = std::round(kBoxTop * scale);
     {
         std::lock_guard lock(g_scroll_lock);
         g_lobby_drawn = Clock::now();
@@ -510,6 +621,8 @@ void DrawLobby(const Board& board, float fade) {
     }
     g_rows_base = board.rows.data();
     g_picked = board.picked;
+    g_cursors.clear();
+    for (const Board::Open& open : board.others) g_cursors.push_back(open.row);
     {
         std::lock_guard lock(g_scroll_lock);
         g_open = board.choice >= 0 && !board.choices.empty();
@@ -524,12 +637,14 @@ void DrawLobby(const Board& board, float fade) {
                      team ? "MI6" : "Phoenix", kTeam[team], kEmblems + uint32_t(team), kBoxes[team], kBoxesBelow[team], kEdges[team],
                      kFaceFrames[team]);
         }
+        DrawStrip(list, board, fade);
         return DrawChoices(list, board, fade);
     }
     // everyone for themselves: one list across both boxes, the people first, then the bots by their characters' names
     for (const Row& row : board.rows) sides[0].push_back(&row);
     DrawList(list, kLeftList, box(kBoxLeft[0], kBoxLeft[1] + kBoxWide), sides[0], scale, fade, game::PanelText("Players"),
              kGold, 0, kFree, kFreeBelow, kFreeEdge, kFreeEdge);
+    DrawStrip(list, board, fade);
     DrawChoices(list, board, fade);
 }
 
@@ -558,7 +673,7 @@ bool ChatRoom(Area& area) {
     {
         std::lock_guard lock(g_lock);
         bool there = g_shown && Clock::now() - g_updated <= std::chrono::duration<double>(kShownSeconds);
-        if (!there || !g_board.lobby || !ChatHigh()) return false;
+        if (!there || !g_board.lobby || !ChatOn()) return false;
     }
     ImVec2 display = ImGui::GetIO().DisplaySize;
     float scale = display.y / kMenuHigh, left = (display.x - kMenuWide * scale) / 2;
@@ -567,7 +682,7 @@ bool ChatRoom(Area& area) {
     return true;
 }
 
-float LobbyChatCut() { return ChatHigh() ? kChatHigh + kChatGap : 0; }
+float LobbyChatCut() { return FootHigh(); }
 
 int TakeChatScroll(const Area& area) { return TakeNotches(kChat, area); }
 
@@ -586,6 +701,8 @@ bool LobbyUp() {
     std::lock_guard lock(g_scroll_lock);
     return Clock::now() - g_lobby_drawn <= std::chrono::duration<double>(kShownSeconds);
 }
+
+bool LocalLobbyUp() { return !lan::On() && LobbyUp(); }
 
 namespace {
 const Hit* HitAt(float x, float y) {  // g_scroll_lock held
@@ -608,7 +725,13 @@ bool Click(float x, float y, bool right) {
     const Hit* hit = HitAt(x, y);
     if (hit && hit->choice >= 0 && right) hit = nullptr;  // a choice is done by the left button
     if (!hit && !g_open) return false;
-    g_clicked = {hit ? hit->row : -1, hit ? hit->choice : -1, right, true};
+    int step = 0;
+    if (hit && hit->less) {  // the arrows take a click a little to either side of them
+        float reach = 14 * ImGui::GetIO().DisplaySize.y / kMenuHigh;
+        if (std::abs(x - hit->less) <= reach) step = -1;
+        else if (std::abs(x - hit->more) <= reach || x > hit->more) step = 1;
+    }
+    g_clicked = {hit ? hit->row : -1, hit ? hit->choice : -1, right, true, step};
     return true;
 }
 
@@ -619,6 +742,11 @@ bool TakeClick(int& row, int& choice, bool& right) {
     choice = g_clicked.choice;
     right = g_clicked.right;
     return true;
+}
+
+int ClickStep() {
+    std::lock_guard lock(g_scroll_lock);
+    return g_clicked.step;
 }
 
 void Hover(float x, float y) {
@@ -643,9 +771,8 @@ bool TakeHover(int& row, int& choice) {
 
 std::string LobbyHint() {
     std::lock_guard lock(g_scroll_lock);
-    if (!g_host_picks || Clock::now() - g_lobby_drawn > std::chrono::duration<double>(kShownSeconds)) return {};
-    std::string key = input::KeyboardActive() ? input::FirstKey("menu_x") : "X";
-    return key.empty() ? std::string() : key + ": " + game::PanelText("PLAYER OPTIONS");
+    if (Clock::now() - g_lobby_drawn > std::chrono::duration<double>(kShownSeconds)) return {};
+    return OptionsHint(g_host_picks);
 }
 
 void Draw() {

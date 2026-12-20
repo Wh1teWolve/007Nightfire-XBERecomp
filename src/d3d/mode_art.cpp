@@ -186,20 +186,22 @@ void Rifle(Pen& p) {
 void Uplink(Pen& p) {
     float x = p.x, y = p.y;
     constexpr Rgb kGrey{123, 125, 123};
-    // a dish on a short mast, its bowl open to the upper right with its feed before it, its back on a mount
-    float base = Poly(x, y, {{3.4f, 58}, {12.6f, 58}, {11.0f, 55.4f}, {5.0f, 55.4f}});
-    p.Put(std::min(base, Box(x, y, 6.8f, 39, 9.2f, 56, 0.4f)), kGrey);
-    constexpr float cx = 7.8f, cy = 26.0f, dx = 0.819152f, dy = -0.573576f;  // 35 degrees up and to the right
-    auto at = [&](float u, float v) { return P{cx + u * dx - v * dy, cy + u * dy + v * dx}; };
-    float u = (x - cx) * dx + (y - cy) * dy, v = -(x - cx) * dy + (y - cy) * dx;
-    float shell = Ellipse(u, v, 0, 0, 5.8f, 12.0f);
-    p.Put(Path(x, y, {at(-5.6f, 0), {6.6f, 34.0f}, {8.0f, 39.6f}}, 1.25f), kGrey);
+    // a dish on a short mast, its bowl open to the upper right with its feed before it, its back on a mount. The game
+    // sets the icons side by side with no room between, so the bowl keeps 1.5 texels clear of each side
+    constexpr float k = 0.78f;  // the dish's size, of the 16 texels across it once filled
+    float base = Poly(x, y, {{3.8f, 58}, {12.2f, 58}, {10.8f, 55.8f}, {5.2f, 55.8f}});
+    p.Put(std::min(base, Box(x, y, 7.0f, 47.5f, 9.0f, 56.2f, 0.4f)), kGrey);
+    constexpr float cx = 8.0f, cy = 37.6f, dx = 0.819152f, dy = -0.573576f;  // 35 degrees up and to the right
+    auto at = [&](float u, float v) { return P{cx + (u * dx - v * dy) * k, cy + (u * dy + v * dx) * k}; };
+    float u = ((x - cx) * dx + (y - cy) * dy) / k, v = (-(x - cx) * dy + (y - cy) * dx) / k;
+    float shell = Ellipse(u, v, 0, 0, 5.8f, 12.0f) * k;
+    p.Put(Path(x, y, {at(-5.6f, 0), {7.0f, 44.0f}, {8.0f, 48.0f}}, 1.1f), kGrey);
     float back = std::clamp(-u / 5.8f, 0.0f, 1.0f) * 48;
-    p.Put(std::max(shell, u), {150 - back, 152 - back, 150 - back});
-    p.Put(std::max(std::fabs(u + 0.35f) - 0.35f, shell), {186, 188, 186}, 0.8f);  // its rim, lit
+    p.Put(std::max(shell, u * k), {150 - back, 152 - back, 150 - back});
+    p.Put(std::max((std::fabs(u + 0.35f) - 0.35f) * k, shell), {186, 188, 186}, 0.8f);  // its rim, lit
     P feed = at(6.4f, 0);
-    for (float side : {11.2f, -11.2f}) p.Put(Seg(x, y, at(0, side), feed, 0.4f), kGrey);
-    p.Put(Circle(x, y, feed.x, feed.y, 1.15f), kGrey);
+    for (float side : {11.2f, -11.2f}) p.Put(Seg(x, y, at(0, side), feed, 0.35f), kGrey);
+    p.Put(Circle(x, y, feed.x, feed.y, 1.0f), kGrey);
 }
 
 // a half with its round corners on the outer side only, square at the seam

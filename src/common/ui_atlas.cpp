@@ -41,6 +41,10 @@ int g_asked_for = 0;
 float g_subtitles = 0;  // the size of theirs
 std::array<ImFont*, kSizes.size()> g_fonts{};
 std::map<uint32_t, int> g_rects;  // by character
+// the lobby's portraits show a face's middle zoomed in (DrawFaceMiddle), larger than the face's own rect has it: a copy
+// of each face as large as they need, though never past the picture's own pixels, so they are drawn from it once
+std::map<uint32_t, int> g_middle_rects;  // by character
+constexpr float kMiddleSide = 94;  // on a display 1080 high: the lobby's 30 of 480 across, from 0.72 of the face
 std::map<std::string, int> g_picture_rects;  // by name
 int g_face_side = 0;
 
@@ -99,14 +103,16 @@ void FillFaces(ImFontAtlas* atlas) {
     auto* pixels = reinterpret_cast<uint32_t*>(bytes);
     std::lock_guard lock(g_lock);
     for (const Face& face : g_faces) {
-        auto found = g_rects.find(face.character);
-        const ImFontAtlasCustomRect* rect = found == g_rects.end() ? nullptr : atlas->GetCustomRectByIndex(found->second);
-        if (!rect || !rect->IsPacked()) continue;
-        float step = float(face.side) / float(rect->Width);
-        for (int y = 0; y < rect->Height; y++)
-            for (int x = 0; x < rect->Width; x++)
-                pixels[(rect->Y + y) * width + rect->X + x] =
-                    Sample(face.bgra.data(), int(face.side), int(face.side), (float(x) + 0.5f) * step, (float(y) + 0.5f) * step, step);
+        for (const auto* rects : {&g_rects, &g_middle_rects}) {
+            auto found = rects->find(face.character);
+            const ImFontAtlasCustomRect* rect = found == rects->end() ? nullptr : atlas->GetCustomRectByIndex(found->second);
+            if (!rect || !rect->IsPacked()) continue;
+            float step = float(face.side) / float(rect->Width);
+            for (int y = 0; y < rect->Height; y++)
+                for (int x = 0; x < rect->Width; x++)
+                    pixels[(rect->Y + y) * width + rect->X + x] =
+                        Sample(face.bgra.data(), int(face.side), int(face.side), (float(x) + 0.5f) * step, (float(y) + 0.5f) * step, step);
+        }
     }
     for (const Picture& picture : g_pictures) {
         auto found = g_picture_rects.find(picture.name);
@@ -178,6 +184,7 @@ void Remake(uint32_t height) {
     AddLetters(atlas, unit);
     wheel::ReserveIcons(atlas);
     g_rects.clear();
+    g_middle_rects.clear();
     g_new_faces = false;
     g_face_side = int(std::lround(kFaceSide * unit));
     {
@@ -185,6 +192,8 @@ void Remake(uint32_t height) {
         for (const Face& face : g_faces) {
             int side = int(std::lround(face.shown * unit));
             g_rects[face.character] = atlas->AddCustomRectRegular(side, side);
+            int middle = (std::min)(int(face.side), int(std::lround(kMiddleSide * unit)));
+            if (middle > side) g_middle_rects[face.character] = atlas->AddCustomRectRegular(middle, middle);
         }
         g_picture_rects.clear();
         for (const Picture& picture : g_pictures) {
@@ -264,9 +273,13 @@ bool DrawPicture(ImDrawList* list, const std::string& name, float x, float y, fl
 }
 
 bool DrawFaceMiddle(ImDrawList* list, uint32_t character, float x, float y, float wide, float tall, uint32_t tint, float part) {
-    auto found = g_rects.find(character);
+    auto index = [&]() -> int {
+        if (auto m = g_middle_rects.find(character); m != g_middle_rects.end()) return m->second;
+        auto f = g_rects.find(character);
+        return f == g_rects.end() ? -1 : f->second;
+    }();
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
-    const ImFontAtlasCustomRect* rect = found == g_rects.end() ? nullptr : atlas->GetCustomRectByIndex(found->second);
+    const ImFontAtlasCustomRect* rect = index < 0 ? nullptr : atlas->GetCustomRectByIndex(index);
     if (!rect || !rect->IsPacked() || wide <= 0 || tall <= 0) return false;
     ImVec2 from, to;
     atlas->CalcCustomRectUV(rect, &from, &to);

@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -42,6 +44,9 @@ struct MissionRuns {
     uint32_t subdued = 0;
     uint32_t health = 0;     // the most left at the end, percent
     uint32_t crashes = 0;    // of the Aston Martin, driving.xbe's
+    uint32_t tokens = 0;     // the most 007 Bonus tokens found in a run
+    std::array<uint32_t, 4> headshots{};  // the most in a run, by the difficulty it was played at
+    uint32_t Headshots() const { return *std::max_element(headshots.begin(), headshots.end()); }
 };
 
 struct AchievementTotals {
@@ -63,7 +68,9 @@ void WatchForDeath(uint32_t player, float health);
 void CountCrash(uint32_t level);  // the Aston Martin's, in the mission of that first level
 std::string LastCodename();                // the codename last loaded, empty for none yet
 void NoteCodename(const std::string& name);  // a saved codename, as it is loaded
-MissionRuns MissionRunsOf(uint32_t level);  // by its first level  // player 1's, once a frame; no player between levels
+MissionRuns MissionRunsOf(uint32_t level);
+uint32_t MissionTokens(uint32_t level);  // the 007 Bonus tokens a mission has, by its first level; 0 for none
+uint32_t RunHeadshots();                 // each image's: player 1's in the mission played last (game/mission_tally.cpp)  // by its first level  // player 1's, once a frame; no player between levels
 std::vector<Achievement> Achievements();
 AchievementTotals CountAchievements(const std::vector<Achievement>& list);
 std::string AchievementsSummary(const std::vector<Achievement>& list);  // "3 of 19 unlocked, 45 of 480 points"

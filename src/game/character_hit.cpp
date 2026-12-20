@@ -327,6 +327,66 @@ bool game::ShotThroughBody(X86Context& ctx, uint32_t shot, uint32_t contact, Wou
     return true;
 }
 
+int game::FirstMeeting(X86Context& ctx, uint32_t character, const float from[3], std::span<const std::array<float, 3>> ways,
+                       float reach, Wound& wound) {
+    Pose pose;
+    if (ways.empty() || !PoseOf(ctx, character, pose)) return -1;
+    struct Tri {
+        V a, b, c;
+    };
+    static std::vector<Tri> tris;
+    tris.clear();
+    bool meshes = Triangles(pose, [&](uint32_t, uint32_t, uint32_t, const Posed& a, const Posed& b, const Posed& c) {
+        tris.push_back({a.at, b.at, c.at});
+    });
+    for (size_t i = 0; i < ways.size(); i++) {
+        Path path{{from[0], from[1], from[2]}, {ways[i][0], ways[i][1], ways[i][2]}, reach};
+        Crossing c;
+        if (meshes) {
+            for (const Tri& t : tris) TryTriangle(path, t.a, t.b, t.c, c);
+        } else {
+            TryBones(path, pose.world, R32(pose.model + 0x20), pose.bones, c);
+        }
+        if (c.last < 0.0f) continue;
+        wound = {};
+        Fill(wound, path, c);
+        wound.through = false;
+        return int(i);
+    }
+    return -1;
+}
+
+bool game::PlaceOnBone(X86Context& ctx, uint32_t character, const float at[3], const float normal[3], BonePlace& out) {
+    Pose pose;
+    if (!PoseOf(ctx, character, pose)) return false;
+    const uint32_t parents = R32(pose.model + 0x20);
+    const bones::V p{at[0], at[1], at[2]}, n{normal[0], normal[1], normal[2]};
+    float nearest = 1e9f;
+    for (uint32_t i = 0; i < pose.bones; i++) {
+        if (!(G<uint8_t>(parents + i) & 0x80)) continue;
+        const bones::M m = bones::Load(pose.world + i * kMatrixSize);
+        const float d = bones::Length(p - m.t);
+        bones::M inverse;
+        if (d >= nearest || !bones::Inverse(m, inverse)) continue;
+        nearest = d;
+        const bones::V local = bones::Turned(p, inverse) + inverse.t, way = bones::Turned(n, inverse);
+        out = {i, {local.x, local.y, local.z}, {way.x, way.y, way.z}};
+    }
+    return nearest < 1e9f;
+}
+
+bool game::PlaceNow(X86Context& ctx, uint32_t character, const BonePlace& place, float at[3], float normal[3]) {
+    Pose pose;
+    if (!PoseOf(ctx, character, pose) || place.bone >= pose.bones) return false;
+    const bones::M m = bones::Load(pose.world + place.bone * kMatrixSize);
+    const bones::V p = bones::Turned({place.at[0], place.at[1], place.at[2]}, m) + m.t;
+    const bones::V n = bones::Unit(bones::Turned({place.normal[0], place.normal[1], place.normal[2]}, m));
+    if (!bones::Finite(p) || !bones::Finite(n)) return false;
+    at[0] = p.x, at[1] = p.y, at[2] = p.z;
+    normal[0] = n.x, normal[1] = n.y, normal[2] = n.z;
+    return true;
+}
+
 void game::TrianglesNear(X86Context& ctx, uint32_t character, const float at[3], float reach,
                          const std::function<void(const SkinTriangle&)>& each) {
     Pose pose;

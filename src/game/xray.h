@@ -32,6 +32,8 @@ XrayPicture ReadXrayPicture(const char* name);
 uint32_t PictureFromFile(X86Context& ctx, const char* name, uint32_t like);
 
 bool HasXrayFile(const char* name);  // there is an xray\<name>
+// the pixels of xray\<name>.xrp when it is A8R8G8B8 (an XRP2), rows from the top; empty when it is not there
+std::vector<uint32_t> ReadXrayPixels(const char* name, uint32_t& width, uint32_t& height);
 
 // each frame (debug.cpp): Numpad 9's presses, and the bodies swapped in or back
 void XrayFrame();

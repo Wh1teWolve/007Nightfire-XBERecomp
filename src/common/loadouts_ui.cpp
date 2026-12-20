@@ -88,6 +88,14 @@ void Arrow(ImDrawList* list, float x, float y, float size, int side, ImU32 colou
     list->AddTriangleFilled({x + side * size, y}, {x - side * size * 0.8f, y - size * 1.4f}, {x - side * size * 0.8f, y + size * 1.4f}, colour);
 }
 
+// a small padlock, its body's top middle at x, y
+void Lock(ImDrawList* list, float x, float y, float s, ImU32 colour) {
+    float w = 3.2f * s, h = 2.6f * s, r = 1.7f * s, line = std::max(1.0f, 0.75f * s);
+    list->PathArcTo({x, y}, r, 3.14159265f, 2 * 3.14159265f, 10);
+    list->PathStroke(colour, 0, line);
+    list->AddRectFilled({x - w / 2 - line / 2, y}, {x + w / 2 + line / 2, y + h}, colour, 0.6f * s);
+}
+
 // keys as the menus' legends draw them, on a dark box of the menus' from x on; the width they take
 constexpr float kKeysHigh = 11;  // menu units
 float KeysWide(float s, const std::vector<std::pair<std::string, std::string>>& keys, bool pad) {
@@ -166,9 +174,10 @@ void DrawPage(const Page& p) {
             float l = p.left + float(i) * (wide + gap);
             ImVec2 a{X(l), Y(p.cards_top)}, b{X(l + wide), Y(p.cards_top + p.cards_high)};
             bool lit = int(i) == p.card_focus;
-            Card(list, a, b, 3 * s, lit, s);
+            bool held = i == 0 && p.start_locked;  // the loadout's
+            Card(list, a, b, 3 * s, lit, s, held ? Faded(kRim, 0.55f) : kRim);
             float cx = (a.x + b.x) / 2;
-            ImU32 colour = lit ? kWhite : kLight;
+            ImU32 colour = lit ? kWhite : held ? kDim : kLight;
             if (p.cards[i].name.empty()) {
                 Text(list, cx, Y(p.cards_top + p.cards_high / 2), 9 * s, kDim, p.none_text);
             } else if (p.cards[i].record == 0 && p.cards[i].pc_gun < 0) {
@@ -186,7 +195,8 @@ void DrawPage(const Page& p) {
                 }
                 Text(list, cx, Y(p.cards_top + p.cards_high - 7), size, colour, name);
             }
-            if (i == 0) Text(list, a.x + 3 * s, Y(p.cards_top + 5), 6 * s, kGold, p.start_text, -1);
+            if (i == 0) Text(list, a.x + 3 * s, Y(p.cards_top + 5), 6 * s, held ? Faded(kGold, 0.8f) : kGold, p.start_text, -1);
+            if (held) Lock(list, b.x - 5 * s, Y(p.cards_top + 3.5f), s, Faded(kGold, 0.8f));
             // left and right change the open one; the mouse's arrows on the one it is over
             bool arrows = (lit && p.card_open) || int(i) == p.card_hovered;
             if (arrows) {  // plain, inside the card's edges where a click steps it (weapon_sets.cpp PointAtLoadouts)

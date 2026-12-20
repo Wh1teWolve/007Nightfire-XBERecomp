@@ -464,14 +464,15 @@ Use PressActions(const Binds& binds, bool menu, bool typing, float* values) {
     return use;
 }
 
-// the move keys step through the game's menus and Space accepts (Shift does not back out: it is a play key)
+// the move keys step through the game's menus and Space accepts (Shift does not back out: it is a play key); in the
+// local lobby, where Enter opens a row's choices, Space is the pad's Start and starts the match
 void MenuKeys(const Binds& binds, float* values) {
     for (int i = 0; i < 4; i++) {
         const std::vector<int>& keys = binds[kMenuMoves[i]];
         values[kMenuUp + i] += float(std::any_of(keys.begin(), keys.end(), Down));
     }
     if (Down(VK_SPACE)) {
-        values[kAccept] += 1.0f;
+        values[scoreboard::LocalLobbyUp() ? kStart : kAccept] += 1.0f;
         values[kAny] += 1.0f;
     }
 }

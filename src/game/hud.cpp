@@ -17,7 +17,6 @@
 #include "game/ammo_rounds.h"
 #include "game/bones.h"
 #include "game/damage_marker.h"
-#include "game/knife_slash.h"
 #include "game/dossier.h"
 #include "game/energy_bar.h"
 #include "game/fpsfixes/animated_textures.h"
@@ -865,7 +864,6 @@ X86_FUNC(sub_000CEC90) {
 static void EndLayer(X86Context& ctx, uint32_t index, uint32_t view, uint32_t items, uint32_t first, uint32_t end) {
     game::DrawUnderwater(ctx, index);
     game::DrawDamageMarker(ctx, index);
-    game::DrawKnifeSlash(ctx, index);
     if (index != kHudView) return;
     for (const game::WheelRim& rim : game::WheelRims()) {
         bool here = false;
@@ -1010,7 +1008,7 @@ X86_FUNC(sub_000E6790) {
         Narrow(ctx);
         return __imp__sub_000E6790(ctx, base);
     }
-    if (game::AnimateResults(ctx) || game::DrawDancer(ctx) || game::DrawRewardCard(ctx)) return;
+    if (game::AnimateResults(ctx) || game::DrawDancer(ctx) || game::AnimateWonRewards(ctx) || game::DrawRewardCard(ctx)) return;
     if (!g_view) return __imp__sub_000E6790(ctx, base);
     float left = kernel::G<float>(g_view + kViewLeft);
     float right = kernel::G<float>(g_view + kViewRight);

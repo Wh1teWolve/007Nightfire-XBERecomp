@@ -28,6 +28,7 @@ struct OwnPixels {
 bool TextureNamed(uint32_t record, const char* name);
 bool FindTexture(FoundTexture& found, const char* name);  // false when the level has none
 bool StillThere(const FoundTexture& found, const char* name);
+uint32_t TextureOf(const FoundTexture& found, uint32_t picture);  // a picture's D3D texture header
 
 bool MakePixels(OwnPixels& pixels, uint32_t width, uint32_t height);  // once; false when there was no memory
 void PutPixels(const OwnPixels& pixels, const FoundTexture& found, const std::vector<uint32_t>& texels);

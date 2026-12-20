@@ -20,6 +20,7 @@
 #include "game/gun_game.h"
 #include "game/round_modes.h"
 #include "game/lan_lobby.h"
+#include "game/local_lobby.h"
 #include "game/lan_match.h"
 #include "game/match_stats.h"
 #include "game/menu_images.h"
@@ -294,7 +295,13 @@ void game::ScoreboardFrame(X86Context& ctx, bool menu) {
     uint32_t page = R32(kShownPage);
     bool results = menus && Opt().sharp_results && page > 0x10000 && R32(page + kPageId) == kResults;
     bool match = R32(kMultiplayer) && !menus && R32(slots::kObjects) && !menu;
-    if (std::optional<scoreboard::Board> lobby = LanLobbyBoard()) {
+    std::optional<scoreboard::Board> lobby = LanLobbyBoard();
+    if (!lobby) {
+        const X86Context before = ctx;
+        lobby = LocalLobbyBoard(ctx);
+        ctx = before;
+    }
+    if (lobby) {
         LoadFaces(ctx);
         return scoreboard::Show(std::move(*lobby));
     }

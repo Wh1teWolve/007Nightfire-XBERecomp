@@ -8,6 +8,7 @@
 #include "core/log.h"
 #include "d3d/sky_hlsl.h"
 #include "d3d/surfaces.h"
+#include "d3d/tv_static.h"
 
 namespace gpu::sky {
 
@@ -27,6 +28,7 @@ constexpr const char* kOuts = "    float fogamt : TEXCOORD4;\n";
 }  // namespace
 
 uint32_t Part(const State& s, const Assembled& a, uint32_t surface) {
+    if (tv::Static(s, a)) return kTvStatic;
     if (surface < uint32_t(surfaces::Kind::SkyStars) || surface > uint32_t(surfaces::Kind::SkyEarth)) return 0;
     if (!game::Opt().space_sky) return 0;
     bool program = (s.vs_handle & 1) && s.vs && !s.vs->program.empty();
@@ -44,13 +46,16 @@ float Seconds() {
 }
 
 std::string VertexHlsl(std::string s) {
-    if (!Insert(s, kOuts, kSkyOutHlsl, true) || !Insert(s, "    o.pos = q;\n", kSkyVertexHlsl, true)) {
+    // a program's, or the fixed function's (only the static's screens)
+    bool placed = Insert(s, "    o.pos = q;\n", kSkyVertexHlsl, true) || Insert(s, "    o.pos = cp;\n", kSkyVertexHlsl, true);
+    if (!Insert(s, kOuts, kSkyOutHlsl, true) || !placed) {
         LOGE("renderer: a vertex shader no longer fits sky::VertexHlsl");
     }
     return s;
 }
 
 std::string PixelHlsl(std::string s, uint32_t part) {
+    if (part == kTvStatic) return tv::PixelHlsl(std::move(s));
     const char* look = "outc = float4(SkyAt(sky_d, sky_px), 1);\n";
     if (part & kAdded) look = "outc = float4(0, 0, 0, 1);\n";
     bool earth = part == uint32_t(surfaces::Kind::SkyEarth);
