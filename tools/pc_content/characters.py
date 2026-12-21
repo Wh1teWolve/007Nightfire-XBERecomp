@@ -283,20 +283,44 @@ def slot_triangles(box):
     return {s: np.concatenate(t) for s, t in out.items()}
 
 
+def head_line(places):
+    return places[:, 1].max() - 0.12 * np.ptp(places[:, 1])
+
+
+def head_pieces(places, tris):
+    """The triangles of the pieces that lie wholly on the head. One picture can serve both the head and the clothes: the
+    crown of Kiko's hair in Tokyo has the plain black of her shoes."""
+    if not len(tris):
+        return []
+    piece = models.welded(places, 2000)
+    corners = piece[np.asarray(tris)]
+    while True:  # each piece by its least vertex
+        least = corners.min(1)
+        to = np.arange(piece.max() + 1)
+        np.minimum.at(to, corners.ravel(), np.repeat(least, 3))
+        if (to[corners] == corners).all():
+            break
+        corners = to[corners]
+    low = np.full(piece.max() + 1, np.inf)
+    np.minimum.at(low, corners[:, 0], places[np.asarray(tris)][..., 1].min(1))
+    return [tuple(int(i) for i in t) for t, at in zip(tris, low[corners[:, 0]]) if at > head_line(places)]
+
+
 def sort_slots(box):
-    """The console's slots that stay (the head's and the hands'), and the clothes', most triangles first."""
+    """The console's slots that stay (the head's and the hands'), and the clothes': most triangles first, but those with
+    a piece of the head last, as it needs their picture."""
     p, slots = box.places, slot_triangles(box)
-    top, height, reach = p[:, 1].max(), np.ptp(p[:, 1]), np.abs(p[:, 0]).max()
+    reach = np.abs(p[:, 0]).max()
 
     def stays(tris):
         v = np.unique(tris)
-        return p[v, 1].mean() > top - 0.12 * height or np.abs(p[v, 0]).mean() > 0.75 * reach
+        return p[v, 1].mean() > head_line(p) or np.abs(p[v, 0]).mean() > 0.75 * reach
 
     def has_neck(tris):
         return ((np.abs(p[tris][..., 0]).max(1) < 0.085) & (p[tris][..., 1].min(1) > 0.44)).any()
 
     stay = {s for s, t in slots.items() if stays(t)}
-    clothes = sorted(set(slots) - stay, key=lambda s: -len(slots[s]))
+    clothes = sorted(set(slots) - stay, key=lambda s: (len(head_pieces(p, slots[s])) > 0, -len(slots[s])))
     bare = [s for s in clothes if not has_neck(slots[s])]
     return stay, bare if len(bare) > 1 else clothes
 
@@ -384,7 +408,7 @@ def put_body(box, pc, stay, slot_of):
             texture = order.index(box.slot(g))
             strip = models.strip_of(strips.pop(box.slot(g)))
         elif box.slot(g) not in stay:
-            strip = [strip[0]] * 3
+            strip = models.strip_of(head_pieces(box.places, models.triangles(strip))) or [strip[0]] * 3
         groups.append((models.with_count(entry, strip), strip))
         textures.append(texture)
     return np.vstack(vertices), groups, textures

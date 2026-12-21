@@ -2,6 +2,18 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.6.4
+
+A small patch: quicker play in the split-screen lobby, a gun back in hand as soon as it has ammo, and Atlantis's machines drawn again. It plays LAN and online matches with 1.6.2 and 1.6.3.
+
+### Changed
+- **Split-screen lobby**: Enter, Space, A or Start on player one's controller starts the match from any row. X, or a click, opens the selected row's options. The other players open their own options with A or X.
+- **Atlantis**: with HD Textures, the electrical machines are drawn again with clean gauges, lamps, switches and signs in place of blurred ones. A pack you already have gets them the next time the setup or `make_pack.py` runs.
+
+### Fixed
+- **Out of ammo and on your fists**: picking up ammo for a gun you carry brings the gun straight back out, in missions and matches.
+- **Water splashes**: the rings on the surface no longer cover the water thrown up above them.
+
 ## 1.6.3
 
 Fewer pauses the first time you play, a new breath meter, sharp consoles in Double Cross and the Sub Pen, and a round of fixes from testers. It plays LAN and online matches with 1.6.2.

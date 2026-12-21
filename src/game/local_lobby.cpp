@@ -29,17 +29,13 @@ constexpr uint32_t kLobbyPage = 0x40000049;
 // menu records, one a player
 constexpr uint32_t kRecords = 0x25F1D0, kRecordSize = 0x1D8, kRecordPage = 0x1BC, kRecordPort = 0x1CC, kRecordBack = 0x1C8;
 constexpr uint32_t kId = 0x18;
-// a page's widgets: the first's link, how far the link is into one; a text's label
-constexpr uint32_t kPageWidgets = 0x94, kPageLink = 0xA0, kLabel = 0xBC;
-constexpr uint32_t kClass = 0x7B, kText = 5, kRect = 0x70;
-constexpr int16_t kLegendTop = 415;  // the page's legend of its buttons is the text under its boxes
 // a page's messages
 constexpr uint32_t kPressed = 0x4B, kOpened = 0x4C, kUpdate = 0x50;
 constexpr uint32_t kAsk = 0x75FB0;         // (player, text, value, with a choice, alternate choice)
 constexpr uint32_t kTakeAnswer = 0x761A0;  // (0): 0 while none
 constexpr uint32_t kReadAction = 0x72E20;  // (port, action, state bits)
-constexpr uint32_t kUp = 26, kDown = 27, kLeft = 28, kRight = 29, kStart = 30, kAccept = 31, kBack = 34;
-constexpr uint32_t kPressedNow = 4, kOrAgain = 8;
+constexpr uint32_t kUp = 26, kDown = 27, kLeft = 28, kRight = 29, kStart = 30, kAccept = 31, kX = 33, kBack = 34;
+constexpr uint32_t kHeld = 1, kPressedNow = 4, kOrAgain = 8;
 // a controller's state bits by action (1 held, 4 pressed): 0x72E20 takes Start for A and A for Start, so Start is read here
 constexpr uint32_t kStates = 0x1FE7D4, kStateBlock = 0x158;
 
@@ -55,6 +51,7 @@ uint32_t g_record = 0, g_page = 0;  // the menu record the page was opened for, 
 bool g_told = false;                // a message is up
 bool g_reading = false;             // our own reads of the keys
 bool g_start = false;               // player 1 pressed start this update
+bool g_armed = false;               // player 1's A has been up since the page opened: the press that opened it starts nothing
 
 // a controller's cursor: player 1's moves over every row, the others' stay on their own
 struct Pad {
@@ -199,29 +196,6 @@ const char* WhyNot() {
     return Teams() && (!sides[0] || !sides[1]) ? "Both teams need a player." : nullptr;
 }
 
-// The page's legend says A starts the match; here A opens a row's choices and Start starts it (Space on the keyboard,
-// prompts.cpp), so its A becomes Start. Again after each update, as the page may set its legend again.
-void PutLegend(X86Context& ctx) {
-    constexpr uint32_t kLegendSize = 256;
-    static const uint32_t ours = mem::AllocSystem(kLegendSize);
-    uint32_t widget = R32(g_page + kPageWidgets), label = 0;
-    std::string legend;
-    for (widget = widget ? widget - R32(g_page + kPageLink) * 4 : 0; widget; widget = R32(widget)) {
-        if (G<uint8_t>(widget + kClass) != kText || G<int16_t>(widget + kRect + 2) < kLegendTop) continue;
-        label = R32(widget + kLabel);
-        if (!label || label == ours) continue;
-        legend.assign(&G<char>(label), strnlen(&G<char>(label), kLegendSize - 1));
-        if (legend.find("~A") != std::string::npos) break;
-    }
-    size_t at = widget ? legend.find("~A") : std::string::npos;
-    if (at == std::string::npos) return;
-    legend[at + 1] = 'S';
-    std::memcpy(&G<char>(ours), legend.c_str(), legend.size() + 1);
-    const X86Context before = ctx;
-    game::widgets::Post(ctx, widget, game::widgets::kSetLabel, ours);
-    ctx = before;
-}
-
 // player 1's mouse, as in the network's lobby: a click on a row opens its choices, one on a choice does it; a character
 // or a handicap steps down on its "<" and up on its ">", and a click on its words only picks it
 bool Mouse(X86Context& ctx, const std::vector<Entry>& listed, int pad) {
@@ -259,6 +233,7 @@ void Update(X86Context& ctx) {
         ctx = before;
         if (!answered) return;
         g_told = false;
+        g_armed = false;  // nor does the press that answered it
     }
     std::vector<Entry> listed = Listed();
     std::vector<int> order = Order(listed);
@@ -294,9 +269,13 @@ void Update(X86Context& ctx) {
                 }
                 p.key = listed[size_t(order[size_t(at)])].Key();
                 acts = Acts(listed[size_t(order[size_t(at)])], pad);
-                if (StartPressed(pad)) g_start = true;
+                if (!Read(ctx, pad, kAccept, kHeld)) g_armed = true;
+                if (g_armed && Read(ctx, pad, kAccept)) g_start = true;  // A, Start, Enter or Space: the match, as online
+                if (!g_start && !acts.empty() && Read(ctx, pad, kX)) p.choice = 0;
+                continue;
             }
-            if (!acts.empty() && Read(ctx, pad, kAccept) && !StartPressed(pad)) p.choice = 0;
+            // the others start nothing: their A opens their own row's choices too
+            if (!acts.empty() && (Read(ctx, pad, kX) || (Read(ctx, pad, kAccept) && !StartPressed(pad)))) p.choice = 0;
             continue;
         }
         if (acts.empty()) {
@@ -312,7 +291,7 @@ void Update(X86Context& ctx) {
         else if (Stepped(act) && Read(ctx, pad, kRight, kPressedNow | kOrAgain)) Do(ctx, e, act, 1);
         else if (Read(ctx, pad, kAccept) && !StartPressed(pad)) {
             if (!Do(ctx, e, act, 1)) Close(pad);
-        } else if ((pad == lead && Read(ctx, pad, back)) || Read(ctx, pad, kBack)) {
+        } else if ((pad == lead && Read(ctx, pad, back)) || Read(ctx, pad, kBack) || Read(ctx, pad, kX)) {
             Close(pad);
         }
     }
@@ -326,11 +305,10 @@ void game::LocalLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, 
         g_record = R32(ctx.esp + 4) & 0xFF;
         g_page = R32(ctx.esp + 8);
         g_pads = {};
-        g_told = g_start = false;
+        g_told = g_start = g_armed = false;
         page(ctx, base);
         const X86Context before = ctx;
         LayOutLobby(ctx, g_page);
-        PutLegend(ctx);
         ctx = before;
         return;
     }
@@ -348,12 +326,11 @@ void game::LocalLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, 
         }
         page(ctx, base);
         LayOutLobby(ctx, g_page);
-        PutLegend(ctx);
         ctx = before;
         return;
     }
-    // the menu's own press (its A, which the menus send without the key reader): here A opens a row's choices, and the
-    // match starts by the lobby's Start above
+    // the menu's own press (its A, which the menus send without the key reader): the match starts by the lobby's reads
+    // above, which check the teams first
     if (message == kPressed && InLobby()) return kernel::Return(ctx, 1, 0);
     if (message == kPressed) return PressLobby(ctx, base, page);
     page(ctx, base);
@@ -408,8 +385,8 @@ bool game::LocalLobbyHolds(uint32_t port, uint32_t action) {
     if (pad < 0 || pad >= kPlaces) return false;
     if (pad != Lead()) return true;  // start and leave are player 1's
     if (g_pads[size_t(pad)].choice >= 0 || g_closing[size_t(pad)]) return true;
-    // A opens a row's choices and Start starts through the lobby, which checks the teams first; B stays the page's
-    return (action >= kUp && action <= kRight) || action == kAccept || action == kStart;
+    // A and Start start through the lobby, which checks the teams first, and X opens a row's choices; B stays the page's
+    return (action >= kUp && action <= kRight) || action == kAccept || action == kStart || action == kX;
 }
 
 uint32_t game::LocalLobbyPort(uint32_t port) {

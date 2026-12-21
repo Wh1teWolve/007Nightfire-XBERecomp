@@ -12,7 +12,6 @@
 #include "common/key_pictures.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
-#include "common/scoreboard.h"
 #include "common/save_keep.h"
 #include "common/translations.h"
 #include "game/main_menu.h"
@@ -65,8 +64,8 @@ std::string MenuKey(char code) {
             return input::FirstKey("menu_x");
         case 'Y':
             return input::FirstKey("menu_y");
-        case 'S':  // the local lobby's Start is Space, its Enter opening a row's choices (local_lobby.cpp)
-            return scoreboard::LocalLobbyUp() ? "SPACE" : input::FirstKey("pause");
+        case 'S':
+            return input::FirstKey("pause");
         default:
             return {};
     }

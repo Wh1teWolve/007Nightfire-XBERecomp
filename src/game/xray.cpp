@@ -56,7 +56,8 @@
 // CHARACTER MODELS picks who is drawn: the console's characters or the PC's. In x-ray the women wear the PC's underwear
 // body; the others go see-through over the PC's skeleton, and a guard's hidden pistol shows until a weapon is in hand.
 // Options::xray_look off (Numpad 9) leaves the film, the skeletons and the guns out; the women's bodies stay. In a
-// cutscene Numpad 9 puts everyone in their x-ray bodies instead, with neither the glasses nor the film.
+// cutscene Numpad 9 puts the women in theirs instead, with neither the glasses nor the film. A woman is one with a body
+// in underwear (kXboxXray, kPcXray): the men have only bones, which that key leaves alone.
 namespace {
 
 using kernel::G;
@@ -180,11 +181,9 @@ constexpr uint32_t kAlphaRefSet = 0x2C6FA0;
 constexpr uint32_t kLowAlphaRef = 1;
 constexpr uint32_t kViewPosition = 0xB8;  // three floats, in a view
 constexpr uint32_t kPosition = 0x24;      // three floats, in an object
-constexpr float kSeeThrough = 0.62f;      // a body's alpha over its skeleton
-constexpr float kSeeThroughFilm = 0.56f;  // with the film
+constexpr float kSeeThrough = 0.56f;      // a body's alpha over its skeleton
 constexpr uint32_t kBoneLight = 0x40;      // a skeleton's light on x-ray film, whatever the room's
 constexpr uint32_t kGunLight = 0xFF;      // and a hidden gun's: metal is the whitest
-constexpr uint32_t kGunLightPlain = 0xC0;  // without the filter
 constexpr float kGunPull = 0.6f;          // how far a gun under clothes is drawn towards the eye, in metres
 
 // the D3D texture a number stands for
@@ -195,11 +194,10 @@ std::vector<Model> g_models;
 std::vector<Loaded> g_meshes;
 std::vector<Picture> g_pictures;
 uint32_t g_gun_matrix = 0;
-float g_body_alpha = kSeeThrough;
 bool g_see_through = false;  // a see-through body is being drawn
 bool g_on = false;       // the bodies are swapped in: through the glasses, or in a cutscene by Numpad 9
 bool g_goggles = false;  // x-ray through the glasses, out of a multiplayer match
-bool g_scene = false;    // a cutscene's characters in their x-ray bodies, with no glasses and no film
+bool g_scene = false;    // a cutscene's women in their x-ray bodies, with no glasses and no film
 uint32_t g_drawn = 0;  // the character being drawn
 std::vector<Applied> g_applied;
 bool g_swapped = false;  // since x-ray came on: once, as a level with nothing to swap would scan memory each frame
@@ -565,7 +563,7 @@ X86_FUNC(sub_000B4EC0) {
     g_goggles = mode == kXray && !R32(kMatch);
 }
 
-// Numpad 9 flips the look of x-ray through the glasses; in a cutscene it puts its characters in their x-ray bodies, or
+// Numpad 9 flips the look of x-ray through the glasses; in a cutscene it puts its women in their x-ray bodies, or
 // back, until the cutscene ends
 void game::XrayFrame() {
     constexpr uint32_t kCutscene = 0x1F6678;  // not 0 while one runs
@@ -932,7 +930,7 @@ uint32_t game::PictureFromFile(X86Context& ctx, const char* name, uint32_t like)
 }
 
 uint32_t game::AlphaReference(uint32_t asked) {
-    return g_see_through ? uint32_t(float(asked) * g_body_alpha) + kLowAlphaRef : asked;
+    return g_see_through ? uint32_t(float(asked) * kSeeThrough) + kLowAlphaRef : asked;
 }
 
 gpu::VisionKind game::VisionOf(uint32_t view) {
@@ -1107,7 +1105,7 @@ X86_FUNC(sub_000DDE50) {
     bool armed = !character || G<int8_t>(character + kWeaponInHand) > kUnarmed;
     uint32_t gun = armed ? 0 : l->built[kHiddenGun].record;
     uint32_t bones = l->built[kGuardBones].record ? l->built[kGuardBones].record : l->built[kBones].record;
-    bool look = g_scene || game::Opt().xray_look;
+    bool look = !g_scene && game::Opt().xray_look;
     if (!look || !bones) {
         draw(body, matrix);
         if (gun && look) draw(gun, PulledMatrix(matrix, g_drawn, kGunPull));
@@ -1115,15 +1113,13 @@ X86_FUNC(sub_000DDE50) {
     }
     uint32_t colour[4], blend = R32(kBlendSet), reference = R32(kAlphaRefSet);
     for (uint32_t i = 0; i < 4; i++) colour[i] = G<uint8_t>(kColour + i);
-    bool film = !g_scene;  // a cutscene's are lit as the scene, with no film to light them
-    if (film) kernel::CallGuest(ctx, kSetColour, {colour[0], kBoneLight, kBoneLight, kBoneLight});
+    kernel::CallGuest(ctx, kSetColour, {colour[0], kBoneLight, kBoneLight, kBoneLight});
     draw(bones, matrix);
-    if (film && gun) {
+    if (gun) {
         kernel::CallGuest(ctx, kSetColour, {colour[0], kGunLight, kGunLight, kGunLight});
         draw(gun, matrix);
     }
-    g_body_alpha = film ? kSeeThroughFilm : kSeeThrough;
-    kernel::CallGuest(ctx, kSetColour, {uint32_t(float(colour[0]) * g_body_alpha), colour[1], colour[2], colour[3]});
+    kernel::CallGuest(ctx, kSetColour, {uint32_t(float(colour[0]) * kSeeThrough), colour[1], colour[2], colour[3]});
     g_see_through = true;
     draw(body, matrix);
     g_see_through = false;
@@ -1131,11 +1127,6 @@ X86_FUNC(sub_000DDE50) {
     kernel::CallGuest(ctx, kSetColour, {colour[0], colour[1], colour[2], colour[3]});
     kernel::CallGuest(ctx, kSetBlend, {blend});
     kernel::CallGuest(ctx, kSetAlphaRef, {reference});
-    if (gun && !film) {  // too dark to show through the clothes
-        kernel::CallGuest(ctx, kSetColour, {colour[0], kGunLightPlain, kGunLightPlain, kGunLightPlain});
-        draw(gun, PulledMatrix(matrix, g_drawn, kGunPull));
-        kernel::CallGuest(ctx, kSetColour, {colour[0], colour[1], colour[2], colour[3]});
-    }
     ctx = after;
 }
 

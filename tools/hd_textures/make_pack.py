@@ -5,7 +5,8 @@
 It reads the textures of the world and all in it from the game's files (assets/ by default), on foot and driving, and
 from the PC maps when --maps names their folder. It leaves out the pictures of the menus
 and the loading screens, but for the frame round the pause menu, text, HUD, blood and effects, lens flares and glows,
-and writes the words of some small signs again (signs.py) and the keys of Bond's phone (phone.py). It enlarges each four times with Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the
+and writes the words of some small signs again (signs.py) and draws the keys of Bond's phone (phone.py) and the
+electrical cabinets of Atlantis (cabinets.py). It enlarges each four times with Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the
 ncnn-vulkan download for Windows, unpacked into DIR), and saves it compressed under the name the game's HD Textures
 setting looks for. Run again it makes only what is missing, and takes out what it no longer makes. The pack is the
 game's art: it stays on your PC and out of git. Needs numpy and Pillow, and outside a release Visual Studio's C++ tools
@@ -24,6 +25,7 @@ import numpy as np
 from PIL import Image
 
 import bc7
+import cabinets
 import phone
 import signs
 import textures
@@ -48,6 +50,7 @@ SAME = 4.0  # the most, out of 255, by which the two sides of a picture that goe
 TILES = 3.0
 RIM = 3  # texels at such an edge over which the picture becomes the game's own, the same on both faces
 RIM_MARK = b"RIM1"  # in the file, so that skies made before this are made again
+CABINET_MARK = b"CAB1"  # the same, for cabinets made before they were drawn
 RIM_AT = 32  # where: the first of the header's unused bytes
 
 # blood, flashes, explosions, smoke, sparks and bullet holes: soft shapes seen for a moment, which look wrong sharpened
@@ -155,12 +158,20 @@ def rimmed(big, small, ended):
     return big + (own - big) * share
 
 
+def marked(t):
+    """What the header of this picture's file says of how it was made."""
+    if t.stem in cabinets.DRAW:
+        return CABINET_MARK
+    return RIM_MARK if any(ends(t, textures.picture(t))) else b""
+
+
 def older(t, path):
-    """Whether a file of a sky or of a driving tile is from before its edges were kept."""
-    if not any(ends(t, textures.picture(t))):
+    """Whether a file is from before its edges were kept (a sky, a driving tile) or before it was drawn (a cabinet)."""
+    mark = marked(t)
+    if not mark:
         return False
     with open(path, "rb") as f:
-        return f.read(RIM_AT + len(RIM_MARK))[RIM_AT:] != RIM_MARK
+        return f.read(RIM_AT + len(mark))[RIM_AT:] != mark
 
 
 def prepare(t, folder):
@@ -213,6 +224,7 @@ def enlarged(t, folder):
         out = rimmed(out, np.dstack([rgb, px[..., 3:]]), ended)
     out = signs.redraw(t.stem, px, out)
     out = phone.redraw(t.stem, px, out)
+    out = cabinets.redraw(t.stem, px, out)
     h, w = out.shape[:2]
     if max(w, h) > MAX_SIDE:
         small = MAX_SIDE / max(w, h)
@@ -241,7 +253,7 @@ def dds(rgba, mark=b""):
 
 def finish(job):
     t, folder, path = job
-    data = dds(enlarged(t, folder), RIM_MARK if any(ends(t, textures.picture(t))) else b"")
+    data = dds(enlarged(t, folder), marked(t))
     with open(path + ".part", "wb") as f:  # the game never sees half a file
         f.write(data)
     os.replace(path + ".part", path)

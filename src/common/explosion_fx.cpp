@@ -454,6 +454,10 @@ void fx::Draw(Params base, ToView to_view) {
     std::sort(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) { return a.z < b.z; });
     if (seen.size() > kMostDrawn) seen.resize(kMostDrawn);
     std::reverse(seen.begin(), seen.end());
+    // the rings first, far to near: they lie on the water, under all a splash throws up. A ring is the water under it
+    // bent (the scene before this pass, without the particles), so one drawn after a column, a crown or drops at about
+    // its own distance painted the water back over them
+    std::stable_partition(seen.begin(), seen.end(), [](const Seen& s) { return g_parts[s.i].kind == kRipple; });
     static std::vector<float> all;
     all.assign(base.begin(), base.end());
     all[9] = gpu::kAoParticles;

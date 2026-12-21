@@ -92,7 +92,6 @@ int ClickStep();
 void Hover(float x, float y);
 bool TakeHover(int& row, int& choice);
 bool LobbyUp();  // drawn just now: its right button is the lobby's, not the menus' back
-bool LocalLobbyUp();  // and it is the local one, without a network: its Start is Space on the keyboard
 std::string LobbyHint();  // what the host presses to pick a row, empty for none
 void Draw();  // the host's interface frame (app::DrawUi)
 

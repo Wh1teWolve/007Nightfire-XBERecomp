@@ -702,8 +702,6 @@ bool LobbyUp() {
     return Clock::now() - g_lobby_drawn <= std::chrono::duration<double>(kShownSeconds);
 }
 
-bool LocalLobbyUp() { return !lan::On() && LobbyUp(); }
-
 namespace {
 const Hit* HitAt(float x, float y) {  // g_scroll_lock held
     const Hit* hit = nullptr;

@@ -78,7 +78,7 @@ def steps(args, assets):
         # stay: what changes in a map is not its pictures, and one it has new goes without
         Step("maps", "maps", "The PC version's maps", 20, made_as(tool("pc_maps", "convert.py"), "2"),
              content + ["--only", "maps"] + ([] if done.get("maps") else ["--missing"]), r"^map \w+", 12),
-        Step("hd", "hd", "HD textures", 25, "4" + ("+maps2" if has["maps"] else ""),
+        Step("hd", "hd", "HD textures", 25, "5" + ("+maps2" if has["maps"] else ""),
              [tool("hd_textures", "make_pack.py"), "--assets", assets, "--esrgan", ESRGAN] + (["--maps", maps] if has["maps"] else []),
              r"^(\d+) of (\d+) done"),
         Step("famas_hd", "hd", "HD textures for the FAMAS", 0.5, "1",
