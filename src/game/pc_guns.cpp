@@ -691,7 +691,9 @@ void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
     W32(r + 0x30, t.mode);
     W32(r + 0x38, name);
     W32(r + 0x3C, name + 1);
-    W32(r + 0x60, t.sound);
+    // the shot others hear: a number of ours, the game's own in a gun of two modes (pc_gun_sounds.cpp). The lender's own
+    // number would be shared with that gun wherever it is in play as itself, and the sample swapped for both.
+    W32(r + 0x60, gun.in_parts ? t.sound : game::kMissionShot + uint32_t(&gun - g_guns));
     W32(r + 0x68, R32(r + 0x68) & ~game::kAimsThroughScope);  // the SG552's, which none of them has
     if (t.pause) W32(r + 0x40, t.pause);
     if (t.silenced) {  // no flash, light or noise, as the console's silenced weapons have it
@@ -891,11 +893,10 @@ uint32_t game::PcGunRecord(size_t gun) { return gun < kGuns ? g_guns[gun].record
 
 void game::SlowPcGunReload(uint32_t player) {
     constexpr uint32_t kHandState = 0xD0, kRecordReload = 0xA4;
-    constexpr int16_t kLoading = 6;
     uint32_t character = player ? R32(player + kPlayerCharacter) : 0;
     uint32_t controller = player ? R32(player + kPlayerController) : 0;
     uint32_t figure = controller ? R32(controller + kControllerHand) : 0;
-    if (!character || !figure || G<int16_t>(figure + kHandState) != kLoading) return;
+    if (!character || !figure || G<int16_t>(figure + kHandState) != kHandLoading) return;
     int record = G<int8_t>(character + kWeaponInHand);
     int gun = record > 0 ? PcGunAt(uint32_t(record)) : -1;
     if (gun < 0 || g_guns[gun].traits.reload == 0) return;
@@ -1289,10 +1290,16 @@ game::ShotAsLender::~ShotAsLender() {
     if (record) G<uint16_t>(record) = own;
 }
 
-int game::MissionGunInHand() {
-    uint32_t player = MissionGuns() ? R32(kPlayers) : 0, character = player ? R32(player + kPlayerCharacter) : 0;
-    int weapon = character ? G<int8_t>(character + kWeaponInHand) : 0;
-    return weapon > 0 ? PcGunAt(uint32_t(weapon)) : -1;
+game::HeldGun game::PcGunHeldBy(uint32_t object) {
+    constexpr uint32_t kHandState = 0xD0;  // word, in the first-person figure
+    for (uint32_t i = 0; object && i < 4; i++) {
+        if (R32(kPlayers + i * 4) != object) continue;
+        uint32_t character = R32(object + kPlayerCharacter), controller = R32(object + kPlayerController);
+        uint32_t figure = controller ? R32(controller + kControllerHand) : 0;
+        int weapon = character ? G<int8_t>(character + kWeaponInHand) : 0;
+        return {weapon > 0 ? PcGunAt(uint32_t(weapon)) : -1, figure ? G<int16_t>(figure + kHandState) : int16_t(0)};
+    }
+    return {};
 }
 
 void game::ShowPcGunRounds(X86Context& ctx, uint32_t panel, uint32_t player) {

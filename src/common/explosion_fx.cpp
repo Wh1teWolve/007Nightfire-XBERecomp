@@ -297,7 +297,7 @@ void fx::Step(float dt) {
     std::erase_if(g_marks, [](const Mark& m) { return g_clock - m.made > kMarkFull + kMarkFades; });
 }
 
-void fx::Burst(const float (&at)[3], float radius, const Room& room, bool scorch) {
+void fx::Burst(const float (&at)[3], float radius, const Room& room, bool scorch, float grow, float close) {
     V c{at[0], at[1], at[2]};
     if (!Finite(c) || !(radius > 0)) return;
     int id = g_next_burst;
@@ -305,16 +305,19 @@ void fx::Burst(const float (&at)[3], float radius, const Room& room, bool scorch
     g_bursts[size_t(id)] = {c, room};
     // the sizes Remastered gives one of this radius
     // (smaller: a grenade's, radius 8, as big as the game's own fire and no more)
-    float rm = std::clamp(radius, 1.0f, 12.0f), s = std::clamp(rm / 10, 0.35f, 1.4f);
-    Throw(c, kUpward, kFireColour, {kFire, 70 * s, 3.4f * s, 1.6f, 0.6f * s, 0.85f, 0.45f * s, 0.8f, 0.4f, 0.1f}, id);
-    Throw(c, kUpward, kSmokeColour, {kSmokePuff, 24 * s, 1.4f * s, 1.2f, 0.7f * s, 4.0f, 0.5f * s, 0.7f, 0.4f, 0.6f}, id);
-    Throw(c, kUpward, kSparkColour, {kSpark, 80 * s, 14.0f, 1.6f, 0.02f, 1.4f, 0.3f, 0.7f, 0.3f, 0}, id);
-    Throw(c, kUpward, kChipColour, {kChip, 36 * s, 9.0f, 1.0f, 0.028f * std::sqrt(s), 3.0f, 0.3f * s, 0.7f, 0.5f, 0}, id);
+    float g = std::clamp(grow, 0.25f, 4.0f), rm = std::clamp(radius, 1.0f, 12.0f), s = std::clamp(rm / 10, 0.35f, 1.4f) * g;
+    // close by, the fire and smoke a smaller, denser ball and the chips fewer, so they do not fill the eye's view; the
+    // sparks, thin streaks, all there. A bigger one's sparks (grow) a little thicker and faster, to be seen further off
+    float n = std::clamp(close, 0.1f, 1.0f), f = s * n, few = std::sqrt(n), g2 = std::sqrt(g);
+    Throw(c, kUpward, kFireColour, {kFire, 70 * s * few, 3.4f * f, 1.6f, 0.6f * f, 0.85f, 0.45f * f, 0.8f, 0.4f, 0.1f}, id);
+    Throw(c, kUpward, kSmokeColour, {kSmokePuff, 24 * s * few, 1.4f * f, 1.2f, 0.7f * f, 4.0f, 0.5f * f, 0.7f, 0.4f, 0.6f}, id);
+    Throw(c, kUpward, kSparkColour, {kSpark, 80 * s, 14.0f * g2, 1.6f, 0.02f * g2, 1.4f, 0.3f, 0.7f, 0.3f, 0}, id);
+    Throw(c, kUpward, kChipColour, {kChip, 36 * s * few, 9.0f, 1.0f, 0.028f * std::sqrt(s), 3.0f, 0.3f * s, 0.7f, 0.5f, 0}, id);
     // what lies on the floor near it: the dust it blows along, the mark it leaves
     float above = c.y - room.floor;
     if (room.floor_known && above > -0.3f && above < std::max(1.6f, 0.4f * rm)) {
         V floor{c.x, room.floor, c.z};
-        Ring(floor, s, id);
+        Ring(floor, f, id);  // low on the ground, as the fire close by
         if (scorch) {
             float r = std::clamp(0.2f * rm, 0.6f, 2.0f);
             std::erase_if(g_marks, [&](const Mark& m) { return Length(m.at - floor) < 0.3f * r; });  // over an old one

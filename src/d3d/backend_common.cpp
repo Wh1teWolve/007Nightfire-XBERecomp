@@ -724,6 +724,94 @@ bool RecipeHlsl(const uint8_t* recipe, size_t size, std::string& src, bool& vert
     return true;
 }
 
+namespace {
+
+// the PixelKey fields MakePixelKey copies from the definition, in one order for both
+constexpr size_t kCombinerWords = 8 * 4 + 6;
+void CombinersOfKey(const PixelKey& k, uint32_t (&w)[kCombinerWords]) {
+    for (int i = 0; i < 8; i++) w[i] = k.a_in[i], w[8 + i] = k.a_out[i], w[16 + i] = k.rgb_in[i], w[24 + i] = k.rgb_out[i];
+    w[32] = k.count, w[33] = k.final_abcd, w[34] = k.final_efg, w[35] = k.dot_mapping, w[36] = k.input_texture;
+    w[37] = k.compare_mode;
+}
+// D3DPIXELSHADERDEF dwords as MakePixelKey reads them
+void CombinersOfDef(const uint32_t* d, uint32_t (&w)[kCombinerWords]) {
+    for (int i = 0; i < 8; i++) w[i] = d[i], w[8 + i] = d[26 + i], w[16 + i] = d[34 + i], w[24 + i] = d[45 + i];
+    w[32] = d[53], w[33] = d[8], w[34] = d[9], w[35] = d[55], w[36] = d[56], w[37] = d[42];
+}
+void SetCombiners(PixelKey& k, const uint32_t (&w)[kCombinerWords]) {
+    for (int i = 0; i < 8; i++) k.a_in[i] = w[i], k.a_out[i] = w[8 + i], k.rgb_in[i] = w[16 + i], k.rgb_out[i] = w[24 + i];
+    k.count = w[32], k.final_abcd = w[33], k.final_efg = w[34], k.dot_mapping = w[35], k.input_texture = w[36];
+    k.compare_mode = w[37];
+}
+
+// a template: this, then the recipe without its program's words and with its combiners zeroed
+struct TemplateHead {
+    uint32_t kind;  // TemplateFrom
+    uint32_t pad;
+    uint64_t from;
+};
+
+}  // namespace
+
+uint64_t ProgramHash(const uint32_t* words, size_t count) { return Hash(words, count * 4, 0x50524F47); }
+
+uint64_t CombinersHash(const uint32_t* def) {
+    uint32_t w[kCombinerWords];
+    CombinersOfDef(def, w);
+    return Hash(w, sizeof(w), 0x434F4D42);
+}
+
+std::vector<uint8_t> RecipeTemplate(const uint8_t* recipe, size_t size, TemplateFrom& kind, uint64_t& from) {
+    RecipeHead h;
+    if (size < sizeof(h)) return {};
+    std::memcpy(&h, recipe, sizeof(h));
+    if (h.version != kRecipeVersion || size != sizeof(h) + size_t(h.words) * 4) return {};
+    kind = TemplateFrom::Nothing;
+    from = 0;
+    if (h.vertex && h.words) {
+        kind = TemplateFrom::Program;
+        from = ProgramHash(reinterpret_cast<const uint32_t*>(recipe + sizeof(h)), h.words);
+        h.words = 0;
+    } else if (!h.vertex && h.pk.programmable) {
+        uint32_t w[kCombinerWords];
+        CombinersOfKey(h.pk, w);
+        kind = TemplateFrom::Combiners;
+        from = Hash(w, sizeof(w), 0x434F4D42);
+        std::memset(w, 0, sizeof(w));
+        SetCombiners(h.pk, w);
+    }
+    TemplateHead t{uint32_t(kind), 0, from};
+    std::vector<uint8_t> out(sizeof(t) + sizeof(h));
+    std::memcpy(out.data(), &t, sizeof(t));
+    std::memcpy(out.data() + sizeof(t), &h, sizeof(h));
+    return out;
+}
+
+bool FillTemplate(const uint8_t* tmpl, size_t size, const std::vector<uint32_t>* program, const uint32_t* def,
+                  std::vector<uint8_t>& recipe) {
+    TemplateHead t;
+    RecipeHead h;
+    if (size != sizeof(t) + sizeof(h)) return false;
+    std::memcpy(&t, tmpl, sizeof(t));
+    std::memcpy(&h, tmpl + sizeof(t), sizeof(h));
+    if (h.version != kRecipeVersion) return false;
+    size_t words = 0;
+    if (TemplateFrom(t.kind) == TemplateFrom::Program) {
+        if (!program || program->empty()) return false;
+        words = program->size();
+        h.words = uint32_t(words);
+    } else if (TemplateFrom(t.kind) == TemplateFrom::Combiners) {
+        if (!def) return false;
+        uint32_t w[kCombinerWords];
+        CombinersOfDef(def, w);
+        SetCombiners(h.pk, w);
+    }
+    recipe.resize(sizeof(h) + words * 4);
+    std::memcpy(recipe.data(), &h, sizeof(h));
+    if (words) std::memcpy(recipe.data() + sizeof(h), program->data(), words * 4);
+    return true;
+}
+
 // A film's picture enlarged as 007 Nightfire Remastered does (third_party/nightfire_remastered/LICENSE), in the draw
 // itself: Lanczos 2 over 4x4 texels kept within the nearest 2x2's range, so hard edges don't ring, then contrast
 // adaptive sharpening as AMD's RCAS, each pixel pushed from its four neighbours as far as their range allows.
@@ -802,15 +890,18 @@ static std::string WideTargetShift(std::string s) {
     return s;
 }
 
-// a thing far off coming into view, d3d::FadeDraws: of each four by four pixels, the share in the fade, spread evenly
-std::string FadeHlsl(std::string s, uint32_t shown) {
+// a thing far off coming into view, d3d::FadeDraws: of each four by four pixels, the share in the fade (ext.w, from
+// FillDepthConstants), spread evenly. The share is a constant, not written into the shader: a car coming nearer goes
+// through all the steps in a second or two, and a shader for each step of each of its parts stopped the game a moment
+// each frame, a few seconds of slowdown at the start of Enemies Vanquished on a first play.
+std::string FadeHlsl(std::string s) {
     constexpr const char* kMain = "float4 main(VOut i, bool front : SV_IsFrontFace) : SV_Target {\n";
     size_t at = s.find(kMain);
     if (at == std::string::npos) return s;
     s.insert(at + std::strlen(kMain), "    {\n"
         "        static const uint kBayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};\n"
         "        uint2 p = uint2(i.pos.xy) & 3;\n"
-        "        if (kBayer[p.y * 4 + p.x] >= " + std::to_string(shown) + "u) discard;\n"
+        "        if (kBayer[p.y * 4 + p.x] >= uint(ext.w)) discard;\n"
         "    }\n");
     return s;
 }
@@ -870,6 +961,9 @@ std::string GlowPixelHlsl(std::string s, GlowKind kind, uint32_t soft) {
     return s;
 }
 
+// the explosions' glow keeps ext.w for its brightness
+static bool Fades(const DrawShaders& sh) { return sh.fade && sh.glow != GlowKind::Glow; }
+
 std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
     std::string src = WideTargetShift(PixelHlsl(pk));
     if (sh.film) src = FilmHlsl(std::move(src));
@@ -879,7 +973,7 @@ std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
     if (sh.lens) src = glass::LensPixelHlsl(std::move(src), sh.lens);
     if (sh.sky) src = sky::PixelHlsl(std::move(src), sh.sky);
     if (sh.lights) src = lights::PixelHlsl(std::move(src));
-    if (sh.fade) src = FadeHlsl(std::move(src), sh.fade);
+    if (Fades(sh)) src = FadeHlsl(std::move(src));
     src = ScenePixelHlsl(std::move(src), sh.output);
     if (sh.sky == sky::kTvStatic && sh.output != SceneOutput::None) src = tv::CoverHlsl(std::move(src));
     return sh.glow != GlowKind::None ? GlowPixelHlsl(std::move(src), sh.glow, sh.soft) : src;
@@ -888,7 +982,7 @@ std::string DrawPixelHlsl(const PixelKey& pk, const DrawShaders& sh) {
 uint64_t PixelShaderKey(const PixelKey& pk, const DrawShaders& sh) {
     return Hash(&pk, sizeof(pk)) ^ kSceneOutputSalt * uint64_t(sh.output) ^ (sh.film ? kFilmSalt : 0) ^
            kGoldSalt * sh.metal ^ (sh.glass ? kGlassSalt : 0) ^ sh.lens * kLensSalt ^
-           sh.paint * kPaintSalt ^ sh.sky * kSkySalt ^ (sh.lights ? kLightsSalt : 0) ^ sh.fade * kFadeSalt ^
+           sh.paint * kPaintSalt ^ sh.sky * kSkySalt ^ (sh.lights ? kLightsSalt : 0) ^ (Fades(sh) ? kFadeSalt : 0) ^
            kGlowSalt * (uint64_t(sh.glow) + 4 * uint64_t(sh.soft));
 }
 
@@ -1111,7 +1205,7 @@ void FillCombinerConstants(const State& s, DrawConstants& c) {
 // ReversedClip's ext: x the w buffer's scale (0 for a z buffer), y its far w, z the polygon offset in units of the
 // clip w for a w buffer, of depth for a z buffer
 void FillDepthConstants(const State& s, const DrawShaders& sh, const PsoKey& k, DrawConstants& c) {
-    c.ext[3] = sh.glow == GlowKind::Glow ? GlowBrightness() : 0;  // GlowPixelHlsl
+    c.ext[3] = sh.glow == GlowKind::Glow ? GlowBrightness() : float(sh.fade);  // GlowPixelHlsl, else FadeHlsl
     bool offset = OffsetsPolygons(s, Topology(k.topo));
     float units = offset ? Bits(SimpleState(s, kMDepthOffset)) : 0;
     if (s.rs[kRsZEnable] != kZUseW) {

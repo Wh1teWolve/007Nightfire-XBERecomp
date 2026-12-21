@@ -41,6 +41,7 @@
 #include "gpu/fsr.h"
 #include "gpu/texturedumper.h"
 #include "d3d/backend_common.h"
+#include "d3d/ahead.h"
 #include "d3d/shader_store.h"
 #include "d3d/sharp_art.h"
 #include "d3d/occlusion.h"
@@ -289,6 +290,13 @@ struct Program {
     ComPtr<ID3D11InputLayout> layout;
 };
 
+// what a Program is made for: the key's shaders, vertex layout and points
+uint64_t ProgramKey(const PsoKey& k) {
+    bool points = k.topo == uint32_t(Topology::Points);
+    uint64_t shaders[3] = {k.vs, k.ps, points ? 1 + uint64_t(k.sprite) : 0};
+    return Hash(k.elements, sizeof(k.elements), Hash(shaders, sizeof(shaders), k.regs));
+}
+
 // the blend, depth stencil and rasterizer fields of a key, blend to zslope, whether it draws points and its targets
 uint64_t StateHash(const PsoKey& k) {
     size_t bytes = offsetof(PsoKey, rtfmt) - offsetof(PsoKey, blend);
@@ -397,6 +405,7 @@ private:
     void CaptureTextures(const State& s, const DrawTextures& stages);
     void BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k, uint32_t surface);
     const Program* EnsureProgram(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
+    Program MakeProgramAhead(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
     const States& EnsureStates(const PsoKey& k);
     void ApplyStates(const State& s, const PsoKey& k, uint32_t surface);
     void UploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages,
@@ -602,6 +611,11 @@ private:
     std::unordered_map<uint64_t, ComPtr<ID3D11PixelShader>> ps_;
     ComPtr<ID3D11GeometryShader> point_gs_[2];  // PointHlsl, SpriteHlsl
     std::unordered_map<uint64_t, Program> programs_;  // by shaders, vertex layout and points
+    // the programs of the runs before and of the starter set, Direct3D 12's keys too, and their shaders while made
+    Ahead<Program> ahead_;
+    std::mutex ahead_lock_;
+    std::unordered_map<uint64_t, ComPtr<ID3D11VertexShader>> ahead_vs_;
+    std::unordered_map<uint64_t, ComPtr<ID3D11PixelShader>> ahead_ps_;
     std::unordered_map<uint64_t, States> states_;     // by StateHash
     std::unordered_map<uint64_t, Samplers> samplers_;
 
@@ -738,6 +752,8 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
     CreateBackBufferView();
     CreateBuffers();
     CreatePassStates();
+    ahead_.Start({store::Pipes::D3D11, store::Pipes::D3D12}, store::Code::Dxbc, store::Renewing::Pipelines11, ProgramKey,
+                 [this](const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) { return MakeProgramAhead(k, vs, ps); }, "d3d11");
     store::Warm(false);  // the effects' shaders, on their own thread
     ui::Prepare();  // before the backend takes the font atlas
     ready_ = ImGui_ImplDX11_Init(dev_.Get(), ctx_.Get());
@@ -748,6 +764,7 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
 
 // another renderer may take the window next: the swap chain goes before the context lets go of it
 D3D11Backend::~D3D11Backend() {
+    ahead_.Stop();
     if (ready_) {
         std::lock_guard lock(app::UiLock());
         ImGui_ImplDX11_Shutdown();
@@ -949,7 +966,7 @@ ID3DBlob* D3D11Backend::Compile(const std::string& src, const char* entry, const
     hash = Hash(src.data(), src.size(), entry_seed);
     auto it = blobs_.find(hash);
     if (it != blobs_.end()) return it->second.Get();
-    ComPtr<ID3DBlob> code = store::Find(store::Code::Dxbc, hash);
+    ComPtr<ID3DBlob> code = store::FindOrWait(store::Code::Dxbc, hash);
     if (code) {
         blobs_[hash] = code;
         return code.Get();
@@ -1728,14 +1745,63 @@ void D3D11Backend::BuildPipelineKey(const State& s, const Assembled& a, uint64_t
     KeyRasterizer(s, a, k);
 }
 
+// any thread: a program's shaders and input layout, its points' shader left to EnsureProgram
+Program D3D11Backend::MakeProgramAhead(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) {
+    Program p;
+    ComPtr<ID3D11VertexShader> v;
+    ComPtr<ID3D11PixelShader> f;
+    {
+        std::lock_guard l(ahead_lock_);
+        auto a = ahead_vs_.find(k.vs);
+        if (a != ahead_vs_.end()) v = a->second;
+        auto b = ahead_ps_.find(k.ps);
+        if (b != ahead_ps_.end()) f = b->second;
+    }
+    if (!v && FAILED(dev_->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &v))) return p;
+    if (!f && FAILED(dev_->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &f))) return p;
+    {
+        std::lock_guard l(ahead_lock_);
+        ahead_vs_.try_emplace(k.vs, v);
+        ahead_ps_.try_emplace(k.ps, f);
+    }
+    D3D11_INPUT_ELEMENT_DESC el[16];
+    UINT n = 0;
+    for (uint32_t r = 0; r < 16; r++) {
+        if (!((k.regs >> r) & 1)) continue;
+        uint32_t e = k.elements[r];
+        el[n++] = {"ATTR", r, DXGI_FORMAT(e & 0xFF), (e >> 8) & 0xFF, e >> 16, D3D11_INPUT_PER_VERTEX_DATA, 0};
+    }
+    if (n && FAILED(dev_->CreateInputLayout(el, n, vs->GetBufferPointer(), vs->GetBufferSize(), &p.layout))) return p;
+    p.vs = v;
+    p.ps = f;
+    return p;
+}
+
 // the program for the key's shaders, vertex layout and points, made once
 const Program* D3D11Backend::EnsureProgram(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) {
     bool points = k.topo == uint32_t(Topology::Points);
-    uint64_t shaders[3] = {k.vs, k.ps, points ? 1 + uint64_t(k.sprite) : 0};
-    uint64_t key = Hash(k.elements, sizeof(k.elements), Hash(shaders, sizeof(shaders), k.regs));
+    uint64_t key = ProgramKey(k);
     auto it = programs_.find(key);
     if (it != programs_.end()) return &it->second;
+    PerfScope perf_pso{g_perf.pso};
+    Program made = ahead_.Take(key);
+    if (made.vs && made.ps) {
+        Program& p = programs_[key];
+        p = std::move(made);
+        if (points) {
+            ComPtr<ID3D11GeometryShader>& gs = point_gs_[k.sprite];
+            if (!gs) {
+                uint64_t h;
+                std::string src = k.sprite ? SpriteHlsl() : PointHlsl();
+                ID3DBlob* code = Compile(src, "main", "gs_5_0", h);
+                if (code) dev_->CreateGeometryShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &gs);
+            }
+            p.gs = gs;
+        }
+        return &p;
+    }
     g_perf.psos++;
+    store::KeepPipeline(store::Pipes::D3D11, k);
     Program& p = programs_[key];
     ComPtr<ID3D11VertexShader>& v = vs_[k.vs];
     if (!v) dev_->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &v);

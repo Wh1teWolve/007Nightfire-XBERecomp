@@ -104,6 +104,12 @@ endforeach()
 # the multiplayer knife (src/game/knife.cpp): M9 Bayonet by Michael Karel, CC BY 4.0
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/m9_knife/knife.pcg ${CMAKE_BINARY_DIR}/models/knife.pcg COPYONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/m9_knife/README.txt ${CMAKE_BINARY_DIR}/models/knife-licence.txt COPYONLY)
+# the starter shaders (src/d3d/shader_store.h): pipeline keys and templates from the seed tour, tools/shader_seed.py
+file(GLOB SHADER_SEEDS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaderseed/*.seed)
+foreach(file ${SHADER_SEEDS})
+    get_filename_component(name ${file} NAME)
+    configure_file(${file} ${CMAKE_BINARY_DIR}/shaderseed/${name} COPYONLY)
+endforeach()
 
 # partitions as xbe_symbols wrote them into config/game.toml
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/game.toml)

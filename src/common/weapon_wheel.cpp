@@ -312,8 +312,8 @@ int IconFor(const Item& item) {
     if (Has(n, {"launcher", "rocket", "at-420", "sentinel", "at-600", "scorpion", "missile"})) return kLauncher;
     if (Has(n, {"shotgun", "frinesi", "auto 12", "automatik 12", "spas"})) return kShotgun;
     if (Has(n, {"commando", "sg5", "sg 552", "bullpup"})) return kBullpup;
-    if (Has(n, {"storm", "sturm", "m32", "uzi", "mac"})) return kUzi;
-    if (Has(n, {"m9k", "smg", "mp5", "mp9"})) return silenced ? kSmgSilenced : kSmg;
+    if (Has(n, {"storm", "sturm", "m32", "ruger", "uzi", "mac"})) return kUzi;  // Ruger MP9: the Storm M32 by its PC name
+    if (Has(n, {"m9k", "smg", "mp5"})) return silenced ? kSmgSilenced : kSmg;
     if (Has(n, {"famas"})) return kFamas;
     if (Has(n, {"rifle", "assault", "carbine"})) return kRifle;
     if (Has(n, {"p2k", "p99"})) return silenced ? kP99Silenced : kP99;

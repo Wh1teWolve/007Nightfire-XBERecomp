@@ -158,6 +158,18 @@ float3 Caustics(float2 px, float3 c, float3 col) {
     return col + (col * 0.5 + float3(0.015, 0.035, 0.035)) * web * near * 0.4;
 }
 
+// the view's mean colour over a patch about at (both in shares of the view), the same for every pixel: a grid of
+// 2x2 to 4x4 pixels of it by quality, so that what passes one of them as the view turns moves it only a little
+float3 Around(float2 at, float2 half_size, int quality) {
+    int n = quality == kLow ? 2 : quality == kMedium ? 3 : 4;
+    float3 sum = 0;
+    for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) {
+        float2 off = (float2(i, j) + 0.5) / n * 2 - 1;
+        sum += SceneAt(vp.xy + vp.zw * (at + off * half_size));
+    }
+    return sum / (n * n);
+}
+
 // waves, the ground under it bent and darkened with depth, the room's reflection, the lamps' glints and foam
 float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
     float2 q = World(c).xz;
@@ -189,9 +201,10 @@ float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
     float4 below = under.Load(int3(Within(bent), 0));
     if (KindAt(Within(bent)) != kWater || ViewOf(bent, below.a).z < c.z) below = under.Load(int3(Within(px), 0));
     float path = min(depth / max(facing, 0.2), 12);
-    float2 mid = vp.xy + vp.zw * 0.5;
-    float3 room = (SceneAt(mid - vp.zw * float2(0, 0.3)) + SceneAt(mid - vp.zw * float2(0.25, 0.15)) +
-                   SceneAt(mid + vp.zw * float2(0.25, -0.15))) * 0.23 + col * 0.3;
+    // the light the water lies in and the sky it mirrors where the mirror finds nothing: the view's colour about the
+    // same places as before, each an average over a patch, not one pixel, which flickered as the view turned
+    float3 room = (Around(float2(0.5, 0.2), float2(0.12, 0.07), quality) + Around(float2(0.25, 0.35), float2(0.12, 0.07), quality) +
+                   Around(float2(0.75, 0.35), float2(0.12, 0.07), quality)) * 0.23 + col * 0.3;
     float around = Luma(room);
     // half its own colour, half that of the light it lies in
     float3 tint = lerp(float3(0.035, 0.15, 0.17), room / max(around, 0.01) * 0.13, 0.5);
@@ -202,8 +215,8 @@ float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
 
     float3 r = reflect(v, n), hit;
     float met = March(c, r, px, quality, 40, hit);
-    float3 sky = (SceneAt(vp.xy + vp.zw * float2(0.5, 0.08)) + SceneAt(vp.xy + vp.zw * float2(0.2, 0.15)) +
-                  SceneAt(vp.xy + vp.zw * float2(0.8, 0.15))) * 0.2 + deep * 0.5;
+    float3 sky = (Around(float2(0.5, 0.08), float2(0.12, 0.06), quality) + Around(float2(0.2, 0.15), float2(0.12, 0.06), quality) +
+                  Around(float2(0.8, 0.15), float2(0.12, 0.06), quality)) * 0.2 + deep * 0.5;
     float fresnel = saturate(0.1 + 0.9 * pow(1 - saturate(dot(-v, n)), 3));
     float3 sum = lerp(body, lerp(sky, hit, met), fresnel * lerp(0.7, 1, met));
     sum += Glints(c, n, up) * (0.4 + 0.6 * fresnel);

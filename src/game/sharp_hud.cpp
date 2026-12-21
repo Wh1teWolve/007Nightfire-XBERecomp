@@ -32,6 +32,7 @@
 #include "game/blood_texture.h"
 #include "game/camera_frame.h"
 #include "game/ammo_rounds.h"
+#include "game/breath_bar.h"
 #include "game/energy_bar.h"
 #include "game/flight_view.h"
 #include "game/level_start.h"
@@ -302,10 +303,15 @@ float InBox(float x, float y, float x0, float y0, float x1, float y1, float roun
     return round - std::hypot(std::max(dx, 0.0f), std::max(dy, 0.0f)) - std::min(std::max(dx, dy), 0.0f);
 }
 
-// two parts under each other, each with a colour of its own: the dark behind and the full pieces
+// two parts under each other, each with a colour of its own: the dark behind and the full pieces. Only as large as
+// they are: a square round them was 1024 texels on a side at 200% render resolution.
 Picture DrawBar(const BarShape& s) {
     constexpr float kDark = 0.45f, kSoft = 0.16f, kFull = 0.95f;
-    Picture p = Blank(uint32_t(std::max(s.w, 2 * s.h)));
+    Picture p;
+    p.width = std::bit_ceil(uint32_t(std::max(s.w, 1)));
+    p.height = std::bit_ceil(uint32_t(std::max(2 * s.h, 1)));
+    p.alpha.assign(size_t(p.width) * p.height, 0);
+    p.grey.assign(size_t(p.width) * p.height, 255);
     int step = s.piece + s.gap;
     for (int y = 0; y < s.h; y++) {
         // the gap between the bars is halved between them
@@ -436,8 +442,10 @@ Picture WithStroke(const Picture& from, uint32_t w, uint32_t h, bool square) {
 // textures made, by what they show; a size's oldest is drawn over once there are many of it
 struct Made {
     uint32_t texture = 0;
-    uint32_t side = 0;  // of the texture
+    uint32_t side = 0;  // of the texture: across, and down where high is 0 (square)
     uint64_t used = 0;
+    uint32_t high = 0;
+    uint32_t Down() const { return high ? high : side; }
 };
 using Key = std::tuple<int, int, int, int, bool>;
 std::map<Key, Made> g_made;
@@ -447,17 +455,20 @@ template <class Draw>
 Made* Find(const Key& key, Draw draw) {
     constexpr int kOfOneSize = 24;
     constexpr auto kRetry = std::chrono::seconds(1);  // after no room for a texture
-    static std::optional<std::chrono::steady_clock::time_point> failed_at;
+    // by picture: one that found no room is tried again a moment later, and the others are drawn meanwhile (a failure
+    // used to hold every one back, the health bar among them)
+    static std::map<Key, std::chrono::steady_clock::time_point> failed_at;
     auto it = g_made.find(key);
     if (it == g_made.end()) {
-        if (failed_at && std::chrono::steady_clock::now() - *failed_at < kRetry) return nullptr;
+        auto failed = failed_at.find(key);
+        if (failed != failed_at.end() && std::chrono::steady_clock::now() - failed->second < kRetry) return nullptr;
         Picture picture = draw();
         if (!picture.width) return nullptr;
-        Made made{0, picture.width, 0};
+        Made made{0, picture.width, 0, picture.height == picture.width ? 0 : picture.height};
         auto oldest = g_made.end();
         int alike = 0;
         for (auto i = g_made.begin(); i != g_made.end(); ++i) {
-            if (i->second.side != made.side || !i->second.texture) continue;
+            if (i->second.side != made.side || i->second.Down() != made.Down() || !i->second.texture) continue;
             alike++;
             if (oldest == g_made.end() || i->second.used < oldest->second.used) oldest = i;
         }
@@ -469,11 +480,11 @@ Made* Find(const Key& key, Draw draw) {
             made.texture = game::MakeGreyTexture(std::move(picture));
         }
         // no room: none kept, so it is tried again a moment later rather than never
-        failed_at.reset();
         if (!made.texture) {
-            failed_at = std::chrono::steady_clock::now();
+            failed_at[key] = std::chrono::steady_clock::now();
             return nullptr;
         }
+        failed_at.erase(key);
         it = g_made.emplace(key, made).first;
     }
     it->second.used = ++g_uses;
@@ -537,10 +548,10 @@ Pixels Below(Pixels p, float top) {
 constexpr float kQueueShift = 0.03125f;  // what the sprite queue takes from positions (0xE6030)
 
 void Queue(X86Context& ctx, const Pixels& p, const Screen& screen, float texture_side, uint32_t item,
-           uint32_t colour) {
+           uint32_t colour, float texture_high = 0) {
     // the queue divides by the size of the game's texture
     float su = float(G<uint16_t>(item + kItemTextureW)) / texture_side;
-    float sv = float(G<uint16_t>(item + kItemTextureH)) / texture_side;
+    float sv = float(G<uint16_t>(item + kItemTextureH)) / (texture_high > 0 ? texture_high : texture_side);
     float across = kFrameWidth / screen.w, down = kFrameHeight / screen.h;
     float values[8] = {p.x * across + kQueueShift,
                        p.y * down + kQueueShift,
@@ -1094,7 +1105,7 @@ bool DrawModernBar(X86Context& ctx, const game::SharpSprite& s) {
     auto part = [&](int which, int y, int w, int h, uint32_t colour) {
         Pixels p{left, top + float(y), float(w), float(h)};
         p.from_y = float(which * shape.h + y);
-        Queue(ctx, p, screen, float(made->side), s.item, colour);
+        Queue(ctx, p, screen, float(made->side), s.item, colour, float(made->Down()));
     };
     auto bar = [&](float level, int y, int h, uint32_t colour) {
         if (!(level > 0)) return;
@@ -1219,6 +1230,8 @@ bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
         case Sharp::SuitHud: return DrawSuitHud(ctx, sprite);
         case Sharp::EnergyBar: return DrawEnergyBar(ctx, sprite);
         case Sharp::AmmoRounds: return DrawAmmoRounds(ctx, sprite);
+        case Sharp::BreathBar: return DrawBreathBar(ctx, sprite);
+        case Sharp::BreathHand: return PlaceBreathHand(sprite);
         case Sharp::Hidden: return true;
         default: return DrawBarSprite(ctx, what, sprite);
     }

@@ -24,4 +24,9 @@ bool AnimateWonRewards(X86Context& ctx);  // and the rows of the Rewards page af
 int PointAtDossier(uint32_t page, int x, int y);
 void DossierPointerGone();
 
+// Two of the game's medal rewards have another's picture in its table (0x17F478): Island Infiltration's platinum Bond
+// Tux has plain Bond's, Countdown's silver Explosive Scenery the laser watch of its gold. Put right in the table, for
+// the game's pages and ours alike; each level start (level_start.cpp), as nothing else writes there
+void FixRewardPictures();
+
 }  // namespace game

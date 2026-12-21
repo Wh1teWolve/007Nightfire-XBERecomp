@@ -16,6 +16,7 @@
 #include "game/spectate.h"
 #include "game/ammo_rounds.h"
 #include "game/bones.h"
+#include "game/breath_bar.h"
 #include "game/damage_marker.h"
 #include "game/dossier.h"
 #include "game/energy_bar.h"
@@ -863,6 +864,7 @@ X86_FUNC(sub_000CEC90) {
 // what goes over a player's view or over the HUD once a layer's own items are drawn
 static void EndLayer(X86Context& ctx, uint32_t index, uint32_t view, uint32_t items, uint32_t first, uint32_t end) {
     game::DrawUnderwater(ctx, index);
+    game::MarkBreathBar(index);
     game::DrawDamageMarker(ctx, index);
     if (index != kHudView) return;
     for (const game::WheelRim& rim : game::WheelRims()) {

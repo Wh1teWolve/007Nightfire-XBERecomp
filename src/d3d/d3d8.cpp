@@ -26,6 +26,7 @@
 #include "core/diag.h"
 #include "d3d/d3d8.h"
 #include "d3d/occlusion.h"
+#include "d3d/shader_store.h"
 #include "d3d/simple_dirty.h"
 #include "d3d/visibility.h"
 #include "d3d/wide_box.h"
@@ -1007,6 +1008,7 @@ HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
         vs->program_type = hdr & 0xFFFF;
         uint32_t n = hdr >> 16;
         for (uint32_t i = 0; i < n * 4; i++) vs->program.push_back(R32(func + 4 + i * 4));
+        gpu::store::SeenProgram(vs->program);  // its starter shaders compile while the level loads
     }
     gpu::ParseDeclaration(*vs);
     uint32_t rec = mem::AllocSystem(16, 16);
@@ -1178,7 +1180,10 @@ std::shared_ptr<gpu::VertexShader> SelectedShader(uint32_t handle, uint32_t slot
     key = gpu::Hash(vs.inputs.data(), sizeof(vs.inputs), key);
     key = gpu::Hash(vs.stream_stride.data(), sizeof(vs.stream_stride), key);
     auto& kept = g_selected[key];
-    if (!kept) kept = std::make_shared<gpu::VertexShader>(std::move(vs));
+    if (!kept) {
+        gpu::store::SeenProgram(vs.program);
+        kept = std::make_shared<gpu::VertexShader>(std::move(vs));
+    }
     return kept;
 }
 }  // namespace
@@ -1192,6 +1197,7 @@ HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
         return 0;
     }
     StoreProgram(a[1], it->second->program);
+    gpu::store::SeenProgram(ProgramAt(a[1]));
     return 0;
 }
 
@@ -1199,6 +1205,7 @@ HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
 HLE_STDCALL(D3DDevice_LoadVertexShaderProgram, 2) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     StoreProgram(a[1], FunctionWords(a[0]));
+    if (a[1] < kProgramSlots) gpu::store::SeenProgram(ProgramAt(a[1]));
     return 0;
 }
 
@@ -1226,6 +1233,7 @@ HLE_STDCALL(D3DDevice_CreatePixelShader, 2) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     auto ps = std::make_shared<gpu::PixelShader>();
     std::memcpy(ps->def, HostPtr(a[0]), sizeof(ps->def));
+    gpu::store::SeenCombiners(ps->def);
     uint32_t rec = mem::AllocSystem(16, 16);
     ps->handle = rec;
     g_ps[rec] = ps;
@@ -1255,6 +1263,7 @@ HLE_STDCALL(D3DDevice_SetPixelShader, 1) {
             ps = std::make_shared<gpu::PixelShader>();
             ps->handle = a[0];
             std::memcpy(ps->def, def, sizeof(ps->def));
+            gpu::store::SeenCombiners(ps->def);
         }
         g_state.ps = ps;
     } else {

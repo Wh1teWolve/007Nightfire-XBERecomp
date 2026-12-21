@@ -1,6 +1,18 @@
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <string>
+
 #include "common/achievements.h"
 #include "common/guest_call.h"
 #include "common/options.h"
+#include "common/seed_tour.h"
+#include "core/log.h"
 #include "common/photo_mode.h"
 #include "xdk/hle.h"
 
@@ -49,8 +61,34 @@ bool DrivingKeepAmmo(X86Context& ctx, uint8_t*) {
     return game::kDebug && game::Opt().infinite_ammo && ctx.edi == R32(kPlayerWeapons);
 }
 
+// XBE_SEED_TOUR's level (seed_tour.h) played its time with the keys it names, then back to default.xbe for the next
+static void TourFrame(X86Context& ctx) {
+    static ULONGLONG arrived = 0;
+    static bool left = false;
+    uint32_t player = R32(kPlayer);
+    const tour::Step* step = tour::Current();
+    if (!step) tour::Done();
+    if (!player || left) return;
+    ULONGLONG now = GetTickCount64();
+    if (!arrived) {
+        arrived = now;
+        LOGR("tour: in %08X for %.0f s", step->level, double(step->seconds));
+    }
+    double t = double(now - arrived) / 1000.0;
+    const std::string& keys = step->keys;
+    tour::Hold(VK_LBUTTON, keys.find('f') != std::string::npos && t > 2 && int(t * 2) % 3 == 0);
+    tour::Hold('W', keys.find('w') != std::string::npos && t > 1);
+    if (t < double(step->seconds)) return;
+    LOGR("tour: leaving %08X", step->level);
+    tour::Next();
+    left = true;
+    kernel::W32(kResult, kFailed);
+    game::CallThis(ctx, kReturn, kLaunchData, {kDefaultXbe});
+}
+
 // at 0x5BA80, the main loop's frame
 void DrivingDebugFrame(X86Context& ctx, uint8_t*) {
+    if (tour::On()) TourFrame(ctx);
     if (!game::kDebug || !game::Opt().debug_level) return;
     kernel::W32(kResult, kFailed);
     game::CallThis(ctx, kReturn, kLaunchData, {kDefaultXbe});

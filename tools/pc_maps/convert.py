@@ -35,7 +35,7 @@ BARREL_PROPS = (0, 0, 7, 0, 0, 300, 0)
 TURNS, SLIDES = (0, 0, 0, 0, 1, 285, 284, 65535, 1, 2, 0, 0), (2, 0, 0, 0, 1, 23, 24, 65535, 1, 2, 0, 0)
 # Goes up with every change to what the maps are made as. The setup makes the PC version's maps again when it does
 # (tools/setup/setup.py), custom.py the player's own (as the game asks, src/game/pc_maps.cpp)
-MADE_AS = 8
+MADE_AS = 9
 # The PC version's grapple points are on the wall or ceiling they hang from, where the game's look at them and its grapple
 # shots meet the wall first: each stands this far out from it, along the way it faces
 HOOK_OUT = 0.5
@@ -203,6 +203,23 @@ def door_way(e, size):
         return TURNS, None, np.radians(float(e.get("distance", 90)))
     way = np.array([np.cos(a), np.sin(a), 0])
     return SLIDES, turn(way), (abs(way) @ size - float(e.get("lip", 8))) * pcbsp.UNIT
+
+
+def one_way(e):
+    """The way a PC door that opens one way only (16) turns: 1 as its distance goes, anticlockwise from above, -1 back (2);
+    0 for one that opens away from whoever opens it."""
+    return 0 if e["classname"] != "func_door_rotating" or not door_flags(e) & 16 else -1 if door_flags(e) & 2 else 1
+
+
+def turns(base, yaw, wide, x, one):
+    """A hinged door's keys: open, shut, open. The game turns it to the end of its track that is away from whoever opens it
+    (0x2F1F0), and sends those of its group the same way along theirs (0x2F7E0): each door's last key turns it to the same
+    side of its doorway, +x or +z, so both leaves of a double door open away together. At its last key the free edge has
+    gone toward y cross x; a one-way door opens the PC's way at both."""
+    if one:
+        return [(base, yaw + one * wide), (base, yaw), (base, yaw + one * wide)]
+    side = 1 if np.cross([0, 1, 0], x).sum() > 0 else -1
+    return [(base, yaw + way * side * wide) for way in (-1, 0, 1)]
 
 
 def made_picture(pics, name, rgb):
@@ -438,14 +455,15 @@ def grapple_facing(lv, e):
 
 def grapple_turn(f):
     """A grapple point's turn, as the Xbox version's levels have it: (the turn as angles, its quaternion's rest), which
-    takes up to f. Their quaternion turns the other way to their angles: a point on a wall facing -z has the angles
-    (pi/2, 0, 0)."""
-    f = np.asarray(f, float)
-    axis = np.array([f[2], 0.0, -f[0]])
-    half = np.arccos(np.clip(f[1], -1, 1)) / 2
+    takes the model's +y, the plate it hangs by (its loop is at -y), to the wall or ceiling, against f. Their quaternion
+    turns the other way to their angles: a point on a wall facing -z has the angles (pi/2, 0, 0), one under a ceiling
+    none (Phoenix Base's points; the plate's side is the model's wide end)."""
+    to = -np.asarray(f, float)
+    axis = np.array([to[2], 0.0, -to[0]])
+    angle = np.arccos(np.clip(to[1], -1, 1))
     axis = axis / np.linalg.norm(axis) if np.linalg.norm(axis) > 1e-6 else np.array([1.0, 0, 0])
-    q = (*(axis * np.sin(half)), np.cos(half))
-    return tuple(-axis * half * 2), struct.pack("<7f", *q, 1, 1, 1)
+    q = (*(-axis * np.sin(angle / 2)), np.cos(angle / 2))
+    return tuple(axis * angle), struct.pack("<7f", *q, 1, 1, 1)
 
 
 def room_to(p, way, solid):
@@ -742,7 +760,7 @@ def convert(bsp, routes, textures, donor, out, more=None):
             props[9] |= NEAR_BOT if door_flags(e) & 256 else NEAR
             if door_flags(e) & 1:
                 props[9] |= OPEN
-            doors[f"door{m}"] = (props, slides, wide, to_xbox(np.array([lv.models[m][:3], lv.models[m][3:6]]) + origin(e)), to_xbox(origin(e)))
+            doors[f"door{m}"] = (props, slides, wide, to_xbox(np.array([lv.models[m][:3], lv.models[m][3:6]]) + origin(e)), to_xbox(origin(e)), one_way(e))
             jobs.append((f"door{m}", DOOR, origin(e), ids, 255, True))
         elif any(glassy(lv.faces[i]) for i in ids):
             breaks = what == "func_breakable"
@@ -1163,7 +1181,7 @@ def convert(bsp, routes, textures, donor, out, more=None):
             place = pools[np.argmin(np.linalg.norm(pools.mean(1) - pools.mean((0, 1)), axis=1))].mean(0) * [1, 0, 1] if kind == WATER else np.zeros(3)
             add(hard + piece(name, kind, t, place) + xb.bounds(name, flag, pos[np.unique(t[:, 1:4])] - place), kind, place,
                 props=(2, 0, 0) if kind == GLASS else (2 * SKY_ORDER.index(name), 0, 0, 0, int(name != "skydome")) if kind == SKY else ())
-    for name, (props, slides, wide, lo_hi, hinge) in doors.items():
+    for name, (props, slides, wide, lo_hi, hinge, one) in doors.items():
         # its own axes: x from the hinge along it, or the way it slides, y up
         lo, hi = lo_hi.min(0), lo_hi.max(0)
         along = (lo + hi) / 2 - hinge if slides is None else slides
@@ -1178,7 +1196,7 @@ def convert(bsp, routes, textures, donor, out, more=None):
         groups = [(donor_tex + k, flags[k], at[t[:, 0] == k].tolist()) for k in sorted(np.unique(t[:, 0]), key=lambda k: flags[k])]
         walls, walls_n = wound((np.array(walls) - base) @ to_own.T, np.array(walls_n) @ to_own.T)
         add(xb.collision(walls, walls_n, walls_of_door) + xb.mesh(name, DOOR, own, nrm[used] @ to_own.T, col[used], uvs[used], groups) + xb.bounds(name, 0, own),
-            DOOR, base, yaw, props, [(base, yaw + way * wide) for way in (-1, 0, 1)] if slides is None else [(base, yaw), (base + slides * wide, yaw)])
+            DOOR, base, yaw, props, turns(base, yaw, wide, x, one) if slides is None else [(base, yaw), (base + slides * wide, yaw)])
     for k in range(len(barrels)):  # each its own thing, standing on the middle of its bottom
         name = f"barrel{k}"
         t, (walls, walls_n, walls_of_barrel) = tris[part_of == name], solids[name]

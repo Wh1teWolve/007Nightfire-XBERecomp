@@ -49,6 +49,7 @@
 #include "gpu/texturedumper.h"
 #include "gpu/vertex.h"
 #include "d3d/backend_common.h"
+#include "d3d/ahead.h"
 #include "d3d/shader_store.h"
 #include "d3d/sharp_art.h"
 #include "d3d/occlusion.h"
@@ -227,82 +228,6 @@ struct DrawBinds {
     D3D12_GPU_VIRTUAL_ADDRESS dc = 0;
     uint32_t views = UINT32_MAX;  // root descriptor table slots
     uint32_t samplers = UINT32_MAX;
-};
-
-// The pipelines of the runs before, made again on threads while the game starts. A draw that needs one sooner makes it
-// itself, or waits for the thread that is making it.
-class PipelinesAhead {
-public:
-    using Make = std::function<ComPtr<ID3D12PipelineState>(const PsoKey&, ID3DBlob* vs, ID3DBlob* ps)>;
-    ~PipelinesAhead() { Stop(); }
-
-    void Start(Make make) {
-        make_ = std::move(make);
-        // after an update, its draw shaders' hashes as this build makes them
-        store::Renew(store::Code::Dxbc, store::Renewing::Pipelines);
-        std::vector<PsoKey> keys = store::Pipelines();
-        for (PsoKey& k : keys) {
-            uint64_t vs = store::Renewed(store::Code::Dxbc, k.vs), ps = store::Renewed(store::Code::Dxbc, k.ps);
-            if (vs == k.vs && ps == k.ps) continue;
-            k.vs = vs, k.ps = ps;
-            store::KeepPipeline(k);
-        }
-        store::MarkRenewed(store::Code::Dxbc, store::Renewing::Pipelines);
-        slots_ = std::vector<Slot>(keys.size());
-        for (size_t i = 0; i < keys.size(); i++) {
-            slots_[i].key = keys[i];
-            by_key_.emplace(Hash(&keys[i], sizeof(PsoKey)), &slots_[i]);
-        }
-        size_t count = std::min<size_t>(std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u), keys.size());
-        for (size_t i = 0; i < count; i++) threads_.emplace_back([this] { Run(); });
-    }
-    void Stop() {
-        stop_ = true;
-        for (std::thread& t : threads_) t.join();
-        threads_.clear();
-    }
-    // null: the caller makes it
-    ComPtr<ID3D12PipelineState> Take(uint64_t key) {
-        auto it = by_key_.find(key);
-        if (it == by_key_.end()) return nullptr;
-        Slot& s = *it->second;
-        uint32_t state = kWaiting;
-        if (s.state.compare_exchange_strong(state, kMade)) return nullptr;
-        if (state == kMaking) s.state.wait(kMaking);
-        return std::move(s.pso);
-    }
-
-private:
-    static constexpr uint32_t kWaiting = 0, kMaking = 1, kMade = 2;
-    struct Slot {
-        PsoKey key;
-        std::atomic<uint32_t> state = kWaiting;
-        ComPtr<ID3D12PipelineState> pso;
-    };
-
-    void Run() {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        auto start = PerfClock::now();
-        for (size_t i = next_++; i < slots_.size() && !stop_; i = next_++) {
-            Slot& s = slots_[i];
-            uint32_t state = kWaiting;
-            if (!s.state.compare_exchange_strong(state, kMaking)) continue;
-            ComPtr<ID3DBlob> vs = store::Make(store::Code::Dxbc, s.key.vs);
-            ComPtr<ID3DBlob> ps = store::Make(store::Code::Dxbc, s.key.ps);
-            if (vs && ps) s.pso = make_(s.key, vs.Get(), ps.Get());
-            s.state = kMade;
-            s.state.notify_all();
-            if (++done_ == slots_.size()) LOGR("d3d12: %zu pipelines made ahead in %.0f ms", slots_.size(), PerfMs(start));
-        }
-    }
-
-    Make make_;
-    std::vector<Slot> slots_;
-    std::unordered_map<uint64_t, Slot*> by_key_;
-    std::vector<std::thread> threads_;
-    std::atomic<size_t> next_ = 0;
-    std::atomic<size_t> done_ = 0;
-    std::atomic<bool> stop_ = false;
 };
 
 class D3D12Backend final : public Backend, public Context {
@@ -716,7 +641,7 @@ private:
     std::unordered_map<uint64_t, uint64_t> shader_src_;  // vertex and pixel program keys to source hash
     std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> psos_;
     ID3DBlob* points_[2] = {};  // ExpandPoints' shaders, in blobs_: a whole pixel's, a sprite's
-    PipelinesAhead ahead_;
+    Ahead<ComPtr<ID3D12PipelineState>> ahead_;
     std::unordered_map<uint64_t, uint32_t> samplers_;
     uint32_t smp_used_ = 0;
     std::unordered_map<uint64_t, Target> targets_;
@@ -1589,7 +1514,7 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
     hash = Hash(src.data(), src.size(), entry_seed);
     auto it = blobs_.find(hash);
     if (it != blobs_.end()) return it->second.Get();
-    ComPtr<ID3DBlob> code = store::Find(store::Code::Dxbc, hash);
+    ComPtr<ID3DBlob> code = store::FindOrWait(store::Code::Dxbc, hash);
     if (code) {
         blobs_[hash] = code;
         return code.Get();
@@ -1877,7 +1802,9 @@ void D3D12Backend::MakePipelinesAhead() {
     uint64_t hash;
     points_[0] = Compile(PointHlsl(), "main", "gs_5_0", hash);
     points_[1] = Compile(SpriteHlsl(), "main", "gs_5_0", hash);
-    ahead_.Start([this](const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) { return MakePipeline(k, vs, ps); });
+    ahead_.Start({store::Pipes::D3D12}, store::Code::Dxbc, store::Renewing::Pipelines,
+                 [](const PsoKey& k) { return Hash(&k, sizeof(k)); },
+                 [this](const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) { return MakePipeline(k, vs, ps); }, "d3d12");
 }
 
 // any thread; null when the driver refuses it
@@ -1902,7 +1829,7 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
     if (!pso) {
         g_perf.psos++;
         pso = MakePipeline(k, vs, ps);
-        if (pso) store::KeepPipeline(k);
+        if (pso) store::KeepPipeline(store::Pipes::D3D12, k);
         else LOGE("d3d12: pipeline creation failed");
     }
     psos_[h] = pso;

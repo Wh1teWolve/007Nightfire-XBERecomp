@@ -143,10 +143,29 @@ void ToViewW(const float (&world)[3], float w, float* out) {
     if (LooksBack(g_camera)) out[2] = -out[2];
 }
 
-// IMPROVED EXPLOSIONS and EXPLOSION SHAKE in the driving missions (common/explosion_fx.cpp). Their explosions give no
-// radius and the level no rays here: each is taken as a car's (kBlastRadius), its floor a little under it, no walls.
-constexpr float kBlastRadius = 4;
+// IMPROVED EXPLOSIONS and EXPLOSION SHAKE in the driving missions (common/explosion_fx.cpp). Their explosions give a
+// kind (0x1C3634 names them) and no radius, and the level no rays here: each kind has a size of its own, the floor a
+// little under those that go off on the ground and none under those in the air (what falls goes on behind the ground),
+// no walls. Deep Descent's, under water, stay the game's own alone.
+struct Look {
+    float radius;  // metres, as on foot
+    float grow;    // and the more of it, seen from a car
+    bool ground;   // goes off on the ground
+    bool fire;     // false: a flash of light alone
+};
+constexpr Look kLooks[] = {
+    {10, 2.0f, true, true},  // 0 Explosion: a car's or a helicopter's end
+    {6, 1.2f, false, true},  // 1 ShellExplosion
+    {8, 1.5f, false, true},  // 2 MissileExplosion: rockets, and the explosive rounds of Super Bullets
+    {8, 1.5f, true, true},   // 3 MineExplosion
+    {8, 1.2f, true, true},   // 4 FireExplosion
+    {3, 1.0f, false, false},  // 5 FlamerExplosion
+    {3, 1.0f, false, false},  // 6 FlashExplosion
+    {12, 3.0f, true, true},   // 7 NuclearExplosion
+};
+constexpr Look kOtherLook = {4, 1.0f, false, true};
 constexpr float kFloorUnder = 0.5f;  // metres
+constexpr char kDeepDescent[] = "uw_mis11";
 constexpr uint32_t kClockState = 0x233FF0 + 0xE34, kClockPaused = 3;  // as frame_rate.cpp
 constexpr float kTickSeconds = 0.016f;
 float g_eye[3] = {};  // the last view's, in the world
@@ -184,6 +203,13 @@ std::array<Flash, 4> g_flashes;
 size_t g_next_flash = 0;
 void ClearFlashes() { g_flashes = {}; }
 constexpr float kFlashSeconds = fx::kBlastLightSeconds, kFlashReach = 14, kFlashShare = 0.5f;
+float g_flash_reach[4] = {kFlashReach, kFlashReach, kFlashReach, kFlashReach};
+float g_flash_share[4] = {kFlashShare, kFlashShare, kFlashShare, kFlashShare};
+// close by, ours stays near the original's: the game's own fireball already fills the view (his word: a blast 2 m off
+// whited out the screen), so within kNear our fire and smoke shrink to kNearShare of their size and the light to
+// kNearLight of its own; the sparks stay whole (shrunk with the rest they had all but gone, his word: "missing the
+// sparks and some of the glow")
+constexpr float kNear = 12, kNearShare = 0.3f, kNearLight = 0.6f;
 constexpr float kFlashColour[3] = {3.0f, 1.7f, 0.7f};
 
 void ApplyFlashes(uint32_t camera) {
@@ -194,8 +220,8 @@ void ApplyFlashes(uint32_t camera) {
         if (age < 0 || age >= kFlashSeconds || count >= gpu::kMostLights) continue;
         float* out = &p[gpu::kOcclusionParams + count * 8];
         ToViewW(f.at, 1, out);
-        out[3] = kFlashReach;
-        for (uint32_t c = 0; c < 3; c++) out[4 + c] = kFlashColour[c] * fx::BlastLight(age) * kFlashShare;
+        out[3] = g_flash_reach[&f - g_flashes.data()];
+        for (uint32_t c = 0; c < 3; c++) out[4 + c] = kFlashColour[c] * fx::BlastLight(age) * g_flash_share[&f - g_flashes.data()];
         count++;
     }
     if (!count) return;
@@ -296,23 +322,32 @@ void ShowHeadlights() {
 
 }  // namespace
 
-void driving::Explode(const float (&at)[3]) {
+void driving::Explode(uint32_t kind, const float (&at)[3]) {
     if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || !std::isfinite(at[2])) return;
+    const Look& look = kind < std::size(kLooks) ? kLooks[kind] : kOtherLook;
+    const float away = g_seen_eye ? std::hypot(at[0] - g_eye[0], at[1] - g_eye[1], at[2] - g_eye[2]) : 1e9f;
+    const float off = kNearShare + (1 - kNearShare) * std::clamp((away - look.radius * 0.5f) / kNear, 0.0f, 1.0f);
     if (game::Opt().spatial_sound && g_seen_eye) {
-        float away = std::hypot(at[0] - g_eye[0], at[1] - g_eye[1], at[2] - g_eye[2]);
-        dsound::Boom(1 - std::clamp((away - kBlastRadius) / (8 * kBlastRadius + 10), 0.0f, 1.0f));
+        dsound::Boom(1 - std::clamp((away - look.radius) / (8 * look.radius + 10), 0.0f, 1.0f));
     }
     if (!game::Opt().explosions && !game::Opt().explosion_shake) return;
+    if (!std::strcmp(&G<char>(kMissionName), kDeepDescent)) return;
     Advance();
-    if (game::Opt().explosion_shake) fx::Jolt(at, kBlastRadius);
+    if (game::Opt().explosion_shake && look.fire) fx::Jolt(at, look.radius);
     if (!game::Opt().explosions) return;
-    Flash& f = g_flashes[g_next_flash];
+    size_t n = g_next_flash;
     g_next_flash = (g_next_flash + 1) % g_flashes.size();
-    f = {{at[0], at[1] + 0.5f, at[2]}, fx::Clock()};
+    g_flashes[n] = {{at[0], at[1] + 0.5f, at[2]}, fx::Clock()};
+    const float lit = kNearLight + (1 - kNearLight) * (off - kNearShare) / (1 - kNearShare);
+    g_flash_reach[n] = kFlashReach * look.grow * (0.5f + 0.5f * off);
+    g_flash_share[n] = kFlashShare * lit;
+    if (!look.fire) return;
     fx::Room room;
-    room.floor = at[1] - kFloorUnder;
-    room.floor_known = true;
-    fx::Burst(at, kBlastRadius, room, false);  // the game leaves its own scorch marks here
+    if (look.ground) {
+        room.floor = at[1] - kFloorUnder;
+        room.floor_known = true;
+    }
+    fx::Burst(at, look.radius, room, false, look.grow, off);  // the game leaves its own scorch marks here
 }
 
 // the view's camera, as the draw copied it before taking its view (0x96EF0: copy, the game's camera layout): turned a
@@ -343,12 +378,12 @@ void driving::ShakeCamera(uint32_t copy) {
 // an explosion goes off, thiscall with seven arguments: its kind first, its place's address fourth
 X86_EXTERN_FUNC(__imp__sub_000B5D50);
 X86_FUNC(sub_000B5D50) {
-    constexpr uint32_t kPlace = 0x10;
+    constexpr uint32_t kKind = 4, kPlace = 0x10;
     constexpr float kRadius = 4;
     if (uint32_t at = R32(ctx.esp + kPlace)) {
         float place[3] = {G<float>(at), G<float>(at + 4), G<float>(at + 8)};
         game::AddHeat(place, kRadius);
-        driving::Explode(place);
+        driving::Explode(R32(ctx.esp + kKind), place);
     }
     __imp__sub_000B5D50(ctx, base);
 }

@@ -31,8 +31,9 @@ GAME_STARTS = (b"XBEH", b"KXC\x04", b"KXE\x06", b"KXT\x06", b"XRM2", b"XRY1", b"
 GAME_CODE = ("nightfire.dll", "driving.dll")
 BUNDLED = REPO / ".local/bundled"
 NOT_FOR_PLAYERS = ("tools/make_release.py", "tools/get_bundled.py", "tools/check_repo.py", "tools/build_info.cmake", "tools/patch_code/",
-                   "tools/exe_icon/make_placeholder.py", "tools/mode_icon/", "tools/surfaces/")
-OURS = {"tools/dossier/glock.cpp", "tools/realesrgan/models/realesrgan-x4plus.bin"}  # end as the game's files do, and are not
+                   "tools/exe_icon/make_placeholder.py", "tools/mode_icon/", "tools/surfaces/", "tools/shader_seed.py",
+                   "tools/seed_tour.txt")
+OURS = {"tools/dossier/glock.cpp", "tools/subpen_screens/art_dump.cpp", "tools/realesrgan/models/realesrgan-x4plus.bin"}  # end as the game's files do, and are not
 PIANO = REPO / "third_party/salamander_piano"  # the library piano's notes (src/game/piano.cpp), CC BY 3.0: WAVs that are not the game's
 
 
@@ -74,6 +75,13 @@ def contents():
     files["models/knife.pcg"] = REPO / "third_party/m9_knife/knife.pcg"
     files["models/knife-licence.txt"] = REPO / "third_party/m9_knife/README.txt"
     OURS.add("models/knife.pcg")
+    # the starter shaders (src/d3d/shader_store.h): pipeline keys and templates holding only hashes of the game's shader
+    # code, made by tools/shader_seed.py from the seed tour, so that a first play compiles nothing at a draw
+    seeds = {f"shaderseed/{p.name}": p for p in sorted((REPO / "shaderseed").glob("*.seed"))}
+    if len(seeds) != 2:
+        stop("shaderseed needs both runtimes' starter shaders: run the seed tour (tools/seed_tour.txt), then tools/shader_seed.py")
+    OURS.update(seeds)
+    files |= seeds
     # what the first start builds the game's code with; xbe_recomp.exe looks for the runtime beside itself
     files |= {f"compiler/{name}": OUT / "compiler" / name for name in
               ("clang.exe", "lld-link.exe", "xbe_recomp.exe", "LLVM-LICENSE.txt", "nightfireRuntime.lib", "drivingRuntime.lib")}

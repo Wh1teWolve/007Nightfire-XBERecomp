@@ -66,6 +66,13 @@ bool IsFamas(int record);  // a weapon record is the FAMAS now, in either mode
 void SlowPcGunReload(uint32_t player);
 bool FamasAt(uint32_t place);  // of the first-person weapons the one nearest there is the FAMAS
 int PcGunChanging(bool up);  // the PC gun a player is raising, or putting away; -1 if none
+// what a player's object holds in the first-person figure, and what that figure is doing (word +0xD0)
+constexpr int16_t kHandFiring = 9, kHandLoading = 6;
+struct HeldGun {
+    int gun = -1;  // -1 for none of the PC guns, or for an object that is no player
+    int16_t state = 0;
+};
+HeldGun PcGunHeldBy(uint32_t object);
 
 // the PC guns in a mission, beside the console's weapons (pc_gun_places.cpp puts them there). One has a record of its own,
 // and the figure, the animations and the sounds of a console weapon the level has loaded
@@ -75,7 +82,6 @@ bool MissionGuns();                        // it has one
 uint32_t MissionRecord(size_t gun);        // the one it has where it is
 uint32_t MissionGunLender(size_t gun);     // the console weapon, 0 while the gun is not there
 uint32_t MissionGunMesh(size_t gun);       // its mesh's resource
-int MissionGunInHand();                    // the one the player has, -1 if none
 // the ammo panel was updated: its column of rounds is as long as that gun's clip
 void ShowPcGunRounds(X86Context& ctx, uint32_t panel, uint32_t player);
 // Where a round reaches a character (0x364F0) the game knows some weapons by their number: the Korsakov K5's 0x43 and

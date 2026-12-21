@@ -405,6 +405,16 @@ std::vector<uint8_t> VertexRecipe(const State& s, const Assembled& a, const Draw
 std::vector<uint8_t> PixelRecipe(const PixelKey& pk, const DrawShaders& sh);
 // a recipe's source (entry "main") and whether it is a vertex shader; false for one this build can't read
 bool RecipeHlsl(const uint8_t* recipe, size_t size, std::string& src, bool& vertex);
+// A recipe with the game's own code taken out, for the starter shaders a release carries (shader_store.h): a vertex
+// program's words and a pixel shader's combiners, which come from the game's files, leave only their hash (from;
+// 0 when the recipe holds none of them). Filled again from the program or definition the game makes as it loads.
+enum class TemplateFrom : uint32_t { Nothing, Program, Combiners };
+std::vector<uint8_t> RecipeTemplate(const uint8_t* recipe, size_t size, TemplateFrom& kind, uint64_t& from);
+// the recipe again; false when this build can't read the template
+bool FillTemplate(const uint8_t* tmpl, size_t size, const std::vector<uint32_t>* program, const uint32_t* def,
+                  std::vector<uint8_t>& recipe);
+uint64_t ProgramHash(const uint32_t* words, size_t count);
+uint64_t CombinersHash(const uint32_t* def);  // of a D3DPIXELSHADERDEF's combiners, as MakePixelKey copies them
 std::string SpriteHlsl();
 // shadow tests on reversed depth, set as g_shader_hooks before any shader is made
 const ShaderHooks& ReversedShadowHooks();

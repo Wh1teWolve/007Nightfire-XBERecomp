@@ -8,7 +8,8 @@ times finer inside, without the console's compression. The game's guns come from
 the Glock 17 with its parts from src/game/glock.cpp, the guns of the .pcg files in the xray folder (tools/xray,
 tools/famas) from theirs, and gold PPK and P99 for the pistol upgrades. Grenades, gadgets and the car's weapons keep the game's own pictures. Writes dossier_*.xrp
 beside the .pcg files, in resources/xray, where nightfire.exe looks for them (src/game/dossier.cpp). They are the game's art: they stay
-out of git, and only your own build has them.
+out of git, and only your own build has them. Make them again after installing pictures from anywhere else: an older
+copy of any of them (XRP1, DXT1) is blocky. They stay 128: the page shows the top left 128 texels of a larger one.
 """
 import argparse
 import os
@@ -31,7 +32,7 @@ import render  # noqa: E402
 MENUS = ("filesys.d03", 0x10B0000)  # the menus' file
 TEXTURE = 0x0654584B
 PICTURES = [0x30000E6 + i for i in range(0x1F)] + [0x3000191]  # of gadgets and weapons
-SIDE = 128  # the size of the game's, which the page takes theirs to be
+SIDE = 128  # the size of the game's, which the page takes theirs to be: of a larger one it shows the top left corner
 FINE = 8  # how many times finer the guns are drawn inside it
 
 # the game's pictures of guns, by their number, and the model each is drawn from

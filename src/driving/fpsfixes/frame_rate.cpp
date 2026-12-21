@@ -27,7 +27,9 @@ constexpr uint32_t kRunPhase = 0x4;
 constexpr uint32_t kPhases = 8;
 constexpr uint32_t kLastTick = 0x14;
 constexpr uint32_t kOwnLoop = 0x1D;  // byte, set: the frame runs its other loop (0x5BA9E)
+constexpr uint32_t kOneTick = 0x1C;  // byte, set: a run takes one count at most (0x5BB25)
 constexpr uint32_t kSpeed = 0x20;
+constexpr uint32_t kMostDue = 12;  // more due ticks than this run none (0x5BB5C)
 constexpr uint32_t kRunCommands = 0x5A600;
 // game clock
 constexpr uint32_t kClock = 0x233FF0;
@@ -60,6 +62,7 @@ struct Time {
     uint32_t span = 1;         // ticks the last frame that ran any ran
     uint32_t frames = 0;
     uint32_t frame_updates = 1;
+    uint32_t left = 0;  // counts the scheduler's run leaves for the next one
 };
 
 Time g_time;
@@ -76,8 +79,22 @@ double FrameSeconds() {
     return frame;
 }
 
-// how far the drawn frame is towards the scheduler's next tick: a speed under 1 ticks every few counts (0x5BB45
-// truncates), and a frame that runs ticks runs all it has
+// a speed under 1 (the game's slow motion) runs a tick every few counts: the ticks due truncate (0x5BB45), and a run
+// takes every count it found, so one that found a count more than its ticks need dropped it. On the console a frame
+// found two counts at speed 0.5; a frame of 1.04 counts (60 fps) found three every 24th, and the slow motion held a
+// frame there. The counts a run does not need now stay for the next.
+uint32_t CountsLeft(uint32_t scheduler, uint32_t pending) {
+    float speed = G<float>(scheduler + kSpeed);
+    if (speed <= 0.0f || speed >= 1.0f) return 0;
+    if (G<uint8_t>(scheduler + kOwnLoop) || G<uint8_t>(scheduler + kOneTick)) return 0;
+    uint32_t due = uint32_t(double(pending) * double(speed));
+    if (due == 0 || due >= kMostDue) return 0;
+    uint32_t needed = uint32_t(std::ceil(due / double(speed) - 1e-6));
+    return pending > needed ? pending - needed : 0;
+}
+
+// how far the drawn frame is towards the scheduler's next tick: a speed under 1 ticks every few counts, and a frame
+// that runs ticks runs all it has
 double ShareOfNextTick(uint32_t scheduler) {
     float speed = G<float>(scheduler + kSpeed);
     if (speed <= 0.0f || G<uint8_t>(scheduler + kOwnLoop)) return 1.0;
@@ -85,7 +102,7 @@ double ShareOfNextTick(uint32_t scheduler) {
     uint32_t due = uint32_t(pending * speed);
     if (due > 0) g_time.span = due;
     double counts_per_tick = speed >= 1.0f ? 1.0 : std::ceil(1.0 / speed - 1e-6);
-    double since = (due > 0 ? 0.0 : pending) + g_time.whole_carry;
+    double since = (due > 0 ? g_time.left : pending) + g_time.whole_carry;
     return std::min(since / counts_per_tick, 1.0);
 }
 
@@ -175,10 +192,13 @@ X86_FUNC(sub_0005BA80) {
     AddSchedulerTicks(updates);
     g_time.frames++;
     bool paused = G<uint32_t>(kClock + kClockState) == kPaused;
+    uint32_t last_tick = G<uint32_t>(scheduler + kLastTick);
+    g_time.left = CountsLeft(scheduler, G<uint32_t>(kTicks) - last_tick);
     g_time.tick_share = cutscene && !paused ? ShareOfNextTick(scheduler) : 1.0;
     g_time.between = ShareSinceDraw();
-    uint32_t last_tick = G<uint32_t>(scheduler + kLastTick);
     __imp__sub_0005BA80(ctx, base);
+    uint32_t& run_to = G<uint32_t>(scheduler + kLastTick);
+    if (g_time.left && run_to == G<uint32_t>(kTicks)) run_to -= g_time.left;
     if (cutscene && G<uint32_t>(scheduler + kLastTick) == last_tick) DrawAgain(ctx, scheduler);
     game::SaveChangedOptions(ctx);
     game::FollowOutputAspect();

@@ -506,12 +506,15 @@ uint32_t game::LanPage(uint32_t id) {
 }
 
 // the results' page after a match, cdecl (player, page, id, message, a, b). Its Y plays the match again at once, which
-// for a session is the lobby's to start.
+// for a session is the lobby's to start. Its A goes back to the scenario page, which a guest sees as the character page
+// with the host's options page over it (its rows and legend drawn on the agents): a guest goes back to the lobby too.
 X86_EXTERN_FUNC(__imp__sub_0008BDD0);
 X86_FUNC(sub_0008BDD0) {
     constexpr uint32_t kAgain = 0x5D, kForgetBack = 1;
     constexpr uint32_t kLeaveResults = 0x7EB30;
-    if (!lan::On() || R32(ctx.esp + 0x10) != kAgain) return __imp__sub_0008BDD0(ctx, base);
+    uint32_t message = R32(ctx.esp + 0x10);
+    bool to_lobby = message == kAgain || (message == kPressed && lan::Guest());
+    if (!lan::On() || !to_lobby) return __imp__sub_0008BDD0(ctx, base);
     uint32_t record = kRecords + (R32(ctx.esp + 4) & 0xFF) * kRecordSize;
     const X86Context before = ctx;
     kernel::CallGuest(ctx, kLeaveResults, {});

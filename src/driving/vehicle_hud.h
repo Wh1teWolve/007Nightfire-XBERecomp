@@ -11,6 +11,8 @@ namespace driving {
 bool PlayerInSub();  // mouse.cpp: the player's submarine ran its physics just now
 
 void DrawHealthRim(X86Context& ctx);  // round the health ring
+// at an image's draw (0xD69A0, thiscall on the HUD's renderer): where the health ring's border goes, for its rim
+void NoteImage(uint32_t renderer, uint32_t image, int32_t x, int32_t y);
 void DrawSpeed(X86Context& ctx);
 void DrawRadar(X86Context& ctx);
 void DrawDepth(X86Context& ctx);

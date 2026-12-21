@@ -1,5 +1,6 @@
 #pragma once
 #include "game/paint.h"
+#include <iterator>
 
 // The pictures on the screens of the Phoenix building's computers, of its last terminal and of the space station, one for each moment, and the
 // keypads': the console's own ones drawn again, sharp and moving. Next to no words, so they suit every language.
@@ -31,13 +32,82 @@ Image Keys(const Scene& m);     // a keypad on a wall, 128 by 256, still
 // MI6's blue, with the data drive the blueprint is
 Image PhoenixBase(const Scene& m);
 Image Mi6Base(const Scene& m);
-// Sub Pen's, in its bases, 512 by 256 like the game's 256 by 128: a submarine in its berth and the sonar, in the same
-// colours, drawn for the parts of them the game shows and the ways round it shows them
-constexpr uint32_t kPenWide = 512, kPenTall = 256;
-Image PhoenixBerth(const Scene& m);
-Image Mi6Berth(const Scene& m);
-Image PhoenixSonar(const Scene& m);
-Image Mi6Sonar(const Scene& m);
+// Sub Pen's computers in its bases, as one atlas a base, kPenAtlas square, that both its textures show: a region for
+// each kind of screen on the submarine's consoles, upright and the right way round, and each screen quad of the map's
+// eight console models pointed at one of them (by its model and its first vertex) in place of the slice of a picture
+// the game gives it.
+constexpr uint32_t kPenAtlas = 1024;
+enum class PenPanel : uint8_t {
+    kBerth,      // the big wall monitor: the submarine in its pen, ballast and torpedo tubes
+    kSonar,      // the small monitors
+    kPeriscope,
+    kTorpedoes,
+    kBallast,
+    kReactor,
+    kChart,      // the desks' flat screens
+    kContact,
+    kDepth,      // the little panels under the monitors and on the desks
+    kLevels,
+    kWarning,
+    kWave,
+    kCourse,
+    kTubes,
+    kCount
+};
+struct PenRegion {
+    const char* name;
+    int x, y, w, h;  // texels of the atlas
+};
+inline constexpr PenRegion kPenRegions[] = {
+    {"berth", 0, 0, 640, 496},        {"sonar", 0, 504, 312, 252},     {"periscope", 320, 504, 312, 252},
+    {"torpedoes", 640, 504, 312, 252}, {"ballast", 0, 764, 312, 252},   {"reactor", 320, 764, 312, 252},
+    {"chart", 648, 0, 376, 243},       {"contact", 648, 251, 376, 243}, {"depth", 640, 764, 120, 99},
+    {"levels", 768, 764, 120, 99},     {"warning", 896, 764, 120, 99},  {"wave", 640, 871, 120, 99},
+    {"course", 768, 871, 120, 99},     {"tubes", 896, 871, 120, 99},
+};
+static_assert(std::size(kPenRegions) == size_t(PenPanel::kCount));
+struct PenScreen {
+    const char* model;
+    uint16_t first;  // its first vertex in the model; the quad's four are first to first + 3
+    PenPanel panel;
+    uint8_t corners;  // two bits a vertex, from the first: 1 at the quad's right, 2 at its foot, as one faces it
+};
+inline constexpr PenScreen kPenScreens[] = {
+    // MI6's base: the wall console with the big monitor, the long one across from it, the two at its ends
+    {"Clongsilverpanel", 594, PenPanel::kBerth, 0x1B},      {"Clongsilverpanel", 590, PenPanel::kTorpedoes, 0x1B},
+    {"Clongsilverpanel", 598, PenPanel::kBallast, 0x1B},    {"Clongsilverpanel", 602, PenPanel::kTubes, 0x8D},
+    {"Clongsilverpanel", 606, PenPanel::kWarning, 0x72},    {"Clongsilverpanel", 610, PenPanel::kDepth, 0x8D},
+    {"Clongsilverpanel", 614, PenPanel::kLevels, 0x72},     {"Clongsilverpanel1", 475, PenPanel::kSonar, 0x1B},
+    {"Clongsilverpanel1", 479, PenPanel::kChart, 0x1B},     {"Clongsilverpanel1", 483, PenPanel::kContact, 0x1B},
+    {"Clongsilverpanel1", 487, PenPanel::kWave, 0x8D},      {"Clongsilverpanel1", 491, PenPanel::kCourse, 0x72},
+    {"Csilverpanel", 165, PenPanel::kPeriscope, 0x1B},      {"Csilverpanel", 169, PenPanel::kCourse, 0x8D},
+    {"Csilverpanel", 173, PenPanel::kDepth, 0x72},          {"Csilverpanel2", 175, PenPanel::kReactor, 0x1B},
+    {"Csilverpanel2", 179, PenPanel::kLevels, 0x72},        {"Csilverpanel2", 187, PenPanel::kWarning, 0x8D},
+    // Phoenix's, the same consoles mirrored
+    {"b4comdesk3", 590, PenPanel::kBerth, 0x1B},            {"b4comdesk3", 622, PenPanel::kTorpedoes, 0x1B},
+    {"b4comdesk3", 614, PenPanel::kBallast, 0x1B},          {"b4comdesk3", 618, PenPanel::kTubes, 0x72},
+    {"b4comdesk3", 602, PenPanel::kWarning, 0x8D},          {"b4comdesk3", 606, PenPanel::kDepth, 0x72},
+    {"b4comdesk3", 610, PenPanel::kLevels, 0x8D},           {"b4comdesk3", 594, PenPanel::kCourse, 0x72},
+    {"b4comdesk3", 598, PenPanel::kWave, 0x8D},             {"b4comdesk2", 464, PenPanel::kSonar, 0x1B},
+    {"b4comdesk2", 472, PenPanel::kChart, 0x1B},            {"b4comdesk2", 476, PenPanel::kContact, 0x1B},
+    {"b4comdesk2", 480, PenPanel::kWave, 0x72},             {"b4comdesk2", 484, PenPanel::kCourse, 0x8D},
+    {"b4comdesk2", 456, PenPanel::kLevels, 0x8D},           {"b4comdesk2", 460, PenPanel::kDepth, 0x72},
+    {"b4comdesk2", 468, PenPanel::kWarning, 0x72},          {"b4comdesk", 165, PenPanel::kPeriscope, 0x1B},
+    {"b4comdesk", 169, PenPanel::kDepth, 0x8D},             {"b4comdesk", 187, PenPanel::kCourse, 0x72},
+    {"b4comdesk1", 149, PenPanel::kReactor, 0x1B},          {"b4comdesk1", 167, PenPanel::kWarning, 0x72},
+    {"b4comdesk1", 171, PenPanel::kLevels, 0x8D},
+};
+Image PhoenixPenAtlas(const Scene& m);
+Image Mi6PenAtlas(const Scene& m);
+
+// Double Cross, in Mayhew's radio and communications rooms and the bunker's radio desk: the blue world map on a
+// monitor (512 by 256 like the game's 64 by 32), the radio sets' and fax machine's green panel (256), the cyan panel of
+// a tuner (128), the video recorders' window (256 by 128) and the remote's touch screen (256)
+Image WorldMap(const Scene& m);
+Image Receiver(const Scene& m);
+Image Tuner(const Scene& m);
+Image Recorder(const Scene& m);
+Image Remote(const Scene& m);
 
 // The page a lock's code is put in on, drawn kUnit texels for each of the menus' units; a picture's sides are the next
 // powers of two, its part at the top left.

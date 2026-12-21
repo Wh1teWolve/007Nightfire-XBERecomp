@@ -27,6 +27,7 @@
 #include "common/menu.h"
 #include "common/options.h"
 #include "common/pad_binds.h"
+#include "common/seed_tour.h"
 #include "common/scoreboard.h"
 
 namespace input {
@@ -314,11 +315,12 @@ std::string Join(const std::vector<int>& vks, bool labels = false) {
     return s;
 }
 
-bool Foreground() { return g_hwnd && GetForegroundWindow() == g_hwnd; }
+bool Foreground() { return tour::On() || (g_hwnd && GetForegroundWindow() == g_hwnd); }
 bool Active() { return Foreground() && !app::MenuOpen() && !chat::Typing(); }
 bool Wheel(int vk) { return vk == kWheelUp || vk == kWheelDown; }
 bool Down(int vk) {
     if (Wheel(vk)) return NowMs() - g_wheel_ms[vk == kWheelDown] < kTapMs;
+    if (tour::Held(vk)) return true;
     return GetAsyncKeyState(LiveVk(vk)) < 0;
 }
 bool Mouse(int vk) {

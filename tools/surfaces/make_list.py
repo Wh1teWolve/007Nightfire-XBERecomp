@@ -30,11 +30,14 @@ SEEN = {
     "LensGrenade": ["4b8c67407e9b9784", "ffeba7db7112e4b2"],
     "Steel": ["83095bcb52d95985", "ffa1c88e0e538d89", "d84c4686e9978d10"],  # the PC's MP9's silencer, its minigun
     "SteelPc": ["0eedf5ed8079d7b3"],  # its MP9; its P90 is plastic
-    # clear glass, of meshes named for it and drawn see-through; the last four are the PC maps'
+    # clear glass, of meshes named for it and drawn see-through; the last four are the PC maps'. Not the paper of
+    # Double Cross's sliding doors (PAPER_shojisimple f155c16a816a5902, PAPER_japscreen-right-blur1 d89181733db51fd2):
+    # see-through too, but paper must not mirror. Nor radiolightmap1 (652e5ec311ed1665), the radio room's light in
+    # the first part
     "Pane": ["bc8dd7abea064d95", "da4a1e1ffa63bf3e", "67acda855c89695c", "afb783ca51e8c931", "f8dced66772505c7",
-             "840f437db669333a", "d89181733db51fd2", "c4a68a68512df391", "8c9cb23c443096d5", "4104144087be6f43",
-             "d96c5ace29d4f750", "223911228cff4f27", "b0b04a359c5380de", "f155c16a816a5902", "3808958720bd1b86",
-             "85b4c108d9198eed", "745ea1cdab38ded9", "652e5ec311ed1665", "aa4bdafb9cef7cd6", "d3e3422ccf28ace3",
+             "840f437db669333a", "c4a68a68512df391", "8c9cb23c443096d5", "4104144087be6f43",
+             "d96c5ace29d4f750", "223911228cff4f27", "b0b04a359c5380de", "3808958720bd1b86",
+             "85b4c108d9198eed", "745ea1cdab38ded9", "aa4bdafb9cef7cd6", "d3e3422ccf28ace3",
              "dbdcd1c3c9c43625", "dce6a33ffb1d188c"],
     "LakeIce": ["91d72f933398200c", "87732eb9d06462a0"],  # Enemies Vanquished: trvr, trv1
     # the space mission's sky: Starfield, Sun and the Earth's quarters

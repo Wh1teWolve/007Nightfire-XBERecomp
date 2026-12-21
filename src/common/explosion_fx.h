@@ -34,8 +34,11 @@ void Clear();                // a new level
 void Step(float seconds);    // the game's time since the last step; nothing moves while it is paused
 float Clock();               // seconds of play stepped so far
 
-// an explosion of a radius (metres); scorch: it leaves a mark where the floor is near
-void Burst(const float (&at)[3], float radius, const Room& room, bool scorch);
+// an explosion of a radius (metres); scorch: it leaves a mark where the floor is near; grow: all it throws that many
+// times as big, as many and as fast (the driving missions' cars' and rockets', seen from further off); close: its fire,
+// smoke and chips, which fill the view of an eye near it, that many times as big and as fast, fewer too, while its
+// sparks stay all there
+void Burst(const float (&at)[3], float radius, const Room& room, bool scorch, float grow = 1, float close = 1);
 // a bullet's hit in snow (normal the surface's): flakes kicked up off it that fall back and settle, and a little powder
 void Spray(const float (&at)[3], const float (&normal)[3]);
 // a shot's or an explosion's splash on water whose surface is at at[1] (size 1 a bullet's, up to 7 a blast's in it): a

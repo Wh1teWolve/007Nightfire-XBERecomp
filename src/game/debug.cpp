@@ -1,8 +1,20 @@
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <string>
+
 #include "app/app.h"
 #include "common/achievements.h"
 #include "common/guest_call.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "common/seed_tour.h"
+#include "core/log.h"
 #include "d3d/sharp_art.h"
 #include "game/mission_tally.h"
 #include "game/bot_routes.h"
@@ -78,6 +90,44 @@ void LoadLevel(X86Context& ctx, uint32_t level) {
     kernel::CallGuest(ctx, kCloseMenus, {0});
 }
 
+// XBE_SEED_TOUR's levels (seed_tour.h): each loaded once the one before has played its time, Bond kept alive
+void TourFrame(X86Context& ctx) {
+    constexpr uint32_t kLevel = 0x1F658C;
+    constexpr uint32_t kYaw = 0x40;  // the character's, radians
+    static uint32_t asked = 0;
+    static ULONGLONG arrived = 0, last = 0;
+    if (kernel::CallGuest(ctx, kGameState, {}) != kInLevel) return;
+    const tour::Step* step = tour::Current();
+    if (!step) tour::Done();
+    uint32_t player = R32(kPlayer1);
+    if (R32(kLevel) != step->level) {
+        if (asked == step->level) return;
+        asked = step->level;
+        arrived = 0;
+        LOGR("tour: loading %08X", step->level);
+        LoadLevel(ctx, step->level);
+        return;
+    }
+    if (!player) return;
+    ULONGLONG now = GetTickCount64();
+    if (!arrived) {
+        arrived = last = now;
+        LOGR("tour: in %08X for %.0f s", step->level, double(step->seconds));
+    }
+    kernel::W32(kInvincible, 1);
+    double t = double(now - arrived) / 1000.0;
+    const std::string& keys = step->keys;
+    if (keys.find('s') != std::string::npos) G<float>(player + kYaw) += float(double(now - last) / 1000.0 * 1.2);
+    last = now;
+    tour::Hold(VK_LBUTTON, keys.find('f') != std::string::npos && t > 2 && int(t * 2) % 3 == 0);
+    tour::Hold('W', keys.find('w') != std::string::npos && t > 3);
+    if (t < double(step->seconds)) return;
+    LOGR("tour: leaving %08X", step->level);
+    tour::Next();
+    asked = 0;
+    arrived = 0;
+}
+
 }  // namespace
 
 bool game::HasNoclip() { return true; }
@@ -98,6 +148,7 @@ void DebugFrame(X86Context& ctx, uint8_t*) {
     game::PhotoFrame(ctx);
     game::BotRoutesFrame(ctx);
     game::RavineFrame(ctx);
+    if (tour::On()) TourFrame(ctx);
     if (!game::kDebug) return;
     game::Options& o = game::Opt();
     kernel::W32(kInvincible, o.invincibility);

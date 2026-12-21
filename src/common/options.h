@@ -142,6 +142,7 @@ struct Options {
     uint32_t mission_pistol = 0;
     bool secrets_warned = false;  // that unlocking from the cheat list skips the progression (src/game/cheats_screen.cpp)
     bool paris_manual = false;  // the last answer to how to drive Paris Prelude (src/game/driving_start.cpp)
+    bool first_paris_played = false;  // the first codename's Paris Prelude was started, assisted without asking
     uint32_t driving_mission = 0;  // the level last started from that page, and what was chosen for it:
     uint32_t driving_cheats = 0;   // DrivingCheat (common/driving_cheats.h)
     bool two_missiles = false;  // the car's missiles two at a time though Q's upgrade for four is won (src/driving/cheats.cpp)

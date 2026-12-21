@@ -4,6 +4,7 @@
 #include "d3d/shader_store.h"
 
 #include "game/blood.h"
+#include "game/dossier.h"
 #include "game/pistol_choice.h"
 #include "game/weapon_fixes.h"
 #include "xdk/hle.h"
@@ -23,5 +24,6 @@ X86_FUNC(sub_000BEC90) {
     game::PrepareBlood();  // and the blood's pictures
     game::ChoosePistols();
     game::TuneWeapons();
+    game::FixRewardPictures();
     __imp__sub_000BEC90(ctx, base);
 }

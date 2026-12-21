@@ -7,7 +7,9 @@
 #include <fstream>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <thread>
 #include <span>
@@ -29,9 +31,25 @@ using Microsoft::WRL::ComPtr;
 constexpr uint64_t kVersion = 1;
 constexpr uint32_t kMark = 0x5348444Eu;
 constexpr size_t kMostBytes = size_t(96) << 20;  // past this the older half goes
-constexpr size_t kMostPipelines = 3000;
+constexpr size_t kMostPipelines = 4000;  // of each renderer's
 
-enum class Kind : uint32_t { Shader = 1, Pipeline = 2, Recipe = 3, Renewed = 4 };
+// Pipeline is Direct3D 12's; Template a recipe without the game's code (backend_common.h), the starter set's own; Tried
+// marks a template whose shader was found or made for a build
+enum class Kind : uint32_t { Shader = 1, Pipeline = 2, Recipe = 3, Renewed = 4, Template = 5, Pipeline11 = 6, PipelineVk = 7,
+                             Tried = 8 };
+
+Kind PipeKind(Pipes which) {
+    if (which == Pipes::D3D11) return Kind::Pipeline11;
+    if (which == Pipes::Vulkan) return Kind::PipelineVk;
+    return Kind::Pipeline;
+}
+
+struct KeptTemplate {
+    TemplateFrom kind;
+    uint64_t from;
+    uint64_t key;
+    std::span<const uint8_t> body;
+};
 
 struct KeptRecipe {
     Code code;
@@ -53,8 +71,11 @@ struct Store {
     bool opened = false;
     HANDLE file = INVALID_HANDLE_VALUE;
     std::vector<uint8_t> bytes;  // the file as it was at the start
+    std::vector<uint8_t> seed;   // shaderseed's, read only
     std::unordered_map<uint64_t, std::span<const uint8_t>> shaders;
-    std::vector<PsoKey> pipelines;
+    std::vector<PsoKey> pipelines[3];  // by Pipes
+    std::vector<KeptTemplate> templates;  // the seed's first
+    std::unordered_multimap<uint64_t, size_t> templates_from;  // by what they are made from
     std::unordered_set<uint64_t> kept;  // shaders and pipelines in the file
     std::unordered_map<uint64_t, std::vector<uint8_t>> made;  // shaders made this run: the file is read only at the start
     std::vector<KeptRecipe> recipes;  // from the file
@@ -64,6 +85,9 @@ Store& S() {
     static Store* s = new Store;  // the render thread can outlive statics
     return *s;
 }
+
+void StartStarters(Code code);
+void WaitStarters();
 
 uint32_t Check(const void* p, size_t n) { return uint32_t(Hash(p, n)); }
 
@@ -80,6 +104,21 @@ std::filesystem::path Path() {
     wchar_t name[MAX_PATH] = {};
     GetModuleFileNameW(self, name, MAX_PATH);
     return app::ExeDir() / "shadercache" / (std::filesystem::path(name).stem().wstring() + L"-shaders.bin");
+}
+
+// the release's starter set, beside it
+std::filesystem::path SeedPath() {
+    std::filesystem::path own = Path();
+    return own.parent_path().parent_path() / "shaderseed" / (own.stem().wstring() + L".seed");
+}
+
+bool ReadFile(const std::filesystem::path& path, std::vector<uint8_t>& bytes) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) return false;
+    bytes.resize(size_t(in.tellg()));
+    in.seekg(0);
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) bytes.clear();
+    return true;
 }
 
 // the records up to the first torn one; visit(record, its bytes), returns where they end
@@ -121,35 +160,53 @@ void Open(Store& s) {
     std::filesystem::path path = Path();
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
-    if (std::ifstream in(path, std::ios::binary | std::ios::ate); in) {
-        s.bytes.resize(size_t(in.tellg()));
-        in.seekg(0);
-        if (!in.read(reinterpret_cast<char*>(s.bytes.data()), std::streamsize(s.bytes.size()))) s.bytes.clear();
-    }
+    ReadFile(path, s.bytes);
     if (s.bytes.size() > kMostBytes) {
         s.bytes = NewerHalf(s.bytes);
         Write(path, s.bytes);
     }
-    size_t end = Read(s.bytes, [&](const Record& r, std::span<const uint8_t> body) {
+    auto visit = [&](bool seed, const Record& r, std::span<const uint8_t> body) {
+        // a build's own marks, which another build's seed can't hold
+        if (seed && (r.kind == Kind::Renewed || r.kind == Kind::Tried)) return;
         if (!s.kept.insert(r.key).second) return;
         if (r.kind == Kind::Shader) s.shaders[r.key] = body;
-        if (r.kind == Kind::Pipeline && body.size() == sizeof(PsoKey)) {
-            std::memcpy(&s.pipelines.emplace_back(), body.data(), sizeof(PsoKey));
+        for (Pipes p : {Pipes::D3D12, Pipes::D3D11, Pipes::Vulkan}) {
+            if (r.kind == PipeKind(p) && body.size() == sizeof(PsoKey)) {
+                std::memcpy(&s.pipelines[size_t(p)].emplace_back(), body.data(), sizeof(PsoKey));
+            }
         }
         if (r.kind == Kind::Recipe && body.size() > 16) {
             uint64_t head[2];
             std::memcpy(head, body.data(), sizeof(head));
             s.recipes.push_back({Code(head[0]), head[1], body.subspan(16)});
         }
-    });
+        if (r.kind == Kind::Template && body.size() > 16) {
+            uint32_t kind;
+            uint64_t from;
+            std::memcpy(&kind, body.data(), 4);
+            std::memcpy(&from, body.data() + 8, 8);
+            s.templates_from.emplace(from, s.templates.size());
+            s.templates.push_back({TemplateFrom(kind), from, r.key, body});
+        }
+    };
+    if (ReadFile(SeedPath(), s.seed)) {
+        Read(s.seed, [&](const Record& r, std::span<const uint8_t> body) { visit(true, r, body); });
+    }
+    size_t seeded = s.templates.size(), seeded_pipes = s.pipelines[0].size() + s.pipelines[1].size() + s.pipelines[2].size();
+    size_t end = Read(s.bytes, [&](const Record& r, std::span<const uint8_t> body) { visit(false, r, body); });
     // what comes after a torn record could not be read again
     if (end < s.bytes.size()) std::filesystem::resize_file(path, end, ec);
-    if (s.pipelines.size() > kMostPipelines) {
-        s.pipelines.erase(s.pipelines.begin(), s.pipelines.end() - ptrdiff_t(kMostPipelines));
+    for (std::vector<PsoKey>& keys : s.pipelines) {
+        // the oldest half, the starter set and the first runs', and the newest
+        if (keys.size() > kMostPipelines) {
+            keys.erase(keys.begin() + ptrdiff_t(kMostPipelines / 2), keys.end() - ptrdiff_t(kMostPipelines / 2));
+        }
     }
+    if (!s.seed.empty()) LOGR("shaders: the starter set has %zu templates, %zu pipelines", seeded, seeded_pipes);
     s.file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                          OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    LOGR("shaders: %zu kept from before, %zu pipelines", s.shaders.size(), s.pipelines.size());
+    LOGR("shaders: %zu kept from before, %zu pipelines", s.shaders.size(),
+         s.pipelines[0].size() + s.pipelines[1].size() + s.pipelines[2].size());
 }
 
 // under s.lock; in one write, as a second copy of the game can have the file open too
@@ -201,18 +258,19 @@ void Keep(Code code, uint64_t hash, ID3DBlob* blob) {
     Append(s, Kind::Shader, key, p, blob->GetBufferSize());
 }
 
-std::vector<PsoKey> Pipelines() {
+std::vector<PsoKey> Pipelines(Pipes which) {
     Store& s = S();
     std::lock_guard l(s.lock);
     Open(s);
-    return s.pipelines;
+    return s.pipelines[size_t(which)];
 }
 
-void KeepPipeline(const PsoKey& key) {
+void KeepPipeline(Pipes which, const PsoKey& key) {
     Store& s = S();
     std::lock_guard l(s.lock);
     Open(s);
-    Append(s, Kind::Pipeline, Hash(&key, sizeof(key), kVersion), &key, sizeof(key));
+    uint64_t seed = which == Pipes::D3D12 ? kVersion : Hash(&which, sizeof(which), kVersion);
+    Append(s, PipeKind(which), Hash(&key, sizeof(key), seed), &key, sizeof(key));
 }
 
 namespace {
@@ -295,6 +353,10 @@ void KeepRecipe(Code code, uint64_t hash, const std::vector<uint8_t>& recipe) {
     std::memcpy(body.data(), head, sizeof(head));
     std::memcpy(body.data() + 16, recipe.data(), recipe.size());
     Append(s, Kind::Recipe, key, body.data(), body.size());
+    TemplateFrom kind;
+    uint64_t from;
+    std::vector<uint8_t> t = RecipeTemplate(recipe.data(), recipe.size(), kind, from);
+    if (!t.empty()) Append(s, Kind::Template, Hash(t.data(), t.size(), kVersion ^ 0x54), t.data(), t.size());
 }
 
 void Renew(Code code, Renewing purpose) {
@@ -454,6 +516,7 @@ void Warm(bool spirv) {
         g_warm_started[spirv] = g_warming = true;
     }
     AoHlsl(false), AoHlsl(true);  // made here, not on two threads at once
+    StartStarters(spirv ? Code::Spirv : Code::Dxbc);
     std::thread([spirv] {
         WarmAll(spirv);
         std::lock_guard l(g_warm_lock);
@@ -463,10 +526,220 @@ void Warm(bool spirv) {
 }
 
 void Warmed() {
-    std::unique_lock l(g_warm_lock);
-    if (!g_warming) return;
-    LOGR("shaders: a level waits for the effect shaders");
-    g_warm_done.wait(l, [] { return !g_warming; });
+    {
+        std::unique_lock l(g_warm_lock);
+        if (g_warming) {
+            LOGR("shaders: a level waits for the effect shaders");
+            g_warm_done.wait(l, [] { return !g_warming; });
+        }
+    }
+    WaitStarters();
+}
+
+namespace {
+
+// the starter shaders: templates filled as the game makes their programs, compiled on threads of their own
+struct Job {
+    size_t tmpl;
+    std::vector<uint8_t> recipe;
+};
+struct Starters {
+    std::mutex lock;
+    std::condition_variable wake, done;
+    std::deque<Job> jobs;
+    std::unordered_set<size_t> queued;   // templates
+    std::unordered_set<uint64_t> making; // the hashes being compiled
+    std::unordered_set<uint64_t> seen;   // programs and combiners
+    bool started = false;
+    Code code = Code::Dxbc;
+    uint32_t busy = 0;  // jobs running
+    int ahead = 0;      // ahead.h's threads at work
+    uint64_t made = 0;
+    uint32_t compiled = 0;
+};
+Starters& T() {
+    static Starters* t = new Starters;
+    return *t;
+}
+
+uint64_t TriedKey(uint64_t tmpl_key, Code code) {
+    uint64_t parts[] = {tmpl_key, uint64_t(code), kVersion, Build(), 0x54};
+    return Hash(parts, sizeof(parts));
+}
+
+// under t.lock
+void Queue(Starters& t, Job job, bool first) {
+    if (!t.queued.insert(job.tmpl).second) return;
+    if (first) t.jobs.push_front(std::move(job));
+    else t.jobs.push_back(std::move(job));
+    t.wake.notify_one();
+}
+
+void RunStarters() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    Starters& t = T();
+    for (;;) {
+        Job job;
+        Code code;
+        {
+            std::unique_lock l(t.lock);
+            t.wake.wait(l, [&] { return !t.jobs.empty(); });
+            job = std::move(t.jobs.front());
+            t.jobs.pop_front();
+            t.busy++;
+            code = t.code;
+        }
+        std::string src;
+        bool vertex = false;
+        uint64_t tmpl_key = 0;
+        {
+            Store& s = S();
+            std::lock_guard l(s.lock);
+            tmpl_key = s.templates[job.tmpl].key;
+        }
+        bool made = false;
+        if (RecipeHlsl(job.recipe.data(), job.recipe.size(), src, vertex)) {
+            const char* profile = Profile(code, vertex);
+            uint64_t hash = SourceHash(src, "main", profile);
+            if (!Find(code, hash)) {
+                {
+                    std::lock_guard l(t.lock);
+                    t.making.insert(hash);
+                }
+                ComPtr<ID3DBlob> blob = CompileNow(code, src, "main", profile);
+                if (blob) {
+                    Keep(code, hash, blob.Get());
+                    KeepRecipe(code, hash, job.recipe);
+                    made = true;
+                }
+                std::lock_guard l(t.lock);
+                t.making.erase(hash);
+            }
+            Store& s = S();
+            std::lock_guard l(s.lock);
+            uint64_t stamp = Build();
+            Append(s, Kind::Tried, TriedKey(tmpl_key, code), &stamp, sizeof(stamp));
+        }
+        std::lock_guard l(t.lock);
+        t.busy--;
+        if (made) t.made++, t.compiled++;
+        t.done.notify_all();
+    }
+}
+
+// the store's templates made from: none (from 0) or this program or combiners, filled; under neither lock
+void QueueFrom(uint64_t from, const std::vector<uint32_t>* program, const uint32_t* def, bool first) {
+    Starters& t = T();
+    {
+        std::lock_guard l(t.lock);
+        if (from && !t.seen.insert(from).second) return;
+    }
+    std::vector<Job> jobs;
+    {
+        Store& s = S();
+        std::lock_guard l(s.lock);
+        Open(s);
+        Code code = t.code;  // read without its lock: set once before the threads start
+        auto add = [&](size_t i) {
+            const KeptTemplate& k = s.templates[i];
+            if (s.kept.count(TriedKey(k.key, code))) return;
+            Job job{i, {}};
+            if (FillTemplate(k.body.data(), k.body.size(), program, def, job.recipe)) jobs.push_back(std::move(job));
+        };
+        if (from) {
+            auto [a, b] = s.templates_from.equal_range(from);
+            for (auto it = a; it != b; ++it) add(it->second);
+        } else {
+            for (size_t i = 0; i < s.templates.size(); i++)
+                if (s.templates[i].kind == TemplateFrom::Nothing) add(i);
+        }
+    }
+    if (jobs.empty()) return;
+    std::lock_guard l(t.lock);
+    if (first) {
+        for (auto it = jobs.rbegin(); it != jobs.rend(); ++it) Queue(t, std::move(*it), true);
+    } else {
+        for (Job& j : jobs) Queue(t, std::move(j), false);
+    }
+}
+
+void StartStarters(Code code) {
+    Starters& t = T();
+    {
+        std::lock_guard l(t.lock);
+        if (t.started) return;
+        t.started = true;
+        t.code = code;
+    }
+    {
+        Store& s = S();
+        std::lock_guard l(s.lock);
+        Open(s);
+        if (s.templates.empty()) return;
+    }
+    // those made from nothing of the game's, in the order the tour met them; a program seen comes before them
+    std::thread([] { QueueFrom(0, nullptr, nullptr, false); }).detach();
+    uint32_t threads = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 3u);
+    for (uint32_t i = 0; i < threads; i++) std::thread(RunStarters).detach();
+}
+
+// as a level loads: what is being made for it, a few seconds at most once a load
+void WaitStarters() {
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point last{}, until{};
+    Clock::time_point now = Clock::now();
+    bool fresh = now - last > std::chrono::seconds(2);
+    last = now;
+    if (fresh) until = now + std::chrono::seconds(4);
+    Starters& t = T();
+    std::unique_lock l(t.lock);
+    auto idle = [&] { return t.jobs.empty() && !t.busy && t.ahead <= 0; };
+    if (idle() || now >= until) return;
+    size_t jobs = t.jobs.size() + t.busy;
+    int ahead = t.ahead;
+    t.done.wait_until(l, until, idle);
+    LOGR("shaders: a level waited %.0f ms for %zu starter shaders and %d pipeline threads%s",
+         std::chrono::duration<double, std::milli>(Clock::now() - now).count(), jobs, ahead, idle() ? "" : ", not done");
+    last = Clock::now();
+}
+
+}  // namespace
+
+ComPtr<ID3DBlob> FindOrWait(Code code, uint64_t hash) {
+    if (ComPtr<ID3DBlob> kept = Find(code, hash)) return kept;
+    Starters& t = T();
+    {
+        std::unique_lock l(t.lock);
+        if (!t.making.count(hash)) return nullptr;
+        t.done.wait_for(l, std::chrono::seconds(5), [&] { return !t.making.count(hash); });
+    }
+    return Find(code, hash);
+}
+
+void SeenProgram(const std::vector<uint32_t>& words) {
+    if (words.empty()) return;
+    QueueFrom(ProgramHash(words.data(), words.size()), &words, nullptr, true);
+}
+
+void SeenCombiners(const uint32_t* def) { QueueFrom(CombinersHash(def), nullptr, def, true); }
+
+uint64_t Made() {
+    Starters& t = T();
+    std::lock_guard l(t.lock);
+    return t.made;
+}
+
+void WaitMade(uint64_t since, uint32_t ms) {
+    Starters& t = T();
+    std::unique_lock l(t.lock);
+    t.done.wait_for(l, std::chrono::milliseconds(ms), [&] { return t.made != since; });
+}
+
+void AheadBusy(int change) {
+    Starters& t = T();
+    std::lock_guard l(t.lock);
+    t.ahead += change;
+    t.done.notify_all();
 }
 
 }  // namespace gpu::store

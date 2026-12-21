@@ -18,6 +18,11 @@
 // The PC guns' own sounds. The game plays the console gun's sounds as ever, with their level, place and echo; only the
 // samples are the PC's. The console's reload is a few clicks timed to its own animation: they are silent, and the PC's
 // reload plays whole from its start, as the minigun's barrels do.
+// A sound is taken for one of ours where it is asked for (0xCB8C0), by who asks: the first-person figure's events by the
+// gun that player holds, others' shots by a number of ours in the record. Never by the console sound's number alone: the
+// lender, or another gun of its figure, may be in play as itself (Gun Game has nearly all of them), and its shot has the
+// same number. The game even picks the first-person shot by the weapon's number in hand (0x17EB7: the M9K's 0xFA is 0x1FB
+// in record 0x14), so a gun lent another record than the one it was made for plays another.
 namespace {
 
 using kernel::G;
@@ -38,6 +43,7 @@ constexpr uint32_t kAskedState = 0x40;  // byte, 2: to stop
 constexpr uint32_t kLevel = 0x42C80000;  // 100.0f
 constexpr uint32_t kAimsShot = 0x40D;     // in the player's hands, where the FAMAS is held as the AIMS-20
 constexpr uint32_t kFamasShot = 0x422;    // of the one on a stand, whose place ours takes (tools/famas/make_hands.py)
+constexpr uint32_t kHeldSg552Shot = 0x004;  // the SG 552's in first person, which plays a mission's FAMAS shot
 // the AIMS-20's reload, which the FAMAS borrows, is a laser rifle's: the SG 552's goes with it, the magazine out, in and
 // the bolt
 constexpr uint32_t kFamasClicks[][2] = {{0x409, 0x058}, {0x408, 0x059}, {0x405, 0x05A}};
@@ -49,15 +55,15 @@ static_assert(kGuns == game::kFamas);
 
 // the console sounds the PC's stand in for
 struct Ids {
-    uint32_t shots[2];   // in the player's hands, and in others'
-    uint32_t reload[4];  // the first lends itself to ours
+    uint32_t shot;       // in others' hands in a match: the lender's own, which every match has loaded
+    uint32_t reload[4];  // of the figure's reload, silent; the first lends itself to ours
 } constexpr kIds[kGuns] = {
-    {{0x1FB, 0x427}, {0x206, 0x208, 0x207, 0x205}},
-    {{0x003, 0x426}, {0x054, 0x055, 0x056, 0x057}},
-    {{0x004, 0x430}, {0x058, 0x059, 0x05A, 0x053}},
+    {0x427, {0x206, 0x208, 0x207, 0x205}},
+    {0x426, {0x054, 0x055, 0x056, 0x057}},
+    {0x430, {0x058, 0x059, 0x05A, 0x053}},
 };
 
-// a gun's in a mission, by the weapon that lends it its figure; only the player's are ever replaced by number
+// a gun's in a mission, by the weapon that lends it its figure
 const Ids& MissionIds(size_t gun) {
     switch (game::MissionGunLender(gun)) {
         case 0x12: return kIds[1];
@@ -97,6 +103,7 @@ constexpr uint32_t kOthers = kPlayers;
 constexpr ULONGLONG kLongestWait = 100;  // ms, for a shot: the game drops some
 std::vector<Waiting> g_waiting;
 bool g_read = false;  // the file
+bool g_ours = false;  // a sound we ask for ourselves
 save::Keep g_keep{g_samples, g_good, g_famas, g_waiting, g_read};
 
 uint32_t Keep(const uint8_t* from, uint32_t size) {
@@ -167,22 +174,7 @@ const Sample* InPlaceOf(uint32_t id) {
         int gun = game::PcGunChanging(id == kRaise);
         return gun < 0 ? nullptr : Pick(size_t(gun), id == kRaise ? kDraw : kHolster);
     }
-    if (game::MissionGuns()) {
-        int gun = game::MissionGunInHand();
-        if (gun < 0 || gun == int(game::kFamas)) return nullptr;
-        const Ids& ids = MissionIds(size_t(gun));
-        if (id == ids.shots[0]) return Pick(size_t(gun), kShot);
-        bool reload = std::find(std::begin(ids.reload), std::end(ids.reload), id) != std::end(ids.reload);
-        return reload ? Silence() : nullptr;
-    }
-    for (size_t i = 0; i < kGuns; i++) {
-        if (!game::PcGunInPlay(i)) continue;
-        if (std::find(std::begin(kIds[i].shots), std::end(kIds[i].shots), id) != std::end(kIds[i].shots))
-            return Pick(i, kShot);
-        if (std::find(std::begin(kIds[i].reload), std::end(kIds[i].reload), id) != std::end(kIds[i].reload))
-            return Silence();
-    }
-    return nullptr;
+    return nullptr;  // the others are taken where they are asked for
 }
 
 // the request while it is still that sound's: one that ended may serve another
@@ -221,7 +213,9 @@ void game::StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound 
     std::erase_if(g_waiting, [&](const Waiting& w) { return w.player == player; });  // one the game never started
     g_waiting.push_back({player, id, sample, GetTickCount64()});
     const X86Context before = ctx;
+    g_ours = true;
     g_asked[player] = {kernel::CallGuest(ctx, kPlayAt, {id, place, kLevel, kLevel, 0, 0, 0, 0}), id};
+    g_ours = false;
     ctx = before;
 }
 
@@ -258,12 +252,41 @@ uint32_t MissionSound(uint32_t id, uint32_t place) {
         if (gun == game::kFamas) famas(kFamasShot);
         else if (g_good) sample = Pick(gun, game::GunSound::kShot);
     } else if (game::MissionGunLender(game::kFamas) && game::FamasAt(place)) {
-        if (id == kAimsShot) like = kIds[2].shots[0], famas(kFamasShot);
+        if (id == kAimsShot) like = kHeldSg552Shot, famas(kFamasShot);
         else return FamasClick(id);
     }
     if (!like) return id;
     if (sample) g_waiting.push_back({kOthers, like, sample, GetTickCount64()});
     return like;
+}
+
+// a sound of a first-person figure's animation, asked for by the player's object: while that player holds one of ours, the
+// lender's shot is ours and its reload silent. True if taken.
+bool HandSound(uint32_t object, uint32_t id) {
+    const game::HeldGun held = game::PcGunHeldBy(object);
+    if (held.gun < 0 || held.gun == int(game::kFamas) || id == kRaise || id == kLower) return false;
+    const size_t gun = size_t(held.gun);
+    const Ids& ids = game::MissionGuns() ? MissionIds(gun) : kIds[gun];
+    const Sample* sample = nullptr;
+    if (held.state == game::kHandFiring) {
+        Read();
+        sample = g_good ? Pick(gun, game::GunSound::kShot) : nullptr;
+    } else if (std::find(std::begin(ids.reload), std::end(ids.reload), id) != std::end(ids.reload)) {
+        sample = Silence();
+    }
+    if (!sample) return false;
+    g_waiting.push_back({kOthers, id, sample, GetTickCount64()});
+    return true;
+}
+
+// a shot of ours in others' hands in a match: by our number in the record, played as the lender's
+uint32_t MatchSound(uint32_t id) {
+    const uint32_t gun = id - game::kMissionShot;
+    if (gun >= game::kFamas || !game::PcGunInPlay(gun)) return id;
+    Read();
+    if (const Sample* sample = g_good ? Pick(gun, game::GunSound::kShot) : nullptr)
+        g_waiting.push_back({kOthers, kIds[gun].shot, sample, GetTickCount64()});
+    return kIds[gun].shot;
 }
 
 }  // namespace
@@ -273,10 +296,21 @@ X86_EXTERN_FUNC(__imp__sub_000CB8C0);
 X86_FUNC(sub_000CB8C0) {
     constexpr uint32_t kOfRound = 0x215F5;  // the call by who makes the rounds of carried guns; a stand's gun has its own
     constexpr uint32_t kOfComputer = 0x67BC4;  // a computer player's shot (0x677F0), whose rounds are made without one
+    constexpr uint32_t kOfAnimation = 0x1810D;  // an animation's sound (0x17E75), the object it plays for in esi
     const uint32_t from = R32(ctx.esp);
-    if (game::MissionGuns()) W32(ctx.esp + 4, MissionSound(R32(ctx.esp + 4), R32(ctx.esp + 8)));
-    else if (uint32_t id = R32(ctx.esp + 4); id == kFamasShot && (from == kOfRound || from == kOfComputer) && game::PcGunInPlay(game::kFamas)) FamasShot();
-    else if (game::FamasAt(R32(ctx.esp + 8))) W32(ctx.esp + 4, id == kAimsShot ? FamasShot() : FamasClick(id));
+    if (g_ours || (!game::PcGunsInPlay() && !game::MissionGuns())) return __imp__sub_000CB8C0(ctx, base);
+    const uint32_t id = R32(ctx.esp + 4), place = R32(ctx.esp + 8);
+    const size_t waiting = g_waiting.size();
+    uint32_t now = id;
+    if (from == kOfAnimation && HandSound(ctx.esi, id)) {
+    } else if (game::MissionGuns()) now = MissionSound(id, place);
+    else if (id == kFamasShot && (from == kOfRound || from == kOfComputer) && game::PcGunInPlay(game::kFamas)) FamasShot();
+    else if (game::FamasAt(place)) now = id == kAimsShot ? FamasShot() : FamasClick(id);
+    else now = MatchSound(id);
+    // the console's own sound, of a number one of ours waits to play as: it keeps its place, for the sounds start in turn
+    if (g_waiting.size() == waiting && std::ranges::any_of(g_waiting, [&](const Waiting& w) { return w.id == now; }))
+        g_waiting.push_back({kOthers, now, nullptr, GetTickCount64()});
+    W32(ctx.esp + 4, now);
     __imp__sub_000CB8C0(ctx, base);
 }
 

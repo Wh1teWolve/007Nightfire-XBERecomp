@@ -62,6 +62,13 @@ constexpr uint32_t kPressedNow = 4;
 constexpr uint32_t kPlaySound = 0x730F0;
 constexpr uint32_t kSoundLower = 3, kSoundHigher = 4;
 constexpr uint32_t kMissionList = 0x86690;  // the page's handler (player, wheel, its id, message, a, b)
+// The mission select page's own handler (0x864F0), cdecl (player, page, its id, message, a, the page come from): as it
+// opens (0x4C) it sets its wheel (0x1000000E) with 0x2E to the last open mission. In the game nothing comes between a
+// pick and the mission, so the page only opens anew from the codename's pages and after a mission; going back from ours
+// it would leave the mission picked for the last one, so the wheel is set back to it.
+constexpr uint32_t kOpened = 0x4C;
+constexpr uint32_t kMissionWheel = 0x1000000E, kSetWheel = 0x2E;
+constexpr uint32_t kTellWidget = 0x72820;  // (player, id, message, a, b)
 // whether a codename has a mission's reward for a medal, cdecl (level, medal, player): as default.xbe asks it of Paris
 // Prelude's gold (0x19D63) for the launch data's word that the missiles go four at a time
 constexpr uint32_t kRewardWon = 0x7CE80;
@@ -206,6 +213,7 @@ struct Waiting {
     bool arriving = false;  // through the gunbarrel, and not up yet
 };
 Waiting g_waiting;
+int g_picked_row = -1;  // the mission whose page was gone to from the mission list, until the list is back
 bool g_answered = false;  // the start runs, with nothing more to ask
 
 enum Slot { kTitle, kSubtitle, kLegend, kNote, kNames, kValues = kNames + kRows, kSlots = kValues + kRows };
@@ -653,6 +661,7 @@ X86_FUNC(sub_00086690) {
         uint32_t row = Post(ctx, arg(1), kPickedRow) & 0xFF;
         if (DrivenAt(row) && MissionOpen(row)) {
             g_waiting = {Start::MissionList, false, row, arg(0) & 0xFF, arg(1), arg(2), arg(4), arg(5)};
+            g_picked_row = int(row);
             return kernel::Return(ctx, 1, 0);
         }
         // the driving missions played on to from another are as the game has them
@@ -665,9 +674,35 @@ X86_FUNC(sub_00086690) {
 X86_EXTERN_FUNC(__imp__sub_0007CD50);
 X86_FUNC(sub_0007CD50) {
     bool starts = G<uint8_t>(kCodenameMade) && R32(kCodenameState) == kStartsMission;
+    // the very first game: the first codename goes straight into Paris Prelude's assisted version, as the game has it,
+    // without our page; it asks from the next codename and the mission list on
+    if (starts && !g_answered && !game::Opt().first_paris_played) {
+        game::Opt().first_paris_played = true;
+        game::Opt().paris_manual = false;
+        game::Opt().driving_mission = kParis;
+        game::Opt().driving_cheats = 0;
+        app::Save();
+        LOGR("driving: the first codename starts Paris Prelude assisted, unasked");
+        return __imp__sub_0007CD50(ctx, base);
+    }
     if (starts && !g_answered) {
         g_waiting = {Start::NewCodename, false, 0, R32(ctx.esp + 4) & 0xFF};
         return kernel::Return(ctx, 1, 0);
     }
     __imp__sub_0007CD50(ctx, base);
+}
+
+// the mission select page's handler, cdecl (player, page, its id, message, a, the page come from)
+X86_EXTERN_FUNC(__imp__sub_000864F0);
+X86_FUNC(sub_000864F0) {
+    uint32_t player = R32(ctx.esp + 4), from = R32(ctx.esp + 24);
+    bool opened = R32(ctx.esp + 16) == kOpened;
+    __imp__sub_000864F0(ctx, base);
+    if (!opened) return;
+    int row = std::exchange(g_picked_row, -1);
+    bool back = from == kPageId || (g_waiting.start == Start::MissionList && g_waiting.shown);
+    if (row < 0 || !back) return;
+    const X86Context after = ctx;
+    kernel::CallGuest(ctx, kTellWidget, {player, kMissionWheel, kSetWheel, uint32_t(row), 0});
+    ctx = after;
 }

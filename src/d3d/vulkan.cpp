@@ -8,6 +8,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <cstring>
 #include <deque>
 #include <iterator>
@@ -35,6 +37,7 @@
 #include "gpu/spirv.h"
 #include "gpu/texturedumper.h"
 #include "d3d/backend_common.h"
+#include "d3d/ahead.h"
 #include "d3d/shader_store.h"
 #include "d3d/sharp_art.h"
 #include "d3d/occlusion.h"
@@ -667,7 +670,7 @@ private:
     // shaders and pipelines
     ID3DBlob* Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash);
     VkShaderModule EnsureModule(uint64_t hash, ID3DBlob* code);
-    VkPipeline CreateGraphicsPipeline(const PipelineParts& p);
+    VkPipeline CreateGraphicsPipeline(const PipelineParts& p) const;
     VkPipeline EnsurePassPipeline(const PassKey& k);
     void DrawFullScreen(VkPipeline p, const void* constants, size_t bytes, const VkImageView views[kStages],
                         uint32_t vertices = 3);
@@ -720,6 +723,13 @@ private:
     void BuildPipelineKey(const State& s, const Assembled& a, uint64_t vh, uint64_t ph, PsoKey& k, uint32_t surface);
     VkPipeline EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
     VkPipeline CreatePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps);
+    // any thread: from shader modules of its own, made ahead
+    VkPipeline CreatePipelineFrom(const PsoKey& k, VkShaderModule vm, VkShaderModule pm, VkShaderModule gm) const;
+    VkPipeline MakePipelineAhead(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) const;
+    void MakePipelinesAhead();
+    std::filesystem::path PipelineCachePath() const;
+    void LoadPipelineCache();
+    void SavePipelineCache();
     VkShaderModule EnsurePointShader(bool sprite);
     bool UploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages,
                          GuestExtent size, DrawConstants& c, Bindings& b);
@@ -950,6 +960,8 @@ private:
     std::unordered_map<uint64_t, uint64_t> shader_src_;  // vertex and pixel program keys to source hash
     std::unordered_map<uint64_t, VkShaderModule> modules_;  // by source hash
     VkShaderModule point_gs_[2] = {};  // PointHlsl, SpriteHlsl
+    VkPipelineCache cache_ = VK_NULL_HANDLE;  // the driver's, kept in shadercache
+    Ahead<VkPipeline> ahead_;
     std::unordered_map<uint64_t, VkPipeline> pipelines_;
     std::unordered_map<uint64_t, VkPipeline> pass_pipelines_;  // null when a pass's shaders failed
     std::unordered_map<uint64_t, VkSampler> samplers_;
@@ -1077,6 +1089,7 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     memory_.Init(physical_, device_);
     if (fsr_ready_) fsr::SetDevice(device_, physical_, reinterpret_cast<void*>(vkGetDeviceProcAddr));
     if (!CreateLayouts() || !CreateFrames()) return false;
+    MakePipelinesAhead();
     // a minimized window gets its swap chain once it is back
     RECT rc;
     GetClientRect(hwnd, &rc);
@@ -1099,6 +1112,7 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
 
 // another renderer may take the window next: the GPU finishes, the swap chain and the surface go
 VulkanBackend::~VulkanBackend() {
+    ahead_.Stop();
     if (started_) g_started--;
     if (device_ && device_ready_) {
         vkDeviceWaitIdle(device_);
@@ -1127,7 +1141,10 @@ VulkanBackend::~VulkanBackend() {
         }
         vkDestroySemaphore(device_, timeline_, nullptr);
         vkDestroyQueryPool(device_, query_pool_, nullptr);
+        ahead_.DropLeft([&](VkPipeline p) { vkDestroyPipeline(device_, p, nullptr); });
         for (auto& [h, p] : pipelines_) vkDestroyPipeline(device_, p, nullptr);
+        SavePipelineCache();
+        if (cache_) vkDestroyPipelineCache(device_, cache_, nullptr);
         for (auto& [h, p] : pass_pipelines_) vkDestroyPipeline(device_, p, nullptr);
         for (auto& [h, m] : modules_) vkDestroyShaderModule(device_, m, nullptr);
         for (auto& [h, s] : samplers_) vkDestroySampler(device_, s, nullptr);
@@ -1858,7 +1875,7 @@ ID3DBlob* VulkanBackend::Compile(const std::string& src, const char* entry, cons
     hash = Hash(src.data(), src.size(), entry_seed);
     auto it = blobs_.find(hash);
     if (it != blobs_.end()) return it->second.Get();
-    if (ComPtr<ID3DBlob> kept = store::Find(store::Code::Spirv, hash)) {
+    if (ComPtr<ID3DBlob> kept = store::FindOrWait(store::Code::Spirv, hash)) {
         blobs_[hash] = kept;
         return kept.Get();
     }
@@ -1886,7 +1903,7 @@ VkShaderModule VulkanBackend::EnsureModule(uint64_t hash, ID3DBlob* code) {
 }
 
 // null when the driver refuses it
-VkPipeline VulkanBackend::CreateGraphicsPipeline(const PipelineParts& p) {
+VkPipeline VulkanBackend::CreateGraphicsPipeline(const PipelineParts& p) const {
     VkPipelineShaderStageCreateInfo stages[3] = {};
     uint32_t n = 0;
     auto stage = [&](VkShaderStageFlagBits bit, VkShaderModule m) {
@@ -1927,7 +1944,7 @@ VkPipeline VulkanBackend::CreateGraphicsPipeline(const PipelineParts& p) {
     gi.pDynamicState = &dy;
     gi.layout = layout_;
     VkPipeline out = VK_NULL_HANDLE;
-    if (vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &gi, nullptr, &out) != VK_SUCCESS) out = VK_NULL_HANDLE;
+    if (vkCreateGraphicsPipelines(device_, cache_, 1, &gi, nullptr, &out) != VK_SUCCESS) out = VK_NULL_HANDLE;
     return out;
 }
 
@@ -2685,8 +2702,13 @@ VkPipeline VulkanBackend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob
     uint64_t h = Hash(&k, sizeof(k));
     auto it = pipelines_.find(h);
     if (it != pipelines_.end()) return it->second;
-    g_perf.psos++;
-    VkPipeline p = CreatePipeline(k, vs, ps);
+    PerfScope perf_pso{g_perf.pso};
+    VkPipeline p = ahead_.Take(h);
+    if (!p) {
+        g_perf.psos++;
+        p = CreatePipeline(k, vs, ps);
+        if (p) store::KeepPipeline(store::Pipes::Vulkan, k);
+    }
     pipelines_[h] = p;
     return p;
 }
@@ -2711,6 +2733,87 @@ VkPipeline VulkanBackend::CreatePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob
     VkShaderModule pm = EnsureModule(k.ps, ps);
     VkShaderModule gm = points ? EnsurePointShader(k.sprite != 0) : VK_NULL_HANDLE;
     if (!vm || !pm || (points && !gm)) return VK_NULL_HANDLE;
+    return CreatePipelineFrom(k, vm, pm, gm);
+}
+
+VkPipeline VulkanBackend::MakePipelineAhead(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) const {
+    bool points = k.topo == uint32_t(Topology::Points);
+    VkShaderModule gm = points ? point_gs_[k.sprite != 0] : VK_NULL_HANDLE;
+    if (points && !gm) return VK_NULL_HANDLE;
+    VkShaderModule m[2] = {};
+    ID3DBlob* code[2] = {vs, ps};
+    for (int i = 0; i < 2; i++) {
+        VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        ci.codeSize = code[i]->GetBufferSize();
+        ci.pCode = static_cast<const uint32_t*>(code[i]->GetBufferPointer());
+        if (vkCreateShaderModule(device_, &ci, nullptr, &m[i]) != VK_SUCCESS) m[i] = VK_NULL_HANDLE;
+    }
+    VkPipeline p = m[0] && m[1] ? CreatePipelineFrom(k, m[0], m[1], gm) : VK_NULL_HANDLE;
+    for (VkShaderModule x : m)
+        if (x) vkDestroyShaderModule(device_, x, nullptr);
+    return p;
+}
+
+void VulkanBackend::MakePipelinesAhead() {
+    LoadPipelineCache();
+    EnsurePointShader(false);
+    EnsurePointShader(true);
+    ahead_.Start({store::Pipes::Vulkan}, store::Code::Spirv, store::Renewing::PipelinesVk,
+                 [](const PsoKey& k) { return Hash(&k, sizeof(k)); },
+                 [this](const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) { return MakePipelineAhead(k, vs, ps); }, "vulkan");
+}
+
+// the driver's cache of what it built, which it checks is its own
+std::filesystem::path VulkanBackend::PipelineCachePath() const {
+    char name[64];
+    std::snprintf(name, sizeof(name), "vulkan-%04x-%04x.bin", props_.vendorID, props_.deviceID);
+    return app::ExeDir() / "shadercache" / name;
+}
+
+void VulkanBackend::LoadPipelineCache() {
+    std::vector<char> bytes;
+    if (std::ifstream in(PipelineCachePath(), std::ios::binary | std::ios::ate); in) {
+        bytes.resize(size_t(in.tellg()));
+        in.seekg(0);
+        if (!in.read(bytes.data(), std::streamsize(bytes.size()))) bytes.clear();
+    }
+    // its header: length, version, vendor, device, the driver's own id
+    bool ours = bytes.size() >= 16 + VK_UUID_SIZE;
+    if (ours) {
+        uint32_t head[4];
+        std::memcpy(head, bytes.data(), sizeof(head));
+        ours = head[2] == props_.vendorID && head[3] == props_.deviceID &&
+               !std::memcmp(bytes.data() + 16, props_.pipelineCacheUUID, VK_UUID_SIZE);
+    }
+    if (!ours) bytes.clear();
+    VkPipelineCacheCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    ci.initialDataSize = bytes.size();
+    ci.pInitialData = bytes.empty() ? nullptr : bytes.data();
+    if (vkCreatePipelineCache(device_, &ci, nullptr, &cache_) != VK_SUCCESS) {
+        ci.initialDataSize = 0, ci.pInitialData = nullptr;
+        if (vkCreatePipelineCache(device_, &ci, nullptr, &cache_) != VK_SUCCESS) cache_ = VK_NULL_HANDLE;
+    }
+}
+
+void VulkanBackend::SavePipelineCache() {
+    size_t size = 0;
+    if (!cache_ || vkGetPipelineCacheData(device_, cache_, &size, nullptr) != VK_SUCCESS || !size) return;
+    std::vector<char> bytes(size);
+    if (vkGetPipelineCacheData(device_, cache_, &size, bytes.data()) != VK_SUCCESS) return;
+    std::filesystem::path path = PipelineCachePath();
+    std::filesystem::path part = path;
+    part += L".part";
+    {
+        std::ofstream out(part, std::ios::binary | std::ios::trunc);
+        if (!out.write(bytes.data(), std::streamsize(size))) return;
+    }
+    std::error_code ec;
+    std::filesystem::rename(part, path, ec);
+}
+
+VkPipeline VulkanBackend::CreatePipelineFrom(const PsoKey& k, VkShaderModule vm, VkShaderModule pm,
+                                             VkShaderModule gm) const {
+    bool points = k.topo == uint32_t(Topology::Points);
     // ATTR0 to ATTR15 in register order, as the vertex shaders declare their inputs
     VkVertexInputAttributeDescription attrs[16];
     VkVertexInputBindingDescription binds[16];

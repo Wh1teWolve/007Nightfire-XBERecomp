@@ -10,10 +10,12 @@
 // the bottom of the thing's bounds). Below it the game neither lets anybody fall nor moves them by their speed up or
 // down (0xAB6FB), runs down the air, plays its sound under water and drowns who stays there (0xACF50). Here, before
 // 0xAB5D0, one sinks slowly in it, swims up with jump held and treads water with the eyes over it, and the view under it
-// turns dim and green. The computer players, whose routes on the PC went through the water, keep their heads over it;
-// the characters another copy plays in a LAN match go where that copy puts them. Drowning is gentler than the game's
-// (100 air, 5 of it a second under water, then 2 health each half second, 0xACF50): the air lasts kAirSeconds, and only
-// every other of those half seconds hurts, the other kept back by air of kSpared, over what the game drowns under.
+// turns dim and green (in the missions too, such as under Double Cross's pond, which the game swims in by itself, its
+// view there a night sky in a little fog). The computer players, whose routes on the PC went through the water, keep
+// their heads over it; the characters another copy plays in a LAN match go where that copy puts them. Drowning is
+// gentler than the game's (100 air, 5 of it a second under water, then 2 health each half second, 0xACF50): the air
+// lasts kAirSeconds, and only every other of those half seconds hurts, the other kept back by air of kSpared, over what
+// the game drowns under (on the converted maps only).
 #include "game/pc_water.h"
 
 #include <algorithm>
@@ -163,7 +165,7 @@ game::PcMapEyes::~PcMapEyes() {
 }
 
 void game::DrawUnderwater(X86Context& ctx, uint32_t player) {
-    if (player >= kPlayers || !Converted() || G<uint8_t>(kPaused)) return;
+    if (player >= kPlayers || !(Converted() || !R32(kMatch)) || G<uint8_t>(kPaused)) return;
     uint32_t object = R32(kPlayerObjects + player * 4), data = object ? R32(object + kData) : 0;
     uint32_t view = R32(kViews + player * 4);
     if (!data || !view || EyesOf(object, data) >= WaterOf(object)) return;

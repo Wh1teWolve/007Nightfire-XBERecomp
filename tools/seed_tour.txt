@@ -1,0 +1,30 @@
+# The seed tour (src/common/seed_tour.h): every mission's level in the game's order, each played for its seconds with
+# keys s (turn round), f (fire), w (forward). Run it once on Direct3D 12 and once on Vulkan from an empty shadercache,
+# then make the starter shaders with tools/shader_seed.py. Paris Prelude drives itself on its assisted start.
+# level   seconds keys
+09000001  30      f
+07000005  25      sfw
+07000006  25      sfw
+07000007  25      sfw
+07000008  25      sfw
+09000005  30      wf
+09000006  30      wf
+07000001  25      sfw
+07000002  25      sfw
+07000003  25      sfw
+07000004  25      sfw
+07000009  25      sfw
+0700000A  25      sfw
+0700000B  25      sfw
+0700000C  25      sfw
+0700000D  25      sfw
+07000011  25      sfw
+07000012  25      sfw
+0700004A  25      sfw
+07000013  25      sfw
+09000002  30      wf
+09000003  30      wf
+07000014  25      sfw
+07000015  25      sfw
+07000016  25      sfw
+# Equinox (0700001B) is left out: it opens on a film that waits, and the tour stood there until it was stopped

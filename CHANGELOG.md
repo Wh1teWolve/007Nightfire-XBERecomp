@@ -2,6 +2,41 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.6.3
+
+Fewer pauses the first time you play, a new breath meter, sharp consoles in Double Cross and the Sub Pen, and a round of fixes from testers. It plays LAN and online matches with 1.6.2.
+
+### New
+- **Starter shaders**: the release brings the shaders the game draws with, made ahead while a level loads, so a first play pauses far less where a new effect shows up. All three renderers make their pipelines in the background.
+- **Breath meter**: the air under water and the grip on a ledge are shown as a bar in the goggles battery's look, emptying from both ends. It moves down out of the way only while the goggles' battery shows.
+- **Double Cross's radio room**: the world map, radio and fax panels, tuner, video window and remote are drawn sharp and move.
+- **Sub Pen consoles**: each submarine console shows a whole panel of its own.
+- **Under water in the missions**: the view turns dim and green, as under Caviar's water.
+- **Driving missions**: the zoomed sight is drawn sharp, as free aim's is on foot.
+
+### Changed
+- **The very first start** goes into Paris Prelude assisted, without asking which version to play.
+- **Driving explosions** are sized by their kind, so the improved ones show; close by, their fire, sparks and light no longer fill or whiten the screen.
+- **Snow hit by a shot** sprays in the snow's own light instead of glowing over it.
+- **Mission Stats**: rows a little further apart, and the page is made again as the game adds rows, so the first layout no longer lies under the new one.
+- **Dossier**: all four pistols are listed, the gold ones with their own pictures.
+- **Weapon wheel**: the Storm M32 is called by its PC name, Ruger MP9, and shows its own picture.
+
+### Fixed
+- **A crash in Chain Reaction** while changing weapons: a bad entry in a room's list of objects is now cut off before anything reads it.
+- **Two crashes with the knife in Infection**, one of them when a match started after a mission.
+- **Online, after the match**: a guest's Continue on the results went to a broken page; it now goes back to the lobby.
+- **Online, other people's legs**: running people seen from another PC flickered between run and sprint and ran forwards while backing up. Their walk and run are now steady.
+- **Paris Prelude**: the slow motion at the first jump no longer holds a frame every half second at 60 fps.
+- **Enemies Vanquished**: the first seconds of a first play no longer stutter as the cars fade in.
+- **PC gun sounds**: each gun keeps its own shot, however many weapons are loaded.
+- **PC maps**: grapple points under ceilings hang the right way up, and double doors swing together.
+- **Rewards page**: no leftover page from the last mission's rewards; Bond Tux and Explosive Scenery show their own pictures.
+- **Water**: Double Cross's pond, and all other water, stays steady as the view turns.
+- **Glass reflections**: Double Cross's paper sliding doors and a radio light no longer mirror the room.
+- **Mission select**: Back from a driving mission's start page returns to that mission.
+- **HUD**: one sharp picture that finds no room no longer holds back the others.
+
 ## 1.6.2
 
 New mission results and rewards, a local lobby like the online one, objectives shared over the network, and livelier knife fights. LAN and online matches need 1.6.2 on every PC.

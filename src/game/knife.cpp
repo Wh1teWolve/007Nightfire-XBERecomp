@@ -48,6 +48,11 @@ constexpr uint32_t kReach = 0x1C;    // float
 constexpr uint32_t kName = 0x38, kBrief = 0x3C;
 constexpr uint32_t kPause = 0x40;    // between strikes, 60ths of a second
 constexpr uint32_t kWorldMesh = 0x80;
+// the first-person figure's model. The punch's is set as a player is made (0xACAB0): a match's 0x50000B0, a mission's
+// by its level. The knife is lent before the match's players are made, so the punch's may still be the mission played
+// last, which the match has not loaded: given the knife then fails (0x1E6F0, 0xBA5E0 find no model), and one drawing it
+// crashes as its figure is made (0xB7DF0, 0x11440 leaves the figure without its animation).
+constexpr uint32_t kHandModel = 0xDC, kMatchHands = 0x50000B0;
 constexpr uint32_t kStrike = 0xB0, kOtherStrike = 0xB4;  // the figure's animations: the right fist, the left
 
 // what the knife does, against the punch's 5 at 1.75
@@ -336,6 +341,7 @@ void game::LendKnife(std::span<uint32_t> weapons) {
     W32(r + kName, kText);
     W32(r + kBrief, kText + 1);
     W32(r + kPause, kKnifePause);
+    W32(r + kHandModel, kMatchHands);
     if (model) W32(r + kWorldMesh, kMeshResource);
     g_in_play = true;
     RunWithKnife(true);
@@ -685,8 +691,9 @@ void game::DrawKnife(X86Context& ctx, uint32_t item) {
     if (!g_drawing.posed && g_kept != g_drawing.figure) return;
     uint32_t mesh = item ? R32(item + 4) : 0;
     uint32_t body = R32(g_drawing.figure + kFigure), world = body ? R32(body + kInstance + bones::kWorld) : 0;
-    if (!mesh || !world || !g_knife.mesh.data && !pcmodel::Build(ctx, g_knife.mesh, 1)) return;
-    if (!g_knife.mesh.data) return;
+    // made again in each level (FreeKnife let its buffers go at the last one's end, the record kept): drawn with the
+    // old ones, the game read a buffer that was gone and crashed
+    if (!mesh || !world || !pcmodel::Build(ctx, g_knife.mesh, 1) || !g_knife.mesh.data) return;
     g_drawing.drawn = true;
     const Tune& t = g_tune;
     M hand;

@@ -114,12 +114,19 @@ float3 Foam(float2 at, float reach) {
     return min(c, 0.92) * float3(0.97, 0.99, 1.0);
 }
 // the light on the snow round where a flake was thrown from (in the view): the scene's colour a little way off it each
-// side, where the scene there is that place and not something nearer; the light's own colour, dimmed, if none is
-float3 SnowLight(float3 from) {
+// side, where the scene there is that place and not something nearer, leaving out what is much darker than the
+// brightest of them (the shot's own hole, a crack: the light on the snow is what the snow there shows). Not much darker
+// than the scene behind the flake either (thrown from a shadow's edge over lit snow it read as dirt), and that alone if
+// its spot is unseen, never a fixed light: one whose spot was hidden glowed at the particles' own 0.75 in a dark place
+float3 SnowLight(float3 from, float2 own) {
+    float3 behind = 0;
+    for (int b = 0; b < 4; b++) behind += SceneAt(own + float2(b & 1 ? 3 : -3, b & 2 ? 3 : -3));
+    behind *= 0.25;
     const float2 taps[6] = {float2(1, 0), float2(-1, 0), float2(0.5, 0.87), float2(-0.5, 0.87), float2(0.5, -0.87),
                             float2(-0.5, -0.87)};
-    float3 sum = 0;
-    float n = 0;
+    float3 seen[6];
+    float lum[6], most = 0;
+    int n = 0;
     if (from.z > 0.12) {
         for (int i = 0; i < 6; i++) {
             float3 at = from + float3(taps[i] * 0.14, 0);
@@ -127,11 +134,21 @@ float3 SnowLight(float3 from) {
             if (any(px < vp.xy) || any(px >= vp.xy + vp.zw)) continue;
             float zs = View(px).z;
             if (abs(zs - at.z) > 0.25 + 0.04 * at.z) continue;
-            sum += SceneAt(px);
-            n += 1;
+            seen[n] = SceneAt(px);
+            lum[n] = dot(seen[n], float3(0.3, 0.59, 0.11));
+            most = max(most, lum[n]);
+            n++;
         }
     }
-    return n > 0 ? sum / n : more[0].rgb * 0.8;
+    if (n == 0) return behind;
+    float3 sum = 0;
+    float k = 0;
+    for (int j = 0; j < n; j++) {
+        if (lum[j] < 0.6 * most) continue;
+        sum += seen[j];
+        k += 1;
+    }
+    return max(sum / k, behind * 0.75);
 }
 float4 particles(PartV o) : SV_Target {
     float2 duv_x = ddx(o.uv), duv_y = ddy(o.uv);  // before any discard
@@ -151,11 +168,17 @@ float4 particles(PartV o) : SV_Target {
     vis *= 1 - fog.z * saturate(fog.x * z + fog.y);
     // water thrown up gone by the time it is at the eye: a drop or a puff over it is a sheet over the screen
     if (kind == 5 || kind >= 9) vis *= saturate((o.pos.w - 0.5) / 1.5);
+    // and fire, added, as it reaches the eye: a blast a car or two off had its puffs whiten the screen
+    if (kind == 2) vis *= saturate((o.pos.w - 0.8) / 2.0);
     if (vis <= 0) discard;
     float3 light = more[0].rgb;
-    if (snow) {  // brighter than the snow it came off (loose, catching the light) and a little whiter, but as lit
-        float3 s = SnowLight(o.col.rgb);
-        light = lerp(s, dot(s, float3(0.3, 0.5, 0.2)).xxx, 0.3) * 2.1;
+    if (snow) {  // as lit as the snow it came off, a little brighter and whiter (loose, catching the
+        // light; most so in the sun) so it shows against it, but never a light of its own: dim where the snow is
+        float3 s = SnowLight(o.col.rgb, o.base.xy);
+        float l = dot(s, float3(0.3, 0.5, 0.2));
+        // in shade halfway to the old 2.1x (1.65x where the snow is dark, as before from 0.6 up): still the
+        // snow's own light, never a lamp, but seen
+        light = lerp(s, l.xxx, 0.2) * (1.2 + 0.3 * saturate(l) + 0.45 * saturate(1 - l / 0.6));
         o.col.rgb = (0.9 + 0.2 * o.col.w) / (kind == 3 ? 0.6 : 0.85);  // past the chips' and dust's own shading
     }
     float2 uv = o.uv;
@@ -251,10 +274,10 @@ float4 particles(PartV o) : SV_Target {
             if (w > 0.66) a = max(a, smoothstep(0.45, 0.12, length(uv - p3)));
         } else {
             a = pow(saturate(1 - r), 2.5) + 0.6 * saturate(1 - abs(uv.x) * 6) * saturate(1 - abs(uv.y)) * saturate(1 - t * 2);
-            bright = 1.35;
+            bright = 1.2;  // a glint: catches a little more of the light, never a lamp of its own
         }
         a = saturate(a) * saturate((1 - t) * 6) * vis;
-        float3 c = o.col.rgb * 0.6 * light * (0.9 + 0.15 * uv.y) * bright;
+        float3 c = min(o.col.rgb * 0.6 * light * (0.9 + 0.15 * uv.y) * bright, 1.0);
         return float4(c * a, a);
     }
     if (kind == 3) {

@@ -21,6 +21,7 @@
 #include "common/translations.h"
 #include "d3d/d3d8.h"
 #include "d3d/strokes.h"
+#include "game/level_start.h"
 #include "game/menu_images.h"
 #include "game/menu_widgets.h"
 #include "game/mission_tally.h"
@@ -39,11 +40,13 @@ constexpr uint32_t kRowSize = 0x18;
 constexpr uint32_t kGameRows = 27;
 
 constexpr uint32_t kGlock = 2, kMagnum = 3, kStorm = 5, kAims = 7, kSamurai = 14;  // rows
-// the first row is one of Bond's two pistols, by what he has earned
+// the first row is the one of Bond's four pistols he has earned last (0x869D0 sets it by the pistol's upgrade): a PPK,
+// gold PPK, P99, gold P99. Here all four are rows, the P99 and the PPK always, each gold one once it is earned.
 struct Pistol {
     uint32_t picture, name, about;
-} constexpr kPpk = {0x30000F3, 0x33D, 0x359}, kP99 = {0x30000F2, 0x33E, 0x35A};
-constexpr uint32_t kGoldP99 = 0x3C7;  // its name
+} constexpr kPistols[] = {{0x30000F3, 0x33D, 0x359}, {0x300014F, 0x3C5, 0x3C6}, {0x30000F2, 0x33E, 0x35A},
+                          {0x3000150, 0x3C7, 0x3C8}};
+constexpr bool kGoldPistol[] = {false, true, false, true};
 constexpr uint32_t kNever = 0x3F;  // what improves no weapon
 
 constexpr uint32_t kFirstText = 0x1000980;     // past the game's texts and our others: a name and a description each
@@ -77,6 +80,7 @@ struct Redrawn {
     {0x30000F6, "dossier_30000f6"}, {0x30000E8, "dossier_30000e8"}, {0x30000EC, "dossier_30000ec"},
     {0x30000FE, "dossier_30000fe"}, {0x30000FA, "dossier_30000fa"}, {0x30000F1, "dossier_30000f1"},
     {0x30000F5, "dossier_30000f5"}, {0x3000191, "dossier_3000191"}, {0x30000EF, "dossier_30000ef"},
+    {0x300014F, "dossier_gold_ppk"}, {0x3000150, "dossier_gold_p99"},
 };
 constexpr uint32_t kFirstRedrawn = kGlockPicture + 1;
 
@@ -102,7 +106,7 @@ struct Rows {
 
 // the game's rows as they are now, with the other pistol and ours among them
 Rows Ready() {
-    static const uint32_t rows = mem::AllocSystem((kGameRows + 1 + kCount) * kRowSize);
+    static const uint32_t rows = mem::AllocSystem((kGameRows + std::size(kPistols) - 1 + kCount) * kRowSize);
     uint32_t count = 0;
     for (uint32_t own = 0; own < kGameRows; own++) {
         uint32_t from = kRows + own * kRowSize;
@@ -111,16 +115,23 @@ Rows Ready() {
             std::memcpy(&G<uint8_t>(to), &G<uint8_t>(from), kRowSize);
             return to;
         };
+        if (own == 0) {
+            size_t earned = 0;  // the game's row's, the PPK if it is none of them
+            for (size_t i = 0; i < std::size(kPistols); i++)
+                if (kPistols[i].name == R32(from + 4)) earned = i;
+            for (size_t i = 0; i < std::size(kPistols); i++) {
+                if (kGoldPistol[i] && i > earned) continue;
+                uint32_t row = add();
+                W32(row, Shown(kPistols[i].picture));
+                if (i == earned) continue;
+                W32(row + 4, kPistols[i].name);
+                W32(row + 8, kPistols[i].about);
+                W32(row + 12, kNever);
+            }
+            continue;
+        }
         uint32_t shown = add();
         W32(shown, own == kGlock ? kGlockPicture : Shown(R32(shown)));
-        if (own == 0) {
-            uint32_t name = R32(from + 4), row = add();
-            const Pistol& other = name == kP99.name || name == kGoldP99 ? kPpk : kP99;
-            W32(row, Shown(other.picture));
-            W32(row + 4, other.name);
-            W32(row + 8, other.about);
-            W32(row + 12, kNever);
-        }
         for (uint32_t i = 0; i < kCount; i++) {
             if (kWeapons[i].after != own || !Here(kWeapons[i])) continue;
             uint32_t row = add();
@@ -800,11 +811,16 @@ constexpr float kSweepFrom = kSpinFrom + kSpinTakes + 0.3f, kSweepTakes = 0.8f, 
 constexpr float kRowFrom = 0.35f, kRowEvery = 0.3f, kRowTakes = 0.45f, kRowSlide = 20, kGlintAfter = 0.25f, kGlintTakes = 0.35f;
 constexpr float kRevealEnd = kSweepFrom + kSweepTakes;
 
-// what 0x7CBF0 gave last: a mission's rewards newly unlocked, 0 bronze (the reward card) to 3 platinum
+// what 0x7CBF0 gave last: a mission's rewards newly unlocked, 0 bronze (the reward card) to 3 platinum. They are for
+// the Rewards page of the menus they were given in only: back in the menus after the next mission, a Rewards page is
+// in front for a frame before that mission's results are given, and the page made then from the last mission's stayed
+// under the next one's, its pictures showing through and its texts the new ones (they share the text slots): Jaws's
+// picture by Oddjob's name after Paris Prelude and The Exchange
 struct WonRewards {
     uint32_t level = 0;
     std::vector<int> medals;
-    int best = -1;  // the medal won, 0 bronze to 3 platinum
+    int best = -1;        // the medal won, 0 bronze to 3 platinum
+    uint32_t levels = 0;  // LevelStarts() when given
 };
 WonRewards g_won;
 
@@ -1209,6 +1225,7 @@ void HideTheGames(uint32_t page, uint32_t keep, int from, int to) {
 }
 
 std::vector<uint32_t> Pictures() {
+    game::FixRewardPictures();  // before their pictures are loaded, whatever comes first
     std::vector<uint32_t> hashes(std::begin(game::kMedalImages), std::end(game::kMedalImages));
     for (uint32_t m = 0; m < kMissionCount; m++)
         for (uint32_t k = 0; k < 4; k++) hashes.push_back(R32(kRewards + m * kRewardsSize + kRewardPictures + k * 4));
@@ -1305,6 +1322,27 @@ uint32_t RewardsRow(uint32_t level) {
 }
 
 bool Driving(uint32_t level) { return level >> 24 == 0x09; }
+
+}  // namespace pages
+}  // namespace
+
+void game::FixRewardPictures() {
+    using namespace pages;
+    // a mission's first level, the medal (0 bronze), the picture it has and the one it should
+    struct Fix {
+        uint32_t level, medal, was, picture;
+    } constexpr kFixes[] = {
+        {0x09000003, 3, 0x0300010A, 0x03000147},  // Bond Tux: the MP characters' list (0x17C8E0) has 147 for it
+        {0x07000014, 1, 0x030000C4, 0x030000F4},  // Explosive Scenery: no picture of its own; the satchel charge's
+    };
+    for (const Fix& f : kFixes) {
+        uint32_t row = RewardsRow(f.level), at = row + kRewardPictures + f.medal * 4;
+        if (row && R32(at) == f.was) W32(at, f.picture);
+    }
+}
+
+namespace {
+namespace pages {
 
 std::string Time(uint32_t hundredths) {
     uint32_t seconds = hundredths / 100;
@@ -1521,7 +1559,7 @@ void BuildWon(X86Context& ctx, uint32_t record, uint32_t page) {
 constexpr uint32_t kStatsPage = 0x40000037, kStatsList = 0x10000022;  // and the game's list of its rows
 constexpr uint32_t kMissionNow = 0x25D7D0;  // the mission's record the tally gave, +0 its first level
 constexpr int kStatsBoxY = 122, kStatsBoxH = 289, kStatsLabel = 76, kResultRight = 430, kPointsRight = 564;
-constexpr int kStatsHeadY = 129, kStatsTop = 146, kStatsStep = 17, kTotalsGap = 8, kMostStatsRows = 15, kIndent = 16;
+constexpr int kStatsHeadY = 129, kStatsTop = 146, kStatsStep = 19, kTotalsGap = 8, kMostStatsRows = 15, kIndent = 16;
 constexpr float kCountFrom = 0.3f, kCountTakes = 1.2f;  // the total counted up, seconds from the page's first frame
 constexpr uint32_t kGold = 0x7F6A3BFF;
 constexpr float kTotalSize = 1.15f;
@@ -1624,12 +1662,18 @@ std::vector<StatsLine> StatsShown() {
 }
 
 void BuildStats(X86Context& ctx, uint32_t record, uint32_t page, const std::vector<StatsLine>& shown) {
+    // made again as the game tells its list more rows: the first ones made out of sight, or both lie over each other
+    int seen = 0;
+    for (uint32_t w = FirstWidget(page); w && seen < kMostWidgets; w = R32(w), seen++)
+        if (R32(w + kId) == kOurId) G<int16_t>(w + kRect) = int16_t(-4000);
     StatsPage st;
     st.page = page;
     int body = int(std::count_if(shown.begin(), shown.end(), [](const StatsLine& s) { return !s.total; }));
     std::vector<int> lines;
-    // under each row's letters, which are centred kWonTextMiddle below its top
-    for (int i = 0; i + 1 < body; i++) lines.push_back(kStatsTop - kStatsBoxY + i * kStatsStep + kWonTextMiddle + kStatsStep / 2 + 1);
+    // halfway between a row's letters and the next's: the big letters stand from about 4 to 17 below a row's top
+    constexpr int kLettersTop = 4, kLettersBottom = 17;
+    for (int i = 0; i + 1 < body; i++)
+        lines.push_back(kStatsTop - kStatsBoxY + i * kStatsStep + (kLettersBottom + kStatsStep + kLettersTop) / 2);
     std::string mission;
     uint32_t level = R32(kMissionNow) ? R32(R32(kMissionNow)) : 0;
     for (const game::Achievement& a : game::Achievements())
@@ -1796,7 +1840,7 @@ X86_FUNC(sub_0007CBF0) {
     ctx = before;
     __imp__sub_0007CBF0(ctx, base);
     X86Context after = ctx;
-    g_won = {level, {}, int(std::clamp<uint32_t>(R32(before.esp + 8), 1, 4)) - 1};
+    g_won = {level, {}, int(std::clamp<uint32_t>(R32(before.esp + 8), 1, 4)) - 1, game::LevelStarts()};
     for (uint32_t which = 1; which <= 4; which++)
         if (!was[which - 1] && had(which)) g_won.medals.push_back(int(which) - 1);
     ctx = after;
@@ -1855,7 +1899,7 @@ void game::UpdateDossierPages(X86Context& ctx, uint32_t record, uint32_t page) {
         return;
     }
     if (id == kWonPage) {
-        if (!WidgetOf(page, id) || !g_won.level) return;
+        if (!WidgetOf(page, id) || !g_won.level || g_won.levels != game::LevelStarts()) return;
         const X86Context before = ctx;
         static bool loaded = false;
         if (!loaded) game::LoadMenuImages(ctx, Pictures());

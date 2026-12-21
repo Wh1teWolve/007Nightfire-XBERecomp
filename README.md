@@ -86,7 +86,7 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 - **Windows, cars and scopes** mirror their surroundings too.
 - **Heat haze, better night vision and infrared, and sharper muzzle flashes.**
 - **New views** from guided missiles, the small remote helicopters and tanks, and the Phoenix Ronin.
-- **Fewer pauses**: what the graphics card needs is kept between starts, so shots, blood and new places no longer stop the picture the second time round.
+- **Fewer pauses**: the release brings starter shaders, made while a level loads, so even a first play rarely stops the picture; what the graphics card needs is also kept between starts, so shots, blood and new places no longer pause the second time round.
 - **Water splashes and explosions**: shots splash water and spray snow, a grenade in the water throws up a column of water, and optional explosions from 007 Nightfire Remastered throw fire, smoke and debris.
 - **Water, bloom, contact shadows and bumpy surfaces**. Every effect has its own switch.
 - **[HD textures](#hd-textures-optional)**: an optional pack you make from your own game files.
@@ -98,7 +98,7 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 | ![A painting mirrored in a marble floor](docs/screenshots/castle-marble.jpg) | ![The three golden guns in the Casino](docs/screenshots/gold-guns.jpg) |
 
 ### Ammo counter
-The rounds of each weapon drawn sharp, in the original's colours or in one pale gold, and a slimmer bar for the laser and the Phoenix Samurai. Missions and matches have a setting each, and the original stays a choice.
+The rounds of each weapon drawn sharp, in the original's colours or in one pale gold, and a slimmer bar for the laser and the Phoenix Samurai. Missions and matches have a setting each, and the original stays a choice. The air and ledge-grip meter is drawn sharp in the goggles battery's look.
 
 ![The modern rounds, the flat ones and the laser's bar](docs/screenshots/ammo-counter.jpg)
 

@@ -225,6 +225,12 @@ public:
         }
     }
 
+    // a place on the HUD's frame, as the game's images are drawn at
+    Point FromFrame(float x, float y) const {
+        return {game::Wide() ? 960 + (x - 320) / kDown : anchor_ + (x - anchor_ / 3) / kDown, y / kDown};
+    }
+    static float FromFrame(float length) { return length / kDown; }
+
     static Point Around(Point middle, float radius, float degrees) {
         float a = degrees / kDegrees;
         return {middle.x + radius * std::sin(a), middle.y - radius * std::cos(a)};
@@ -421,19 +427,56 @@ constexpr uint32_t kPale = 0xFFCDD8E4;             // the submarine's aiming rin
 
 }  // namespace
 
+namespace {
+
+// The health ring's border (healthBorder), as it was drawn last: a quarter of a ring whose middle is its cell's upper left
+// corner, drawn four times about a place cut to a whole unit of the frame, each turned out from there. The draw leaves out
+// half a texel at each side of the cell, so each quarter's middle is half a texel in from that place, toward the quarter
+// across from it: the four are not of one circle.
+struct Border {
+    bool seen = false;
+    float x = 0, y = 0;            // on the frame
+    float w = 0, h = 0;            // a quarter's, on the frame
+    float in_x = 0, in_y = 0;      // how far in each quarter's middle is
+    float texel = 0;               // on the frame
+};
+Border g_border;
+
+}  // namespace
+
+void driving::NoteImage(uint32_t renderer, uint32_t image, int32_t x, int32_t y) {
+    constexpr uint32_t kHealthBorder = 0x68;  // the HUD's, a layout drawn as an image
+    constexpr uint32_t kImageLeft = 0x30;     // then its right, top and bottom, of the sheet
+    constexpr uint32_t kImageWidth = 0x40;    // then its height, on the frame
+    constexpr uint32_t kImageMirror = 0x5C;   // 1 also to the left, 2 also above
+    constexpr uint32_t kRendererScale = 0x80;
+    constexpr float kImageInset = 1.0f / 512;  // 0x193E34: what the draw leaves out of each side
+    constexpr float kSheet = 256;
+    uint32_t hud = R32(kHud);
+    if (!hud || !image || R32(hud + kHealthBorder) != image) return;
+    float u = G<float>(image + kImageLeft + 4) - G<float>(image + kImageLeft) - 2 * kImageInset;
+    float v = G<float>(image + kImageLeft + 12) - G<float>(image + kImageLeft + 8) - 2 * kImageInset;
+    float w = G<float>(image + kImageWidth) * G<float>(renderer + kRendererScale);
+    float h = G<float>(image + kImageWidth + 4) * G<float>(renderer + kRendererScale + 4);
+    if (!(u > 0) || !(v > 0) || !(w > 0) || !(h > 0) || (R32(image + kImageMirror) & 3) != 3) return;
+    g_border = {true, float(x), float(y), w, h, kImageInset * w / u, kImageInset * h / v, (w / u + h / v) / 2 / kSheet};
+}
+
 // The health ring's picture has a soft edge: a thin sharp one is drawn round it, in the colour the game gives the ring
-// for what is left of the vehicle (0xD81D0 picks it the same way), faded with it.
+// for what is left of the vehicle (0xD81D0 picks it the same way), faded with it. It follows each quarter of the picture.
 void driving::DrawHealthRim(X86Context& ctx) {
     constexpr uint32_t kHealth = 0x49C, kMost = 0x4A0;     // the player's, floats
     constexpr uint32_t kColours = 0x23F4B4;                // ARGB: the least left, some, much
     constexpr uint32_t kSome = 0x18A4C0, kMuch = 0x189EB0;  // floats, of what is left over the most
     constexpr uint32_t kNone = 0x189DEC;
     constexpr uint32_t kSteady = 0x431, kShowing = 0x2D0, kFading = 0x2D4, kFadeLength = 0x19FE9C;  // the HUD's
-    constexpr Point kAt = {217.5f, 886};
-    // as thin as the one round the wheel on foot (a fiftieth of its radius); the rim stays on the picture's edge
-    constexpr float kRadius = 95.5f, kWidth = 1.9f, kLighter = 1.15f, kOpaque = 0.88f;
+    // as thin as the one round the wheel on foot (a fiftieth of its radius), on the middle of the picture's ring, which is
+    // from 40.4 to 42.6 texels out (sharp_art.cpp DrawMeterRing)
+    constexpr float kRimTexels = 41.5f, kWidth = 1.9f, kLighter = 1.15f, kOpaque = 0.88f;
+    Border border = g_border;
+    g_border.seen = false;
     uint32_t hud = R32(kHud), player = R32(kPlayer);
-    if (!hud || !player || !Shown(ctx)) return;
+    if (!border.seen || !hud || !player || !Shown(ctx)) return;
     float most = G<float>(player + kMost), none = G<float>(kNone);
     float part = most > 0 ? G<float>(player + kHealth) / most : 0;
     float fade = 1;
@@ -445,7 +488,15 @@ void driving::DrawHealthRim(X86Context& ctx) {
     auto lit = [&](int shift) { return uint32_t(std::min(255.0f, float((colour >> shift) & 0xFF) * kLighter)) << shift; };
     float alpha = float(colour >> 24) * kOpaque * std::min(fade, 1.0f);
     Pen pen(ctx, kLeft);
-    pen.Arc(kAt, kRadius, 0, 360, kWidth, uint32_t(std::lround(alpha)) << 24 | lit(16) | lit(8) | lit(0));
+    float radius = Pen::FromFrame(kRimTexels * border.texel);
+    // each quarter from where it meets the next, at the frame's lines through the place
+    float end = radius > 0 ? std::asin(std::clamp(Pen::FromFrame(std::max(border.in_x, border.in_y)) / radius, 0.0f, 1.0f)) * kDegrees : 0;
+    for (int quarter = 0; quarter < 4; quarter++) {  // clockwise from the top right
+        bool right = quarter < 2, below = quarter == 1 || quarter == 2;
+        Point middle = pen.FromFrame(border.x + (right ? -border.in_x : border.in_x), border.y + (below ? -border.in_y : border.in_y));
+        float from = float(quarter) * 90;
+        pen.Arc(middle, radius, from + end, from + 90 - end, kWidth, uint32_t(std::lround(alpha)) << 24 | lit(16) | lit(8) | lit(0));
+    }
 }
 
 void driving::DrawSpeed(X86Context& ctx) {

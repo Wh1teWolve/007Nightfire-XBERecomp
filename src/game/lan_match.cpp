@@ -96,6 +96,10 @@ struct Seat {  // a bot's place
     lan::Player who{};
     float crouch = 0;
     int weapon = -1;
+    // a person's legs: its speed smoothed over the bodies' jitter, the gait and since when (GetTickCount64 ms)
+    float ahead = 0, aside = 0;
+    uint32_t gait = 0;
+    uint64_t moved = 0, since = 0;
 };
 std::array<Seat, kMostBots> g_seats;
 std::array<Seat, kMostBots> g_last_seats;  // the match's before, which its results still show
@@ -880,24 +884,43 @@ void TellBodies() {
     lan::SetBodies(bodies);
 }
 
+// a person's gait by its smoothed speed. The thresholds part going up and down and a gait is held a while, so a speed
+// near one does not swap walk and run animations frame after frame; people run with the bots' run, never the sprint
+// (0x1F) no bot uses, whatever their speed
+uint32_t Gait(Seat& seat, float speed, uint64_t now) {
+    constexpr uint32_t kStand = 0x0A, kWalk = 0x08, kRun = 0x1E;
+    constexpr float kStarts = 0.6f, kStops = 0.3f, kRuns = 2.6f, kWalks = 2.0f;  // m/s
+    constexpr uint64_t kHold = 200;                                              // ms
+    uint32_t want = seat.gait ? seat.gait : kStand;
+    if (want == kStand && speed >= kStarts) want = speed >= kRuns ? kRun : kWalk;
+    else if (want == kWalk && speed >= kRuns) want = kRun;
+    else if (want == kWalk && speed < kStops) want = kStand;
+    else if (want == kRun && speed < kWalks) want = speed < kStops ? kStand : kWalk;
+    if (!seat.gait || (want != seat.gait && now - seat.since >= kHold)) {
+        seat.gait = want;
+        seat.since = now;
+    }
+    return seat.gait;
+}
+
 // the legs of a puppet, by how fast it goes and which way for where it faces
-void Walk(X86Context& ctx, uint32_t object, uint32_t data, uint16_t posture, float ahead, float aside) {
-    constexpr float kStill = 0.4f, kWalks = 2.2f, kRuns = 3.4f;  // m/s
-    constexpr uint32_t kStand = 0x0A, kWalk = 0x08, kRun = 0x1E, kSprint = 0x1F;
+void Walk(X86Context& ctx, uint32_t object, uint32_t data, uint16_t posture, Seat& seat, uint64_t now) {
+    constexpr float kStill = 0.4f;
     constexpr uint32_t kStrafe = 0x18BB0, kAskPosture = 0x341C0, kRate = 0x17C100;
-    float speed = std::hypot(ahead, aside);
+    float ahead = seat.ahead, aside = seat.aside, speed = std::hypot(ahead, aside);
     uint32_t legs = R32(object + kAnimation) ? R32(data + kLegs) : 0;
-    if (speed >= kStill && std::abs(aside) > 0.6f * std::abs(ahead) && legs) {
+    bool sideways = std::abs(aside) > 0.6f * std::abs(ahead), back = !posture && ahead < -kStill;  // a person backs up
+    if (speed >= kStill && (sideways || back) && legs) {
         float rate = G<float>(kRate);
         kernel::CallGuest(ctx, kStrafe, {object, legs, game::Bits(std::abs(ahead)), game::Bits(ahead),
                                          game::Bits(0.1f * rate), game::Bits(aside), game::Bits(0.075f * rate)});
     }
-    uint32_t asked = speed < kStill ? kStand : speed < kWalks ? kWalk : speed < kRuns ? kRun : kSprint;
+    uint32_t asked = posture ? posture : Gait(seat, speed, now);
     static const uint32_t pair = mem::AllocSystem(8);
     W32(pair, object);
     W32(pair + 4, data);
     g_own_posture = true;
-    kernel::CallGuest(ctx, kAskPosture, {posture ? posture : asked, 0, 0, 0, 0, 0, pair});
+    kernel::CallGuest(ctx, kAskPosture, {asked, 0, 0, 0, 0, 0, pair});
     g_own_posture = false;
 }
 
@@ -939,6 +962,8 @@ void PlacePuppet(X86Context& ctx, uint32_t object, Seat& seat, const lan::Body* 
 
 void MovePuppet(X86Context& ctx, uint32_t object, int slot, void (*update)(X86Context&, uint8_t*), uint8_t* base) {
     constexpr int64_t kEarlier = 100;  // ms
+    constexpr float kSettle = 120;     // ms the smoothed speed takes to get most of the way to the bodies'
+    constexpr uint64_t kGap = 500;     // ms after which it starts again
     Seat& seat = SeatOf(slot);
     uint16_t key = lan::Key(seat.who);
     uint32_t data = R32(object + kData);
@@ -953,9 +978,15 @@ void MovePuppet(X86Context& ctx, uint32_t object, int slot, void (*update)(X86Co
             ahead = x * std::sin(now.yaw) + z * std::cos(now.yaw);
             aside = x * std::cos(now.yaw) - z * std::sin(now.yaw);
         }
+        uint64_t ms = GetTickCount64();
+        float share = ms - seat.moved > kGap ? 1 : 1 - std::exp(-float(ms - seat.moved) / kSettle);
+        seat.ahead += (ahead - seat.ahead) * share;
+        seat.aside += (aside - seat.aside) * share;
+        if (ms - seat.moved > kGap) seat.gait = 0;
+        seat.moved = ms;
         Aside(ctx, [&] {
             TakeWeapon(ctx, seat, object, data, now.weapon);
-            Walk(ctx, object, data, now.posture, ahead, aside);
+            Walk(ctx, object, data, now.posture, seat, ms);
         });
     }
     if (!alive) seat.weapon = -1;

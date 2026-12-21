@@ -19,6 +19,7 @@
 #include "game/level_start.h"
 #include "game/pc_fighters.h"
 #include "game/round_modes.h"
+#include "game/room_lists.h"
 #include "game/stains.h"
 #include "kernel/memory.h"
 
@@ -267,6 +268,7 @@ X86_FUNC(sub_0009F0B0) {
 X86_EXTERN_FUNC(__imp__sub_000DA490);
 X86_FUNC(sub_000DA490) {
     uint32_t room = ctx.eax;
+    game::CheckRoomList(room);  // before the bodies go in: they don't link back
     uint32_t first = R32(room + kNextInRoom);
     for (const One& one : g_all) {
         if (!one.copy.of || R32(one.copy.object + kRoom) != room) continue;

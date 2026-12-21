@@ -10,6 +10,7 @@
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -55,10 +56,15 @@ struct Kind {
     uint32_t width, height;
     int each;  // milliseconds between two of its pictures; 0 for one that is still
     uint32_t only = 0;  // the level with it, when others may have another of the name
+    uint32_t until = 0;  // and the last of a run of them that has it, after only
+    int shows = -1;      // another's, whose pixels it shows: it is not drawn itself
 };
 constexpr uint32_t kSide = game::terminal_art::kSide;
-constexpr uint32_t kPenWide = game::terminal_art::kPenWide, kPenTall = game::terminal_art::kPenTall;
+constexpr uint32_t kPenAtlas = game::terminal_art::kPenAtlas;
+constexpr uint32_t kSubPen = 0x07000025;
+constexpr int kPenBlue = 14, kPenRed = 15;  // below
 constexpr uint32_t kEquinox = 0x0700001B;
+constexpr uint32_t kDoubleCross = 0x07000001, kDoubleCrossEnd = 0x07000004;  // its four parts
 constexpr Kind kKinds[] = {
     {"ICE_compdesktop", game::terminal_art::Desktop, kSide, kSide, 33},
     {"glass_EMAIL_mock2", game::terminal_art::Mail, kSide, kSide, 50},
@@ -75,14 +81,23 @@ constexpr Kind kKinds[] = {
     {"GENERIC_Screenblue", game::terminal_art::Mi6Base, kSide, kSide, 50},
     {"GENERIC_screentwo", game::terminal_art::Orbit, kSide, kSide, 50},
     {"GENERIC_screen", game::terminal_art::Target, kSide, kSide, 50},
-    // Sub Pen's by the pens, twice as wide as tall: a submarine in its berth, and the sonar, in each side's colours
-    {"GENERIC_sub", game::terminal_art::Mi6Berth, kPenWide, kPenTall, 50},
-    {"GENERIC_subRED", game::terminal_art::PhoenixBerth, kPenWide, kPenTall, 50},
-    {"GENERIC_subcharts", game::terminal_art::Mi6Sonar, kPenWide, kPenTall, 50},
-    {"GENERIC_subchartsRED", game::terminal_art::PhoenixSonar, kPenWide, kPenTall, 50},
+    // Sub Pen's bases: each side's consoles show one atlas of their screens through both its textures, their quads
+    // pointed at its regions (PointPenScreens)
+    {"GENERIC_sub", game::terminal_art::Mi6PenAtlas, kPenAtlas, kPenAtlas, 100, kSubPen},
+    {"GENERIC_subRED", game::terminal_art::PhoenixPenAtlas, kPenAtlas, kPenAtlas, 100, kSubPen},
+    {"GENERIC_subcharts", Clear, kPenAtlas, kPenAtlas, 0, kSubPen, 0, kPenBlue},
+    {"GENERIC_subchartsRED", Clear, kPenAtlas, kPenAtlas, 0, kSubPen, 0, kPenRed},
+    // Double Cross's radio and communications rooms and the bunker's radio desk; other levels have pictures of these
+    // names too, which stay as they are
+    {"GENERIC_worldsmall", game::terminal_art::WorldMap, 512, 256, 50, kDoubleCross, kDoubleCrossEnd},
+    {"GENERIC_greenscreen", game::terminal_art::Receiver, 256, 256, 50, kDoubleCross, kDoubleCrossEnd},
+    {"GLASS_crop", game::terminal_art::Tuner, 128, 128, 100, kDoubleCross, kDoubleCrossEnd},
+    {"GENERIC_video", game::terminal_art::Recorder, 256, 128, 100, kDoubleCross, kDoubleCrossEnd},
+    {"GENERIC_turqscreen", game::terminal_art::Remote, 256, 256, 100, kDoubleCross, kDoubleCrossEnd},
 };
 constexpr size_t kScreens = std::size(kKinds);
 constexpr size_t kDesktop = 0, kKeypad = 6, kSign = 7;  // above
+static_assert(std::string_view(kKinds[kPenBlue].name) == "GENERIC_sub" && std::string_view(kKinds[kPenRed].name) == "GENERIC_subRED");
 
 game::FoundTexture g_found[kScreens];
 save::Keep g_keep{g_found};
@@ -189,16 +204,109 @@ Scene Now(double time) {
 }
 
 // the level's textures, looked for now and then; those a level took with it are not there any more
-void FindAll(Clock::time_point now) {
+bool FindAll(Clock::time_point now) {
     constexpr std::chrono::milliseconds kEach{400};
     static Clock::time_point next;
     static uint32_t level = 0;
     bool look = now >= next || level != R32(kLevel);
     if (look) next = now + kEach, level = R32(kLevel);
     for (size_t i = 0; i < kScreens; i++) {
-        if (game::StillThere(g_found[i], kKinds[i].name)) continue;
+        const Kind& k = kKinds[i];
+        uint32_t now_in = R32(kLevel);
+        bool here = !k.only || now_in == k.only || (k.until && now_in >= k.only && now_in <= k.until);
+        if (here && game::StillThere(g_found[i], k.name)) continue;
         g_found[i] = {};
-        if (look && (!kKinds[i].only || kKinds[i].only == level)) game::FindTexture(g_found[i], kKinds[i].name);
+        if (look && here) game::FindTexture(g_found[i], k.name);
+    }
+    return look;
+}
+
+// ---- Sub Pen's console screens: each quad's corners pointed at its region of its side's atlas, upright, in place of
+// the slice of the game's picture it had; the game's own corners again when ours are not shown
+
+constexpr uint32_t kMeshes = 0x2A0E68;  // the loaded meshes' records
+constexpr uint32_t kMeshCount = 0x800;
+constexpr uint32_t kMeshMagic = 0x0645584B;  // "KXE" 6
+constexpr uint32_t kMeshVertexCount = 8, kMeshName = 0x2C, kNameSize = 0x20, kMeshVertices = 0x60;
+constexpr uint32_t kVertexSize = 28, kVertexUV = 0x14;  // of a mesh without bones
+
+struct PenModel {
+    const char* name;
+    uint32_t vertices;
+};
+constexpr PenModel kPenModels[] = {{"Clongsilverpanel", 684}, {"Clongsilverpanel1", 527}, {"Csilverpanel", 199}, {"Csilverpanel2", 191},
+                                   {"b4comdesk", 199},        {"b4comdesk1", 183},        {"b4comdesk2", 520},   {"b4comdesk3", 684}};
+constexpr size_t kPenQuads = std::size(game::terminal_art::kPenScreens);
+
+struct PenQuad {
+    uint32_t mesh = 0;
+    float own[4][2] = {};  // the game's corners
+};
+PenQuad g_pen[kPenQuads];
+save::Keep g_keep_pen{g_pen};
+bool g_pen_was[2];
+
+bool IsPenModel(uint32_t record, const PenModel& m) {
+    return record >= mem::kContiguousBase && mem::IsCommitted(record) && R32(record) == kMeshMagic &&
+           R32(record + kMeshVertexCount) == m.vertices && !std::strncmp(&G<char>(record + kMeshName), m.name, kNameSize);
+}
+
+const PenModel* ModelNamed(const char* name) {
+    for (const PenModel& m : kPenModels) {
+        if (!std::strcmp(m.name, name)) return &m;
+    }
+    return nullptr;
+}
+
+float& Uv(uint32_t mesh, uint32_t vertex, int axis) { return G<float>(mesh + kMeshVertices + vertex * kVertexSize + kVertexUV + axis * 4); }
+
+// its region's corner for each of the quad's vertices, half a texel in
+void Wanted(const game::terminal_art::PenScreen& p, float out[4][2]) {
+    const game::terminal_art::PenRegion& r = game::terminal_art::kPenRegions[size_t(p.panel)];
+    constexpr float kSide = float(kPenAtlas);
+    for (int v = 0; v < 4; v++) {
+        bool right = p.corners >> (v * 2) & 1, foot = p.corners >> (v * 2) & 2;
+        out[v][0] = (float(r.x) + (right ? float(r.w) - 0.5f : 0.5f)) / kSide;
+        out[v][1] = (float(r.y) + (foot ? float(r.h) - 0.5f : 0.5f)) / kSide;
+    }
+}
+
+// on[0] for MI6's side, on[1] for Phoenix's: whether that side's atlas is shown
+void PointPenScreens(const bool on[2]) {
+    bool here = R32(kLevel) == kSubPen;
+    uint32_t found[std::size(kPenModels)] = {};
+    for (size_t i = 0; i < kPenQuads; i++) {
+        const game::terminal_art::PenScreen& p = game::terminal_art::kPenScreens[i];
+        const PenModel* model = ModelNamed(p.model);
+        PenQuad& q = g_pen[i];
+        if (!model) continue;
+        bool want = here && on[p.model[0] == 'b' ? 1 : 0];  // Phoenix's are the b4comdesks
+        if (q.mesh && !IsPenModel(q.mesh, *model)) q = {};
+        if (!q.mesh && want) {
+            size_t which = size_t(model - kPenModels);
+            for (uint32_t m = 0; m < kMeshCount && !found[which]; m++) {
+                uint32_t mesh = R32(kMeshes + m * 4);
+                if (IsPenModel(mesh, *model)) found[which] = mesh;
+            }
+            if (!found[which]) continue;
+            q.mesh = found[which];
+            for (int v = 0; v < 4; v++)
+                for (int a = 0; a < 2; a++) q.own[v][a] = Uv(q.mesh, p.first + v, a);
+        }
+        if (!q.mesh) continue;
+        float ours[4][2];
+        Wanted(p, ours);
+        bool now = true;
+        for (int v = 0; v < 4; v++)
+            for (int a = 0; a < 2; a++) now = now && Uv(q.mesh, p.first + v, a) == ours[v][a];
+        if (now == want) continue;
+        if (want) {  // a level loaded again has the game's corners back in the same place
+            for (int v = 0; v < 4; v++)
+                for (int a = 0; a < 2; a++) q.own[v][a] = Uv(q.mesh, p.first + v, a);
+        }
+        for (int v = 0; v < 4; v++)
+            for (int a = 0; a < 2; a++) Uv(q.mesh, p.first + v, a) = want ? ours[v][a] : q.own[v][a];
+        if (!want) q = {};
     }
 }
 
@@ -210,11 +318,15 @@ void game::UpdateTerminalScreens() {
     static Clock::time_point last = now;
     float dt = std::min(std::chrono::duration<float>(now - std::exchange(last, now)).count(), 0.1f);
     CountTextureFrame();
-    FindAll(now);
+    bool look = FindAll(now);
+    static bool drawn[kScreens];
     if (!Opt().modern_terminals) {
         for (size_t i = 0; i < kScreens; i++) {
-            if (g_found[i].record && g_own[i].data) PointTexture(g_found[i], g_own[i], false);
+            size_t own = kKinds[i].shows >= 0 ? size_t(kKinds[i].shows) : i;
+            if (g_found[i].record && g_own[own].data) PointTexture(g_found[i], g_own[own], false);
         }
+        constexpr bool kOff[2] = {};
+        if (look) PointPenScreens(kOff);
         return;
     }
     if (std::ranges::none_of(g_found, [](const FoundTexture& f) { return f.record != 0; })) return;
@@ -224,20 +336,33 @@ void game::UpdateTerminalScreens() {
     Artist& a = TheArtist();
     std::call_once(a.started, [] { std::thread(Draw).detach(); });
     static Clock::time_point due[kScreens];
-    static bool drawn[kScreens];
+    bool fresh[kScreens] = {};
     std::lock_guard l(a.lock);
     a.scene = scene;
     for (size_t i = 0; i < kScreens; i++) {
         const Kind& k = kKinds[i];
         auto& s = a.screens[i];
         if (i == kSign && !g_found[kDesktop].record) continue;
+        if (k.shows >= 0) {  // another's pixels, once they are drawn
+            size_t own = size_t(k.shows);
+            if (!g_found[i].record || !drawn[own]) continue;
+            if (fresh[own]) PutPixels(g_own[own], g_found[i], {});  // only says they changed
+            PointTexture(g_found[i], g_own[own], true);
+            continue;
+        }
         if (!g_found[i].record || !MakePixels(g_own[i], k.width, k.height)) continue;
-        if (std::exchange(s.fresh, false)) PutPixels(g_own[i], g_found[i], s.texels), drawn[i] = true;
-        if (!drawn[i] || (k.each && now >= due[i] && TextureSeen(g_found[i]))) {
+        if (std::exchange(s.fresh, false)) PutPixels(g_own[i], g_found[i], s.texels), drawn[i] = fresh[i] = true;
+        bool seen = TextureSeen(g_found[i]);
+        for (size_t j = 0; j < kScreens && !seen; j++) seen = kKinds[j].shows == int(i) && g_found[j].record && TextureSeen(g_found[j]);
+        if (!drawn[i] || (k.each && now >= due[i] && seen)) {
             if (!s.wanted) due[i] = now + std::chrono::milliseconds(k.each);
             s.wanted = true;
         }
         if (drawn[i]) PointTexture(g_found[i], g_own[i], true);
     }
+    // the quads, once their side's atlas is in its textures
+    bool pen[2] = {g_found[kPenBlue].record && drawn[kPenBlue], g_found[kPenRed].record && drawn[kPenRed]};
+    if (look || pen[0] != g_pen_was[0] || pen[1] != g_pen_was[1]) PointPenScreens(pen);
+    g_pen_was[0] = pen[0], g_pen_was[1] = pen[1];
     a.wake.notify_one();
 }

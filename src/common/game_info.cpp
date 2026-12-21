@@ -524,6 +524,7 @@ const app::GameInfo app::kGame = {
                 {"mission_pistol", nullptr, &game::Opt().mission_pistol},
                 {"secrets_warned", &game::Opt().secrets_warned, nullptr},
                 {"paris_manual", &game::Opt().paris_manual, nullptr},
+                {"first_paris_played", &game::Opt().first_paris_played, nullptr},
                 {"driving_mission", nullptr, &game::Opt().driving_mission},
                 {"driving_cheats", nullptr, &game::Opt().driving_cheats},
                 {"two_missiles", &game::Opt().two_missiles, nullptr},

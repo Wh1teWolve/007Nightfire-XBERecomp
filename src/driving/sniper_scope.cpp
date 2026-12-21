@@ -11,6 +11,7 @@
 #include "driving/crosshair.h"
 #include "driving/picture.h"
 #include "driving/prompts.h"
+#include "driving/vehicle_hud.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -96,6 +97,7 @@ X86_EXTERN_FUNC(__imp__sub_000D69A0);
 X86_FUNC(sub_000D69A0) {
     if (driving::DrawKeyPicture(ctx, base)) return;
     uint32_t renderer = ctx.ecx, hud = R32(kHud), image = R32(ctx.esp + 12);
+    driving::NoteImage(renderer, image, G<int32_t>(ctx.esp + 4), G<int32_t>(ctx.esp + 8));
     if (driving::DrawCrosshair(ctx, renderer, image)) return kernel::Return(ctx, 0, kArguments);
     uint32_t kind = 0;
     for (uint32_t k : {kDialMark, kRingQuarter, kMiddleRing}) {

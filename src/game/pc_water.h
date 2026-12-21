@@ -28,7 +28,8 @@ private:
 inline constexpr float kNoPcWater = -1000;
 float PcMapWaterLevel();
 
-// the view of a player whose eyes are under water, over the end of their view's 2D layer
+// the view of a player whose eyes are under water, over the end of their view's 2D layer: on the converted PC maps and
+// in the missions
 void DrawUnderwater(X86Context& ctx, uint32_t player);
 
 }  // namespace game
