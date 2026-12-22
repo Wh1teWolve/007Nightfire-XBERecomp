@@ -28,6 +28,7 @@
 #include "game/knife.h"
 #include "game/lan_match.h"
 #include "game/pc_guns.h"
+#include "game/random_weapons.h"
 #include "game/spawn_weapons.h"
 #include "kernel/memory.h"
 
@@ -80,7 +81,7 @@ bool g_on = false;
 bool g_map_weapons = true;
 std::optional<game::LoadoutRules> g_given;
 
-// the match's: records, the first loadout's taken from the set
+// the match's: records, the first loadout's taken from the set, or kRandomize
 struct Two {
     uint32_t first = 0, second = 0;
 };
@@ -89,8 +90,17 @@ bool g_active = false;
 std::vector<loadouts_ui::Loadout> g_items;  // as the list shows them, named once in the match
 bool g_named = false;
 
+// what a loadout gives this time
+Two Drawn(const Two& of) {
+    Two two = of;
+    if (two.first == game::kRandomize) two.first = game::RandomWeapon(true, of.second);
+    if (two.second == game::kRandomize) two.second = game::RandomWeapon(false, two.first);
+    return two;
+}
+
 struct Player {
     int choice = 0;         // the loadout it comes in with
+    Two has;                // what the last one gave
     int armed = -1;         // the loadout it has now, -1 none yet
     bool alive = false;     // in the match last frame: a new life starts when it comes up again
     bool from_spawn = false;  // the spawn hook gave the first weapon of its choice already
@@ -155,18 +165,13 @@ void Hold(X86Context& ctx, uint32_t who, bool player, uint32_t weapon) {
 // from one loadout to another: what the last one gave goes, unless the new one has it too
 uint32_t g_set_start = 0;  // the set's starting weapon, which the game gives at each spawn
 uint32_t g_lay_start = 0;  // the first loadout's first, laid in the starting weapon's places, 0 for the set's
-constexpr int kFromSet = -2;
 
-void Rearm(X86Context& ctx, uint32_t who, int from, int to) {
+void Rearm(X86Context& ctx, uint32_t who, const Two& last, const Two& next) {
     bool player = G<uint8_t>(who + kType) == kPlayer;
-    const Two& next = g_match[size_t(to)];
     Pack pack = PackOf(who, player);
-    if ((from >= 0 && size_t(from) < g_match.size()) || from == kFromSet) {
-        const Two last = from == kFromSet ? Two{g_set_start, 0} : g_match[size_t(from)];
-        for (uint32_t w : {last.first, last.second})
-            if (w && w != kUnarmed && BaseOf(w) != BaseOf(next.first) && (!next.second || BaseOf(w) != BaseOf(next.second)) && pack.Has(w))
-                pack.Take(w);
-    }
+    for (uint32_t w : {last.first, last.second})
+        if (w && w != game::kRandomize && w != kUnarmed && BaseOf(w) != BaseOf(next.first) && (!next.second || BaseOf(w) != BaseOf(next.second)) && pack.Has(w))
+            pack.Take(w);
     Give(ctx, who, player, next.first);
     Give(ctx, who, player, next.second);
     Hold(ctx, who, player, next.first);
@@ -176,6 +181,11 @@ wheel::Item ItemOf(X86Context& ctx, uint32_t weapon) {
     wheel::Item item;
     if (!weapon) return item;
     item.record = int(weapon);
+    if (weapon == game::kRandomize) {
+        item.random = true;
+        item.name = game::GameText("Randomize");
+        return item;
+    }
     if (weapon == kUnarmed) {
         item.name = "Melee";
         return item;
@@ -270,8 +280,10 @@ void TakeInput(X86Context& ctx, uint32_t p, Player& pl, float prompt) {
     pl.choice = pl.highlight;
     uint32_t who = ObjectIn(p);
     if (pl.armed != pl.choice) {
-        Rearm(ctx, who, pl.armed, pl.choice);
-        pl.hold = g_match[size_t(pl.choice)].first;
+        const Two next = Drawn(g_match[size_t(pl.choice)]);
+        Rearm(ctx, who, pl.has, next);
+        pl.has = next;
+        pl.hold = next.first;
         pl.hold_until = Clock::now() + std::chrono::seconds(1);
     }
     pl.armed = pl.choice;
@@ -332,6 +344,10 @@ std::vector<uint32_t> game::LoadoutConsoleWeapons() {
     return weapons;
 }
 
+bool game::LoadoutsRandomize() {
+    return g_active && std::ranges::any_of(g_match, [](const Two& two) { return two.first == kRandomize || two.second == kRandomize; });
+}
+
 void game::PrepareLoadouts(const MatchWeapons& set) {
     LoadoutRules rules = g_given.value_or(OwnLoadoutRules());
     g_match.clear();
@@ -357,7 +373,7 @@ void game::PrepareLoadouts(const MatchWeapons& set) {
     if (!wanted.empty()) LendPcGuns(weapons);  // the knife with them; none of the others' records is lent
     else if (knife && !KnifeInPlay()) LendKnife(weapons);
     auto record = [](uint32_t w) -> uint32_t {
-        if (w < kPcGun) return w;
+        if (w < kPcGun || w == kRandomize) return w;
         uint32_t lent = w - kPcGun < kAllGuns ? PcGunRecord(w - kPcGun) : 0;
         return lent ? lent : 0x06;  // a gun this copy can't have: the P99
     };
@@ -378,11 +394,13 @@ void game::PrepareLoadouts(const MatchWeapons& set) {
 uint32_t game::LoadoutStartWeapon() { return g_active ? g_lay_start : 0; }
 
 uint32_t game::SpawnFirstWeapon(uint32_t slot) {
-    if (!g_active || g_match.empty() || slot >= slots::kAll || !InMatch()) return 0;
+    if (slot >= slots::kAll || !InMatch()) return 0;
+    if (!g_active || g_match.empty()) return SetStartsRandom() ? RandomWeapon(true) : 0;
     Player& pl = g_players[slot];
     Choose(slot, pl);
     pl.from_spawn = true;
-    return g_match[size_t(pl.choice)].first;
+    pl.has = Drawn(g_match[size_t(pl.choice)]);
+    return pl.has.first;
 }
 
 void game::LoadoutsFrame(X86Context& ctx) {
@@ -408,10 +426,11 @@ void game::LoadoutsFrame(X86Context& ctx) {
         if (!pl.alive) {  // a new life: the spawn hook may have given the first weapon, or the set's start is there
             pl.alive = true;
             if (pl.from_spawn) {
-                Give(ctx, who, player, g_match[size_t(pl.choice)].second);
+                Give(ctx, who, player, pl.has.second);
             } else {
                 Choose(slot, pl);
-                Rearm(ctx, who, kFromSet, pl.choice);
+                pl.has = Drawn(g_match[size_t(pl.choice)]);
+                Rearm(ctx, who, {g_set_start, 0}, pl.has);
             }
             pl.from_spawn = false;
             pl.hold = 0;

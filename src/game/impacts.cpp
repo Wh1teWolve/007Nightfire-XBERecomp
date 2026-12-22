@@ -546,6 +546,7 @@ X86_FUNC(sub_00070430) {
         G<Vec>(contact + kContactPosition) = {wound.at[0], wound.at[1], wound.at[2]};
         G<Vec>(contact + kContactNormal) = {wound.normal[0], wound.normal[1], wound.normal[2]};
     }
+    if (!character && !through && !(flags & kFootstep) && game::PcMapUnseenWall(contact)) return kernel::Return(ctx, ctx.eax, 0);
     uint8_t material = contact ? G<uint8_t>(contact + kContactMaterial) : 0;
     // on the console's water, a splash of ours over the game's own ring
     if (!character && (flags & kBullet) && IsWater(material) && !g_water_effects) {

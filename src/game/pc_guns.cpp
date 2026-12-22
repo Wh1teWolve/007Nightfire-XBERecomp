@@ -285,7 +285,12 @@ constexpr uint32_t kOtherLenders[] = {0x16, 0x0E, 0x10, 0x1C, 0x14, 0x12, 0x1E, 
 constexpr uint32_t kTwoModeLenders[] = {0x16, 0x0E, 0x1C, 0x12, 0x14, 0x1E};
 // and for those that these are not enough for, which RetroWars's Gun Game and full loadouts have: records of weapons
 // no match has beside them, enough with the others for every gun a match can ask for. They come without a mesh of their own to tell them by, so a gun in one has a resource and a slot of ours.
-constexpr uint32_t kSpareRecords[] = {0x19, 0x22, 0x20, 0x28, 0x26, 0x0C, 0x0A, 0x08, 0x04, 0x02};
+constexpr uint32_t kSpareRecords[] = {0x19, 0x22, 0x20, 0x28, 0x26, 0x0C, 0x08, 0x04, 0x02, 0x0A,
+                                      0x0F, 0x23, 0x21, 0x29, 0x27, 0x25, 0x09, 0x05};
+// the last of them: second modes, each free while no weapon in the match has it, as a lent record has no other mode. Every
+// gun there is beside the console's own takes them (the mixed Gun Game).
+constexpr uint32_t kSecondModes[] = {0x0F, 0x23, 0x21, 0x29, 0x27, 0x25, 0x09, 0x05};
+bool IsSecondMode(uint32_t record) { return std::ranges::find(kSecondModes, record) != std::end(kSecondModes); }
 constexpr uint32_t kTwoModeSpares[] = {0x22, 0x20, 0x28, 0x26, 0x0A, 0x08, 0x04, 0x02};
 constexpr uint32_t kSpareMesh = 0x02000F80;  // the first gun's resource, and the others' after it
 constexpr uint32_t kSpareSlot = 0x7C0;       // and their slots of the mesh table, far past a level's
@@ -1911,6 +1916,22 @@ void game::TakeBackPcGuns() {
     TakeBackKnife();
 }
 
+// (player, weapon): the weapon a person in a match gets for one picked up. A player who has earned the better sniper rifle,
+// pistol and others of the campaign gets that one instead, by the weapon's number, so the AW50F in the tactical sniper
+// rifle's record became the improved rifle itself. One of ours stays itself, and the console's stays plain while its
+// better one's record is lent to one of ours. The Glock 17 becomes another too (0x0D), by its number before this.
+X86_EXTERN_FUNC(__imp__sub_000B9D40);
+X86_FUNC(sub_000B9D40) {
+    constexpr uint32_t kGlock = 0x0A, kOtherGlock = 0x0D;
+    const uint32_t weapon = kernel::R32(ctx.esp + 8);
+    __imp__sub_000B9D40(ctx, base);
+    if (!g_active) return;
+    if (uint16_t(weapon) == kOtherGlock && game::PcGunAt(kGlock) >= 0) ctx.eax = kGlock;
+    else if (game::PcGunAt(uint16_t(weapon)) >= 0 || game::PcGunAt(uint16_t(ctx.eax)) >= 0 ||
+             (IsSecondMode(uint16_t(ctx.eax) + 1) && game::PcGunAt(uint16_t(ctx.eax) + 1) >= 0))
+        ctx.eax = weapon;
+}
+
 // (weapon): the stance a computer player in a match takes with it (0x1F370 keeps it in its own +0xBE). The game tells it
 // by the weapon's number, so a gun lent a pistol's record was held as a pistol: a lent record is held as its own lender
 X86_EXTERN_FUNC(__imp__sub_0001EDB0);
@@ -1932,8 +1953,10 @@ void game::LendPcGuns(std::span<uint32_t> weapons) {
         if (std::ranges::find(kSpareRecords, record) != std::end(kSpareRecords)) mesh = 0;  // it gets one of ours
         for (std::span<const uint32_t> of : {std::span<const uint32_t>(weapons), std::span<const uint32_t>(loadouts)})
             for (uint32_t w : of)
-                if (w == record || (w < kPcGun && mesh && R32(Record(w) + kRecordWorldMesh) == mesh)) return true;
-        return std::ranges::any_of(g_guns, [&](const Gun& gun) { return gun.record == record; });
+                if (w == record || (IsSecondMode(record) && w == record - 1 && PcGunAt(w) < 0) || (w < kPcGun && mesh && R32(Record(w) + kRecordWorldMesh) == mesh)) return true;
+        return std::ranges::any_of(g_guns, [&](const Gun& gun) {
+            return gun.record == record || (gun.record && gun.in_parts && gun.record + 1 == record);
+        });
     };
     for (size_t n = 0; n < kGuns; n++) {
         const size_t g = n == 0 ? kFamas : n <= kFamas ? n - 1 : n;  // the one with the fewest to choose from first

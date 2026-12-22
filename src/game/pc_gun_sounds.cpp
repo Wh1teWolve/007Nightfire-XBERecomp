@@ -450,7 +450,9 @@ uint32_t MissionSound(uint32_t id, uint32_t place) {
 
 // a sound of a first-person figure's animation, asked for by the player's object: while that player holds one of ours, the
 // lender's shot is ours, but for those of ConsoleShot, and its reload silent. True if taken.
-bool HandSound(uint32_t object, uint32_t id) {
+// The MP5K's and the SG 552's shots are one event, which the game makes the SG 552's by the weapon's number in hand
+// (0x17FC6): the MP5 lent that record has the MP5K's all the same.
+bool HandSound(uint32_t object, uint32_t& id) {
     const game::HeldGun held = game::PcGunHeldBy(object);
     if (held.gun < 0 || held.gun == int(game::kFamas) || id == kRaise || id == kLower) return false;
     const size_t gun = size_t(held.gun);
@@ -469,7 +471,11 @@ bool HandSound(uint32_t object, uint32_t id) {
         sample = Silence();
     } else if (held.state == game::kHandFiring) {
         shooter = object, shot = now;
-        if (ConsoleShot(gun)) return false;  // the lender's animation has it
+        if (ConsoleShot(gun)) {  // the lender's animation has it
+            constexpr uint32_t kMp5kShot = 0x004, kSg552Shot = 0x604;
+            if (id == kSg552Shot) id = kMp5kShot;
+            return false;
+        }
         Read();
         sample = g_good ? Pick(gun, game::GunSound::kShot) : nullptr;
     } else if (retro ? held.state == game::kHandLoading && !g_samples[gun][size_t(game::GunSound::kReload)].empty() : std::find(std::begin(ids.reload), std::end(ids.reload), id) != std::end(ids.reload)) {
@@ -521,10 +527,12 @@ X86_FUNC(sub_000CB8C0) {
     const uint32_t from = R32(ctx.esp);
     if (!g_ours && KnifeSound(ctx, from, R32(ctx.esp + 4), R32(ctx.esp + 8))) return __imp__sub_000CB8C0(ctx, base);
     if (g_ours || (!game::PcGunsInPlay() && !game::MissionGuns())) return __imp__sub_000CB8C0(ctx, base);
-    const uint32_t id = R32(ctx.esp + 4), place = R32(ctx.esp + 8);
+    uint32_t id = R32(ctx.esp + 4);
+    const uint32_t place = R32(ctx.esp + 8);
     const size_t waiting = g_waiting.size();
+    const bool taken = from == kOfAnimation && HandSound(ctx.esi, id);
     uint32_t now = id;
-    if (from == kOfAnimation && HandSound(ctx.esi, id)) {
+    if (taken) {
     } else if (game::MissionGuns()) now = MissionSound(id, place);
     else if (id == kFamasShot && (from == kOfRound || from == kOfComputer) && game::PcGunInPlay(game::kFamas)) FamasShot();
     else if (game::FamasAt(place)) now = id == kAimsShot ? FamasShot() : FamasClick(id);

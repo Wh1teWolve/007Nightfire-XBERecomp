@@ -44,6 +44,7 @@
 #include "game/pc_maps.h"
 #include "game/scoreboard.h"
 #include "game/weapon_fixes.h"
+#include "game/random_weapons.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
 
@@ -1047,6 +1048,7 @@ void EndMatch() {
     }
     g_own_setup.reset();
     game::GiveMatchWeapons(nullptr);
+    game::SeedRandomWeapons(0);
     LOGR("lan: the match is over");
 }
 
@@ -1216,7 +1218,7 @@ lan::Rules game::LanRules() {
     rules.weapon_set = MatchWeaponSet();
     rules.radar = MatchRadar();
     rules.auto_switch = OwnMatchAutoSwitch();
-    rules.gun_game = GunGame() ? 1 + GunGameRetro() : 0;
+    rules.gun_game = GunGame() ? 1 + uint32_t(GunGameGuns()) : 0;
     rules.round_mode = uint32_t(RoundModeOn() ? ChosenRoundMode() : RoundMode::None);
     rules.pc_content = PcContent();
     LoadoutRules loadouts = OwnLoadoutRules();
@@ -1233,9 +1235,9 @@ lan::Rules game::LanRules() {
 bool game::TakeLanRules(const lan::Rules& rules) {
     if (!SoundOptions(rules.options)) return false;
     for (uint32_t weapon : rules.weapons)
-        if (weapon > kLastWeapon && weapon - kPcGun >= kAllGuns) return false;
+        if (weapon > kLastWeapon && weapon - kPcGun >= kAllGuns && weapon != kRandomize) return false;
     for (uint32_t weapon : rules.loadouts)
-        if (weapon > kLastWeapon && weapon - kPcGun >= kAllGuns) return false;
+        if (weapon > kLastWeapon && weapon - kPcGun >= kAllGuns && weapon != kRandomize) return false;
     if (rules.loadout_count < 1 || rules.loadout_count > kMostLoadouts) return false;
     uint32_t humans = R32(kHumans), bots = R32(kBots);
     std::memcpy(&G<uint8_t>(kOptions), rules.options, sizeof rules.options);
@@ -1245,7 +1247,7 @@ bool game::TakeLanRules(const lan::Rules& rules) {
     SetMatchRadar(rules.radar != 0);
     SetMatchAutoSwitch(rules.auto_switch != 0);
     SetGunGame(rules.gun_game != 0);
-    if (!lan::Hosting()) SetGunGameRetro(rules.gun_game == 2);
+    if (!lan::Hosting()) SetGunGameGuns(rules.gun_game == 2 ? GunGameSet::RetroWars : rules.gun_game == 3 ? GunGameSet::Mixed : GunGameSet::Nightfire);
     SetRoundMode(rules.round_mode <= uint32_t(RoundMode::Chamber) ? RoundMode(rules.round_mode) : RoundMode::None);
     LoadoutRules loadouts{rules.loadouts_on != 0, rules.map_weapons != 0, {}};
     for (size_t i = 0; i < rules.loadout_count; i++) loadouts.loadouts.push_back({rules.loadouts[i * 2], rules.loadouts[i * 2 + 1]});
@@ -1274,6 +1276,7 @@ void game::SetUpLanMatch(const lan::Match& match) {
     }
     WriteBots(Seated());
     GiveMatchWeapons(&match.rules.weapons);
+    SeedRandomWeapons(match.rules.random_seed);
     g_on = true;
     g_playing = false;
     LOGR("lan: match %u, %zu besides our own", match.number, next);

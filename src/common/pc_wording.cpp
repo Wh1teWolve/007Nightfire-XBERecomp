@@ -45,6 +45,8 @@ constexpr Swap kGunNames[] = {
     {"Storm M32", "Ruger MP9"},                 {"Sturm M32", "Ruger MP9"},
     {"SG5 Commando", "SG 552"},              {"FA1 Clarion", "FAMAS"},
     {"AIMS-20", "XM-29"},
+    {"Militek Mark 6 MGL", "Milkor MGL"},    {"Militek MGL", "Milkor MGL"},
+    {"MGL Militek", "Milkor MGL"},  // the French texts'
     {"Winter Tactical Sniper", "Tactical Sniper"},  // the English and Swedish texts'; the others are translated
     {"Frinesi Special A3", "SPAS-12"},       {"Frinesi Spezial A3", "SPAS-12"},
     {"Frinesi Auto 12", "SPAS-12"},          {"Frinesi auto 12", "SPAS-12"},

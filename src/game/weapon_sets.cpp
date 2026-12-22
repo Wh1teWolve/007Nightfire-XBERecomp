@@ -39,6 +39,7 @@
 #include "game/loadouts.h"
 #include "game/menu_widgets.h"
 #include "game/pc_guns.h"
+#include "game/random_weapons.h"
 #include "game/pc_maps.h"
 #include "game/round_modes.h"
 #include "game/weapon_places.h"
@@ -143,6 +144,8 @@ constexpr uint32_t kFocused = 0xAC;
 enum Set : uint32_t { kRandom = kRandomSet, kPc, kCustom, kRetro, kLastSet = kRetro + 3 };  // the rows' values: the game's, then ours
 uint32_t g_set = kRandom;                                    // while the game has Random: one of ours or an edited one
 std::optional<game::MatchWeapons> g_given;                   // a LAN host's
+uint32_t g_random_places = 0;  // the match's with Randomize, a bit each
+bool RandomPlace(uint32_t place) { return g_random_places >> place & 1; }
 std::optional<game::MatchWeapons> g_drawn;                   // Random's last, the PC guns by their own numbers
 bool g_picking = false;                                      // the page shows a set's weapons
 std::map<uint32_t, game::MatchWeapons> g_edits;              // the sets changed here, by their rows' values
@@ -191,8 +194,10 @@ struct RetroSet {
 };
 static_assert(std::size(kRetroSets) == kLastSet - kRetro + 1);
 constexpr bool IsRetroSet(uint32_t set) { return set >= kRetro && set <= kLastSet; }
+constexpr uint32_t kRandomizeSet = kLastSet + 1;  // every weapon another each time (random_weapons.h)
 // what Custom offers: the others Random draws from, which every match has loaded, and the PC's
 constexpr uint32_t kChoices[] = {
+    game::kRandomize,
     0x02, 0x06, 0x0A, 0x0E, 0x10, 0x42, kRetroGun + 7,  // pistols, RetroWars's Colt
     0x12, game::kPcGun + 1, 0x14, game::kPcGun,      // submachine guns
     game::kPcGun + game::kFamas, 0x16, kScopedSg552, 0x1A, 0x1C,  // rifles, the shotgun
@@ -206,6 +211,7 @@ constexpr uint32_t kChoices[] = {
 
 bool IsOffered(uint32_t weapon, uint32_t place) {
     if (std::ranges::find(kChoices, weapon) == std::end(kChoices)) return false;
+    if (weapon == game::kRandomize) return true;
     if (weapon >= game::kPcGun && !game::PcGunOffered(weapon - game::kPcGun)) return false;
     if (weapon == game::kKnife && !game::KnifeOffered()) return false;
     return weapon != kRonin || place;
@@ -233,6 +239,7 @@ uint32_t Text(std::string_view english) {
 }
 
 uint32_t NameOf(X86Context& ctx, uint32_t weapon) {
+    if (weapon == game::kRandomize) return Text("Randomize");
     if (weapon >= game::kPcGun) return game::PcGunName(weapon - game::kPcGun);
     if (weapon == game::kKnife) return game::KnifeText(game::KnifeName());
     uint32_t name = kernel::CallGuest(ctx, kText, {game::OwnWeaponWord(weapon, kRecordName), 0});
@@ -247,7 +254,7 @@ std::string Edited(std::string_view name) { return std::string(name) + " (" + &G
 // as the page lists it
 uint32_t SetName(uint32_t set) {
     uint32_t name = IsRetroSet(set) ? Text(kRetroSets[set - kRetro].name)
-                    : Text(set == kPc ? "PC Weapons" : set == kCustom ? "Custom" : g_set_names[set]);
+                    : Text(set == kRandomizeSet ? "Randomize" : set == kPc ? "PC Weapons" : set == kCustom ? "Custom" : g_set_names[set]);
     return IsEdited(set) ? Text(Edited(&G<char>(name))) : name;
 }
 
@@ -415,9 +422,10 @@ void ShowGunGameRow(X86Context& ctx, uint32_t player, uint32_t page) {
     ShowOwnRow(ctx, page, kSpawnsWidget, true);
     kernel::CallGuest(ctx, kTell, {Child(page, kSpawnsWidget, kLabel), kSetText, Text("Gun Game Weapons"), 0});
     kernel::CallGuest(ctx, kTellWidget, {player, kSpawnsWidget, kClearRows, 0, 0});
-    for (bool retro : {false, true})
-        kernel::CallGuest(ctx, kTellWidget, {player, kSpawnsWidget, kAddRow, Text(retro ? "RetroWars" : "Nightfire"), retro});
-    kernel::CallGuest(ctx, kTellWidget, {player, kSpawnsWidget, kSelect, game::GunGameRetro(), 0});
+    constexpr const char* kSets[] = {"Nightfire", "RetroWars", "Mixed"};  // GunGameSet's
+    for (uint32_t set = 0; set < std::size(kSets); set++)
+        kernel::CallGuest(ctx, kTellWidget, {player, kSpawnsWidget, kAddRow, Text(kSets[set]), set});
+    kernel::CallGuest(ctx, kTellWidget, {player, kSpawnsWidget, kSelect, uint32_t(game::GunGameGuns()), 0});
 }
 
 void ShowModRows(X86Context& ctx, uint32_t player, uint32_t page) {
@@ -533,6 +541,11 @@ void ShowPicks(X86Context& ctx, uint32_t player, uint32_t page) {
 game::MatchWeapons PresetWeapons(uint32_t set) {
     if (set == kPc) return {kP99, game::kPcGun, game::kPcGun + 1, game::kPcGun + 2, kTacticalSniper, 0};
     if (IsRetroSet(set)) return kRetroSets[set - kRetro].weapons;
+    if (set == kRandomizeSet) {
+        game::MatchWeapons weapons;
+        weapons.fill(game::kRandomize);
+        return weapons;
+    }
     game::MatchWeapons weapons{};
     for (uint32_t place = 0; place < kGamePlaces; place++)
         weapons[place] = G<uint16_t>(kSetWeapons + (set * kGamePlaces + place) * 2);
@@ -580,7 +593,7 @@ void KeepPicks(X86Context& ctx, uint32_t player) {
 // of an edited set or one of ours
 game::MatchWeapons OwnWeapons() {
     if (auto edit = g_edits.find(g_set); edit != g_edits.end()) return edit->second;
-    if (g_set != kCustom) return PresetWeapons(IsRetroSet(g_set) ? g_set : kPc);
+    if (g_set != kCustom) return PresetWeapons(IsRetroSet(g_set) || g_set == kRandomizeSet ? g_set : kPc);
     game::MatchWeapons weapons{};
     for (uint32_t place = 0; place < kPlaces; place++) weapons[place] = Choice(place);
     return weapons;
@@ -866,7 +879,23 @@ X86_EXTERN_FUNC(__imp__sub_000A80B0);
 // With loadouts on, the starting weapon's places have the first loadout's first weapon, as the page's START card shows.
 X86_FUNC(sub_000A80B0) {
     if (g_laying_sixth) W32(ctx.esp + 0x0C, kSixthPlace);
-    uint32_t start = R32(kMultiplayer) && R32(ctx.esp + 0x0C) == kFirstPlace ? game::LoadoutStartWeapon() : 0;
+    const uint32_t place = R32(ctx.esp + 0x0C) - kFirstPlace;
+    uint32_t start = R32(kMultiplayer) && !place ? game::LoadoutStartWeapon() : 0;
+    // one of Randomize's: another each time it is there. The AIMS-20 would have its grenades laid beside it
+    constexpr uint32_t kAims = 0x1A;
+    const bool random = R32(kMultiplayer) && place < kPlaces && (start ? start == game::kRandomize : RandomPlace(place));
+    if (random) {
+        do start = game::RandomWeapon(false);
+        while (start == kAims);
+        uint32_t set = R32(kWeaponSet), word = kRandomWeapons + place * 2;
+        uint16_t own = G<uint16_t>(word);
+        W32(kWeaponSet, kRandomSet);
+        G<uint16_t>(word) = uint16_t(start);
+        __imp__sub_000A80B0(ctx, base);
+        W32(kWeaponSet, set);
+        G<uint16_t>(word) = own;
+        return game::RandomPickup(ctx.eax);
+    }
     if (!start) return __imp__sub_000A80B0(ctx, base);
     LOGR("weapon sets: a starting weapon's place has the first loadout's %X", start);
     uint32_t set = R32(kWeaponSet);
@@ -908,13 +937,14 @@ void game::TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Contex
         if (PcGunsOffered()) kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, SetName(kPc), kPc});
         for (uint32_t set = kRetro; set <= kLastSet; set++)
             if (RetroSetOffered(set)) kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, SetName(set), set});
+        kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, SetName(kRandomizeSet), kRandomizeSet});
         kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, SetName(kCustom), kCustom});
         ctx = before;
     }
     if (message == kSelect && R32(ctx.esp + 16) == kRandomSet) W32(ctx.esp + 16, g_set);
     tell(ctx, base);
     if (message != kSelected) return;
-    bool own = ctx.eax <= kLastSet && (ctx.eax > kRandomSet || IsEdited(ctx.eax));
+    bool own = ctx.eax <= kRandomizeSet && (ctx.eax > kRandomSet || IsEdited(ctx.eax));
     g_set = own ? ctx.eax : kRandom;
     if (own || ctx.eax > kRandomSet) ctx.eax = kRandomSet;
 }
@@ -947,7 +977,8 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
     if (g_picking && g_loadout) {
         text = Text(id == kRows[0].widget ? "The weapon this loadout starts with in hand." : "A second weapon to start with, or none.");
     } else if (PicksGunGame()) {
-        text = Text(game::GunGameRetro() ? "From the Colt to the AW50F. Win with the knife."
+        text = Text(game::GunGameGuns() == game::GunGameSet::Mixed ? "The best of Nightfire, its PC version and RetroWars."
+                    : game::GunGameGuns() == game::GunGameSet::RetroWars ? "From the Colt to the AW50F. Win with the knife."
                                          : "Nightfire's weapons from the P99 to the Golden Gun.");
     } else if (Locked()) {
         text = Text(std::string(game::ModeWithWeapons()->name) + " has its own weapons.");
@@ -971,6 +1002,7 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
         if (chosen == kRandomSet) chosen = g_set;
         if (chosen == kPc) text = Text("Fight with guns from the PC version.");
         if (chosen == kCustom) text = Text("Six weapons of your choice.");
+        if (chosen == kRandomizeSet) text = Text("Every weapon is another one each time it appears.");
         if (IsRetroSet(chosen)) text = Text(kRetroSets[chosen - kRetro].about);
         if (IsEdited(chosen)) text = Text("The set you changed, kept until you close the game.");
     }
@@ -981,7 +1013,8 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
 
 uint32_t game::WeaponSetText(uint32_t id, uint32_t from) {
     constexpr uint32_t kRandomText = 0x1B2, kMatchPage = 0x89587;
-    if (from == kMatchPage && game::GunGame() && game::GunGameRetro()) return Text("RetroWars Gun Game");
+    if (from == kMatchPage && game::GunGame() && game::GunGameGuns() != game::GunGameSet::Nightfire)
+        return Text(game::GunGameGuns() == game::GunGameSet::Mixed ? "Mixed Gun Game" : "RetroWars Gun Game");
     if (from == kMatchPage && game::ModeSpawnWeapons()) return Text(game::ModeWithWeapons()->name);
     if (id != kRandomText || from != kMatchPage || (g_set == kRandom && !IsEdited(kRandom))) return 0;
     return SetName(g_set);
@@ -1002,7 +1035,7 @@ constexpr uint32_t kEditedMark = 0x100;
 uint32_t game::MatchWeaponSet() { return IsEdited(g_set) ? kEditedMark | g_set : g_set; }
 void game::SetMatchWeaponSet(uint32_t set) {
     uint32_t edited = set & ~kEditedMark;
-    g_set = (set & kEditedMark) ? (IsEdited(edited) ? edited : uint32_t(kCustom)) : std::clamp<uint32_t>(set, kRandom, kLastSet);
+    g_set = (set & kEditedMark) ? (IsEdited(edited) ? edited : uint32_t(kCustom)) : std::clamp<uint32_t>(set, kRandom, kRandomizeSet);
 }
 
 void game::DropPcWeaponSet() {
@@ -1024,7 +1057,7 @@ game::MatchWeapons game::PickMatchWeapons(X86Context& ctx) {
     W32(kMultiplayer, multiplayer);
     ctx = before;
     // the PC guns by their own numbers, not the records lent to them
-    if (IsEdited(g_set) || g_set == kCustom || (g_set == kPc && game::PcGunsOffered()) || RetroSetOffered(g_set)) return OwnWeapons();
+    if (IsEdited(g_set) || g_set == kCustom || g_set == kRandomizeSet || (g_set == kPc && game::PcGunsOffered()) || RetroSetOffered(g_set)) return OwnWeapons();
     if (g_drawn) return *g_drawn;
     MatchWeapons weapons{};
     for (uint32_t place = 0; place < kGamePlaces; place++) weapons[place] = G<uint16_t>(kRandomWeapons + place * 2);
@@ -1191,6 +1224,8 @@ wheel::Item PageItem(X86Context& ctx, uint32_t weapon) {
     ctx = before;
     if (name) item.name = ui::Utf8({&G<char>(name), strnlen(&G<char>(name), 40)});
     item.record = int(weapon);
+    item.random = weapon == game::kRandomize;
+    if (item.random) return item;
     item.knife = weapon == game::kKnife && game::KnifeOffered();
     item.pc_gun = game::GunPictureOf(weapon);
     if (weapon < game::kPcGun) {
@@ -1456,10 +1491,11 @@ void game::UpdateWeaponSetKeys(X86Context& ctx, uint32_t record, uint32_t page, 
     }
     // the switches
     if (id == kSpawnsWidget || id == kLoadoutsWidget) {
-        bool on = kernel::CallGuest(ctx, kTell, {Chosen(page, id), kSelected, 0, 0}) != 0;
+        const uint32_t value = kernel::CallGuest(ctx, kTell, {Chosen(page, id), kSelected, 0, 0});
+        const bool on = value != 0;
         ctx = before;
         if (Locked()) {
-            game::SetGunGameRetro(on);
+            game::SetGunGameGuns(game::GunGameSet((std::min)(value, uint32_t(game::GunGameSet::Mixed))));
         } else if (id == kSpawnsWidget) {
             if (on != game::OwnMapWeapons()) {
                 game::SetOwnMapWeapons(on);
@@ -1591,7 +1627,7 @@ uint32_t game::LoadoutText(uint32_t id) {
 // Random with the PC guns: the game draws its five from the console's weapons alone. While the PC guns are offered the
 // starting weapon stays the game's and the other four are drawn again, each as likely as any other, from all that
 // Custom offers but the pistols, the PC guns among them.
-constexpr uint32_t kPistols = 7;  // the first of the choices
+constexpr uint32_t kPistols = 8;  // the first of the choices, after Randomize
 
 void MixInPcGuns() {
     game::MatchWeapons weapons{};
@@ -1617,18 +1653,36 @@ X86_EXTERN_FUNC(__imp__sub_000A8030);
 X86_FUNC(sub_000A8030) {
     FillMatchWeapons(ctx, base);
     // then the loadouts' weapons, the set's as the match has them
-    if (!R32(kMultiplayer)) return game::PrepareLoadouts({});
+    if (!R32(kMultiplayer)) return game::NoRandomWeapons(), game::PrepareLoadouts({});
     const X86Context after = ctx;
     game::MatchWeapons set{};
     uint32_t chosen = R32(kWeaponSet);
     for (uint32_t place = 0; place < kPlaces; place++)
         set[place] = chosen == kRandomSet ? G<uint16_t>(kRandomWeapons + place * 2)
                      : place < kGamePlaces && chosen < kRandomSet ? G<uint16_t>(kSetWeapons + (chosen * kGamePlaces + place) * 2) : 0;
+    for (uint32_t place = 0; place < kPlaces; place++)
+        if (RandomPlace(place)) set[place] = game::kRandomize;
     game::PrepareLoadouts(set);
+    if (!g_random_places && !game::LoadoutsRandomize()) {
+        game::NoRandomWeapons();
+    } else {
+        std::vector<uint32_t> fixed = game::LoadoutConsoleWeapons();
+        fixed.insert(fixed.end(), set.begin(), set.end());
+        std::vector<uint32_t> choices;
+        for (uint32_t weapon : std::span(kChoices).subspan(1))
+            if (IsOffered(weapon, 1)) choices.push_back(weapon);
+        game::PrepareRandomWeapons(choices, fixed);
+        // what the game itself asks the set for has a weapon of its own
+        for (uint32_t place = 0, last = 0; place < kPlaces; place++)
+            if (RandomPlace(place)) G<uint16_t>(kRandomWeapons + place * 2) = uint16_t(last = game::RandomWeapon(!place, last));
+    }
     ctx = after;
 }
 
+bool game::SetStartsRandom() { return RandomPlace(0); }
+
 void FillMatchWeapons(X86Context& ctx, uint8_t* base) {
+    g_random_places = 0;
     const X86Context before = ctx;
     auto has_twin = [] {
         for (uint32_t place = 0; place < kGamePlaces; place++)
@@ -1650,7 +1704,12 @@ void FillMatchWeapons(X86Context& ctx, uint8_t* base) {
     if (IsRetroSet(g_set) && !IsEdited(g_set) && !g_given && !RetroSetOffered(g_set)) return;
     game::MatchWeapons weapons = g_given ? *g_given : OwnWeapons();
     for (uint32_t& weapon : weapons)
-        if (weapon >= game::kPcGun && !game::PcGunOffered(weapon - game::kPcGun)) weapon = kP99;
+        if (weapon >= game::kPcGun && weapon != game::kRandomize && !game::PcGunOffered(weapon - game::kPcGun)) weapon = kP99;
     game::LendPcGuns(weapons);
+    for (uint32_t place = 0; place < kPlaces; place++) {
+        if (weapons[place] != game::kRandomize) continue;
+        g_random_places |= 1u << place;
+        weapons[place] = kP99;  // until all that are the match's anyway have their records (sub_000A8030)
+    }
     for (uint32_t place = 0; place < kPlaces; place++) G<uint16_t>(kRandomWeapons + place * 2) = uint16_t(weapons[place]);
 }

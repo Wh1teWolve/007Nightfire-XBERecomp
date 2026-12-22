@@ -53,6 +53,8 @@ void LightPickup(uint32_t pickup, uint32_t own);
 // a weapon's name as the rows have it, a PC gun by its own number
 uint32_t MatchWeaponName(X86Context& ctx, uint32_t weapon);
 
+bool SetStartsRandom();  // the match's set has Randomize as its starting weapon
+
 // the radar, on or off for everyone in a match: chosen on the Player Mods page, or by a LAN match's host
 bool MatchRadar();                           // as chosen here
 void SetMatchRadar(std::optional<bool> on);  // the host's, none without

@@ -40,6 +40,10 @@ uint32_t PcMapHostPicture();
 // the room that keeps the marks on a wall of a converted map which the game has as a thing in it, 0 for any other contact
 uint32_t PcMapWallRoom(uint32_t contact);
 
+// A contact with the unseen walls round where a RetroWars map is played, which stop people and let shots through: these
+// leave no mark or puff in the air. Its thin fences of the same material leave none either.
+bool PcMapUnseenWall(uint32_t contact);
+
 // a converted map's bullet holes and prints: a room that may have got one, and all of them drawn into a view (the
 // game's 0xDA890 list) once the solid things are
 void PcMapMarked(uint32_t room);

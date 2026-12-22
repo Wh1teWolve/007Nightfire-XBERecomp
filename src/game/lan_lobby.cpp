@@ -22,6 +22,7 @@
 #include "game/lan_screen.h"
 #include "game/local_lobby.h"
 #include "game/menu_widgets.h"
+#include "game/random_weapons.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
 
@@ -167,6 +168,7 @@ bool StartAsHost(X86Context& ctx) {
     }
     lan::Rules rules = game::LanRules();
     rules.weapons = game::PickMatchWeapons(ctx);
+    rules.random_seed = game::NewRandomSeed();
     lan::StartMatch(rules);
     game::SetUpLanMatch(lan::LastMatch());
     return true;

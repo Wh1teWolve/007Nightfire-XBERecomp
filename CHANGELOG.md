@@ -2,6 +2,21 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.7.7
+
+**Everyone in an online or LAN match needs this version. It can't join matches with 1.7.6 or older.**
+
+### New
+- **Randomize**, marked with dice, in Weapons and Loadout. Use it as a whole weapon set, for single slots in a set, or in your loadouts. Map weapons change every time they're picked up, and random loadout weapons change every time you spawn.
+- **Mixed Gun Game**: all 36 weapons from the Nightfire and RetroWars Gun Games in one order, from the Walther PPK to the Golden Gun. Needs the RetroWars import.
+
+### Fixed
+- Picking up the AW50F or the Dragunov no longer gives you the Tactical Sniper or the Covert Sniper.
+- The MP5 no longer fires with the SG 552's sound when you use it.
+- Bots no longer get stuck on an old gun in Gun Game.
+- The grenade launcher now has its real name, Milkor MGL.
+- Shots no longer leave marks and puffs in mid-air at the invisible walls of RetroWars maps, such as between the two ships on Beringia.
+
 ## 1.7.6
 
 A hotfix for the guns' sounds in online matches, and for RetroWars content.

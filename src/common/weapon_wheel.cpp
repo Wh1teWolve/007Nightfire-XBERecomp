@@ -336,7 +336,30 @@ void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour) {
     dl->AddImage(atlas->TexID, {at.x - across, at.y - half}, {at.x + across, at.y + half}, uv0, uv1, colour);
 }
 
+// a die turned a little, its face the icon's colour with the pips dark
+void Die(ImDrawList* dl, ImVec2 at, float side, float turn, std::initializer_list<ImVec2> pips, ImU32 colour) {
+    const float c = std::cos(turn), s = std::sin(turn), half = side / 2, round = side * 0.2f, rim = side * 0.09f;
+    auto place = [&](float x, float y) { return ImVec2{at.x + x * c - y * s, at.y + x * s + y * c}; };
+    const ImU32 dark = IM_COL32(24, 13, 6, colour >> IM_COL32_A_SHIFT & 0xFF);
+    auto face = [&](float by, ImU32 of) {
+        const float in = half - round;
+        const ImVec2 corners[] = {{in, in}, {-in, in}, {-in, -in}, {in, -in}};
+        for (int i = 0; i < 4; i++) dl->PathArcTo(place(corners[i].x, corners[i].y), round + by, turn + float(i) * kTwoPi / 4, turn + float(i + 1) * kTwoPi / 4, 8);
+        dl->PathFillConvex(of);
+    };
+    face(rim, dark);  // parts it from the one behind
+    face(0, colour);
+    for (const ImVec2& pip : pips) dl->AddCircleFilled(place(pip.x * side, pip.y * side), side * 0.095f, dark, 12);
+}
+
+void Dice(ImDrawList* dl, ImVec2 at, float size, ImU32 colour) {
+    constexpr float kOff = 0.25f;
+    Die(dl, {at.x + size * 0.36f, at.y - size * 0.12f}, size * 0.6f, 0.3f, {{-kOff, -kOff}, {0, 0}, {kOff, kOff}}, colour);
+    Die(dl, {at.x - size * 0.24f, at.y + size * 0.08f}, size * 0.7f, -0.2f, {{-kOff, -kOff}, {kOff, -kOff}, {0, 0}, {-kOff, kOff}, {kOff, kOff}}, colour);
+}
+
 void DrawIcon(ImDrawList* dl, ImVec2 at, float size, const Item& item, ImU32 colour) {
+    if (item.random) return Dice(dl, at, size, colour);
     const float across = size * float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
     if (item.pc_gun >= 0 && ui::DrawPicture(dl, GunIcon(item.pc_gun), at.x - across / 2, at.y - size / 2, across, size, colour)) return;
     DrawIcon(dl, at, size, IconFor(item), colour);

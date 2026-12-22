@@ -7,7 +7,8 @@
 #include "game/weapon_sets.h"
 #include "xdk/hle.h"
 
-// Loadouts: what the players of a match start with, two weapons each, picked from up to five. With them on, a line under
+// Loadouts: what the players of a match start with, two weapons each, picked from up to five; either may be Randomize
+// (random_weapons.h), another each time. With them on, a line under
 // the middle of a player's view says for a few seconds after each time it comes into the match how to open the list,
 // at the top left, and the one taken there is that player's weapons at once and each time after. Computer players take
 // one at random each time. Chosen on the Weapons and Loadout page (weapon_sets.cpp), where the map's weapons can be
@@ -42,6 +43,7 @@ bool MatchMapWeapons();
 void PrepareLoadouts(const MatchWeapons& set);
 // the console's weapons the loadouts of the match to come have, which the set's PC guns may not be lent: that comes first
 std::vector<uint32_t> LoadoutConsoleWeapons();
+bool LoadoutsRandomize();  // one of the match's has a weapon that is another each time
 
 // in a match with loadouts, the record the starting weapon's places on the map have: the first loadout's first weapon
 // when it is not the set's own, else 0 (the set's, as the game lays it)

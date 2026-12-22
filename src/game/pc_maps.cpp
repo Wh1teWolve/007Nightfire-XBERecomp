@@ -45,6 +45,7 @@
 #include "game/gun_game.h"
 #include "game/pc_sight.h"
 #include "game/ravine.h"
+#include "game/random_weapons.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -521,6 +522,16 @@ X86_FUNC(sub_000DA1D0) {
     __imp__sub_000DA1D0(ctx, base);
 }
 
+bool game::PcMapUnseenWall(uint32_t contact) {
+    // those that have such walls: BOUNDS in tools/retrowars/retro_maps.py, whose names the converter knows no material by
+    constexpr uint8_t kNoMaterial = 21;
+    constexpr std::string_view kMaps[] = {"rw_beringia", "rw_bloc", "rw_blochalloween", "rw_cadoro",
+                                          "rw_harbor_elia", "rw_ravello_2nd_st", "rw_marien"};
+    if (g_name.empty() || !contact || (G<uint8_t>(contact + kContactMaterial) & 0x7F) != (kNoMaterial | kLetsShotsThrough)) return false;
+    const std::string_view file = std::string_view(g_name).substr(g_name.rfind('\\') + 1);
+    return std::ranges::find(kMaps, file) != std::end(kMaps);
+}
+
 void game::SetPcMap(const std::string& name) { g_name = name; }
 
 bool game::SetPcMapNumber(uint32_t number) {
@@ -938,6 +949,7 @@ X86_FUNC(sub_0009D2B0) {
 X86_EXTERN_FUNC(__imp__sub_000A84D0);
 X86_FUNC(sub_000A84D0) {
     uint32_t pickup = R32(ctx.esp + 4), own = pickup ? R32(pickup + kOwn) : 0;
+    if (own) game::RollRandomPickup(ctx, pickup, own);
     if (own) game::LightPickup(pickup, own);
     auto there = [&] { return G<uint16_t>(own + kPickupState) == 1 && !(R32(pickup + kRemoved) & 0x10); };
     if (!g_name.empty() && own && there()) {

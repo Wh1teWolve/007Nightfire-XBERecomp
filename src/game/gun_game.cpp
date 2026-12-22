@@ -4,6 +4,7 @@
 #include "game/gun_game.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -92,15 +93,59 @@ constexpr uint32_t kRetroOrder[] = {
     game::kKnife,
 };
 
+// both orders in one, every weapon of either once, from the weakest to the strongest. It takes every record there is to
+// lend (kSpareRecords, pc_guns.cpp): one more gun of ours has no room.
+constexpr uint32_t kMixedOrder[] = {
+    0x02,                         // Walther PPK
+    0x06,                         // Walther P99
+    kRetroGun + 7,                // Colt
+    0x0A,                         // Glock 17
+    0x10,                         // Desert Eagle .50
+    kRetroGun + 5,                // TMP9
+    0x12,                         // MAC-11
+    kRetroGun + 4,                // MP7
+    0x14,                         // MP5K
+    kRetroGun + 3,                // MP5
+    game::kPcGun,                 // P90
+    kRetroGun + 6,                // Winchester 1300
+    0x1C,                         // SPAS-12
+    kRetroGun + 2,                // G36C
+    kRetroGun + 1,                // M4A1
+    game::kPcGun + game::kFamas,  // FAMAS
+    0x19,                         // SG 552 with a scope
+    kRetroGun + 11,               // TAR-21
+    kRetroGun + 9,                // AUG
+    kRetroGun + 10,               // L85A1
+    0x1A,                         // AIMS-20
+    kRetroGun,                    // AK-47
+    kRetroGun + 8,                // M249
+    game::kPcGun + 2,             // minigun
+    0x2A,                         // grenade launcher
+    kRetroGun + 14,               // RPG-7
+    0x2E,                         // AT-600 Scorpion
+    0x2C,                         // AT-420 Sentinel, the guided one
+    0x33,                         // Phoenix Samurai
+    kRetroGun + 12,               // Dragunov SVD
+    0x1E,                         // tactical sniper rifle
+    kRetroGun + 13,               // AW50F
+    0x11,                         // crossbow
+    0x34,                         // fragmentation grenades
+    game::kKnife,
+    0x42,                         // Golden Gun
+};
+
 bool g_on = false;
-bool g_retro = false;
+game::GunGameSet g_set = game::GunGameSet::Nightfire;
 std::vector<uint32_t> g_picked;   // the PC guns by their own numbers
 std::vector<uint32_t> g_weapons;  // and by the records lent to them, none until a match is set up
 std::array<float, match_slots::kAll> g_lost{};
 
 std::vector<uint32_t> Order() {
     std::vector<uint32_t> order;
-    for (uint32_t weapon : game::GunGameRetro() ? std::span<const uint32_t>(kRetroOrder) : kOrder) {
+    const game::GunGameSet set = game::GunGameGuns();
+    for (uint32_t weapon : set == game::GunGameSet::RetroWars ? std::span<const uint32_t>(kRetroOrder)
+                           : set == game::GunGameSet::Mixed   ? std::span<const uint32_t>(kMixedOrder)
+                                                              : kOrder) {
         if (weapon == game::kKnife && !game::KnifeOffered()) weapon = kUnarmed;
         if (weapon < game::kPcGun || game::PcGunOffered(weapon - game::kPcGun)) order.push_back(weapon);
     }
@@ -207,7 +252,17 @@ void Arm(X86Context& ctx, uint32_t who, uint32_t weapon) {
         others = true;
     }
     pack.Fill(weapon);
-    if (had && !others) return;
+    if (had && !others) {
+        // a computer player in the middle of a burst does not change its weapon when told to: again until it has
+        using Clock = std::chrono::steady_clock;
+        constexpr std::chrono::milliseconds kWait{700};  // longer than the change takes
+        static std::map<uint32_t, Clock::time_point> told;
+        const auto now = Clock::now();
+        auto& last = told[who];
+        if (player || Holds(who, weapon)) last = now;
+        else if (now - last > kWait) last = now, kernel::CallGuest(ctx, kDraw, {own, weapon});
+        return;
+    }
     if (player) G<uint8_t>(R32(who + kHandWeapon) + kWanted) = uint8_t(weapon);
     else if (weapon == game::kKnife) kernel::CallGuest(ctx, kDraw, {own, weapon});  // its best may be one just taken
     else kernel::CallGuest(ctx, kTakeOut, {own, weapon, 0, 0});
@@ -295,8 +350,8 @@ uint32_t OurChosenRow() {
 bool game::GunGame() { return g_on && R32(kMode) == kArena; }
 void game::SetGunGame(bool on) { g_on = on; }
 bool game::GunGameRetroOffered() { return RetroGunsOffered(); }
-bool game::GunGameRetro() { return g_retro && GunGameRetroOffered(); }
-void game::SetGunGameRetro(bool on) { g_retro = on; }
+game::GunGameSet game::GunGameGuns() { return GunGameRetroOffered() ? g_set : GunGameSet::Nightfire; }
+void game::SetGunGameGuns(GunGameSet set) { g_set = set; }
 
 void game::ArmGunGame() {
     g_picked = Order();
@@ -361,7 +416,7 @@ game::XrayPicture game::GunGamePicture() {
 uint32_t game::GunGameHostPicture() { return R32(kModeRows + kArenaRow * kRowSize); }
 
 uint32_t game::GunGameText(uint32_t id) {
-    if (id == kFirstText + 1 && GunGameRetro()) return Text(kRetroAbout);
+    if (id == kFirstText + 1 && GunGameGuns() == GunGameSet::RetroWars) return Text(kRetroAbout);
     return id - kFirstText < std::size(kTexts) ? Text(kTexts[id - kFirstText]) : 0;
 }
 

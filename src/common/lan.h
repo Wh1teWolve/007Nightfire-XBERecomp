@@ -41,13 +41,14 @@ struct Rules {
     std::array<uint32_t, 6> weapons;  // for the sets the game keeps as Random, the last 0 but for Custom
     uint32_t radar;
     uint32_t auto_switch;
-    uint32_t gun_game;    // the mode, which the options have as Arena: 1, or 2 with RetroWars's weapons
+    uint32_t gun_game;    // the mode, which the options have as Arena: 1, 2 with RetroWars's weapons, 3 with all
     uint32_t round_mode;  // Infection 1, One in the Chamber 2 (game::RoundMode), on Team Arena and Arena
     uint32_t pc_content;  // what everyone must have of it, by game::PcContent's bits
     uint32_t map_weapons;    // weapons lie about the map
     uint32_t loadouts_on;    // the players pick what they spawn with (game::LoadoutRules)
     uint32_t loadout_count;  // 1 to 5
     std::array<uint32_t, 10> loadouts;  // two weapons each, Custom's numbers; the first pair 0 for the set's own
+    uint32_t random_seed;    // what Randomize gives (game/random_weapons.h) comes from this
 };
 
 // a match the host has started: who plays stays as it was then

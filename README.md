@@ -118,6 +118,7 @@ Both are yours to set up, along with the health bars and name colours, under HUD
 
 ### Multiplayer
 - **Gun Game**: a new mode. Every kill gets you the next weapon, from the P99 to the Golden Gun.
+- **Randomize**: random weapons for the whole map, single slots of a weapon set or your loadouts, new ones every time.
 - **Infection and One in the Chamber**: two more modes. In Infection the infected, with only a knife, turn whoever they kill; in One in the Chamber everyone has a Golden Gun with one bullet, and a kill gives it back. Players who are out watch the others.
 - **A knife** for multiplayer that kills with one cut, lunges at an enemy a few steps ahead and throws blood from the cut.
 - **Loadouts**: up to five pairs of weapons to pick from after each spawn, and the weapons on the map can be turned off.
@@ -201,6 +202,7 @@ The file is checked, then unpacked without installing RetroWars. It gives you:
 - **Twelve multiplayer maps** with computer players.
 - **Three characters**: Sniper, Medic and Engineer.
 - **Fifteen guns**: AK-47, M4A1, G36C, MP5, MP7, TMP9, Winchester 1300, Colt, M249, AUG, L85A1, TAR-21, Dragunov SVD, AW50F and RPG-7. They come in four weapon sets, and in the lists for custom weapons and loadouts.
+- **Two more Gun Game orders**: RetroWars' weapons only, or all 36 weapons of both games' orders.
 - **WEAPON MODELS** in the settings, which can show seven of the game's own weapons with RetroWars' models. They play as before.
 
 | AUG on Blue Storm | AK-47 on Cadoro |
