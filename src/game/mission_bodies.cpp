@@ -99,7 +99,7 @@ struct Character {
     std::array<std::pair<const char*, const char*>, 3> instead;  // a texture of the mission's drawn as one of the level's
     int outfit = -1;  // for first-person arms: the multiplayer character whose they are; else any
     const char* donor2 = nullptr;  // a second such item
-    Patch patch{};                 // a texture drawn as a piece of another
+    Patch patches[3] = {};         // textures drawn as pieces of others
     bool watch = true;             // first-person arms: Bond's watch shown
 };
 constexpr Character kCharacters[] = {
@@ -125,24 +125,30 @@ constexpr Character kCharacters[] = {
     {"Bond_hands_malewhite", 1014, "07000007.bin", "01000074", "polySurface1", 1969, nullptr, {}, 0x0D},
     {"Bond_hands_malewhite", 1014, "0700001b.bin", "010001e8", "spacesuit_hands1", 1608, nullptr, {}, 0x0E},
     // and the mission characters that are fighters of their own (kSkins), in the clothes nearest theirs: the Phoenix
-    // pair in the combat ones with their camouflage, the Yakuza in a dinner jacket's with their coats' cloth, Agent
-    // Under Fire's Bond in his own; Bond's watch only on him. Kiko keeps the arms of the character she is made as.
+    // pair in the combat ones with their camouflage, the Yakuza and Agent Under Fire's Bond in the suit's with their own
+    // jackets' cloth on its sleeve and cuffs (a dinner jacket's have a white shirt cuff); Bond's watch only on him. Kiko
+    // keeps the arms of the character she is made as.
 #define PHOENIX(n, hands, count)                                                                                       \
     {hands, count, "0700000c.bin", "010001f8", "polySurface1", 1923, nullptr, {}, n, nullptr,                         \
-     {"combat_sleeve2", "0700000c.bin", "010001b0", "newelite_legs", 0, 200, 128, 32}, false}
-#define YAKUZA(n, hands, count, coat, of)                                                                              \
-    {hands, count, "07000007.bin", "01000074", "polySurface1", 1969, nullptr, {}, n, nullptr,                         \
-     {"tuxSleeve", "07000001.bin", of, coat, 220, 48, 32, 64}, false}
+     {{"combat_sleeve2", "0700000c.bin", "010001b0", "newelite_legs", 0, 200, 128, 32}}, false}
+#define SUITED(n, hands, count, file, of, coat, x, y, size, watch)                                                     \
+    {hands, count, "07000001.bin", "010001e0", "polySurface1", 1977, nullptr, {}, n, nullptr,                         \
+     {{"sleeve", file, of, coat, x, y, size, size}, {"suitcuff1", file, of, coat, x, y, size, size},                \
+      {"suitcuff2", file, of, coat, x, y, size, size}},                                                               \
+     watch}
+#define YAKUZA(n, hands, count, coat, of) SUITED(n, hands, count, "07000001.bin", of, coat, 220, 48, 32, false)
+#define AOF(hands, count) SUITED(0x27, hands, count, "07000007.bin", "0100010e", "bond_tux_coat", 160, 64, 32, true)
     PHOENIX(0x22, "Bond_hands_malewhite", 1014), PHOENIX(0x22, "Bond_hands_maleblack", 1022),
     PHOENIX(0x23, "Bond_hands_malewhite", 1014), PHOENIX(0x23, "Bond_hands_maleblack", 1022),
     YAKUZA(0x24, "Bond_hands_malewhite", 1014, "trenchcoat", "01000217"),
     YAKUZA(0x24, "Bond_hands_maleblack", 1022, "trenchcoat", "01000217"),
     YAKUZA(0x25, "Bond_hands_malewhite", 1014, "trenchcoat_red", "01000096"),
     YAKUZA(0x25, "Bond_hands_maleblack", 1022, "trenchcoat_red", "01000096"),
-    {"Bond_hands_malewhite", 1014, "07000007.bin", "01000074", "polySurface1", 1969, nullptr, {}, 0x27},
-    {"Bond_hands_maleblack", 1022, "07000007.bin", "01000074", "polySurface1", 1969, nullptr, {}, 0x27},
+    AOF("Bond_hands_malewhite", 1014), AOF("Bond_hands_maleblack", 1022),
 #undef PHOENIX
+#undef SUITED
 #undef YAKUZA
+#undef AOF
 };
 
 // Mission characters that are fighters of their own in a match (pc_fighters.cpp), by their skin's number there: each
@@ -453,7 +459,8 @@ bool Slots(X86Context& ctx, const Character& c, const std::vector<uint8_t>& b, c
         uint32_t slot = 0;
         for (const auto& [mission, level] : c.instead)
             if (mission && name == mission) slot = SlotNamed(level);
-        if (c.patch.texture && name == c.patch.texture) slot = MakePatch(ctx, c.patch);
+        for (const Patch& p : c.patches)
+            if (p.texture && name == p.texture) slot = MakePatch(ctx, p);
         if (!slot && !u.shared.empty()) slot = SlotNamed(name);
         if (!slot) slot = u.shared.empty() ? MakeTexture(ctx, b, u.record) : FromDonor(ctx, c, name);
         if (!slot) {
@@ -710,7 +717,8 @@ void game::NoteMissionMesh(X86Context& ctx, uint32_t mesh, uint32_t record) {
         if (c.outfit >= 0 && !game::CharacterWorn(uint32_t(c.outfit))) continue;  // arms no one here wears
         ItemBytes(ctx, c.file, c.item);  // while the level loads, not when it is first drawn
         if (c.donor) ItemBytes(ctx, c.file, c.donor);
-        if (c.patch.item) ItemBytes(ctx, c.patch.file, c.patch.item);
+        for (const Patch& p : c.patches)
+            if (p.item) ItemBytes(ctx, p.file, p.item);
     }
     for (int skin = 0; skin < int(std::size(kSkins)); skin++) {
         const Character& c = kSkins[skin];

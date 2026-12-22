@@ -2,6 +2,14 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.7.4
+
+A hotfix: RetroWars can be added from the release again.
+
+### Fixed
+- **RetroWars content could not be made from the release's zip**, in 1.7 to 1.7.3: the setup stopped with "No such file or directory" for `knife.pcg`. After updating, the setup tries again by itself if RetroWars was ticked; otherwise run `setup.bat`.
+- **White shirt cuffs in first person** on the two Yakuza in trench coats and Bond from Agent Under Fire: their sleeves are now their own jacket's.
+
 ## 1.7.3
 
 Six characters from the missions join multiplayer, the volumetric smoke is redone, and the setup asks for RetroWars.

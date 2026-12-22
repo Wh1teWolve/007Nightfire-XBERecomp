@@ -105,7 +105,9 @@ LOOKS = {
 }
 # the knife's: its own model, what RetroWars's is on its bone, and the M7's other clips. Its second and third slashes go
 # where a gun has its reloads, its idle's flourish where the minigun has its spin up (src/game/pc_guns.cpp)
-KNIFE = Path(__file__).resolve().parents[2] / "third_party" / "m9_knife" / "knife.pcg"
+# in the source tree, and beside the game in a release, which is without third_party
+KNIFE_PLACES = [Path(__file__).resolve().parents[2] / place / "knife.pcg" for place in ("third_party/m9_knife", "models")]
+KNIFE = next((path for path in KNIFE_PLACES if path.is_file()), KNIFE_PLACES[0])
 KNIFE_CLIPS = {"reload": "c02", "start": "a02", "end": "c03"}
 KNIFE_DRAW = 1.5  # times as fast as its file has it, as RetroWars plays it
 # The console's fists as the matches' fists figure holds them, each finger bone from its hand's, as the game's arms have
