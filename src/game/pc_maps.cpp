@@ -820,7 +820,11 @@ X86_FUNC(sub_000E04A0) {
     g_extra = 0;
     if (routes) game::AddRavineRoutes(R32(kPackage));
     if (hands) game::AddFamasHands(R32(kPackage));
-    game::LoadPcSight(replace && Replace() ? Path(g_name, L".vis") : std::wstring());
+    const bool replaced = replace && Replace();
+    // a RetroWars map's file that is read but not made for this level (its name left from an earlier match) is not
+    // its map: no forced ambient occlusion or wall light on the level's own
+    if (!replaced) game::g_tiled_ground = false;
+    game::LoadPcSight(replaced ? Path(g_name, L".vis") : std::wstring());
     gpu::wall_light::Load(game::g_tiled_ground ? Path(g_name, L".light") : std::wstring());
     g_file = {};
 }

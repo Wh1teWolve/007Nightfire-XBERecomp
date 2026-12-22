@@ -176,7 +176,7 @@ When it is done you can let it delete the compiler files, about 300 MB, which ar
 
 - Updates install themselves from 1.6 on: when a newer version is out, the game offers **Update now**, **Later** or **Skip this version** as it starts (mouse, keyboard or controller), and **See what's new** opens the release's page. Update now downloads the release from GitHub, checks it against the size and SHA-256 the release lists, puts it in place of the old files and starts the game again, which then compiles its code and makes what the new version changed in the setup's extras. Your saves, settings, achievements, custom maps and music, fonts, piano.txt and what the setup made stay as they are. If anything goes wrong, the old files are put back. From 1.5 or earlier, extract the new zip over the old folder once.
 - All versions are on the [Releases page](https://github.com/Wh1teWolve/007Nightfire-XBERecomp/releases). The original port has [releases of its own](https://github.com/TGP482/007Nightfire-XBERecomp/releases), without this fork's features.
-- Game Settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with <kbd>F10</kbd> by default.
+- Game Settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with <kbd>F10</kbd> by default. Type in its search bar to find a setting on any of its pages.
 
 ![The options in the pause menu](docs/screenshots/options.jpg)
 

@@ -408,60 +408,6 @@ void Lighten(std::vector<uint8_t>& dxt) {
     }
 }
 
-// The AI AW's DXT1 pictures as he would have them: the green a little greyer and lighter, the black steel a little brighter.
-// glass: its middle and half width on the picture, left as it is (d3d/glass.cpp shades it); none if its width is 0.
-void Retone(pcmodel::Texture& t, const float (&glass)[3]) {
-    constexpr float kGrey = 0.2f;        // of the way to grey
-    constexpr float kGreen = 1.3f;       // and so much lighter: the original tactical's green
-    constexpr float kSteelGrey = 0.3f;   // the rest, less brown
-    constexpr float kSteel = 1.3f;       // and lighter, toward the original scopes' grey steel
-    // rounded the same in every block, to the 5 and 6 bits nearest it in lightness and hue (red and blue step coarser than
-    // green: rounding each its own way tints dark steel); the darkest steel cannot be a step lighter without a tint
-    auto retone = [](uint16_t c) {
-        float v[3] = {float(c >> 11) / 31, float(c >> 5 & 63) / 63, float(c & 31) / 31};
-        float green = std::clamp((v[1] - std::max(v[0], v[2])) * 8, 0.0f, 1.0f);
-        float grey = 0.3f * v[0] + 0.59f * v[1] + 0.11f * v[2];
-        for (float& x : v) x = std::min((x + (grey - x) * (kSteelGrey + (kGrey - kSteelGrey) * green)) * (kSteel + (kGreen - kSteel) * green), 1.0f);
-        const int most[3] = {31, 63, 31};
-        auto light = [](const float (&x)[3]) { return 0.3f * x[0] + 0.59f * x[1] + 0.11f * x[2]; };
-        const float aim = light(v);
-        int best[3] = {}, step[3];
-        float least = 1e9f;
-        for (int k = 0; k < 27; k++) {  // a step either side of each, for a grey: green steps twice as fine
-            float x[3];
-            for (int i = 0; i < 3; i++) {
-                const int way = k / (i == 0 ? 1 : i == 1 ? 3 : 9) % 3 - 1;
-                step[i] = std::clamp(int(std::lround(v[i] * float(most[i]))) + way, 0, most[i]);
-                x[i] = float(step[i]) / float(most[i]);
-            }
-            const float l = light(x);
-            float off = (l - aim) * (l - aim);
-            for (int i = 0; i < 3; i++) off += 4 * ((x[i] - l) - (v[i] - aim)) * ((x[i] - l) - (v[i] - aim));
-            if (off < least) least = off, std::copy(step, step + 3, best);
-        }
-        return uint16_t(best[0] << 11 | best[1] << 5 | best[2]);
-    };
-    std::vector<uint8_t>& dxt = t.dxt;
-    size_t at = 0;
-    for (uint32_t w = t.width, h = t.height; w >= 4 && h >= 4 && at + size_t(w) * h / 2 <= dxt.size(); w /= 2, h /= 2)
-    for (uint32_t y = 0; y < h / 4; y++)
-    for (uint32_t x = 0; x < w / 4; x++, at += 8) {
-        const float u = (float(x) * 4 + 2) / float(w) - glass[0], v = (float(y) * 4 + 2) / float(h) - glass[1];
-        if (std::hypot(u, v) < glass[2]) continue;
-        uint16_t c[2];
-        uint32_t texels;
-        std::memcpy(c, &dxt[at], 4), std::memcpy(&texels, &dxt[at + 4], 4);
-        bool four = c[0] > c[1];  // colours between the two, or three and a clear one
-        c[0] = retone(c[0]), c[1] = retone(c[1]);
-        if (four && c[0] == c[1]) texels = 0;
-        if (four != (c[0] > c[1]) && c[0] != c[1]) {
-            std::swap(c[0], c[1]);
-            texels ^= four ? 0x55555555 : ~(texels >> 1) & 0x55555555;
-        }
-        std::memcpy(&dxt[at], c, 4), std::memcpy(&dxt[at + 4], &texels, 4);
-    }
-}
-
 // how much of it is strong red
 size_t Reds(const std::vector<uint8_t>& dxt) {
     size_t reds = 0;
@@ -491,7 +437,7 @@ void ReadIcon(Reader& r, const Gun& gun) {
     ui::AddPicture(std::move(picture));
 }
 
-// the glass of its scope, on one of its pictures
+// the glass of its scope, on one of its pictures; or, for the Desert Eagle, the steel
 void AddScope(const Gun& gun) {
     struct {
         std::wstring_view file;
@@ -503,7 +449,9 @@ void AddScope(const Gun& gun) {
                              {L"rw_aug.pcg", 0, gpu::surfaces::Kind::LensAug},
                              {L"rw_l85a1.pcg", 2, gpu::surfaces::Kind::LensL85a1},
                              {L"rw_tar21.pcg", 0, gpu::surfaces::Kind::LensTar21},
-                             {L"rw_rpg7.pcg", 1, gpu::surfaces::Kind::LensRpg7}};
+                             {L"rw_rpg7.pcg", 1, gpu::surfaces::Kind::LensRpg7},
+                             {L"rw_p90.pcg", 1, gpu::surfaces::Kind::LensRwP90},
+                             {L"rw_deagle.pcg", 0, gpu::surfaces::Kind::SteelRwEagle}};  // not a scope: its steel (his ask)
     for (const auto& scope : kScopes) {
         if (!gun.good || gun.file != scope.file || scope.picture >= gun.held.textures.size()) continue;
         const pcmodel::Texture& t = gun.held.textures[scope.picture];
@@ -523,12 +471,6 @@ void Read(Gun& gun) {
         gun.good = pcmodel::ReadModel(r, gun.magazine) && pcmodel::ReadModel(r, gun.world) && pcmodel::ReadModel(r, gun.slide) &&
                    pcmodel::ReadModel(r, gun.cap);
         ReadIcon(r, gun);
-        if (&gun == &g_guns[kGuns + kLookAiAw])  // his ask; before the glass is known by its picture
-            for (Model* m : {&gun.held, &gun.magazine, &gun.world, &gun.slide, &gun.cap})
-                for (size_t k = 0; k < m->textures.size(); k++) {
-                    constexpr float kGlass[3] = {0.841f, 0.718f, 0.15f}, kNone[3] = {};
-                    Retone(m->textures[k], m == &gun.held && k == 1 ? kGlass : kNone);
-                }
         AddScope(gun);
         LOGR("pc guns: %ls %s", gun.file, gun.good ? "read" : "is not a gun for this version");
         return;

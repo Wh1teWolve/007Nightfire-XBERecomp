@@ -10,6 +10,8 @@ bool Capturing();  // a key binding waits for a key
 bool CapturingPad();  // the binding waits for a controller button
 bool BindingHeld();  // a binding waits, or the key or button that ended it is still down
 void ToggleMenu();
+bool ClearSearch();  // Escape's first press: true when the search bar had text, which goes on the next frame
+bool TypingSearch();  // the search bar takes the keys
 void ToggleHdTextures();  // the bind's: flips and saves the setting
 void RefreshCursor();  // Windows asks for the cursor only when the mouse moves
 void DrawUi(double fps);  // fps: the host's presents a second, for the game's counter

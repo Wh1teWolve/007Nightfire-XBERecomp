@@ -43,6 +43,7 @@ std::string_view Plastic(uint32_t metal) {
         case surfaces::Kind::SteelPc: return "float4(0, 0.565, 1, 1)";
         case surfaces::Kind::SteelPcP99:
             return "float4(0, 0.395, 1, 0.5), float4(0.25, 0.49, 1, 0.68), float4(0.63, 0.67, 1, 1)";
+        case surfaces::Kind::SteelRwEagle: return "float4(0, 0.66, 0.29, 1), float4(0.72, 0.79, 0.87, 0.97)";
         default: return {};
     }
 }
@@ -50,7 +51,8 @@ std::string_view Plastic(uint32_t metal) {
 constexpr uint32_t kShareShift = 8, kDetailShift = 16, kKindMask = 0xFF;
 
 bool IsSteel(uint32_t surface) {
-    return surface >= uint32_t(surfaces::Kind::Steel) && surface <= uint32_t(surfaces::Kind::SteelPcP99);
+    return (surface >= uint32_t(surfaces::Kind::Steel) && surface <= uint32_t(surfaces::Kind::SteelPcP99)) ||
+           surface == uint32_t(surfaces::Kind::SteelRwEagle);
 }
 
 // a gun with the glass of its scope on its texture is steel round the glass
@@ -139,6 +141,7 @@ uint32_t Guns::Metal(const State& s, const Assembled& a, uint32_t surface, uint3
     }
     bool steel = IsSteel(surface);
     uint32_t share = surface == uint32_t(surfaces::Kind::SteelBomb) ? 100 : steel_share_;
+    if (surface == uint32_t(surfaces::Kind::SteelRwEagle)) share = std::min(steel_share_ * 3, 100u);  // polished, more than the rest (his ask)
     uint32_t detail = detail_;  // no matter of the settings, and round parts of any texture
     if (detail && !steel) surface = uint32_t(surfaces::Kind::Steel), steel = true, share = 0;
     if (detail && !game::Opt().steel_shine) share = 0;

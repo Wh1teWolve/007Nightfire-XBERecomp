@@ -2,6 +2,22 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.7.1
+
+A hotfix for 1.7: a search bar for the settings, and fixes to RetroWars' guns and maps.
+
+### New
+- **Search in the settings**: the F10 panel has a search bar under its tabs. Type to show only the settings whose names match, from every page; Escape clears it.
+
+### Changed
+- **RetroWars' sniper rifle look** keeps RetroWars' own green, without the colour changes of 1.7.
+- **RetroWars' Desert Eagle** shines like the game's steel guns.
+- **RetroWars' P90** has its red dot lit, as the PC P90's is, with Scope Glass on.
+
+### Fixed
+- **Shadows and light from a RetroWars map on another level**: after a RetroWars match, the next level could take that map's forced ambient occlusion and wall lighting.
+- **A gap at the back of the winter sniper rifle's silencer**, with RetroWars' looks on.
+
 ## 1.7
 
 RetroWars comes to Nightfire: twelve maps, three characters and fifteen guns for multiplayer, made on your PC from your own copy of its installer. Bodies settle as they should. It plays LAN and online matches with 1.6.2 to 1.6.4 as long as the game has no RetroWars content.

@@ -85,6 +85,9 @@ constexpr Entry kEntries[] = {
     {"PRESS A BUTTON", {u"Appuyez sur un bouton", u"Taste drücken", u"Premi un pulsante", u"Pulsa un botón", u"Druk op een knop", u"Tryck på en knapp"}},
     {"Press a controller button to bind, Escape cancels", {u"Appuyez sur un bouton de la manette, Échap pour annuler", u"Controller-Taste drücken, Escape bricht ab", u"Premi un pulsante del controller, Esc per annullare", u"Pulsa un botón del controlador, Escape cancela", u"Druk op een controllerknop, Escape annuleert", u"Tryck på en knapp på handkontrollen, Escape avbryter"}},
     {"Right click or Delete clears the key", {u"Clic droit ou Suppr pour effacer la touche", u"Rechtsklick oder Entf löscht die Taste", u"Clic destro o Canc per cancellare il tasto", u"Clic derecho o Supr borra la tecla", u"Rechtsklik of Delete wist de toets", u"Högerklicka eller Delete rensar tangenten"}},
+    {"SEARCH SETTINGS", {u"Rechercher un paramètre", u"Einstellungen suchen", u"Cerca impostazioni", u"Buscar ajustes", u"Instellingen zoeken", u"Sök inställningar"}},
+    {"NO SETTINGS MATCH", {u"Aucun paramètre trouvé", u"Keine passende Einstellung", u"Nessuna impostazione trovata", u"Ningún ajuste coincide", u"Geen instellingen gevonden", u"Inga inställningar matchar"}},
+    {"Escape clears the search", {u"Échap efface la recherche", u"Escape löscht die Suche", u"Esc cancella la ricerca", u"Escape borra la búsqueda", u"Escape wist de zoekopdracht", u"Escape rensar sökningen"}},
 
     // GAME SETTINGS rows
     {"MONITOR", {u"Écran", u"Monitor", u"Monitor", u"Monitor", u"Monitor", u"Bildskärm"}},

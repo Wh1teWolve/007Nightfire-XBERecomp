@@ -46,7 +46,8 @@ struct Added {
     std::atomic<uint64_t> key{0};
 } g_added[] = {{Kind::Gold}, {Kind::Gold}, {Kind::Steel}, {Kind::SteelHeldFamas}, {Kind::SteelSight}, {Kind::SteelPcP99}, {Kind::LensP90},
                  {Kind::Glow},  {Kind::LensAiAw}, {Kind::LensAw50f}, {Kind::LensDragunov},
-                 {Kind::LensAug}, {Kind::LensL85a1}, {Kind::LensTar21}, {Kind::LensRpg7}};
+                 {Kind::LensAug}, {Kind::LensL85a1}, {Kind::LensTar21}, {Kind::LensRpg7},
+                 {Kind::LensRwP90}, {Kind::SteelRwEagle}};
 
 Kind Look(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette, uint8_t& bound) {
     auto fits = [](uint32_t side) { return side >= kSmallest && side <= kLargest; };

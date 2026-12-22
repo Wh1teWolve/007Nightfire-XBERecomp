@@ -30,7 +30,7 @@ constexpr float kFramesASecond = 60;
 }  // namespace
 
 bool game::SmokeVolume(X86Context& ctx) {
-    if (!Opt().volumetric_smoke || !GrenadePuff(ctx)) return false;
+    if (!VolumetricSmoke() || !GrenadePuff(ctx)) return false;
     uint32_t at = kernel::R32(ctx.esp + kPlace);
     if (at < 0x10000) return false;
     const float* p = &kernel::G<float>(at);
@@ -38,7 +38,7 @@ bool game::SmokeVolume(X86Context& ctx) {
     if (!std::isfinite(place[0]) || !std::isfinite(place[1]) || !std::isfinite(place[2])) return false;
     float seconds = float(kernel::G<uint16_t>(ctx.esp + kLife)) / kFramesASecond;
     // steps through the cloud for each pixel: fewer for weaker cards
-    uint32_t quality = SurfaceQuality();
+    uint32_t quality = g_smoke_key == 1 ? kSurfaceHigh : SurfaceQuality();  // Numpad 6's: the most
     int steps = quality == kSurfaceLow ? 8 : quality == kSurfaceMedium ? 12 : 18;
     fx::SmokeCloud(place, seconds, steps);
     return true;

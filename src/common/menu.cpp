@@ -2,10 +2,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <string>
 #include <string_view>
@@ -1675,15 +1677,17 @@ int OptionRow(const char* label, const char* value) {
     return arrow_step ? arrow_step : key_step;
 }
 
-void DrawHeading(const char* title) {
+void DrawHeadingText(const std::string& shown) {
     float em = ImGui::GetFontSize();
     ImGui::Dummy(ImVec2(0, em * kHeadingGapEms));
     ImGui::PushStyleColor(ImGuiCol_Text, kHeading);
-    ImGui::TextUnformatted(game::PanelText(title).c_str());
+    ImGui::TextUnformatted(shown.c_str());
     ImGui::PopStyleColor();
     ImGui::Separator();
     ImGui::Dummy(ImVec2(0, em * kHeadingAfterEms));
 }
+
+void DrawHeading(const char* title) { DrawHeadingText(game::PanelText(title)); }
 
 void DrawValueRow(const Row& row) {
     bool held = Held(row.id);
@@ -1911,6 +1915,195 @@ void DrawTabs() {
     ImGui::PopStyleColor(4);
 }
 
+// Search. The bar over the rows filters every page's rows: each word typed must be in the row's name, its heading's or
+// its page's, in English or as the panel shows them. Letters typed anywhere on the panel go into the bar.
+
+constexpr size_t kSearchBytes = 64;
+constexpr float kSearchIndentEms = 1.9f;  // the text starts past the magnifier
+constexpr float kGlassEms = 0.28f;  // the magnifier's ring
+constexpr float kCrossEms = 0.3f;  // half the clear cross
+constexpr float kNoMatchGapEms = 1.0f;
+
+char g_search[kSearchBytes] = "";
+int g_search_generation = 0;  // a new one is a new bar, so a cleared bar keeps no text while it was being typed in
+std::atomic<bool> g_search_shown{false};  // the bar has text, read on the window's thread
+std::atomic<bool> g_search_typing{false};  // the bar takes the keys
+std::atomic<bool> g_clear_search{false};  // asked on the window's thread, done on the next frame
+int g_bar_asked_frame = -2;  // the frame letters typed elsewhere moved the keys to the bar
+bool g_cursor_to_end = false;  // the bar, just given the keys, selects its text: the next letter must add, not replace
+
+bool Searching() { return g_search[0] != 0; }
+
+void ClearSearchNow() {
+    g_search[0] = 0;
+    g_search_generation++;
+}
+
+std::string UpperText(std::string_view text) {
+    std::string out(text);
+    for (char& c : out) c = char(std::toupper(uint8_t(c)));
+    return out;
+}
+
+std::vector<std::string> SearchWords() {
+    std::vector<std::string> words;
+    std::string text = UpperText(g_search);
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t end = text.find(' ', at);
+        if (end == std::string::npos) end = text.size();
+        if (end > at) words.push_back(text.substr(at, end - at));
+        at = end + 1;
+    }
+    return words;
+}
+
+// the English name and the shown one, upper case, for the words to be found in
+std::string SearchText(const char* label) {
+    if (!label) return {};
+    return UpperText(label) + "\n" + UpperText(game::PanelText(label));
+}
+
+bool AllWordsIn(const std::vector<std::string>& words, const std::string& text) {
+    return std::all_of(words.begin(), words.end(), [&text](const std::string& w) { return text.find(w) != std::string::npos; });
+}
+
+void AppendUtf8(std::string& out, unsigned c) {
+    if (c < 0x80) {
+        out += char(c);
+    } else if (c < 0x800) {
+        out += char(0xC0 | (c >> 6));
+        out += char(0x80 | (c & 0x3F));
+    } else {
+        out += char(0xE0 | (c >> 12));
+        out += char(0x80 | ((c >> 6) & 0x3F));
+        out += char(0x80 | (c & 0x3F));
+    }
+}
+
+// letters typed while the bar does not take the keys: into the bar, true when there were any. A space alone (which
+// also presses the focused row) and the key that just ended a binding are not typing.
+bool TakeTypedLetters() {
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.InputQueueCharacters.empty() || BindingHeld() || !BindingSettled()) return false;
+    std::string typed;
+    bool letter = false;
+    for (ImWchar c : io.InputQueueCharacters) {
+        if (c < 0x20 || c == 0x7F) continue;
+        letter = letter || c >= 0x80 || std::isalnum(int(c));
+        AppendUtf8(typed, unsigned(c));
+    }
+    if (!letter) return false;
+    io.InputQueueCharacters.resize(0);
+    size_t room = kSearchBytes - 1 - std::strlen(g_search);
+    std::strncat(g_search, typed.c_str(), std::min(room, typed.size()));
+    return true;
+}
+
+int CursorToEnd(ImGuiInputTextCallbackData* data) {
+    if (g_cursor_to_end) {
+        data->CursorPos = data->SelectionStart = data->SelectionEnd = data->BufTextLen;
+        g_cursor_to_end = false;
+    }
+    return 0;
+}
+
+// the magnifier left, the cross right while there is text: a click on it clears the bar
+void DrawSearchMarks(bool active) {
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    ImVec2 min = ImGui::GetItemRectMin();
+    ImVec2 max = ImGui::GetItemRectMax();
+    float em = ImGui::GetFontSize();
+    float mid = (min.y + max.y) * 0.5f;
+    ImU32 mark = ImGui::GetColorU32(kHeading);
+    ImVec2 glass(min.x + em * 0.8f, mid - em * 0.08f);
+    draw->AddCircle(glass, em * kGlassEms, mark, 0, 2.0f);
+    float handle = em * kGlassEms * 0.7f;
+    draw->AddLine(ImVec2(glass.x + handle, glass.y + handle), ImVec2(glass.x + handle * 2.0f, glass.y + handle * 2.0f), mark, 2.0f);
+    if (active) draw->AddRect(min, max, mark);
+    if (!Searching()) return;
+    float side = max.y - min.y;
+    ImGui::SetCursorScreenPos(ImVec2(max.x - side, min.y));
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    if (ImGui::InvisibleButton("##clear", ImVec2(side, side))) ClearSearchNow();
+    ImGui::PopItemFlag();
+    ImU32 cross = ImGui::GetColorU32(ImGui::IsItemHovered() ? kText : kDim);
+    ImVec2 c(max.x - side * 0.5f, mid);
+    float r = em * kCrossEms;
+    draw->AddLine(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), cross, 2.0f);
+    draw->AddLine(ImVec2(c.x - r, c.y + r), ImVec2(c.x + r, c.y - r), cross, 2.0f);
+}
+
+// Escape (on the window's thread), the cross, Y on a controller and opening or closing the panel clear it
+void DrawSearchBar() {
+    bool clear = g_clear_search.exchange(false) || (Searching() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false));
+    if (clear) ClearSearchNow();
+    int frame = ImGui::GetFrameCount();
+    if (!g_search_typing && TakeTypedLetters() && frame > g_bar_asked_frame + 1) {
+        ImGui::SetKeyboardFocusHere();
+        g_bar_asked_frame = frame;
+        g_cursor_to_end = true;
+    }
+    float em = ImGui::GetFontSize();
+    ImGui::PushID(g_search_generation);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(em * kSearchIndentEms, ImGui::GetStyle().FramePadding.y));
+    ImGui::PushStyleColor(ImGuiCol_TextDisabled, kDim);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::SetNextItemAllowOverlap();
+    std::string hint = game::PanelText("SEARCH SETTINGS");
+    constexpr ImGuiInputTextFlags kFlags = ImGuiInputTextFlags_EscapeClearsAll | ImGuiInputTextFlags_CallbackAlways;
+    ImGui::InputTextWithHint("##search", hint.c_str(), g_search, kSearchBytes, kFlags, CursorToEnd);
+    bool active = ImGui::IsItemActive();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    DrawSearchMarks(active);
+    ImGui::PopID();
+    // the bar takes the keys a frame after it was asked to
+    if (!active && frame > g_bar_asked_frame + 1) g_cursor_to_end = false;
+    g_search_typing = active;
+    g_search_shown = Searching();
+}
+
+// the rows of every page that have all the words, under their headings; a heading of another page names it
+void DrawFound() {
+    std::vector<std::string> words = SearchWords();
+    bool any = false;
+    for (int page = 0; page < PageCount(); page++) {
+        size_t count = 0;
+        const Row* list = rows::Page(page, &count);
+        std::string page_text = SearchText(kPages[page]);
+        const char* heading = nullptr;
+        std::string heading_text;
+        bool heading_shown = false;
+        ImGui::PushID(page);
+        for (size_t i = 0; i < count; i++) {
+            const Row& row = list[i];
+            if (row.kind == Kind::Heading) {
+                heading = row.label;
+                heading_text = SearchText(heading);
+                heading_shown = false;
+                continue;
+            }
+            if (!AllWordsIn(words, SearchText(row.label) + "\n" + heading_text + "\n" + page_text)) continue;
+            if (!heading_shown) {
+                std::string shown = page == g_page ? std::string() : game::PanelText(kPages[page]);
+                if (heading) shown += (shown.empty() ? "" : "  /  ") + game::PanelText(heading);
+                DrawHeadingText(shown);
+                heading_shown = true;
+            }
+            DrawRow(row);
+            any = true;
+        }
+        ImGui::PopID();
+    }
+    if (any) return;
+    std::string none = game::PanelText("NO SETTINGS MATCH");
+    ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * kNoMatchGapEms));
+    float spare = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(none.c_str()).x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(spare * 0.5f, 0.0f));
+    ImGui::TextColored(kDim, "%s", none.c_str());
+}
+
 void DrawTitle() {
     std::string text = game::PanelText("SETTINGS");
     const char* title = text.c_str();
@@ -1925,8 +2118,10 @@ void DrawHint() {
         hint = "Press a controller button to bind, Escape cancels";
     } else if (Capturing()) {
         hint = "Press a key or mouse button to bind, Escape cancels";
-    } else if (g_page == kInputPage && g_hovered_box >= 0) {
+    } else if (g_hovered_box >= 0) {
         hint = "Right click or Delete clears the key";
+    } else if (Searching()) {
+        hint = "Escape clears the search";
     } else if (g_page == kDebugPage) {
         hint = "Enter or a click loads the level, from the main menu or in game";
     }
@@ -1949,7 +2144,10 @@ void DrawFooter() {
     }
     if (ImGui::Button(game::PanelText("Back").c_str(), ImVec2(button_width, 0))) ToggleMenu();
     ImGui::SameLine();
+    // a search shows rows of every page: which page's defaults would be unclear
+    ImGui::BeginDisabled(Searching());
     if (ImGui::Button(game::PanelText("Defaults").c_str(), ImVec2(button_width, 0))) RestoreDefaults(g_page);
+    ImGui::EndDisabled();
 }
 
 // colours and square corners for the panel's window, undone when it goes out of scope
@@ -2038,12 +2236,17 @@ void DrawPanel() {
     if (ImGui::Begin("##settings", nullptr, kWindowFlags)) {
         DrawTitle();
         DrawTabs();
+        DrawSearchBar();
         float footer = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing() + em;
         ImGui::BeginChild("##rows", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
         g_hovered_box = -1;
-        size_t count = 0;
-        const Row* list = rows::Page(g_page, &count);
-        for (size_t i = 0; i < count; i++) DrawRow(list[i]);
+        if (Searching()) {
+            DrawFound();
+        } else {
+            size_t count = 0;
+            const Row* list = rows::Page(g_page, &count);
+            for (size_t i = 0; i < count; i++) DrawRow(list[i]);
+        }
         ImGui::EndChild();
         ImGui::Separator();
         DrawHint();
@@ -2109,9 +2312,20 @@ void RefreshCursor() {
     if (hwnd) PostMessageW(HWND(hwnd), WM_SETCURSOR, WPARAM(hwnd), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
 }
 
+bool ClearSearch() {
+    if (!g_search_shown.exchange(false)) return false;
+    g_clear_search = true;
+    return true;
+}
+
+bool TypingSearch() { return MenuOpen() && g_search_typing; }
+
 void ToggleMenu() {
     g_open.store(!MenuOpen(), std::memory_order_relaxed);
     g_display_held = false;
+    g_search_shown = false;
+    g_search_typing = false;
+    g_clear_search = true;  // opened again, the panel shows every row
     CancelCapture();
     input::Settle();
     RefreshCursor();

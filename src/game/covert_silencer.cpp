@@ -105,9 +105,10 @@ bool OwnScope(const Vertex& v, bool white) {
 }
 
 // RetroWars's silencer in place of its own, finer and in the AI AW's scope's steel: the same shape, a ring of so many
-// sides round the barrel's line. Its profile from the back: how far out and where along, from the slope to the bore.
+// sides round the barrel's line. Its profile from the back: how far out and where along, from its back face round the
+// barrel (else a ring of sky showed between them) by the slope to the bore.
 constexpr int kSilencerSides = 40;
-constexpr float kProfile[][2] = {{0.021f, 0.624f}, {0.0485f, 0.639f}, {0.0485f, 1.111f}, {0.044f, 1.119f},
+constexpr float kProfile[][2] = {{0.0f, 0.624f}, {0.021f, 0.624f}, {0.0485f, 0.639f}, {0.0485f, 1.111f}, {0.044f, 1.119f},
                                  {0.012f, 1.119f}, {0.012f, 1.09f},   {0.0f, 1.09f}};
 // where on the scope's picture: its tube runs along u, round v there and back; the bore's inside is black
 constexpr float kTubeFrom = 0.02f, kTubeTo = 0.22f, kRound = 0.37f, kBlackU = 0.03f, kBlackV = 0.92f;
@@ -121,7 +122,7 @@ void AddSilencer(std::vector<Vertex>& vertices, std::vector<uint16_t>& strip, co
         const float r0 = kProfile[k][0], z0 = kProfile[k][1], r1 = kProfile[k + 1][0], z1 = kProfile[k + 1][1];
         const float dr = r1 - r0, dz = z1 - z0, length = std::hypot(dr, dz);
         const float out = dz / length, along = -dr / length;  // the side seen: out from the line, and ahead
-        const bool tube = k < 3;
+        const bool tube = k < 4;
         const uint16_t first = uint16_t(vertices.size());
         for (int i = 0; i <= kSilencerSides; i++) {
             const float a = kTwoPi * float(i) / kSilencerSides, cx = std::cos(a), cy = std::sin(a);
@@ -131,7 +132,7 @@ void AddSilencer(std::vector<Vertex>& vertices, std::vector<uint16_t>& strip, co
                 const float r = end ? r1 : r0, z = end ? z1 : z0;
                 v.x = cx * r, v.y = kAxisHeight + cy * r, v.z = z;
                 v.normal = Pack(-cx * out, -cy * out, -along);
-                const float uv[2] = {tube ? kTubeFrom + (z - kProfile[0][1]) / (kProfile[3][1] - kProfile[0][1]) * (kTubeTo - kTubeFrom) : kBlackU,
+                const float uv[2] = {tube ? kTubeFrom + (z - kProfile[0][1]) / (kProfile[4][1] - kProfile[0][1]) * (kTubeTo - kTubeFrom) : kBlackU,
                                      tube ? round : kBlackV};
                 std::memcpy(v.rest + 4, uv, 8);
                 vertices.push_back(v);

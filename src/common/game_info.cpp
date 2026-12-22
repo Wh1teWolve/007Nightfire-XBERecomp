@@ -57,7 +57,9 @@ bool PanelKeyDown(uint32_t msg, uintptr_t key, intptr_t lp, intptr_t* result) {
     bool first_press = !(lp & kKeyWasDown);
     // while a line is typed the keys are its own, but for those with Alt
     if ((msg == WM_KEYDOWN || key == VK_F10) && chat::KeyDown(int(key), first_press)) return Take(result);
-    if (first_press && input::PanelKey(int(key))) {
+    // a panel key bound to a letter types in the search bar, F1 to F24 still close the panel
+    bool typed = app::TypingSearch() && (key < VK_F1 || key > VK_F24);
+    if (first_press && !typed && input::PanelKey(int(key))) {
         app::ToggleMenu();
         return Take(result);
     }
@@ -85,12 +87,14 @@ bool PanelKeyDown(uint32_t msg, uintptr_t key, intptr_t lp, intptr_t* result) {
         return Take(result);
     }
     if (first_press && !app::MenuOpen() && key == VK_NUMPAD9) game::Opt().swap_bodies = !game::Opt().swap_bodies;
+    if (first_press && !app::MenuOpen() && key == VK_NUMPAD6) game::g_smoke_key = game::VolumetricSmoke() ? 0 : 1;
     if (first_press && !app::MenuOpen() && input::TexturesKey(int(key))) {
         app::ToggleHdTextures();
         return Take(result);
     }
+    // the search bar's text goes first
     if (msg == WM_KEYDOWN && key == VK_ESCAPE && app::MenuOpen() && !app::Capturing()) {
-        app::ToggleMenu();
+        if (!app::ClearSearch()) app::ToggleMenu();
         return Take(result);
     }
     return false;

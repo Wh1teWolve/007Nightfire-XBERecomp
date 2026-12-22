@@ -246,6 +246,13 @@ inline uint32_t SurfaceQuality() {
     uint32_t quality = Opt().surface_quality;
     return quality < kSurfaceNotChosen ? quality : g_weak_gpu ? kSurfaceLow : kSurfaceHigh;
 }
+// Numpad 6, for comparing: not pressed yet (-1) the VOLUMETRIC SMOKE setting, then the volume at its most steps (1) or
+// the game's own smoke (0) in turn; not saved
+inline std::atomic<int> g_smoke_key{-1};
+inline bool VolumetricSmoke() {
+    int key = g_smoke_key;
+    return key < 0 ? Opt().volumetric_smoke : key == 1;
+}
 inline std::atomic<bool> g_hud_hidden{false};  // the toggle HUD key's, not saved
 void WaitWhileUnfocused();  // focus_pause.cpp: game thread, before the present
 uint64_t GuestTicks();  // focus_pause.cpp: rdtsc ticks less the focus pauses, held while one lasts
