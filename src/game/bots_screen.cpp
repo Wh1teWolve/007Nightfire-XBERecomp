@@ -242,6 +242,7 @@ int CellSlot(int row, int cell) { return kFirstCell + row * kCells + cell; }
 const game::KeyPicture* FaceOf(X86Context& ctx, uint32_t character) {
     const char* file = game::PcFighterFace(character);
     if (!file) {
+        character = game::PcFighterFaceOf(character);
         uint32_t row = kernel::CallGuest(ctx, kRowOf, {kCharacterRows, character, kCharacters});
         return row ? game::MenuImage(R32(row)) : nullptr;
     }

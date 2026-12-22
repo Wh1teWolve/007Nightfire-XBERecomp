@@ -15,6 +15,13 @@ void NoteMissionMesh(X86Context& ctx, uint32_t mesh, uint32_t record);
 uint32_t MissionBody(X86Context& ctx, uint32_t mesh);
 bool HasMissionBody(uint32_t mesh);  // one is drawn for it, made already
 
+// a mission character worn by a fighter of the match (pc_fighters.cpp) in place of the mesh, made the first time it is
+// asked for; 0 if the skin is not drawn over that mesh
+uint32_t MissionSkin(X86Context& ctx, uint32_t mesh, int skin);
+bool HasMissionSkin(uint32_t mesh, int skin);  // made already
+bool MissionSkinWorn(int skin);                // someone in the match wears it (pc_fighters.cpp)
+bool CharacterWorn(uint32_t number);           // someone in the match is the character of that number
+
 // round a character's draw (0x16C20, fov.cpp): the figure drawn, so a player's first-person arms can go with the
 // character they play; 0 after it
 void DrawingFigure(uint32_t object);

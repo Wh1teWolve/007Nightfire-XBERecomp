@@ -37,7 +37,7 @@ namespace {
 
 using namespace lan;
 
-constexpr uint32_t kMagic = 0x474C464E;  // NFLG: NFL and the version: copies of another do not meet
+constexpr uint32_t kMagic = 0x484C464E;  // NFLH: NFL and the version: copies of another do not meet
 constexpr uint16_t kPort = 27788;
 constexpr int64_t kThingsEvery = 50, kTouchKept = 250;  // ms
 constexpr int64_t kBodiesEvery = 33, kListsEvery = 400, kPingEvery = 500, kHelloEvery = 500, kQueryEvery = 1000;  // ms
@@ -51,7 +51,8 @@ constexpr uint32_t kMostSeen = 4096;
 constexpr size_t kMostPacket = 1400;
 // what others send may be anything: no more of it is kept or passed on than a match can need
 constexpr uint8_t kFirstComputer = match_slots::kPeople, kLocals = match_slots::kAll;  // a copy's places: its people's, then the host's computer players'
-constexpr uint8_t kCharacters = 0x1D + 2 + 3, kLastNumber = 250;  // the game's, Q and Zoe, then RetroWars's (game/pc_fighters.cpp)
+constexpr uint8_t kCharacters = 0x1D + 2 + 3 + 6, kLastNumber = 250;  // the game's, Q and Zoe, RetroWars's, then
+// the mission characters (game/pc_fighters.cpp)
 constexpr float kFar = 5000;  // metres
 constexpr size_t kMostArrived = 2048, kMostWaiting = 4096, kMostTracks = 64, kMostGames = 32;
 constexpr double kPacketsEachSecond = 600, kEventsEachSecond = 300;

@@ -722,7 +722,8 @@ void game::DrawKnife(X86Context& ctx, uint32_t item) {
                          Turn({0, 0, 1}, t.grip[2], {}));
     for (V& r : grip.r) r = r * t.size;
     const game::FighterLook look = game::PcFighterLook(R32(kPlayers + g_drawing.player * 4));
-    const bool retro = look != game::FighterLook::None && look != game::FighterLook::Pc;
+    const bool retro = look != game::FighterLook::None && look != game::FighterLook::Pc &&
+                       look != game::FighterLook::Mission;
     const float* at = retro ? t.at_retro : t.at;
     grip.t = {at[0], at[1], at[2]};
     M placed = bones::Then(grip, hand);

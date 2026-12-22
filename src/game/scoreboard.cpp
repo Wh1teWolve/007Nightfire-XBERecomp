@@ -276,9 +276,16 @@ void game::LoadFaces(X86Context& ctx) {
         if (pixels && pixels->width == pixels->height)
             faces.push_back({R32(kFaceRows + i * kRowSize + 0xC), pixels->width, pixels->bgra});
     }
-    for (uint32_t i = kFaces; const char* name = PcFighterFace(i); i++) {
-        XrayPicture picture = ReadXrayPicture(name);
-        if (picture.width == picture.height) faces.push_back({i, picture.width, RoundPixels(picture.dxt, picture.width)});
+    for (uint32_t i = kFaces; PcFighterName(i); i++) {
+        if (const char* name = PcFighterFace(i)) {
+            XrayPicture picture = ReadXrayPicture(name);
+            if (picture.width == picture.height) faces.push_back({i, picture.width, RoundPixels(picture.dxt, picture.width)});
+            continue;
+        }
+        uint32_t host = PcFighterFaceOf(i);  // a mission character: the console's character it is made as
+        if (host >= kFaces) continue;
+        std::optional<MenuPixels> pixels = MenuImagePixels(pictures[host]);
+        if (pixels && pixels->width == pixels->height) faces.push_back({i, pixels->width, pixels->bgra});
     }
     for (int team = 0; team < 2; team++)
         if (std::optional<ui::Face> emblem = Emblem(team)) faces.push_back(std::move(*emblem));

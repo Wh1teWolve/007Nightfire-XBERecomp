@@ -78,6 +78,15 @@ constexpr uint32_t kNoSlot = 0xFFFF;
 constexpr uint32_t kList = 0x20, kEntrySize = 14, kEntryName = 5, kItemNameSize = 8;
 constexpr uint32_t kChunk = 0x100000;  // a file's chunks unpack to a MB each
 
+// a texture of the mission's drawn as a piece of another, of a level file's item: a DXT1 texture, cut by its 4x4 blocks
+struct Patch {
+    const char* texture = nullptr;  // the mission's
+    const char* file = nullptr;
+    const char* item = nullptr;
+    const char* from = nullptr;  // the texture cut, and where
+    uint32_t x = 0, y = 0, width = 0, height = 0;
+};
+
 // a multiplayer character and the mission's mesh of it
 struct Character {
     const char* multiplayer;
@@ -89,6 +98,9 @@ struct Character {
     const char* donor;    // an item of that file with textures the character shares with others, or none
     std::array<std::pair<const char*, const char*>, 3> instead;  // a texture of the mission's drawn as one of the level's
     int outfit = -1;  // for first-person arms: the multiplayer character whose they are; else any
+    const char* donor2 = nullptr;  // a second such item
+    Patch patch{};                 // a texture drawn as a piece of another
+    bool watch = true;             // first-person arms: Bond's watch shown
 };
 constexpr Character kCharacters[] = {
     {"Mp_bond_combat", 1045, "07000001.bin", "01000092", "generic_head_grunt", 1438, nullptr, {}},
@@ -112,6 +124,40 @@ constexpr Character kCharacters[] = {
     {"Bond_hands_malewhite", 1014, "07000007.bin", "01000074", "polySurface1", 1969, nullptr, {}, 0x0C},
     {"Bond_hands_malewhite", 1014, "07000007.bin", "01000074", "polySurface1", 1969, nullptr, {}, 0x0D},
     {"Bond_hands_malewhite", 1014, "0700001b.bin", "010001e8", "spacesuit_hands1", 1608, nullptr, {}, 0x0E},
+    // and the mission characters that are fighters of their own (kSkins), in the clothes nearest theirs: the Phoenix
+    // pair in the combat ones with their camouflage, the Yakuza in a dinner jacket's with their coats' cloth, Agent
+    // Under Fire's Bond in his own; Bond's watch only on him. Kiko keeps the arms of the character she is made as.
+#define PHOENIX(n, hands, count)                                                                                       \
+    {hands, count, "0700000c.bin", "010001f8", "polySurface1", 1923, nullptr, {}, n, nullptr,                         \
+     {"combat_sleeve2", "0700000c.bin", "010001b0", "newelite_legs", 0, 200, 128, 32}, false}
+#define YAKUZA(n, hands, count, coat, of)                                                                              \
+    {hands, count, "07000007.bin", "01000074", "polySurface1", 1969, nullptr, {}, n, nullptr,                         \
+     {"tuxSleeve", "07000001.bin", of, coat, 220, 48, 32, 64}, false}
+    PHOENIX(0x22, "Bond_hands_malewhite", 1014), PHOENIX(0x22, "Bond_hands_maleblack", 1022),
+    PHOENIX(0x23, "Bond_hands_malewhite", 1014), PHOENIX(0x23, "Bond_hands_maleblack", 1022),
+    YAKUZA(0x24, "Bond_hands_malewhite", 1014, "trenchcoat", "01000217"),
+    YAKUZA(0x24, "Bond_hands_maleblack", 1022, "trenchcoat", "01000217"),
+    YAKUZA(0x25, "Bond_hands_malewhite", 1014, "trenchcoat_red", "01000096"),
+    YAKUZA(0x25, "Bond_hands_maleblack", 1022, "trenchcoat_red", "01000096"),
+    {"Bond_hands_malewhite", 1014, "07000007.bin", "01000074", "polySurface1", 1969, nullptr, {}, 0x27},
+    {"Bond_hands_maleblack", 1022, "07000007.bin", "01000074", "polySurface1", 1969, nullptr, {}, 0x27},
+#undef PHOENIX
+#undef YAKUZA
+};
+
+// Mission characters that are fighters of their own in a match (pc_fighters.cpp), by their skin's number there: each
+// drawn in place of the multiplayer character the fighter is made as, for that fighter alone. Their skeletons are its.
+constexpr Character kSkins[] = {
+    // the Phoenix elite in a red beret, and the Phoenix soldier in a helmet: as the Phoenix soldier
+    {"Mp_phoenix_soldier", 899, "0700000c.bin", "010001c7", "polySurface1", 1590, "010001b0", {}, -1, "0100012c"},
+    {"Mp_phoenix_soldier", 899, "0700000c.bin", "010001b0", "polySurface1", 1720, "0100012c", {}},
+    // the Yakuza in a black trench coat, and in a red one: as the Yakuza in a suit
+    {"Mp_yakuza_suit", 1134, "07000001.bin", "0100007a", "polySurface1", 1688, "01000217", {}},
+    {"Mp_yakuza_suit", 1134, "07000001.bin", "01000096", "polySurface1", 1721, "01000217", {}},
+    // Kiko in her grey suit: as Kiko in combat
+    {"Mp_kiko_combat", 1166, "07000001.bin", "010000c9", "polySurface1", 2042, nullptr, {}},
+    // the older guest in a dinner jacket at the castle, Agent Under Fire's Bond: as Bond in his
+    {"Mp_bond_tux", 1109, "07000007.bin", "0100010e", "generic_head_grunt", 1259, "01000114", {}},
 };
 
 // --- the files ----------------------------------------------------------------------------------------------------
@@ -251,6 +297,7 @@ struct Body {
     uint32_t record = 0;  // 0 until made
     uint32_t vertex_buffer = 0, index_buffer = 0;
     bool tried = false;
+    int skin = -1;  // a fighter's skin, drawn for that fighter alone; -1 for anyone who is the character
 };
 
 std::vector<Body> g_bodies;
@@ -355,11 +402,47 @@ uint32_t MakeTexture(X86Context& ctx, const std::vector<uint8_t>& b, size_t at) 
 
 // a texture of the donor item, by name; 0 if it hasn't one
 uint32_t FromDonor(X86Context& ctx, const Character& c, const std::string& name) {
-    if (!c.donor) return 0;
-    const std::vector<uint8_t>& d = ItemBytes(ctx, c.file, c.donor);
-    for (size_t at = 0; at + kNumbers <= d.size(); at += 4)
-        if (TextureSize(d, at) && NameAt(d, at + kName, kNameSize) == name) return MakeTexture(ctx, d, at);
+    for (const char* donor : {c.donor, c.donor2}) {
+        if (!donor) continue;
+        const std::vector<uint8_t>& d = ItemBytes(ctx, c.file, donor);
+        for (size_t at = 0; at + kNumbers <= d.size(); at += 4)
+            if (TextureSize(d, at) && NameAt(d, at + kName, kNameSize) == name) return MakeTexture(ctx, d, at);
+    }
     return 0;
+}
+
+// the piece of another texture a patch draws, in a slot of its own: its slot, 0 if it can't be made
+uint32_t MakePatch(X86Context& ctx, const Patch& p) {
+    std::string name = std::string(p.texture) + "@" + p.item;  // not the mission's own of that name
+    for (const Made& m : g_made)
+        if (m.name == name) return m.slot;
+    const std::vector<uint8_t>& d = ItemBytes(ctx, p.file, p.item);
+    size_t at = 0;
+    for (size_t a = 0; a + kNumbers <= d.size() && !at; a += 4)
+        if (TextureSize(d, a) && NameAt(d, a + kName, kNameSize) == p.from) at = a;
+    uint32_t width = Word(d, at + kWidth), height = Word(d, at + kHeight), kind = Word(d, at + kKind);
+    constexpr uint32_t kBlock = 8;  // DXT1's 4x4 texels
+    if (!at || kind > 1 || Word(d, at + kType) || p.x % 4 || p.y % 4 || p.x + p.width > width ||
+        p.y + p.height > height || !PowerOfTwo(p.width) || !PowerOfTwo(p.height)) {
+        LOGW("mission bodies: no piece of %s for %s", p.from, p.texture);
+        return 0;
+    }
+    uint32_t frame = p.width / 4 * (p.height / 4) * kBlock;
+    std::vector<uint8_t> r(kNumbers + 4 + frame);
+    std::memcpy(r.data(), d.data() + at, kNumbers);
+    auto put = [&](uint32_t where, uint32_t v) { std::memcpy(r.data() + where, &v, 4); };
+    put(kFrameSize, frame), put(kWidth, p.width), put(kHeight, p.height), put(kLevels, 1), put(kFrames, 1);
+    std::memset(r.data() + kName, 0, kNameSize);
+    std::memcpy(r.data() + kName, name.data(), std::min<size_t>(name.size(), kNameSize - 1));
+    const uint8_t* texels = d.data() + at + kNumbers + std::max<uint32_t>(Word(d, at + kFrames), 1) * 4;
+    for (uint32_t row = 0; row < p.height / 4; row++)
+        std::memcpy(r.data() + kNumbers + 4 + row * (p.width / 4) * kBlock,
+                    texels + ((p.y / 4 + row) * (width / 4) + p.x / 4) * kBlock, p.width / 4 * kBlock);
+    Made m{name};
+    if (!(m.slot = FreeSlot()) || !MakeFrames(ctx, r, 0, m)) return 0;
+    W32(kTextures + m.slot * 4, m.record);
+    g_made.push_back(m);
+    return m.slot;
 }
 
 // the slot each of the mesh's textures has here
@@ -370,6 +453,7 @@ bool Slots(X86Context& ctx, const Character& c, const std::vector<uint8_t>& b, c
         uint32_t slot = 0;
         for (const auto& [mission, level] : c.instead)
             if (mission && name == mission) slot = SlotNamed(level);
+        if (c.patch.texture && name == c.patch.texture) slot = MakePatch(ctx, c.patch);
         if (!slot && !u.shared.empty()) slot = SlotNamed(name);
         if (!slot) slot = u.shared.empty() ? MakeTexture(ctx, b, u.record) : FromDonor(ctx, c, name);
         if (!slot) {
@@ -461,6 +545,22 @@ void Build(X86Context& ctx, Body& body) {
     uint32_t r = mem::AllocSystem(size, 0x1000);
     if (!r) return;
     std::memcpy(&G<uint8_t>(r), b.data() + at, size);
+    // Bond's watch left off arms not his: its groups' triangles made empty
+    uint32_t first = 0;  // a group's first index, in turn
+    for (uint32_t g = 0; g < groups; g++) {
+        uint32_t group = r + groups_at + g * kGroupSize, length = R32(group + 4) + 2;
+        uint16_t slot = G<uint16_t>(group);
+        std::string_view name = slot < uses.size() ? (uses[slot].shared.empty()
+                                                          ? NameAt(b, uses[slot].record + kName, kNameSize)
+                                                          : std::string_view(uses[slot].shared))
+                                                   : std::string_view();
+        bool watch = name.starts_with("Watch") || name == "Metal_Tile_Sil";
+        if (!c.watch && watch && first + length <= indices) {
+            uint16_t same = G<uint16_t>(r + index_at + first * 2);
+            for (uint32_t k = 0; k < length; k++) G<uint16_t>(r + index_at + (first + k) * 2) = same;
+        }
+        first += length;
+    }
     for (uint32_t g = 0; g < groups; g++) {
         for (uint32_t half = 0; half < 2; half++) {
             uint16_t& slot = G<uint16_t>(r + groups_at + g * kGroupSize + half * 2);
@@ -585,8 +685,16 @@ int g_outfit = -1;  // the character of the player whose first-person figure is 
 
 Body* Find(uint32_t mesh) {
     for (Body& b : g_bodies)
-        if (b.mesh == mesh && R32(kMeshes + mesh * 4) == b.original && (b.who->outfit < 0 || b.who->outfit == g_outfit))
+        if (b.skin < 0 && b.mesh == mesh && R32(kMeshes + mesh * 4) == b.original &&
+            (b.who->outfit < 0 || b.who->outfit == g_outfit))
             return &b;
+    return nullptr;
+}
+
+Body* FindSkin(uint32_t mesh, int skin) {
+    if (skin < 0 || mesh >= kTableSize) return nullptr;
+    for (Body& b : g_bodies)
+        if (b.skin == skin && b.mesh == mesh && R32(kMeshes + mesh * 4) == b.original) return &b;
     return nullptr;
 }
 
@@ -598,10 +706,36 @@ void game::NoteMissionMesh(X86Context& ctx, uint32_t mesh, uint32_t record) {
     std::memcpy(name, &G<char>(record + kMeshName), 0x20);
     for (const Character& c : kCharacters) {
         if (std::strcmp(name, c.multiplayer) || R32(record + kVertexCount) != c.multiplayer_vertices) continue;
+        g_bodies.push_back({mesh, record, &c});
+        if (c.outfit >= 0 && !game::CharacterWorn(uint32_t(c.outfit))) continue;  // arms no one here wears
         ItemBytes(ctx, c.file, c.item);  // while the level loads, not when it is first drawn
         if (c.donor) ItemBytes(ctx, c.file, c.donor);
-        g_bodies.push_back({mesh, record, &c});
+        if (c.patch.item) ItemBytes(ctx, c.patch.file, c.patch.item);
     }
+    for (int skin = 0; skin < int(std::size(kSkins)); skin++) {
+        const Character& c = kSkins[skin];
+        if (std::strcmp(name, c.multiplayer) || R32(record + kVertexCount) != c.multiplayer_vertices) continue;
+        if (game::MissionSkinWorn(skin)) {  // read now rather than when first drawn
+            ItemBytes(ctx, c.file, c.item);
+            for (const char* donor : {c.donor, c.donor2})
+                if (donor) ItemBytes(ctx, c.file, donor);
+        }
+        Body b{mesh, record, &c};
+        b.skin = skin;
+        g_bodies.push_back(b);
+    }
+}
+
+uint32_t game::MissionSkin(X86Context& ctx, uint32_t mesh, int skin) {
+    Body* b = FindSkin(mesh, skin);
+    if (!b) return 0;
+    if (!b->tried) Build(ctx, *b);
+    return b->record;
+}
+
+bool game::HasMissionSkin(uint32_t mesh, int skin) {
+    const Body* b = FindSkin(mesh, skin);
+    return b && b->record;
 }
 
 void game::DrawingFigure(uint32_t object) {

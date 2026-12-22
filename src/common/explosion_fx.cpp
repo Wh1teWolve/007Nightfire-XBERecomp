@@ -83,9 +83,11 @@ struct Cloud {
     V foot;  // the can, where the puffs come from
     float made = 0, last = 0, puff_seconds = 0, seed = 0;
     int steps = 16;
+    V aim;            // where the foot is going: the puffs' places, the foot moving to it smoothly
+    float moved = 0;  // the clock when it last moved
 };
 constexpr size_t kMostClouds = 8;
-constexpr float kCloudRadius = 5.6f;   // grown, its ball's, metres: a heap some 7.5 m across and 4.5 m high on the floor,
+constexpr float kCloudRadius = 6.1f;   // grown, its ball's, metres: a heap some 7.5 m across and 4.5 m high on the floor,
                                        // at least as much of the view as the game's own cloud
 constexpr float kCloudGrows = 4.0f;    // seconds to its full width from the first puff (its height rises for 12)
 constexpr float kCloudGather = 3.0f;   // a puff this near the last one's can is the same cloud, metres
@@ -462,13 +464,15 @@ void fx::SmokeCloud(const float (&at)[3], float puff_seconds, int steps) {
         if (g_clock - k.last < kCloudJoins && Length(k.foot - c) < kCloudGather) {
             // the can rolls on: the cloud follows it slowly. Set to each puff's place it jumped about, the more so as
             // the grenade's own puffs and their copies after it (explosions.cpp) come from places a little apart
-            k.foot = k.foot + (c - k.foot) * 0.05f;
+            // (a step at each puff shifted all of its detail at once, a flicker every quarter second: now the foot
+            // only goes there smoothly, in fx::Draw)
+            k.aim = k.aim + (c - k.aim) * 0.05f;
             k.last = g_clock, k.puff_seconds = puff_seconds, k.steps = steps;
             return;
         }
     }
     if (g_clouds.size() >= kMostClouds) g_clouds.erase(g_clouds.begin());
-    g_clouds.push_back({c, g_clock, g_clock, puff_seconds, Rnd(), steps});
+    g_clouds.push_back({c, g_clock, g_clock, puff_seconds, Rnd(), steps, c, g_clock});
 }
 
 void fx::Draw(Params base, ToView to_view) {
@@ -488,7 +492,12 @@ void fx::Draw(Params base, ToView to_view) {
     }
     const uint32_t first_cloud = uint32_t(g_parts.size());
     for (uint32_t i = 0; i < g_clouds.size(); i++) {
-        const Cloud& k = g_clouds[i];
+        Cloud& k = g_clouds[i];
+        // the foot to where the puffs come from at no more than 20 cm a second (once a frame: each view draws)
+        V to = k.aim - k.foot;
+        float far = Length(to), most = 0.2f * std::max(g_clock - k.moved, 0.0f);
+        k.foot = far > most ? k.foot + to * (most / far) : k.aim;
+        k.moved = g_clock;
         float v[3];
         to_view({k.foot.x, k.foot.y, k.foot.z}, 1, v);
         if (v[2] < -2 * kCloudRadius || v[2] > 400) continue;

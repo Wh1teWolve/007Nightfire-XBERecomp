@@ -1027,7 +1027,8 @@ uint32_t game::SetFirstPersonFighter(uint32_t object) {
 
 void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint32_t matrix) {
     constexpr float kStainPull = 0.05f;  // the two bodies' skins are about this far apart
-    bool other = HasMissionBody(R32(mesh + 4));  // than the console's mesh, drawn over it
+    // than the console's mesh, drawn over it
+    bool other = HasMissionBody(R32(mesh + 4)) || HasMissionSkin(R32(mesh + 4), PcFighterSkin(object));
     if (const Loaded* l = Find(R32(mesh + 4))) {
         bool pc = Opt().pc_characters;
         bool fighter = FighterBody(*l, object) != 0;
@@ -1140,6 +1141,9 @@ X86_FUNC(sub_000DDE50) {
     WarmColour warm(ctx, g_drawn ? HeatOf(g_drawn) : 0);
     // a multiplayer character with the mission's finer mesh of it
     uint32_t mission = g_as_loaded ? 0 : game::MissionBody(ctx, mesh);
+    // or a mission character a fighter of the match wears in its place
+    uint32_t skin = g_as_loaded ? 0 : game::MissionSkin(ctx, mesh, game::PcFighterSkin(g_drawn));
+    if (skin) mission = skin;
     if (!l) {
         uint32_t own = R32(kMeshes + mesh * 4);
         if (mission) W32(kMeshes + mesh * 4, mission);
@@ -1159,7 +1163,7 @@ X86_FUNC(sub_000DDE50) {
     };
     const char* name = &G<char>(l->original + 0x2C);
     bool hands = std::string_view(name, 11) == "Bond_hands_";
-    if (uint32_t body = FighterBody(*l, hands ? g_hand_owner : g_drawn)) {
+    if (uint32_t body = skin ? skin : FighterBody(*l, hands ? g_hand_owner : g_drawn)) {
         draw(body, matrix);
         return;
     }

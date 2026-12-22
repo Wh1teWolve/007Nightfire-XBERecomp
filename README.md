@@ -122,6 +122,7 @@ Both are yours to set up, along with the health bars and name colours, under HUD
 - **A knife** for multiplayer that kills with one cut, lunges at an enemy a few steps ahead and throws blood from the cut.
 - **Loadouts**: up to five pairs of weapons to pick from after each spawn, and the weapons on the map can be turned off.
 - **A kill feed** with weapon icons and headshots, the missions' detailed character models in matches, and every character open in free-for-all.
+- **Six characters from the missions**: the Red Beret and the Phoenix Rifleman from Chain Reaction, two Yakuza in trench coats, Kiko in her grey suit and Bond from Agent Under Fire, each with their own first-person arms. Their pictures are made from your game by the setup.
 - **Sixteen in a match**: up to eight people and eight computer players over LAN or online, or up to four people and eight computer players on one PC.
 - **Split screen** with more to set up: your own six weapons for a match, changes to any weapon set, a choice of [radar](#crosshair-and-radar), and name colours for friends and enemies.
 - **Computer players set up at once**: their number, difficulty, teams and characters on one page.
@@ -194,7 +195,7 @@ To use optional RetroWars content, the expected file is:
 | File name | `RetroWar_Installer_Beta.exe` |
 | Size | 830,167,678 bytes |
 
-Place it in the `assets` folder beside `nightfire.exe`, run `setup.bat` and tick **RetroWars maps, fighters and weapons**. The first start offers it too when the file is already there. For a [build from source](#building), place it in the repository's `assets` folder and run `build.bat retrowars`, which needs [Python 3](https://www.python.org/downloads/) with `pip install numpy pillow`.
+Place it in the `assets` folder beside `nightfire.exe`, run `setup.bat` and tick **RetroWars maps, fighters and weapons**. The setup also asks for it on the first start, and once after an update for players who set up without it: pick the file and it is put in `assets` for you. For a [build from source](#building), place it in the repository's `assets` folder and run `build.bat retrowars`, which needs [Python 3](https://www.python.org/downloads/) with `pip install numpy pillow`.
 
 The file is checked, then unpacked without installing RetroWars. It gives you:
 - **Twelve multiplayer maps** with computer players.

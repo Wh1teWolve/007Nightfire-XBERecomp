@@ -2,6 +2,17 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.7.3
+
+Six characters from the missions join multiplayer, the volumetric smoke is redone, and the setup asks for RetroWars.
+
+### New
+- **Six mission characters in multiplayer**: the Red Beret and the Phoenix Rifleman from Chain Reaction, the Yakuza in a black and in a red trench coat and Kiko in her grey suit from Double Cross, and Bond as he looks in Agent Under Fire, from The Exchange. Each can be picked for yourself or a computer player, with their own pictures and first-person arms. The setup makes their pictures from your own game. LAN and online matches need 1.7.3 on every PC.
+- **The setup asks for RetroWars**: after the PC version, it asks for `RetroWar_Installer_Beta.exe` and puts it in `assets`, and RetroWars is then on the list of what to add. Players who set up without it are asked once after updating.
+
+### Changed
+- **Volumetric Smoke** (Effects, off by default): fuzzy, puffy edges in place of wisps, a little bigger, and lit by the level's own light and colour.
+
 ## 1.7.2
 
 Volumetric smoke made over, and RetroWars' sniper rifle in its own colour.

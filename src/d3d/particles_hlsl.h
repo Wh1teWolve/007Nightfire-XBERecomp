@@ -182,6 +182,20 @@ float SmokeNoise(float3 p) {
     float c = sin(p.y * 1.27 + sin(p.z * 1.41 + p.x * 0.77));
     return 0.5 + (a + b + c) * (1.0 / 6.0);
 }
+// value noise: smooth random values at the corners of a grid (iq's hash), no table: no lines or waves in it, for the
+// fine grain of its edge
+float SmokeHash(float3 p) {
+    p = frac(p * 0.3183099 + 0.1) * 17;
+    return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float SmokeValue(float3 x) {
+    float3 i = floor(x), f = frac(x);
+    f = f * f * (3 - 2 * f);
+    return lerp(lerp(lerp(SmokeHash(i), SmokeHash(i + float3(1, 0, 0)), f.x),
+                     lerp(SmokeHash(i + float3(0, 1, 0)), SmokeHash(i + float3(1, 1, 0)), f.x), f.y),
+                lerp(lerp(SmokeHash(i + float3(0, 0, 1)), SmokeHash(i + float3(1, 0, 1)), f.x),
+                     lerp(SmokeHash(i + float3(0, 1, 1)), SmokeHash(i + float3(1, 1, 1)), f.x), f.y), f.z);
+}
 // each size of noise turned from the last, so their waves never line up into stripes
 static const float3x3 kSmokeTurn = {0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64};
 static const int kSmokePuffs = 36;
@@ -225,19 +239,17 @@ float SmokeDensity(float3 l, float radius, float secs, float seed, float rise, f
     n = big * 0.55 + SmokeNoise(mul(kSmokeTurn, q) * 3.4 + big * 1.5 - drift) * 0.45;
     // gentle billows worn into the surface, the middle left whole, a soft edge some way deep
     float base = saturate((s - 0.3 + (n - 0.5) * 0.8 * saturate(s * 2)) * 1.5);
-    // and wisps at its edge, reaching out past the body: strands (the ridges of a noise) a little drawn out upward,
-    // as rising smoke is, and curled by the billows (a noise eating the edge made it grainy, not wispy; strands kept
-    // within the body's own soft edge were too thin to see). Two sizes of strand on HIGH
-    float3 qs = q * float3(1, 0.65, 1);
-    qs += float3(SmokeNoise(q * 1.2 + 3.1), SmokeNoise(q * 1.2 + 6.2), SmokeNoise(q * 1.2 + 9.3)) * 3.0;
-    // some 15 cm across, 8 on HIGH: as wide as the 2.5 times broader strands that looked wispy in a small picture
-    // (at full size they read as soft bands)
-    float strand = 1 - abs(SmokeNoise(qs * 5.5) * 2 - 1);
-    if (fine) strand = max(strand, 0.8 * (1 - abs(SmokeNoise(mul(kSmokeTurn, qs) * 10.5 + 2) * 2 - 1)));
-    strand *= strand * strand;
+    // and its edge fuzzy, reaching out past the body: in place of 1.7.2's strands (wisps), a noise some 20 and 10 cm
+    // across, its highs kept where the body thins and beyond it, so the edge frays into soft fuzz. Thresholds gentle
+    // and nothing finer (hard ones, and 5 cm detail, far finer than a step, dithered)
+    float3 pg = q * 3.6 + 17.1;
+    float g = SmokeValue(pg) * 0.65 + SmokeValue(mul(kSmokeTurn, pg) * 2.1 + 5.3) * 0.35;
+    float fuzz = saturate((g - 0.4) * 2.5);
+    fuzz *= fuzz;
     float body = base * base;
     float reach = saturate((s - 0.12) * 2.2) * (1 - body);
-    float rho = saturate(body + reach * strand * 0.9);
+    float rho = saturate(body + reach * fuzz * 0.9);
+    rho *= saturate((g - (1 - rho) * 0.8) * 3 + 0.6);
     return rho * saturate((l.y + 0.3) * 12);
 }
 // the light of the place it lies in, from the scene at fixed places in the world round it: sixteen on a ring a little
@@ -245,9 +257,12 @@ float SmokeDensity(float3 l, float radius, float secs, float seed, float rise, f
 // of the eye and where something nearer hides it, gently, and none counts for much: so as the view moves the light
 // changes smoothly, never all at once (from eight spots that counted fully or not at all it flickered). Each spot a
 // few pixels' average, a lamp in it at most a little past white; with none, a dim grey
-float3 SmokeLight(float3 mid, float radius, float3 side, float3 ahead, float3 up) {
-    float3 sum = float3(0.3, 0.3, 0.3) * 8;
-    float k = 8;
+// In tilt, which way the place is lighter about it, in the cloud's frame (x side, y ahead), to light that side of it more
+float3 SmokeLight(float3 mid, float radius, float3 side, float3 ahead, float3 up, out float2 tilt) {
+    float3 sum = float3(0.3, 0.3, 0.3);
+    float k = 1;
+    float2 lean = 0, seen = 0;
+    float shown = 0, lums = 0;
     for (int i = 0; i < 16; i++) {
         float a = i * 0.3927;
         float3 at = mid + (side * cos(a) + ahead * sin(a)) * radius * 1.25 + up * radius * (i & 1 ? 0.15 : -0.25);
@@ -260,13 +275,25 @@ float3 SmokeLight(float3 mid, float radius, float3 side, float3 ahead, float3 up
         w *= saturate(1.5 - (at.z - View(px).z) / (0.3 + 0.1 * at.z));  // something in front of it
         float3 c = 0;
         for (int j = 0; j < 4; j++) c += min(SceneAt(clamp(px + float2(j & 1 ? 6 : -6, j & 2 ? 6 : -6), vp.xy, vp.xy + vp.zw - 1)), 1.2);
-        sum += c * 0.25 * w;
-        k += w;
+        float lum = dot(c * 0.25, float3(0.3, 0.59, 0.11));
+        // lighter spots counting for more: smoke takes the light of the lamps about it, not the dark walls'
+        sum += c * 0.25 * w * (0.3 + lum * 2);
+        k += w * (0.3 + lum * 2);
+        lean += float2(cos(a), sin(a)) * lum * w;
+        seen += float2(cos(a), sin(a)) * w;
+        lums += lum * w;
+        shown += w;
     }
     float3 round = sum / k;
     float l = dot(round, float3(0.3, 0.59, 0.11));
-    // grey with a little of the place's tint, as light as the place and a little darker, as smoke in it is
-    return lerp(l.xxx, round, 0.3) * 0.75 + 0.03;
+    // toward the lighter side, by how much lighter it is than the place's average, counted only as much as the spots
+    // were seen (each fades in and out gently, so this changes slowly as the view moves)
+    // (less what the spots' own lean would give were they all as light: half the ring hidden is no lean)
+    float mean = lums / max(shown, 0.001);
+    tilt = shown > 0 ? (lean - seen * mean) / shown / max(mean, 0.05) * saturate(shown / 6) : 0;
+    // the place's own colour, mostly, as light as the place and a little darker, as smoke in it is (a grey with a little
+    // tint looked apart from the level)
+    return lerp(l.xxx, round, 0.9) * 0.9 + 0.02;
 }
 float4 SmokeCloud(PartV o, float zs) {
     float3 mid = o.base, up = normalize(o.col.xyz);
@@ -286,7 +313,28 @@ float4 SmokeCloud(PartV o, float zs) {
     if (disc <= 0) discard;
     float sq = sqrt(disc), t0 = max((b - sq) / a, 0.05), t1 = min((b + sq) / a, zs);
     if (t1 <= t0) discard;
-    float3 lit = SmokeLight(mid, radius, side, ahead, up);  // the scene is only the pixel shader's
+    float2 tilt;
+    float3 lit = SmokeLight(mid, radius, side, ahead, up, tilt);  // the scene is only the pixel shader's
+    // and the light across it: the scene at nine places on a grid over the cloud (facing the eye, 0.7 of its radius
+    // apart), smoothly blended over the pixels by how near each is, so a lamp or bright window behind or beside a part
+    // of it lights that part, as light scattering in smoke does. (The scene round each pixel itself drew ghosts of it)
+    float3 local = 0;
+    float lk = 0;
+    float2 c0 = ToPixel(mid);
+    float spread = max(length(ToPixel(mid + float3(radius * 0.7, 0, 0)) - c0), 8);
+    for (int gi = 0; gi < 9 && mid.z > 1; gi++) {  // (from inside it, its middle can be behind the eye)
+        float3 at = mid + float3(gi % 3 - 1, gi / 3 - 1, 0) * radius * 0.7;
+        float2 px = ToPixel(at);
+        float2 d = (o.pos.xy - px) / spread;
+        float w = exp(-dot(d, d) * 1.2);
+        float3 c = 0;
+        for (int j = 0; j < 4; j++) c += min(SceneAt(clamp(px + float2(j & 1 ? 12 : -12, j & 2 ? 12 : -12), vp.xy, vp.xy + vp.zw - 1)), 1.5);
+        float lum = dot(c * 0.25, float3(0.3, 0.59, 0.11));
+        w *= 0.3 + lum * 2;
+        local += c * 0.25 * w;
+        lk += w;
+    }
+    if (lk > 0) lit = lerp(lit, local / lk * 0.9 + 0.02, 0.5 * saturate(mid.z - 1));
     // as many steps as its whole width takes for the part of it this ray crosses, so a ray grazing it or stopped by a
     // wall in it takes fewer
     float across = (t1 - t0) * sqrt(a);
@@ -313,6 +361,7 @@ float4 SmokeCloud(PartV o, float zs) {
         if (fine) above += max(SmokeShape(l + float3(0, 0.3, 0), rise, puffs) - 0.35, 0);
         else above *= 1.6;
         float light = (0.25 + 0.95 * exp(-above * 1.8)) * (0.55 + 0.8 * n);
+        light *= clamp(1 + dot(l.xz, tilt) * 2.5, 0.4, 2.0);  // lighter on the side the place is lighter
         float take = 1 - exp(-rho * 4.0 * metres);  // as much of what is behind hidden as by the game's own
         sum += through * take * lit * light;
         through *= 1 - take;

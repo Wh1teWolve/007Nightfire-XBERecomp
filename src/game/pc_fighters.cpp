@@ -7,6 +7,7 @@
 #include "common/lan.h"
 #include "common/match_slots.h"
 #include "common/save_keep.h"
+#include "game/mission_bodies.h"
 #include "game/mission_tally.h"
 #include "game/pc_fighters.h"
 #include "game/lan_lobby.h"
@@ -46,6 +47,7 @@ struct Fighter {
     const char* round;    // and for the bot page's dial
     uint32_t host;
     FighterLook look;
+    int skin = -1;  // a mission character's, for FighterLook::Mission (mission_bodies.cpp)
 };
 constexpr Fighter kFighters[] = {
     {"Q", "Head of MI6's Q Branch.", "mp_q.fighter.xrm", "mp_q", "mp_q_round", 0x0D, FighterLook::Pc},
@@ -53,6 +55,14 @@ constexpr Fighter kFighters[] = {
     {"Sniper", "Sniper from RetroWars.", "rw_sniper.fighter.xrm", "rw_sniper", "rw_sniper_round", 0x0D, FighterLook::Sniper},
     {"Medic", "Medic from RetroWars.", "rw_medic.fighter.xrm", "rw_medic", "rw_medic_round", 0x04, FighterLook::Medic},
     {"Engineer", "Engineer from RetroWars.", "rw_engineer.fighter.xrm", "rw_engineer", "rw_engineer_round", 0x0D, FighterLook::Engineer},
+    // mission characters, read from the game's own files, with the host's traits; their pictures in xray\ made by
+    // tools/mission_skins (the host's without them)
+    {"Red Beret", "Phoenix elite from Chain Reaction.", "", "ms_red_beret", "ms_red_beret_round", 0x0A, FighterLook::Mission, 0},
+    {"Phoenix Rifleman", "Phoenix soldier from Chain Reaction.", "", "ms_phoenix_rifleman", "ms_phoenix_rifleman_round", 0x0A, FighterLook::Mission, 1},
+    {"Yakuza Coat", "Yakuza in a black trench coat.", "", "ms_yakuza_coat", "ms_yakuza_coat_round", 0x08, FighterLook::Mission, 2},
+    {"Yakuza Red Coat", "Yakuza in a red trench coat.", "", "ms_yakuza_red_coat", "ms_yakuza_red_coat_round", 0x08, FighterLook::Mission, 3},
+    {"Kiko Suit", "Kiko in her grey suit.", "", "ms_kiko_suit", "ms_kiko_suit_round", 0x03, FighterLook::Mission, 4},
+    {"AoF Bond", "Bond from Agent Under Fire.", "", "ms_aof_bond", "ms_aof_bond_round", 0x0C, FighterLook::Mission, 5},
 };
 constexpr uint32_t kCount = uint32_t(std::size(kFighters));
 constexpr uint32_t kLast = kFirst + kCount - 1;
@@ -86,6 +96,7 @@ constexpr uint32_t kSetRange = 0x27;
 constexpr uint32_t kBotChoice = 0x10000193;
 
 bool Ours(uint32_t number) { return number >= kFirst && number <= kLast; }
+bool Imported(const Fighter& f) { return f.look != FighterLook::Pc && f.look != FighterLook::Mission; }  // RetroWars
 uint32_t Host(uint32_t number) { return kFighters[number - kFirst].host; }
 
 bool RetroWarsFiles(const Fighter& fighter) {
@@ -101,10 +112,11 @@ bool RetroWarsFiles(const Fighter& fighter) {
 bool Available(uint32_t number) {
     const Fighter& fighter = kFighters[number - kFirst];
     if (fighter.look == FighterLook::Pc) return (game::PcContent() & game::kPcFighters) != 0;
+    if (fighter.look == FighterLook::Mission) return true;  // the game's own files
     static const auto files = [] {
         std::array<bool, kCount> present{};
         for (uint32_t i = 0; i < kCount; i++)
-            if (kFighters[i].look != FighterLook::Pc) present[i] = RetroWarsFiles(kFighters[i]);
+            if (Imported(kFighters[i])) present[i] = RetroWarsFiles(kFighters[i]);
         return present;
     }();
     return files[number - kFirst] && (!lan::On() || (game::PcContent() & game::kRetroFighters));
@@ -137,7 +149,8 @@ const Tables& Ready() {
         W32(row + 12, kFirst + i);
         W32(row + kRowUnlocked, 1);
         W32(row + 20, R32(host + 20));
-        std::memcpy(&G<uint8_t>(t.traits + i * kTraitsSize), &G<uint8_t>(kTraits + kTraitsOf * kTraitsSize), kTraitsSize);
+        uint32_t traits = kFighters[i].look == FighterLook::Mission ? kFighters[i].host : kTraitsOf;
+        std::memcpy(&G<uint8_t>(t.traits + i * kTraitsSize), &G<uint8_t>(kTraits + traits * kTraitsSize), kTraitsSize);
         // the bot page's, the same with the round picture
         std::memcpy(&G<uint8_t>(row + kCount * kRowSize), &G<uint8_t>(row), kRowSize);
         W32(row + kCount * kRowSize, kFirstPicture + kCount + i);
@@ -175,26 +188,62 @@ private:
 };
 
 bool g_listing = false;  // the players' list is being filled
-std::unordered_map<uint32_t, FighterLook> g_wears;  // objects seen in a match record
+std::unordered_map<uint32_t, uint32_t> g_wears;  // objects seen in a match record, and their character's number
 save::Keep g_keep{g_wears};
 
 }  // namespace
 
-FighterLook game::PcFighterLook(uint32_t object) {
+namespace {
+
+// the number of the character the object is, one of ours or 0
+uint32_t Wears(uint32_t object) {
     if (!R32(kMultiplayer)) g_wears.clear();
-    if (!object || !R32(kMultiplayer)) return FighterLook::None;
+    if (!object || !R32(kMultiplayer)) return 0;
     for (uint32_t i = 0; i < kEveryone; i++) {
         if (R32(kObjects + i * kRecordSize) == object) {
             uint32_t number = R32(kRecords + i * kRecordSize);
-            return g_wears[object] = Ours(number) ? kFighters[number - kFirst].look : FighterLook::None;
+            return g_wears[object] = Ours(number) ? number : 0;
         }
     }
     // one left behind by a bot who came back, or a copy
     auto it = g_wears.find(object);
-    return it != g_wears.end() ? it->second : FighterLook::None;
+    return it != g_wears.end() ? it->second : 0;
 }
 
-void game::CopyPcFighter(uint32_t from, uint32_t to) { g_wears[to] = PcFighterLook(from); }
+}  // namespace
+
+FighterLook game::PcFighterLook(uint32_t object) {
+    uint32_t number = Wears(object);
+    return number ? kFighters[number - kFirst].look : FighterLook::None;
+}
+
+int game::PcFighterSkin(uint32_t object) {
+    uint32_t number = Wears(object);
+    return number ? kFighters[number - kFirst].skin : -1;
+}
+
+namespace {
+
+template <typename Is>
+bool AnyoneIs(Is is) {
+    for (uint32_t i = 0; i < kEveryone; i++)
+        if (is(R32(kRecords + i * kRecordSize))) return true;
+    for (uint32_t i = 0; i < kMostBots; i++)
+        if (is(G<uint8_t>(kBots + i * kBotSize))) return true;
+    return false;
+}
+
+}  // namespace
+
+bool game::MissionSkinWorn(int skin) {
+    return AnyoneIs([skin](uint32_t number) { return Ours(number) && kFighters[number - kFirst].skin == skin; });
+}
+
+bool game::CharacterWorn(uint32_t number) {
+    return AnyoneIs([number](uint32_t n) { return n == number; });
+}
+
+void game::CopyPcFighter(uint32_t from, uint32_t to) { g_wears[to] = Wears(from); }
 
 bool game::PcFightersHere() {
     for (const Fighter& f : kFighters)
@@ -205,14 +254,27 @@ bool game::PcFightersHere() {
 bool game::PcFighterOffered(uint32_t number) { return Ours(number) && Available(number); }
 
 bool game::RetroFightersHere() {
-    return std::ranges::all_of(kFighters, [](const Fighter& f) { return f.look == FighterLook::Pc || RetroWarsFiles(f); });
+    return std::ranges::all_of(kFighters, [](const Fighter& f) { return !Imported(f) || RetroWarsFiles(f); });
 }
 
 uint32_t game::PcFighterStandIn(uint32_t number) {
     return Ours(number) && !Available(number) ? Host(number) : number;
 }
 
-const char* game::PcFighterFace(uint32_t number) { return Ours(number) ? kFighters[number - kFirst].round : nullptr; }
+// a mission character without its picture shows the game's own of the character it is made as
+const char* game::PcFighterFace(uint32_t number) {
+    if (!Ours(number)) return nullptr;
+    const Fighter& f = kFighters[number - kFirst];
+    if (f.look != FighterLook::Mission) return f.round;
+    static std::array<int, kCount> there{};  // 0 not looked for, 1 there, 2 not
+    int& t = there[number - kFirst];
+    if (!t) t = HasXrayFile((std::string(f.round) + ".xrp").c_str()) ? 1 : 2;
+    return t == 1 ? f.round : nullptr;
+}
+
+uint32_t game::PcFighterFaceOf(uint32_t number) {
+    return Ours(number) && kFighters[number - kFirst].look == FighterLook::Mission ? Host(number) : number;
+}
 
 uint32_t game::PcFighterName(uint32_t number) {
     return Ours(number) ? PcFighterText(kFirstText + (number - kFirst) * 2) : 0;

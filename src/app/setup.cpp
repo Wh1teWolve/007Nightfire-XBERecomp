@@ -410,7 +410,7 @@ int Show(const Page& page) {
 void Tell(const std::wstring& text) { MessageBoxW(g.hwnd, text.c_str(), app::kGame.short_title, MB_ICONWARNING); }
 
 // Windows' own window for a disc image or a folder; empty when the player thinks again
-fs::path Browse(bool folder, const wchar_t* title) {
+fs::path Browse(bool folder, const wchar_t* title, COMDLG_FILTERSPEC kind = {L"Disc images (*.iso)", L"*.iso"}) {
     fs::path out;
     HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     IFileOpenDialog* dialog = nullptr;
@@ -419,8 +419,7 @@ fs::path Browse(bool folder, const wchar_t* title) {
         dialog->GetOptions(&options);
         dialog->SetOptions(options | FOS_FORCEFILESYSTEM | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
         dialog->SetTitle(title);
-        COMDLG_FILTERSPEC kinds[] = {{L"Disc images (*.iso)", L"*.iso"}};
-        if (!folder) dialog->SetFileTypes(1, kinds);
+        if (!folder) dialog->SetFileTypes(1, &kind);
         IShellItem* item = nullptr;
         if (SUCCEEDED(dialog->Show(g.hwnd)) && SUCCEEDED(dialog->GetResult(&item))) {
             PWSTR path = nullptr;
@@ -538,6 +537,35 @@ fs::path AskForPcVersion() {
         std::wstring why = L"It could not be read.";
         if (IsPcVersion(path, why)) return path;
         Tell(L"The PC version of Nightfire was not found there.\n\n" + why);
+    }
+}
+
+bool HasRetroWars() {
+    std::error_code ec;
+    return fs::file_size(app::ExeDir() / "assets" / kRetroWars, ec) == kRetroWarsSize && !ec;
+}
+
+// RetroWars' installer, put in the assets folder; true when it is there
+bool AskForRetroWars() {
+    if (HasRetroWars()) return true;
+    Page page{L"Do you also have RetroWars?",
+              L"Its open beta installer, RetroWar_Installer_Beta.exe, adds twelve multiplayer maps, the Sniper, Medic and Engineer, "
+              L"and fifteen weapons. It is unpacked, not installed. Pick the file; the game runs without it too.",
+              {}, {L"Installer...", L"I don't have it"}};
+    for (;;) {
+        if (Show(page) != 0) return false;
+        fs::path path = Browse(false, L"RetroWar_Installer_Beta.exe", {L"RetroWars installer (*.exe)", L"*.exe"});
+        if (path.empty()) continue;
+        std::error_code ec;
+        if (fs::file_size(path, ec) != kRetroWarsSize || ec) {
+            Tell(L"That is not the RetroWars installer that can be used: it should be RetroWar_Installer_Beta.exe, 830,167,678 bytes.");
+            continue;
+        }
+        const fs::path assets = app::ExeDir() / "assets", to = assets / kRetroWars;
+        fs::create_directories(assets, ec);
+        fs::remove(to, ec);
+        // on the same drive it takes no more space: a second name for the same file
+        if (CreateHardLinkW(to.c_str(), path.c_str(), nullptr) || Copy(path.wstring(), to)) return true;
     }
 }
 
@@ -830,28 +858,39 @@ void Ask() {
     std::error_code ec;
     if (!Here()) return;
     fs::remove(app::ExeDir() / "nightfire.exe.old", ec);  // the one that ran while the setup gave it the game's icon
-    if ((fs::exists(Answers(), ec) && !OnCommandLine(L"--setup"))) return;
+    if ((fs::exists(Answers(), ec) && !OnCommandLine(L"--setup"))) {
+        // a player set up before RetroWars could be made, or who has not been asked yet: asked once, and made if they have it
+        if (!Value(DoneList(), "retrowars").empty() || !Value(Answers(), "retrowars_asked").empty()) return;
+        const bool there = HasRetroWars();  // there before: the setup offered it, and the player's answer stands
+        const bool has = !there && AskForRetroWars();
+        Close();
+        std::string parts = Value(Answers(), "parts");
+        if (has && parts.find("retrowars") == std::string::npos) parts += " retrowars";
+        const std::string pc = Value(Answers(), "pc");
+        std::ofstream(Answers(), std::ios::binary) << "pc=" << pc << "\nparts=" << parts << "\nretrowars_asked=1\n";
+        if (has) std::ofstream(DoneList(), std::ios::binary | std::ios::app) << "asked=1\n";
+        LOGR("Setup: asked for RetroWars, %s", has ? "making it" : "not there");
+        return;
+    }
     game::Options& opt = game::Opt();
     bool fresh = !fs::exists(app::ExeDir() / app::kGame.settings, ec);
     bool extras = true, pc = true, maps = true, retrowars = true, hd = true, blood = fresh || opt.blood, edges = fresh || opt.msaa == 8;
     fs::path disc = AskForPcVersion();
+    AskForRetroWars();
     Page page{L"What do you want to add?",
               L"All of it is made on this PC from your own games, once. The times go from a fast PC to a slow one. You can stop at any time and carry on at the next start, and "
               L"setup.bat asks again later.",
               {{L"Extras from the Xbox version",
-                L"The FAMAS, sharper muzzle flashes, pictures for the dossier, the weapon wheel's icons and the game's icon.", &extras, 2, 5}},
+                L"The FAMAS, sharper muzzle flashes, pictures for the dossier and the mission characters, the weapon wheel's icons and the game's icon.", &extras, 2, 5}},
               {L"Start", L"Skip for now"}};
     page.times = true;
     if (!disc.empty()) {
         page.checks.push_back({L"The PC version's characters, guns and sounds", L"Q and Zoe, the P90, the silenced MAC-10, the minigun and the P99.", &pc, 1, 5});
         page.checks.push_back({L"The PC version's twelve maps", L"For multiplayer, with computer players.", &maps, 15, 60});
     }
-    const uintmax_t size = fs::file_size(app::ExeDir() / "assets" / kRetroWars, ec);
-    const bool has_retrowars = !ec && size == kRetroWarsSize;
+    const bool has_retrowars = HasRetroWars();
     if (has_retrowars)
         page.checks.push_back({L"RetroWars maps, fighters and weapons", L"Twelve more multiplayer maps, Sniper, Medic and Engineer, and fifteen weapons. Made from your RetroWar_Installer_Beta.exe, which is unpacked and not installed.", &retrowars, 15, 75});
-    else if (!ec)
-        page.note = L"The RetroWar_Installer_Beta.exe in the assets folder is not the one that can be used: it should be 830,167,678 bytes.";
     else page.note = L"For RetroWars content, put RetroWar_Installer_Beta.exe in assets and run setup.bat.";
     page.checks.push_back({L"HD textures", L"Four times as large, for the world, people and things; the menus keep the game's own. Takes 2 GB. How long is up to the graphics card.", &hd, 20, 180});
     page.checks.push_back({L"Blood", L"Can be changed in the game's settings, as can the next one.", &blood});
@@ -876,7 +915,7 @@ void Ask() {
         app::Save();
     }
     fs::create_directories(Answers().parent_path(), ec);
-    std::ofstream(Answers(), std::ios::binary) << "pc=" << Utf8(disc.wstring()) << "\nparts=" << parts << "\n";
+    std::ofstream(Answers(), std::ios::binary) << "pc=" << Utf8(disc.wstring()) << "\nparts=" << parts << "\nretrowars_asked=1\n";
     // so that this is made also when an earlier setup was finished
     if (!parts.empty()) std::ofstream(DoneList(), std::ios::binary | std::ios::app) << "asked=1\n";
     LOGR("Setup: asked for%s", parts.empty() ? " nothing" : parts.c_str());
