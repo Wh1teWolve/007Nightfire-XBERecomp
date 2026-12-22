@@ -2,6 +2,13 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.7.5
+
+A hotfix: RetroWars can be added on Linux too.
+
+### Fixed
+- **RetroWars content could not be made under Wine or Proton**: the setup stopped with "did not extract one MSI". It now reads the installer's files itself instead of running it, which is also faster on Windows. After updating, the setup tries again by itself if RetroWars was ticked; otherwise run `setup.bat`.
+
 ## 1.7.4
 
 A hotfix: RetroWars can be added from the release again.

@@ -28,25 +28,11 @@ JOB_MEMORY = 2.3  # GB a map takes while it is made
 sys.path.insert(0, str(HERE.parent / "pc_maps"))
 
 
-def unpack(command, program, env=None):
-    code = subprocess.run(command, env=env, creationflags=subprocess.CREATE_NO_WINDOW).returncode
-    if code:
-        raise ValueError(f"the installer could not be unpacked ({program} ended with {code})")
-
-
 def extract(installer, work):
-    package, staging = work / "msi", work / "extracted"
-    package.mkdir()
+    from retro_installer import unpack_installer
+    staging = work / "extracted"
     staging.mkdir()
-    env = dict(os.environ, RW_INSTALLER=str(installer), RW_MSI=str(package))
-    command = ("$p = Start-Process -FilePath $env:RW_INSTALLER -Wait -PassThru -WindowStyle Hidden "
-               "-ArgumentList @('/extract', ('\"' + $env:RW_MSI + '\"'), '/exenoui'); exit $p.ExitCode")
-    unpack(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command], installer.name, env)
-    msis = list(package.glob("*.msi"))
-    if len(msis) != 1:
-        raise ValueError(f"{installer.name} did not extract one MSI")
-    # as text: msiexec wants the quotes after the "=", and shows its help and waits when a path with a space has them before
-    unpack(f'msiexec.exe /a "{msis[0]}" /qn TARGETDIR="{staging}"', "msiexec")
+    unpack_installer(installer, staging)
     archives = list(staging.rglob("3rd_motion.chf"))
     if len(archives) != 1:
         raise ValueError(f"{installer.name} did not contain the expected game data")
@@ -62,7 +48,7 @@ def digest(path):
 
 
 def check_installer(path):
-    """Says what is wrong with it, before any of it is run."""
+    """Says what is wrong with it, before any of it is read."""
     if not path.is_file():
         raise ValueError(f"{path} is not there")
     size = path.stat().st_size
