@@ -85,7 +85,8 @@ struct Cloud {
     int steps = 16;
 };
 constexpr size_t kMostClouds = 8;
-constexpr float kCloudRadius = 4.0f;   // grown, metres: a mound some 5 m across and 4 m high, as much of the view as the game's own
+constexpr float kCloudRadius = 5.6f;   // grown, its ball's, metres: a heap some 7.5 m across and 4.5 m high on the floor,
+                                       // at least as much of the view as the game's own cloud
 constexpr float kCloudGrows = 4.0f;    // seconds to its full width from the first puff (its height rises for 12)
 constexpr float kCloudGather = 3.0f;   // a puff this near the last one's can is the same cloud, metres
 constexpr float kCloudJoins = 4.0f;    // and this soon after it, seconds
@@ -517,13 +518,16 @@ void fx::Draw(Params base, ToView to_view) {
             float u = std::clamp(age / kCloudGrows, 0.0f, 1.0f);
             float radius = kCloudRadius * (0.35f + 0.65f * u * (2 - u));
             float thick = std::clamp(age * 2.5f, 0.0f, 1.0f) * std::clamp((k.puff_seconds - since) / (k.puff_seconds / 3), 0.0f, 1.0f);
-            V mid = k.foot + V{0, radius * 0.85f - kCloudSinks, 0};
-            float at[3], up[3];
+            // the ball's middle above the floor so the floor cuts it at 0.3 of its radius below (particles_hlsl.h)
+            V mid = k.foot + V{0, radius * 0.3f - kCloudSinks, 0};
+            float at[3], up[3], x[3];
             to_view({mid.x, mid.y, mid.z}, 1, at);
             to_view({0, 1, 0}, 0, up);
-            const float q[12] = {at[0], at[1], at[2], float(kCloudKind) * 16 + radius, up[0], up[1], up[2],
-                                 std::clamp(age / (age + k.puff_seconds - since), 0.0f, 1.0f),
-                                 std::min(age, 600.0f), k.seed, thick, float(k.steps)};
+            to_view({1, 0, 0}, 0, x);  // with up, the cloud's frame: the world's, whichever way the view turns
+            // x's last part as its sign on how thick (moved past 0 by 1), the seed under the steps
+            const float q[12] = {at[0], at[1], at[2], float(kCloudKind) * 16 + radius, up[0], up[1], up[2], x[0],
+                                 std::min(age, 600.0f), x[1], (x[2] < 0 ? -1.0f : 1.0f) * (1 + thick),
+                                 float(k.steps) + k.seed * 0.9f};
             all.insert(all.end(), q, q + 12);
             continue;
         }

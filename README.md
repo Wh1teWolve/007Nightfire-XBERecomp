@@ -88,6 +88,7 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 - **New views** from guided missiles, the small remote helicopters and tanks, and the Phoenix Ronin.
 - **Fewer pauses**: the release brings starter shaders, made while a level loads, so even a first play rarely stops the picture; what the graphics card needs is also kept between starts, so shots, blood and new places no longer pause the second time round.
 - **Water splashes and explosions**: shots splash water and spray snow, a grenade in the water throws up a column of water, and optional explosions from 007 Nightfire Remastered throw fire, smoke and debris.
+- **Volumetric smoke**: an optional smoke grenade cloud drawn as a real volume, lit by the room around it, that rises and spreads from the can and that you can walk into. Off by default.
 - **Water, bloom, contact shadows and bumpy surfaces**. Every effect has its own switch.
 - **[HD textures](#hd-textures-optional)**: an optional pack you make from your own game files.
 
@@ -96,6 +97,8 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 | ![A trail of footprints in the snow](docs/screenshots/snow-footprints.jpg) | ![Guards outside the castle as it snows](docs/screenshots/snow.jpg) |
 | **The castle's marble floor** | **Gold PPK, gold P99 and Golden Gun** |
 | ![A painting mirrored in a marble floor](docs/screenshots/castle-marble.jpg) | ![The three golden guns in the Casino](docs/screenshots/gold-guns.jpg) |
+| **Volumetric smoke** | |
+| ![A smoke grenade's cloud hiding a player across a hall](docs/screenshots/volumetric-smoke.jpg) | |
 
 ### Ammo counter
 The rounds of each weapon drawn sharp, in the original's colours or in one pale gold, and a slimmer bar for the laser and the Phoenix Samurai. Missions and matches have a setting each, and the original stays a choice. The air and ledge-grip meter is drawn sharp in the goggles battery's look.
@@ -198,6 +201,14 @@ The file is checked, then unpacked without installing RetroWars. It gives you:
 - **Three characters**: Sniper, Medic and Engineer.
 - **Fifteen guns**: AK-47, M4A1, G36C, MP5, MP7, TMP9, Winchester 1300, Colt, M249, AUG, L85A1, TAR-21, Dragunov SVD, AW50F and RPG-7. They come in four weapon sets, and in the lists for custom weapons and loadouts.
 - **WEAPON MODELS** in the settings, which can show seven of the game's own weapons with RetroWars' models. They play as before.
+
+| AUG on Blue Storm | AK-47 on Cadoro |
+|---|---|
+| ![The AUG among the white villas of Blue Storm, a Nightfire bot ahead](docs/screenshots/retrowars-aug.jpg) | ![The AK-47 in Cadoro's walled desert town, a RetroWars bot ahead](docs/screenshots/retrowars-ak47.jpg) |
+| **TAR-21 on Harbor Elia** | **Dragunov on Red Clover** |
+| ![The TAR-21 in a storeroom at Harbor Elia, a Nightfire bot ahead](docs/screenshots/retrowars-tar21.jpg) | ![The Dragunov by the arches of Red Clover at dusk, a RetroWars bot ahead](docs/screenshots/retrowars-dragunov.jpg) |
+| **RPG-7 on Beringia** | |
+| ![The RPG-7 in a corridor of a freighter on Beringia, a RetroWars bot far ahead](docs/screenshots/retrowars-rpg7.jpg) | |
 
 LAN and online matches can use it too: the host picks it in the **Extra content** row, and every PC in the match needs all of it, made by the same version of the game. Without the file the game runs as normal.
 

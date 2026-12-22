@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 import game_icons
 from make_xray import levels
@@ -368,10 +368,13 @@ STOCKS = {
 }
 STOCK_GREEN = 42, 56, 36  # the stock of the game's tactical sniper rifle, which this gun can stand in for
 STOCK_LIGHT = 31.4        # the grey the picture's stock mostly has
+STOCK_SHARE = .3          # of the green over RetroWars' own olive grey (his pick)
+STOCK_BRIGHT = 1.3        # and that lighter, as bright as he wants it without more colour
+STOCK_CALM = .7           # how much of the old compression's speckle on the stock is smoothed away
 
 
 def with_green_stock(image, stock):
-    """The stock in the green of the game's own rifle, with the picture's light, wear and edges; its metal as it is."""
+    """The stock a little toward the green of the game's own rifle, with the picture's light, wear and edges; its metal as it is."""
     scale = 4
     mask = Image.new("L", (image.width * scale, image.height * scale))
     draw = ImageDraw.Draw(mask)
@@ -384,7 +387,12 @@ def with_green_stock(image, stock):
     green = np.array(STOCK_GREEN) * light ** .8
     worn = np.clip(light / 2 - 1.1, 0, 1) * .45  # the scratched edges stay pale
     green += (green.mean(2, keepdims=True) * 1.15 - green) * worn
-    return Image.fromarray((x + (green - x) * mask).clip(0, 255).astype("u1"))
+    stock = Image.fromarray(((x + (green - x) * STOCK_SHARE) * STOCK_BRIGHT).clip(0, 255).astype("u1")).convert("YCbCr")
+    light, blue, red = stock.split()  # its colour smoothed, its light a little: brightened, the speckle would show
+    light = Image.blend(light, light.filter(ImageFilter.MedianFilter(3)), STOCK_CALM)
+    stock = Image.merge("YCbCr", (light, blue.filter(ImageFilter.GaussianBlur(2)), red.filter(ImageFilter.GaussianBlur(2))))
+    stock = np.asarray(stock.convert("RGB")).astype(float)
+    return Image.fromarray((x + (stock - x) * mask).clip(0, 255).astype("u1"))
 
 
 def picture_of(path):

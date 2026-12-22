@@ -39,7 +39,8 @@ bool game::SmokeVolume(X86Context& ctx) {
     float seconds = float(kernel::G<uint16_t>(ctx.esp + kLife)) / kFramesASecond;
     // steps through the cloud for each pixel: fewer for weaker cards
     uint32_t quality = g_smoke_key == 1 ? kSurfaceHigh : SurfaceQuality();  // Numpad 6's: the most
-    int steps = quality == kSurfaceLow ? 8 : quality == kSurfaceMedium ? 12 : 18;
+    // HIGH twice MEDIUM's: the wisps at its edge, thinner than a step of 18 through it, blurred into fuzz
+    int steps = quality == kSurfaceLow ? 8 : quality == kSurfaceMedium ? 18 : 36;
     fx::SmokeCloud(place, seconds, steps);
     return true;
 }

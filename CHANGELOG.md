@@ -2,6 +2,14 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.7.2
+
+Volumetric smoke made over, and RetroWars' sniper rifle in its own colour.
+
+### Changed
+- **Volumetric Smoke** (Effects, off by default): the cloud stays put as you turn, is lit by the room around it, dark underneath and in its folds, with curling wisps at its edge, and covers at least as much as the game's own smoke. Surface Quality HIGH draws it more finely than MEDIUM.
+- **RetroWars' sniper rifle look**: its stock is the dark olive grey of RetroWars' own rifle, a little lighter, in place of the green of 1.7.1.
+
 ## 1.7.1
 
 A hotfix for 1.7: a search bar for the settings, and fixes to RetroWars' guns and maps.
