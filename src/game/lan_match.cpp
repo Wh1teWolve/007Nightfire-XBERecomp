@@ -476,7 +476,8 @@ void TakeShot(X86Context& ctx, const lan::Event& e) {
     uint16_t sound;
     std::memcpy(&sound, e.data + 24, sizeof sound);
     constexpr uint16_t kLastSound = 0x60C, kNoSound = 0xFFFF;
-    if (sound > kLastSound) sound = kNoSound;
+    const int gun = game::PcGunAt(e.weapon);
+    if (sound > kLastSound && (gun < 0 || sound != game::kMissionShot + uint32_t(gun))) sound = kNoSound;
     uint32_t record = WeaponRecord(e.weapon);
     g_replaying = true;
     uint32_t made = kernel::CallGuest(ctx, kMakeRound, {0xFFFFFFFF, shooter, shooter, record, ways, ways + 12, sound});

@@ -37,6 +37,7 @@
 #include "common/mouse_keyboard.h"
 #include "common/option_groups.h"
 #include "common/options.h"
+#include "common/resources.h"
 #include "common/pad_binds.h"
 #include "common/photo_mode.h"
 #include "common/save_state.h"
@@ -828,9 +829,8 @@ std::string StepWeaponModels(Settings&, int step) {
 
 // someone imported them (tools/retrowars)
 bool WeaponModelsHere() {
-    wchar_t path[MAX_PATH];
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    return std::filesystem::exists(std::filesystem::path(path).parent_path() / L"xray" / L"rw_deagle.pcg");
+    std::error_code ec;
+    return std::filesystem::exists(game::Resource("xray") / "rw_deagle.pcg", ec);
 }
 
 std::string StepPistolModel(Settings&, int step) {

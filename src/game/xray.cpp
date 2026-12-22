@@ -5,12 +5,14 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
+#include "app/app.h"
 #include "common/options.h"
 #include "common/resources.h"
 #include "common/save_keep.h"
@@ -214,6 +216,16 @@ save::Keep g_keep{g_swaps, g_models, g_meshes, g_pictures, g_gun_matrix, g_on, g
 std::wstring Folder() {
     static const std::wstring folder = game::Resource("xray").wstring() + L"\\";
     return folder;
+}
+
+// a map's picture is beside the map (PcMapPicture): those in ..\maps\ are the PC version's, which may be in the resources
+// folder, and the rest are beside the exe wherever xray is
+std::filesystem::path PictureFile(std::string_view name) {
+    constexpr std::string_view kBeside = "..\\", kMaps = "..\\maps\\";
+    auto file = [&](size_t from) { return std::wstring(name.begin() + from, name.end()) + L".xrp"; };
+    if (name.starts_with(kMaps)) return game::Resource("maps") / file(kMaps.size());
+    if (name.starts_with(kBeside)) return app::ExeDir() / file(kBeside.size());
+    return Folder() + file(0);
 }
 
 // without the PC version's files the glasses have the console's two modes alone
@@ -895,7 +907,7 @@ bool game::HasXrayFile(const char* name) {
 // A8R8G8B8 texels row by row, uncompressed (tools/dossier), whose levels are made here
 game::XrayPicture game::ReadXrayPicture(const char* name) {
     constexpr uint32_t kDxt = 0x31505258, kPlain = 0x32505258;
-    std::ifstream in(Folder() + std::wstring(name, name + std::strlen(name)) + L".xrp", std::ios::binary);
+    std::ifstream in(PictureFile(name), std::ios::binary);
     uint32_t head[4] = {};
     in.read(reinterpret_cast<char*>(head), sizeof head);
     if (!in || (head[0] != kDxt && head[0] != kPlain) || head[3] > 0x100000) return {};
@@ -916,7 +928,7 @@ game::XrayPicture game::ReadXrayPicture(const char* name) {
 
 std::vector<uint32_t> game::ReadXrayPixels(const char* name, uint32_t& width, uint32_t& height) {
     constexpr uint32_t kPlain = 0x32505258;
-    std::ifstream in(Folder() + std::wstring(name, name + std::strlen(name)) + L".xrp", std::ios::binary);
+    std::ifstream in(PictureFile(name), std::ios::binary);
     uint32_t head[4] = {};
     in.read(reinterpret_cast<char*>(head), sizeof head);
     if (!in || head[0] != kPlain || !head[1] || !head[2] || head[1] > 1024 || head[2] > 1024 || head[3] != head[1] * head[2] * 4)

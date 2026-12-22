@@ -2130,6 +2130,31 @@ X86_FUNC(sub_0006B610) {
     __imp__sub_0006B610(ctx, base);
 }
 
+// A computer player asks what its weapon allows, cdecl (its thinking, the character first). The pistols, by the number of
+// their record, get a second between bursts of a shot or two: not an automatic gun of ours that has borrowed one.
+const Gun* ComputerGun(uint32_t thinking) {
+    uint32_t object = R32(thinking), character = object ? R32(object + kPlayerCharacter) : 0;
+    int gun = character && R32(kMultiplayer) ? game::PcGunAt(G<uint8_t>(character + kWeaponInHand)) : -1;
+    return gun >= 0 && g_guns[gun].traits.burst == kUntilReleased ? &g_guns[gun] : nullptr;
+}
+
+// the frames until its next shot
+X86_EXTERN_FUNC(__imp__sub_00066E90);
+X86_FUNC(sub_00066E90) {
+    const Gun* gun = ComputerGun(R32(ctx.esp + 4));
+    __imp__sub_00066E90(ctx, base);
+    if (gun && gun->traits.pause) ctx.eax = gun->traits.pause;
+}
+
+// and how many shots its burst has
+X86_EXTERN_FUNC(__imp__sub_00066F10);
+X86_FUNC(sub_00066F10) {
+    constexpr uint32_t kBurst = 3;  // the SG552's, which most of them borrow
+    const Gun* gun = ComputerGun(R32(ctx.esp + 4));
+    __imp__sub_00066F10(ctx, base);
+    if (gun) ctx.eax = std::max(ctx.eax & 0xFFFF, kBurst);
+}
+
 // a player gets a weapon, cdecl (its own, weapon, rounds): the first FAMAS or RetroWars gun of a match comes with
 // two magazines to spare, or as many rounds as its kind allows
 X86_EXTERN_FUNC(__imp__sub_000BA5E0);

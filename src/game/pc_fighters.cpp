@@ -62,7 +62,7 @@ constexpr Fighter kFighters[] = {
     {"Yakuza Coat", "Yakuza in a black trench coat.", "", "ms_yakuza_coat", "ms_yakuza_coat_round", 0x08, FighterLook::Mission, 2},
     {"Yakuza Red Coat", "Yakuza in a red trench coat.", "", "ms_yakuza_red_coat", "ms_yakuza_red_coat_round", 0x08, FighterLook::Mission, 3},
     {"Kiko Suit", "Kiko in her grey suit.", "", "ms_kiko_suit", "ms_kiko_suit_round", 0x03, FighterLook::Mission, 4},
-    {"AoF Bond", "Bond from Agent Under Fire.", "", "ms_aof_bond", "ms_aof_bond_round", 0x0C, FighterLook::Mission, 5},
+    {"AUF Bond", "Bond from Agent Under Fire.", "", "ms_aof_bond", "ms_aof_bond_round", 0x0C, FighterLook::Mission, 5},
 };
 constexpr uint32_t kCount = uint32_t(std::size(kFighters));
 constexpr uint32_t kLast = kFirst + kCount - 1;

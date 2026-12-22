@@ -139,6 +139,11 @@ X86_FUNC(sub_000211F0) {
     if (game::AimMelee(ctx)) return kernel::Return(ctx, 0, 0);
     kernel::W32(ctx.esp + 0x10, game::KnifeStrikeRecord(record));
     game::LanRound shot{R32(ctx.esp + 8), record, R32(ctx.esp + 0x14), R32(ctx.esp + 0x18), R32(ctx.esp + 0x1C)};
+    // a computer player's rounds are made without a sound, which its own code plays after them (0x67BBF): told with the
+    // first of a shot, for the other copies to have it
+    constexpr uint32_t kOfComputer = 0x67B19, kShotSound = 0x60, kNoShot = 0x5EF;
+    if (R32(ctx.esp) == kOfComputer && !uint16_t(ctx.ebx) && record)
+        if (uint32_t sound = R32(record + kShotSound) & 0xFFFF; sound && sound != kNoShot) shot.sound = sound;
     if (!game::LanMayShoot(shot.shooter)) return kernel::Return(ctx, 0, 0);
     if (game::KnifeStrikeRecord(record) != record) game::KnifeStrikeMade(shot.shooter);
     __imp__sub_000211F0(ctx, base);

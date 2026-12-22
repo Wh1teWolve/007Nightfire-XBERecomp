@@ -2,6 +2,17 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.7.6
+
+A hotfix for the guns' sounds in online matches, and for RetroWars content.
+
+### Fixed
+- **Silent guns online**: the shots of other players and bots with RetroWars weapons or the PC version's were not heard, and neither were bots' shots with any weapon on the copies of those who joined. Everyone in the match needs this version for all of it.
+- **Bots fired some automatic RetroWars weapons far too slowly**, the M249 and M4A1 about once a second. They fire in bursts now, as with the others.
+- **WEAPON MODELS was missing from the settings**, though RetroWars was installed. It shows seven of the game's weapons with RetroWars' models (`retro_looks` in `settings.toml`).
+- **RetroWars maps and your own maps showed Phoenix Base's picture** in the map menu. Each has its own again, with nothing to make anew.
+- **AUF Bond**: the skin of Bond from Agent Under Fire was named AoF Bond.
+
 ## 1.7.5
 
 A hotfix: RetroWars can be added on Linux too.
