@@ -97,8 +97,8 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 | ![A trail of footprints in the snow](docs/screenshots/snow-footprints.jpg) | ![Guards outside the castle as it snows](docs/screenshots/snow.jpg) |
 | **The castle's marble floor** | **Gold PPK, gold P99 and Golden Gun** |
 | ![A painting mirrored in a marble floor](docs/screenshots/castle-marble.jpg) | ![The three golden guns in the Casino](docs/screenshots/gold-guns.jpg) |
-| **Volumetric smoke** | |
-| ![A smoke grenade's cloud hiding a player across a hall](docs/screenshots/volumetric-smoke.jpg) | |
+| **Volumetric smoke** | **Headlight beams in Alpine Escape** |
+| ![A smoke grenade's cloud hiding a player across a hall](docs/screenshots/volumetric-smoke.jpg) | ![Snowmobile headlights throwing beams over the snow at night](docs/screenshots/headlights.jpg) |
 
 ### Ammo counter
 The rounds of each weapon drawn sharp, in the original's colours or in one pale gold, and a slimmer bar for the laser and the Phoenix Samurai. Missions and matches have a setting each, and the original stays a choice. The air and ledge-grip meter is drawn sharp in the goggles battery's look.
@@ -160,7 +160,7 @@ Both are yours to set up, along with the health bars and name colours, under HUD
 | ![Guards seen through the x-ray glasses](docs/screenshots/x-ray.jpg) | ![The Custom Weapons page](docs/screenshots/custom-weapons.jpg) |
 
 ## Installation
-1. Download [007Nightfire-XBERecomp.zip](https://github.com/Wh1teWolve/007Nightfire-XBERecomp/releases/latest/download/007Nightfire-XBERecomp.zip) and extract all of it to a folder of its own. Nothing needs to be installed.
+1. Download [007Nightfire-XBERecomp.zip](https://github.com/FranciscoMurias/007Nightfire-XBERecomp/releases/latest/download/007Nightfire-XBERecomp.zip) and extract all of it to a folder of its own. Nothing needs to be installed.
 2. Run `nightfire.exe`. The program is not signed, so Windows may ask before it starts it: choose More info, then Run anyway.
 3. The first start asks where your Xbox version is, as a disc image or a folder with its files, whether you have the PC version too, and what to make from them. The USA and Europe releases are supported. You can also place the Xbox files in the `assets` folder yourself.
 4. It then compiles the game's code for your PC and makes what you ticked. That only happens once. With everything ticked that is 40 minutes on a fast PC and a few hours on a slow one, mostly for the PC maps and the HD textures: Play Now leaves the rest for the next start.
@@ -178,7 +178,7 @@ What can be ticked, all of it made on your PC out of your own games:
 When it is done you can let it delete the compiler files, about 300 MB, which are not needed to play. `setup.bat` asks again, for what you left out or if something went wrong. `logs\setup.log` says what did.
 
 - Updates install themselves from 1.6 on: when a newer version is out, the game offers **Update now**, **Later** or **Skip this version** as it starts (mouse, keyboard or controller), and **See what's new** opens the release's page. Update now downloads the release from GitHub, checks it against the size and SHA-256 the release lists, puts it in place of the old files and starts the game again, which then compiles its code and makes what the new version changed in the setup's extras. Your saves, settings, achievements, custom maps and music, fonts, piano.txt and what the setup made stay as they are. If anything goes wrong, the old files are put back. From 1.5 or earlier, extract the new zip over the old folder once.
-- All versions are on the [Releases page](https://github.com/Wh1teWolve/007Nightfire-XBERecomp/releases). The original port has [releases of its own](https://github.com/TGP482/007Nightfire-XBERecomp/releases), without this fork's features.
+- All versions are on the [Releases page](https://github.com/FranciscoMurias/007Nightfire-XBERecomp/releases). The original port has [releases of its own](https://github.com/TGP482/007Nightfire-XBERecomp/releases), without this fork's features.
 - Game Settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with <kbd>F10</kbd> by default. Type in its search bar to find a setting on any of its pages.
 
 ![The options in the pause menu](docs/screenshots/options.jpg)
@@ -205,10 +205,8 @@ The file is checked, then unpacked without installing RetroWars. It gives you:
 | AUG on Blue Storm | AK-47 on Cadoro |
 |---|---|
 | ![The AUG among the white villas of Blue Storm, a Nightfire bot ahead](docs/screenshots/retrowars-aug.jpg) | ![The AK-47 in Cadoro's walled desert town, a RetroWars bot ahead](docs/screenshots/retrowars-ak47.jpg) |
-| **TAR-21 on Harbor Elia** | **Dragunov on Red Clover** |
-| ![The TAR-21 in a storeroom at Harbor Elia, a Nightfire bot ahead](docs/screenshots/retrowars-tar21.jpg) | ![The Dragunov by the arches of Red Clover at dusk, a RetroWars bot ahead](docs/screenshots/retrowars-dragunov.jpg) |
-| **RPG-7 on Beringia** | |
-| ![The RPG-7 in a corridor of a freighter on Beringia, a RetroWars bot far ahead](docs/screenshots/retrowars-rpg7.jpg) | |
+| **TAR-21 on Harbor Elia** | **RPG-7 on Beringia** |
+| ![The TAR-21 in a storeroom at Harbor Elia, a Nightfire bot ahead](docs/screenshots/retrowars-tar21.jpg) | ![The RPG-7 in a corridor of a freighter on Beringia, a RetroWars bot far ahead](docs/screenshots/retrowars-rpg7.jpg) |
 
 LAN and online matches can use it too: the host picks it in the **Extra content** row, and every PC in the match needs all of it, made by the same version of the game. Without the file the game runs as normal.
 
@@ -236,7 +234,7 @@ LAN and online matches can use it too: the host picks it in the **Extra content*
 ### 1. Clone the Repository
 Clone this repository using [Git](https://git-scm.com/).
 ```
-git clone https://github.com/Wh1teWolve/007Nightfire-XBERecomp.git
+git clone https://github.com/FranciscoMurias/007Nightfire-XBERecomp.git
 ```
 
 ### 2. Add the Required Game Files
