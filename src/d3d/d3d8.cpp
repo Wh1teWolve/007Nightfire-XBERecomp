@@ -29,6 +29,7 @@
 #include "d3d/shader_store.h"
 #include "d3d/simple_dirty.h"
 #include "d3d/visibility.h"
+#include "d3d/wall_light.h"
 #include "d3d/wide_box.h"
 #include "gpu/backend.h"
 #include "gpu/shaders.h"
@@ -1307,6 +1308,7 @@ HLE_STDCALL(D3DDevice_DrawVertices, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     Walk(Dev(kDevPush));  // a visibility test begun since the last draw counts this one
     SyncDeferred();
+    gpu::wall_light::Lay light(g_state);
     if (g_backend) g_backend->Draw(g_state, a[0], a[1], a[2], nullptr);
     return 0;
 }
@@ -1316,6 +1318,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
     Walk(Dev(kDevPush));
     SyncDeferred();
     const uint8_t* indices = a[2] ? static_cast<const uint8_t*>(HostPtr(a[2])) : nullptr;
+    gpu::wall_light::Lay light(g_state);
     if (g_backend) g_backend->Draw(g_state, a[0], 0, a[1], indices);
     return 0;
 }

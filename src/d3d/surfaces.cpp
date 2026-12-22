@@ -1,6 +1,7 @@
 #include "d3d/surfaces.h"
 
 #include <atomic>
+#include <cstring>
 #include <unordered_map>
 #include <utility>
 
@@ -16,6 +17,9 @@ namespace {
 
 constexpr uint32_t kSmallest = 16;
 constexpr uint32_t kLargest = 1024;
+// tools/retrowars/retro_maps.py makes these pictures; the mark is their first block
+constexpr uint32_t kTiledWidth = 2048, kTiledHeight = 1024;
+constexpr char kTiledMark[] = "RWGROUND";
 
 // by the texture pack's name of the texture; tools/surfaces/make_list.py makes the list
 const std::unordered_map<uint64_t, Kind> kListed = {
@@ -41,10 +45,12 @@ struct Added {
     Kind kind;
     std::atomic<uint64_t> key{0};
 } g_added[] = {{Kind::Gold}, {Kind::Gold}, {Kind::Steel}, {Kind::SteelHeldFamas}, {Kind::SteelSight}, {Kind::SteelPcP99}, {Kind::LensP90},
-                 {Kind::Glow}};
+                 {Kind::Glow},  {Kind::LensAiAw}, {Kind::LensAw50f}, {Kind::LensDragunov},
+                 {Kind::LensAug}, {Kind::LensL85a1}, {Kind::LensTar21}, {Kind::LensRpg7}};
 
 Kind Look(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette, uint8_t& bound) {
     auto fits = [](uint32_t side) { return side >= kSmallest && side <= kLargest; };
+    if (d.width == kTiledWidth && d.height == kTiledHeight && !d.cube && !std::memcmp(guest, kTiledMark, 8)) return Kind::TiledGround;
     if (d.cube || d.depth > 1 || d.linear || Format(d.format).depth || !fits(d.width) || !fits(d.height)) {
         return Kind::None;
     }

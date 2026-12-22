@@ -364,6 +364,7 @@ private:
         Onto onto = Onto::Replace;
         D3D12_CPU_DESCRIPTOR_HANDLE rtv;
         ID3D12Resource* depth = nullptr;
+        ID3D12Resource* flat = nullptr;  // read in place of depth
         ID3D12Resource* src = nullptr;
         DXGI_FORMAT src_format = kAoFormat;
         ID3D12Resource* scene = nullptr;
@@ -391,7 +392,8 @@ private:
     void DrawParticles(Target& rt, Target& ds, const AoFrame& f);
     void KeepBeneath();
     bool KeepBeneath(Target& rt, Target& ds, const AoFrame& f, const char* entry);  // what entry draws, in beneath_
-    bool EnsureBeneath(uint32_t w, uint32_t h);
+    struct Kept;
+    bool Ensure(Kept& k, DXGI_FORMAT format, uint32_t w, uint32_t h);
     bool DrawAoPass(const AoFrame& f, const AoPass& pass);
     ID3D12PipelineState* EnsureAoPipeline(const AoPass& pass, bool ms);
     void CreateAoViews(uint32_t slot, const AoPass& pass, bool ms);
@@ -709,15 +711,19 @@ private:
     uint32_t smaa_h_ = 0;
     DXGI_FORMAT smaa_fmt_ = DXGI_FORMAT_UNKNOWN;
     // ambient occlusion: the raw pass and its first blur, each with view z beside it, and their views
-    ComPtr<ID3D12Resource> beneath_;  // the scene and its depth before the view's first water
-    D3D12_RESOURCE_STATES beneath_state_{};
-    uint32_t beneath_rtv_ = 0;
-    bool beneath_view_ = false;
+    struct Kept {  // a single sample target of a pass that later ones read
+        ComPtr<ID3D12Resource> res;
+        D3D12_RESOURCE_STATES state{};
+        uint32_t rtv = 0;
+        bool view = false;
+        uint32_t w = 0;
+        uint32_t h = 0;
+    };
+    Kept flat_;     // the multisampled depth, flattened
+    Kept beneath_;  // the scene and its depth before the view's first water
     bool beneath_kept_ = false;
     surfaces::Seen seen_surfaces_;
     gold::Guns gold_;
-    uint32_t beneath_w_ = 0;
-    uint32_t beneath_h_ = 0;
     ComPtr<ID3D12Resource> ao_[2];
     D3D12_RESOURCE_STATES ao_state_[2] = {};
     uint32_t ao_rtv_[2] = {};
@@ -2293,7 +2299,7 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const 
     bool motion = sh.output == SceneOutput::Motion;
     bool same = !ext_ && !motion && last_vsc_gpu_ && !std::memcmp(last_vsc_.data(), s.vsc.data(), sizeof(s.vsc));
     uint8_t* vsc = same ? nullptr : UploadVertexConstants(s, sh);
-    FillSurfaceConstants(s, size, c);
+    FillSurfaceConstants(s, stages, size, c);
     // points: host pixels per console pixel, also keeps them off the far edge pull out of screen passes
     if (k.topo == uint32_t(Topology::Points)) c.surf[3] = TargetScale();
     if (sh.sky) c.surf[3] = sky::Seconds();
@@ -2579,7 +2585,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     if ((sh.metal || sh.glass || sh.lens) && !BindRoom(s, stages)) return;
     sh.sky = bound_rt_ ? sky::Part(s, a, stages.surface) : 0;
     sh.lights = bound_rt_ ? lights::Lit(s, a, bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_) : 0;
-    if (sh.metal || sh.lens || sh.sky || sh.lights) {
+    if (sh.metal || sh.lens || sh.sky || sh.lights || sh.paint == paint::kWallLight) {
         sh.vkey = VertexKey(s, a, sh);
         EnsureVertexShader(s, a, sh);
     }
@@ -3091,10 +3097,10 @@ static void SetOnto(D3D12_GRAPHICS_PIPELINE_STATE_DESC& d, Onto onto) {
 
 // the pass's pipeline, kept in blit_psos_; ms: the depth it reads is multisampled
 ID3D12PipelineState* D3D12Backend::EnsureAoPipeline(const AoPass& pass, bool ms) {
-    uint64_t seed = uint64_t(pass.out) | uint64_t(ms) << 32 | uint64_t(pass.samples) << 40;
+    uint64_t seed = uint64_t(pass.out) | uint64_t(ms) << 32 | uint64_t(pass.flat != nullptr) << 33 | uint64_t(pass.samples) << 40;
     auto& pso = blit_psos_[Hash(pass.entry, std::strlen(pass.entry), seed)];
     if (pso) return pso.Get();
-    const std::string& text = AoHlsl(ms);
+    const std::string& text = pass.flat ? FlatAoHlsl() : AoHlsl(ms);
     uint64_t h;
     ID3DBlob* vs = Compile(text, pass.vs, "vs_5_0", h);
     ID3DBlob* ps = Compile(text, pass.entry, "ps_5_0", h);
@@ -3106,12 +3112,12 @@ ID3D12PipelineState* D3D12Backend::EnsureAoPipeline(const AoPass& pass, bool ms)
 }
 
 void D3D12Backend::CreateAoViews(uint32_t slot, const AoPass& pass, bool ms) {
-    ID3D12Resource* reads[4] = {pass.depth, pass.src, pass.depth, pass.scene};
+    ID3D12Resource* reads[4] = {pass.flat ? pass.flat : pass.depth, pass.src, pass.depth, pass.scene};
     for (int i = 0; i < 4; i++) {
         ID3D12Resource* r = reads[i];
         bool scene = i == 3;
         D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
-        sv.Format = !r ? kBgra : scene ? pass.scene_format : i == 1 ? pass.src_format : kAoViewFormats[i];
+        sv.Format = !r ? kBgra : r == pass.flat ? kFlatFormat : scene ? pass.scene_format : i == 1 ? pass.src_format : kAoViewFormats[i];
         sv.ViewDimension = r && ms && r == pass.depth ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
         sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         if (sv.ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D) sv.Texture2D.MipLevels = 1;
@@ -3192,11 +3198,19 @@ void D3D12Backend::DrawSurfaces(Target& rt, Target& ds, const AoFrame& f) {
     bound_rt_ = bound_ds_ = nullptr;
     Transition(scene, rt.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    if (beneath_kept_) Transition(beneath_.Get(), beneath_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    bool flat = f.depth_samples > 1 && Ensure(flat_, kFlatFormat, rt.w, rt.h);
+    if (flat) {
+        Transition(flat_.res.Get(), flat_.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        flat = DrawAoPass(f, {.entry = "flattened", .out = kFlatFormat, .rtv = Cpu(rtv_heap_.Get(), flat_.rtv, rtv_inc_),
+                              .depth = ds.res.Get()});
+        Transition(flat_.res.Get(), flat_.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    }
+    if (beneath_kept_) Transition(beneath_.res.Get(), beneath_.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     Transition(rt.res.Get(), rt.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
     AoPass surfaces{.entry = SurfaceEntry(f.kind), .out = rt.fmt, .samples = SampleCount(rt),
-                    .rtv = Cpu(rtv_heap_.Get(), rt.view, rtv_inc_), .depth = ds.res.Get(),
-                    .src = beneath_kept_ ? beneath_.Get() : nullptr, .src_format = kBeneathFormat, .scene = scene,
+                    .rtv = Cpu(rtv_heap_.Get(), rt.view, rtv_inc_), .depth = flat ? nullptr : ds.res.Get(),
+                    .flat = flat ? flat_.res.Get() : nullptr,
+                    .src = beneath_kept_ ? beneath_.res.Get() : nullptr, .src_format = kBeneathFormat, .scene = scene,
                     .scene_format = rt.fmt};
     DrawAoPass(f, surfaces);
     beneath_kept_ = false;
@@ -3225,27 +3239,26 @@ void D3D12Backend::DrawParticles(Target& rt, Target& ds, const AoFrame& f) {
 }
 
 // the target KeepBeneath draws, at the scene's size
-bool D3D12Backend::EnsureBeneath(uint32_t w, uint32_t h) {
-    if (beneath_ && beneath_w_ == w && beneath_h_ == h) return true;
-    if (!beneath_view_) {
+bool D3D12Backend::Ensure(Kept& k, DXGI_FORMAT format, uint32_t w, uint32_t h) {
+    if (k.res && k.w == w && k.h == h) return true;
+    if (!k.view) {
         if (free_rtv_.empty()) return false;
-        beneath_rtv_ = free_rtv_.back();
+        k.rtv = free_rtv_.back();
         free_rtv_.pop_back();
-        beneath_view_ = true;
+        k.view = true;
     }
-    if (beneath_) CurrentFrame().garbage.push_back(beneath_);
-    beneath_.Reset();
+    if (k.res) CurrentFrame().garbage.push_back(k.res);
+    k.res.Reset();
     D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
-    D3D12_RESOURCE_DESC td = Texture2DDesc(kBeneathFormat, w, h);
+    D3D12_RESOURCE_DESC td = Texture2DDesc(format, w, h);
     td.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-    beneath_state_ = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, beneath_state_, nullptr,
-                                             IID_PPV_ARGS(&beneath_)))) {
+    k.state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, k.state, nullptr, IID_PPV_ARGS(&k.res)))) {
         return false;
     }
-    dev_->CreateRenderTargetView(beneath_.Get(), nullptr, Cpu(rtv_heap_.Get(), beneath_rtv_, rtv_inc_));
-    beneath_w_ = w;
-    beneath_h_ = h;
+    dev_->CreateRenderTargetView(k.res.Get(), nullptr, Cpu(rtv_heap_.Get(), k.rtv, rtv_inc_));
+    k.w = w;
+    k.h = h;
     return true;
 }
 
@@ -3264,12 +3277,12 @@ void D3D12Backend::KeepBeneath() {
 
 bool D3D12Backend::KeepBeneath(Target& rt, Target& ds, const AoFrame& f, const char* entry) {
     ID3D12Resource* scene = Feedback(rt);
-    if (!scene || !EnsureBeneath(rt.w, rt.h)) return false;
+    if (!scene || !Ensure(beneath_, kBeneathFormat, rt.w, rt.h)) return false;
     bound_rt_ = bound_ds_ = nullptr;
     Transition(scene, rt.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    Transition(beneath_.Get(), beneath_state_, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    AoPass pass{.entry = entry, .out = kBeneathFormat, .rtv = Cpu(rtv_heap_.Get(), beneath_rtv_, rtv_inc_),
+    Transition(beneath_.res.Get(), beneath_.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    AoPass pass{.entry = entry, .out = kBeneathFormat, .rtv = Cpu(rtv_heap_.Get(), beneath_.rtv, rtv_inc_),
                 .depth = ds.res.Get(), .scene = scene, .scene_format = rt.fmt};
     return DrawAoPass(f, pass);
 }

@@ -5,6 +5,7 @@
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "game/custom_layout.h"
+#include "game/explosions.h"
 #include "game/gun_game.h"
 #include "game/round_modes.h"
 #include "game/kill_feed.h"
@@ -21,6 +22,7 @@
 #include "game/scoreboard.h"
 #include "game/spectate.h"
 #include "game/weapon_fixes.h"
+#include "game/aim_input.h"
 #include "game/vehicle_detonate.h"
 #include "game/weapon_wheel.h"
 #include "xdk/hle.h"
@@ -111,6 +113,7 @@ X86_FUNC(sub_000DE720) {
     game::RoundModeFrame(ctx);
     game::SpectateFrame(ctx);
     game::KnifeFrame(ctx);
+    game::SmokeFrame(ctx);
     game::MatchStatsFrame(ctx);
     game::KillFeedFrame(ctx);
     game::LanLobbyFrame(ctx);
@@ -151,6 +154,8 @@ X86_FUNC(sub_0006C9A0) {
     uint8_t bits = kernel::G<uint8_t>(ctx.esp + 12);
     __imp__sub_0006C9A0(ctx, base);
     game::HoldFire(ctx, uint16_t(player), value, bits);
+    constexpr uint32_t kAimAction = 0x13;
+    if (value == kAimAction && game::AimHeldBack(uint16_t(player))) ctx.eax &= 0xFFFF0000u;
     bool keyboard = value == kReloadAction && player == input::KeyboardPlayer();
     if (keyboard) {
         uint8_t keys = input::ActionKey();

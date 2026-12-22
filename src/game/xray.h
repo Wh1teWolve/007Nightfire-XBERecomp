@@ -11,6 +11,7 @@ gpu::VisionKind VisionOf(uint32_t view);  // how the renderer shows it through t
 
 // the character whose mesh draws, 0 after: from the draw of a character's mesh (0xE0960, stains.cpp)
 void SetDrawnCharacter(uint32_t object);
+uint32_t SetFirstPersonFighter(uint32_t object);  // returns the previous owner of the view model
 
 // the alpha test's reference to set for the one asked (0xE5650, blood.cpp): a see-through body's hair would fail the
 // game's
@@ -35,7 +36,7 @@ bool HasXrayFile(const char* name);  // there is an xray\<name>
 // the pixels of xray\<name>.xrp when it is A8R8G8B8 (an XRP2), rows from the top; empty when it is not there
 std::vector<uint32_t> ReadXrayPixels(const char* name, uint32_t& width, uint32_t& height);
 
-// each frame (debug.cpp): Numpad 9's presses, and the bodies swapped in or back
+// each frame (debug.cpp): the bodies swapped in or back, by the glasses or Numpad 9
 void XrayFrame();
 
 }  // namespace game

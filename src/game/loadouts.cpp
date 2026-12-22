@@ -98,6 +98,7 @@ struct Player {
     Clock::time_point hold_until{};
     Clock::time_point spawned{};
     bool open = false;
+    bool letting_go = false;  // closed by a button still held, which does nothing else until it is let go
     int highlight = 0;
     // the buttons and keys as they were last frame
     bool toggle = false, up = false, down = false, take = false, close = false;
@@ -189,7 +190,7 @@ wheel::Item ItemOf(X86Context& ctx, uint32_t weapon) {
     uint32_t text = kernel::CallGuest(ctx, kText, {R32(Record(weapon) + kRecordName), 0});
     ctx = before;
     if (text) item.name = ui::Utf8({&G<char>(text), strnlen(&G<char>(text), 40)});
-    item.pc_gun = game::PcGunAt(weapon);
+    item.pc_gun = game::GunPictureAt(weapon);
     item.silenced = R32(Record(weapon) + kRecordMode) == kSilenced;
     item.scoped = item.pc_gun < 0 && G<uint8_t>(Record(weapon) + kRecordBase) == kScopedSg552;
     if (item.scoped) item.name += " " + game::GameText("Scoped");
@@ -203,7 +204,10 @@ int PadOf(uint32_t p) {
     return game::Opt().players[port].pad;
 }
 
-bool Edge(bool now, bool& was) { return now && !std::exchange(was, now); }
+bool Edge(bool now, bool& was) {
+    bool before = std::exchange(was, now);  // on a key let go too, or it would only ever count once
+    return now && !before;
+}
 
 // a person's keys or buttons this frame: the list opened, moved through and taken from
 void TakeInput(X86Context& ctx, uint32_t p, Player& pl, float prompt) {
@@ -226,6 +230,11 @@ void TakeInput(X86Context& ctx, uint32_t p, Player& pl, float prompt) {
     for (size_t i = 0; i < digits.size(); i++)
         if (Edge(digits[i], pl.digits[i]) && i < g_match.size()) direct = int(i);
     uint32_t actions = kPlayer1Actions + p * kPlayerBlock;
+    auto hold_back = [&] {
+        for (uint32_t v = kFirstHeldBack; v < input::kActionValues; v++) G<float>(actions + v * 4) = 0.0f;
+    };
+    pl.letting_go = pl.letting_go && !pl.open && (take || close || toggle);
+    if (pl.letting_go) hold_back();
     if (!pl.open) {
         if (prompt <= 0) return;
         // the button opens the list while the line shows, not what it does otherwise (BACK's vision modes)
@@ -244,8 +253,10 @@ void TakeInput(X86Context& ctx, uint32_t p, Player& pl, float prompt) {
         }
         return;
     }
-    // while it is open the player moves and looks but does nothing else
-    for (uint32_t v = kFirstHeldBack; v < input::kActionValues; v++) G<float>(actions + v * 4) = 0.0f;
+    // while it is open the player moves and looks but does nothing else, and the list's keys do neither
+    hold_back();
+    if (keyboard) input::KeepKeys({VK_UP, VK_DOWN, VK_RETURN, VK_ESCAPE, '1', '2', '3', '4', '5'}, {"action", "loadout"});
+    pl.letting_go = true;
     int count = int(g_match.size());
     if (upped) pl.highlight = (pl.highlight + count - 1) % count;
     if (downed) pl.highlight = (pl.highlight + 1) % count;
@@ -311,6 +322,16 @@ game::LoadoutRules game::OwnLoadoutRules() { return {g_on, g_map_weapons, OwnLoa
 void game::SetMatchLoadoutRules(std::optional<LoadoutRules> rules) { g_given = std::move(rules); }
 bool game::MatchMapWeapons() { return g_given ? g_given->map_weapons : g_map_weapons; }
 
+std::vector<uint32_t> game::LoadoutConsoleWeapons() {
+    LoadoutRules rules = g_given.value_or(OwnLoadoutRules());
+    std::vector<uint32_t> weapons;
+    if (!rules.on || ModeSpawnWeapons()) return weapons;
+    for (const Loadout& l : rules.loadouts)
+        for (uint32_t w : {l.first, l.second})
+            if (w && w < kPcGun) weapons.push_back(w);
+    return weapons;
+}
+
 void game::PrepareLoadouts(const MatchWeapons& set) {
     LoadoutRules rules = g_given.value_or(OwnLoadoutRules());
     g_match.clear();
@@ -326,7 +347,7 @@ void game::PrepareLoadouts(const MatchWeapons& set) {
     std::vector<uint32_t> wanted;
     for (const Loadout& l : rules.loadouts) {
         for (uint32_t w : {l.first, l.second}) {
-            if (w >= kPcGun && w - kPcGun < kPcGuns && PcGunOffered(w - kPcGun) && !PcGunRecord(w - kPcGun)) wanted.push_back(w);
+            if (w >= kPcGun && w - kPcGun < kAllGuns && PcGunOffered(w - kPcGun) && !PcGunRecord(w - kPcGun)) wanted.push_back(w);
             else if (w && w < kPcGun) weapons.push_back(w);
         }
     }
@@ -337,7 +358,7 @@ void game::PrepareLoadouts(const MatchWeapons& set) {
     else if (knife && !KnifeInPlay()) LendKnife(weapons);
     auto record = [](uint32_t w) -> uint32_t {
         if (w < kPcGun) return w;
-        uint32_t lent = w - kPcGun < kPcGuns ? PcGunRecord(w - kPcGun) : 0;
+        uint32_t lent = w - kPcGun < kAllGuns ? PcGunRecord(w - kPcGun) : 0;
         return lent ? lent : 0x06;  // a gun this copy can't have: the P99
     };
     for (const Loadout& l : rules.loadouts) {

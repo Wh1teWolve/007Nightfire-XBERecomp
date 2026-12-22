@@ -27,6 +27,7 @@ struct PartV {
     nointerpolation float4 info : TEXCOORD1;  // kind, how far through its life, view distance, radius (metres)
     nointerpolation float4 col : TEXCOORD2;
     nointerpolation float3 base : TEXCOORD3;  // water's: its middle on the screen, pixels, and a pixel's size there
+    nointerpolation float4 cloud : TEXCOORD4;  // a smoke cloud's: seconds, its seed, how thick, steps through it
 };
 // its place on the screen times its distance, so a corner behind the eye stays where it is and the triangle is cut at
 // the eye; throwing out that one corner made a wedge of a column or mist puff beside the eye out to the screen's corner
@@ -46,6 +47,24 @@ PartV particle_vs(uint id : SV_VertexID) {
     float size = a.w - kind * 16, t = b.w;
     int shape = kind == 7 ? 3 : kind == 8 ? 4 : kind;
     float3 v = a.xyz;
+    if (kind == 12) {
+        // a smoke grenade's cloud: a ball of its size about its middle, stepped through in the pixel shader. From far
+        // off a square over the ball, nearer than it so nothing in front of it is left out; near, the whole view
+        float d = length(v);
+        if (d < size * 1.3 || v.z < size * 1.1) {
+            o.pos = float4(cn, 0.5, 1);
+        } else {
+            float s = (d - size) / d, rr = size * s * d / sqrt(d * d - size * size) * 1.08;
+            float3 at = v * s + float3(cn * rr, 0);
+            o.pos = float4(ToClip(at), 0.5 * at.z, at.z);
+        }
+        o.uv = cn;
+        o.info = float4(kind, t, v.z, size);
+        o.col = float4(b.rgb, 0);  // the world's up in the view
+        o.base = v;
+        o.cloud = m;
+        return o;
+    }
     if (v.z < 0.12) return o;
     float px = 2 * proj.y * v.z / vp.w;  // a pixel at its distance, metres
     float3 at;
@@ -150,12 +169,135 @@ float3 SnowLight(float3 from, float2 own) {
     }
     return max(sum / k, behind * 0.75);
 }
+// VOLUMETRIC SMOKE: a smoke grenade's cloud (game/smoke_volume.cpp, kind 12). A few round lobes about its foot, worn
+// away by rolling noise that drifts up, stepped through from the eye (or where the ray meets the ball) to whatever is
+// behind; lit from above through itself and by the light of the scene round it, so it is as dark as the place it is in
+// rolling noise from a few waves bent by others: no table, no hash, a handful of sines a sample (the value noise it
+// replaced took ten times the GPU's time; inside a cloud at 1080p on a laptop's own graphics, 24 ms a frame)
+float SmokeNoise(float3 p) {
+    float a = sin(p.x * 1.31 + sin(p.y * 1.73 + p.z * 0.91));
+    float b = sin(p.z * 1.53 + sin(p.x * 1.17 - p.y * 0.83));
+    float c = sin(p.y * 1.27 + sin(p.z * 1.41 + p.x * 0.77));
+    return 0.5 + (a + b + c) * (1.0 / 6.0);
+}
+static const int kSmokeLobes = 8;
+// l in the cloud's own frame, its radius 1, up y; its foot (the floor) at y = -0.85. A column of soft balls standing on
+// the floor, a mound about as wide and high as the room the game's own puffs fill about the can (a cube of a falloff each: no exp)
+float SmokeShape(float3 l, float3 lobes[kSmokeLobes], float top) {
+    float s = 0;
+    for (int i = 0; i < kSmokeLobes; i++) {
+        float3 e = l - lobes[i];
+        float w = saturate(1 - dot(e, e) * 3.6);
+        s += w * w * w;
+    }
+    // top: how high it has risen so far, the column climbing from the floor as the can puffs
+    return s * saturate((1 - dot(l, l)) * 3) * saturate((l.y + 0.88) * 8) * saturate((top - l.y) * 3);
+}
+// how thick the smoke is at l, and in n its noise there (for its light: the folds of a billow darker)
+float SmokeDensity(float3 l, float3 world, float secs, float seed, float3 lobes[kSmokeLobes], float top, bool fine, out float n) {
+    n = 0.5;
+    float s = SmokeShape(l, lobes, top);
+    if (s < 0.02) return 0;
+    float3 q = world * 0.9 + float3(0.13 * secs, -0.35 * secs, 0.07 * secs) + seed * 17;  // secs: the cloud's age, small
+    // two sizes of billow on every setting, the second bent by the first; a third, finer, on HIGH
+    float big = SmokeNoise(q);
+    n = big * 0.55 + SmokeNoise(q * 2.6 + big * 1.7 + 5.1) * 0.45;
+    if (fine) n = n * 0.75 + SmokeNoise(q * 6.1 + n * 2.3 + 9.7) * 0.25;
+    // the noise wears the edges into billows and tufts and leaves the middle whole
+    return saturate(s * 2.2 - 0.25 + (n - 0.5) * 2.4);
+}
+float3 SmokeLight(float3 mid, float radius) {
+    float3 sum = 0;
+    float k = 0;
+    for (int i = 0; i < 8; i++) {
+        float a = i * 0.7854;
+        float3 at = mid + float3(cos(a), sin(a), 0) * radius * 1.4;
+        if (at.z < 0.2) continue;
+        float2 px = ToPixel(at);
+        if (any(px < vp.xy) || any(px >= vp.xy + vp.zw)) continue;
+        sum += SceneAt(px);
+        k += 1;
+    }
+    // from inside it, or with its round off the view: the scene about the view's middle instead
+    if (k < 4) {
+        for (int j = 0; j < 8; j++) {
+            float a = j * 0.7854;
+            sum += SceneAt(vp.xy + vp.zw * (0.5 + 0.3 * float2(cos(a), sin(a))));
+            k += 1;
+        }
+    }
+    float3 round = sum / k;
+    float l = dot(round, float3(0.3, 0.59, 0.11));
+    // grey, as light as what is round it, a little of its tint; never black, never a lamp
+    // and darker than it, as the game's own smoke is
+    return clamp(lerp(l.xxx, round, 0.25) * 1.0 + 0.04, 0.08, 0.6);
+}
+float4 SmokeCloud(PartV o, float zs) {
+    float3 mid = o.base, up = normalize(o.col.xyz);
+    float radius = o.info.w, secs = o.cloud.x, seed = o.cloud.y, thick = o.cloud.z;
+    int steps = int(o.cloud.w);
+    float2 ndc = (o.pos.xy - vp.xy) / vp.zw * float2(2, -2) + float2(-1, 1);
+    float3 dir = float3((ndc - proj.zw) * proj.xy, 1);  // a step of 1 along it is a metre deeper
+    float a = dot(dir, dir), b = dot(dir, mid), c = dot(mid, mid) - radius * radius, disc = b * b - a * c;
+    if (disc <= 0) discard;
+    float sq = sqrt(disc), t0 = max((b - sq) / a, 0.05), t1 = min((b + sq) / a, zs);
+    if (t1 <= t0) discard;
+    float3 side = cross(up, float3(0, 0, 1));
+    side = length(side) > 1e-3 ? normalize(side) : float3(1, 0, 0);
+    float3 ahead = cross(side, up);
+    float3 lobes[kSmokeLobes];
+    for (int i = 0; i < kSmokeLobes; i++) {
+        float h = seed * 13.7 + i * 3.17;
+        // one in the middle, the rest round it a golden angle apart (no gaps), at heights from the floor to some 4 m
+        float ang = i * 2.39996 + frac(sin(h) * 4375.85) * 0.8, rr = i == 0 ? 0 : 0.22 + frac(sin(h * 1.7) * 2317.31) * 0.25;
+        float y = -0.72 + frac(i * 0.618 + seed) * 0.72 + (frac(sin(h * 2.3) * 913.7) - 0.5) * 0.12;
+        rr *= 1 + 0.5 * saturate(-0.4 - y) + 0.4 * saturate(y - 0.3);
+        lobes[i] = float3(cos(ang) * rr, y, sin(ang) * rr);
+    }
+    float3 lit = SmokeLight(mid, radius);  // the scene is only the pixel shader's
+    // as many steps as its whole width takes for the part of it this ray crosses, so a ray grazing it or stopped by a
+    // wall in it takes fewer
+    float across = (t1 - t0) * sqrt(a);
+    steps = clamp(int(ceil(across / (2 * radius) * steps)), 3, steps);
+    float dt = (t1 - t0) / steps, metres = dt * sqrt(a);
+    float t = t0 + dt * frac(52.9829189 * frac(dot(o.pos.xy, float2(0.06711056, 0.00583715))));
+    float through = 1;
+    float3 sum = 0;
+    float3 lup = float3(0, 0.22, 0);
+    const bool fine = o.cloud.w > 14;  // HIGH
+    // billowing up from the can to its full height over its first 4 seconds
+    float rise = saturate(secs / 4);
+    float top = -0.3 + 1.3 * rise * (2 - rise);
+    [loop] for (int k = 0; k < steps; k++, t += dt) {
+        float3 p = dir * t, e = (p - mid) / radius;
+        float3 l = float3(dot(e, side), dot(e, up), dot(e, ahead));
+        float3 world = l * radius;
+        float n;
+        // thin within some 3 m of the eye, as the game's own puffs are where the camera stands in them: from inside it
+        // one sees out about as far as through the game's own
+        float rho = SmokeDensity(l, world, secs, seed, lobes, top, fine, n) * thick * saturate((t * sqrt(a) - 0.5) * 0.35);
+        if (rho <= 0.001) continue;
+        // how much lies above, toward the sky, by its shape alone (the noise there cost as much again): the top is
+        // lit, the inside and underside darker
+        float above = SmokeShape(l + lup, lobes, top);
+        float light = (0.38 + 0.72 * exp(-above * thick * radius * 0.7) + 0.12 * saturate(l.y + 0.3)) * (0.6 + 0.8 * n);
+        float take = 1 - exp(-rho * 4.0 * metres);  // as much of what is behind hidden as by the game's own
+        sum += through * take * lit * light;
+        through *= 1 - take;
+        if (through < 0.02) break;
+    }
+    float fade = 1 - fog.z * saturate(fog.x * o.info.z + fog.y);
+    float cover = (1 - through) * fade;
+    if (cover <= 0.002) discard;
+    return float4(sum * fade, cover);
+}
 float4 particles(PartV o) : SV_Target {
     float2 duv_x = ddx(o.uv), duv_y = ddy(o.uv);  // before any discard
     int kind = int(o.info.x + 0.5);
     float t = o.info.y, z = o.info.z;
     float zs = View(o.pos.xy).z;
     if (zs <= 0) zs = 1e6;
+    if (kind == 12) return SmokeCloud(o, zs);
     bool snow = kind == 7 || kind == 8;
     if (snow) kind -= 4;
     bool soft = kind == 1 || kind == 2 || kind == 4 || kind == 11;

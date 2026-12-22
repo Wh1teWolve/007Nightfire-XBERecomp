@@ -356,6 +356,14 @@ void HostPicks(X86Context& ctx) {
 
 }  // namespace
 
+bool game::LobbyOffers() {
+    if (!lan::On()) return LocalLobbyOffers();
+    if (g_told || !InLobby()) return false;
+    std::vector<lan::Player> listed = Listed();
+    int row = IndexOf(listed, g_pick.key);
+    return row >= 0 && !Acts(listed[row]).empty();
+}
+
 bool game::LanLobbyHolds(uint32_t port, uint32_t action) {
     if (g_reading || !lan::On() || g_told || chat::Typing() || !InLobby()) return false;
     if ((port & 0xFFFF) != G<uint16_t>(kRecords + g_player * kRecordSize + kRecordPort)) return false;  // another player's

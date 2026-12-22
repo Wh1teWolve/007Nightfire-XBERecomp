@@ -389,6 +389,14 @@ bool game::LocalLobbyHolds(uint32_t port, uint32_t action) {
     return (action >= kUp && action <= kRight) || action == kAccept || action == kStart || action == kX;
 }
 
+bool game::LocalLobbyOffers() {
+    int lead = Lead();
+    if (g_told || !InLobby() || lead < 0 || lead >= kPlaces) return false;
+    std::vector<Entry> listed = Listed();
+    int row = IndexOf(listed, g_pads[size_t(lead)].key);
+    return row >= 0 && !Acts(listed[size_t(row)], lead).empty();
+}
+
 uint32_t game::LocalLobbyPort(uint32_t port) {
     if (g_reading || (port & 0xFFFF) != kAnyPort || !InLobby() || Lead() >= kPlaces) return port;
     return (port & 0xFFFF0000) | uint32_t(Lead());

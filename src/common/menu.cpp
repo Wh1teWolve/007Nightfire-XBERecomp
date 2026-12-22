@@ -473,6 +473,18 @@ std::string StepPercent(uint32_t& volume, int step) {
     return std::to_string(volume) + "%";
 }
 
+// a match's music by itself: the same as the game's music volume until it is set
+std::string StepMatchMusicVolume(Settings&, int step) {
+    uint32_t& own = game::Opt().match_music_volume;
+    size_t count = 0;
+    const game::GameOption* options = game::GameOptions(&count);
+    const game::GameOption* music = std::find_if(options, options + count, [](const game::GameOption& o) { return std::string_view(o.label) == "MUSIC VOLUME"; });
+    uint32_t shown = own <= uint32_t(kVolumeMax) || music == options + count ? own : kernel::G<uint32_t>(music->address);
+    std::string text = StepPercent(shown, step);
+    if (step) own = shown;
+    return text;
+}
+
 std::string StepVoiceVolume(Settings&, int step) { return StepPercent(game::Opt().voice_volume, step); }
 
 std::string StepAudioOutput(Settings& s, int step) {
@@ -806,6 +818,19 @@ std::string StepCharacterModels(Settings&, int step) {
     return pc ? "PC" : "XBOX";
 }
 
+std::string StepWeaponModels(Settings&, int step) {
+    bool& retro = game::Opt().retro_looks;
+    if (step) retro = !retro;
+    return retro ? "RETROWARS" : "NIGHTFIRE";
+}
+
+// someone imported them (tools/retrowars)
+bool WeaponModelsHere() {
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    return std::filesystem::exists(std::filesystem::path(path).parent_path() / L"xray" / L"rw_deagle.pcg");
+}
+
 std::string StepPistolModel(Settings&, int step) {
     bool& pc = game::Opt().pc_pistol;
     if (step) pc = !pc;
@@ -945,6 +970,7 @@ enum RowId {
     kDumpFormatRow,
     kLanguageRow,
     kVoiceVolumeRow,
+    kMatchMusicVolumeRow,
     kMouseStaticAimRow,
     kPadStaticAimRow,
     kRendererRow,
@@ -962,6 +988,7 @@ enum RowId {
     kCharacterModelsRow,
     kMissionPistolRow,
     kPistolModelRow,
+    kWeaponModelsRow,
     kLaserBlindsRow,
     kDamageMarkerRow,
     kTextChatRow,
@@ -974,11 +1001,13 @@ enum RowId {
     kModernNoticesRow,
     kVehicleHudRow,
     kWeaponAutoSwitchRow,
+    kWeaponSwayRow,
     kSurfaceQualityRow,
     kDynamicLightingRow,
     kExplosionsRow,
     kSpatialSoundRow,
     kExplosionShakeRow,
+    kVolumetricSmokeRow,
 };
 
 // in RowId order
@@ -1051,6 +1080,7 @@ constexpr StepFn kSteps[] = {
     StepDumpFormat,
     StepLanguage,
     StepVoiceVolume,
+    StepMatchMusicVolume,
     StepToggle<&game::Options::mouse_static_aim>,
     StepToggle<&game::Options::pad_static_aim>,
     StepRenderer,
@@ -1068,6 +1098,7 @@ constexpr StepFn kSteps[] = {
     StepCharacterModels,
     StepMissionPistol,
     StepPistolModel,
+    StepWeaponModels,
     StepToggle<&game::Options::laser_blinds>,
     StepToggle<&game::Options::damage_marker>,
     StepTextChat,
@@ -1080,11 +1111,13 @@ constexpr StepFn kSteps[] = {
     StepGroup<game::kModernNotices>,
     StepGroup<game::kVehicleHud>,
     StepToggle<&game::Options::weapon_auto_switch>,
+    StepToggle<&game::Options::weapon_sway>,
     StepSurfaceQuality,
     StepToggle<&game::Options::dynamic_lighting>,
     StepToggle<&game::Options::explosions>,
     StepToggle<&game::Options::spatial_sound>,
     StepToggle<&game::Options::explosion_shake>,
+    StepToggle<&game::Options::volumetric_smoke>,
 };
 
 bool Held(int id) { return id == kMonitorRow || id == kDisplayModeRow || id == kResolutionRow; }
@@ -1171,6 +1204,7 @@ constexpr Row kSettingsRows[] = {
     {Kind::Value, kImpactSizeRow, "IMPACT SIZE"},
     {Kind::Value, kExplosionsRow, "IMPROVED EXPLOSIONS"},
     {Kind::Value, kExplosionShakeRow, "EXPLOSION SHAKE"},
+    {Kind::Value, kVolumetricSmokeRow, "VOLUMETRIC SMOKE"},
     {Kind::Value, kBloodRow, "BLOOD"},
     {Kind::Value, kRagdollsRow, "RAGDOLLS"},
     {Kind::Value, kHitSoundRow, "HIT SOUND"},
@@ -1334,13 +1368,17 @@ const std::vector<Row>& SettingsRows() {
         std::vector<Row> out(std::begin(kSettingsRows), std::end(kSettingsRows));
         auto voice = std::find_if(out.begin(), out.end(), [](const Row& r) { return r.id == kVoiceVolumeRow; });
         InsertGameOptions(out, size_t(voice - out.begin()), game::OptionPlace::General);
+        auto music = std::find_if(out.begin(), out.end(), [](const Row& r) { return r.label == std::string_view("MUSIC VOLUME"); });
+        if (music != out.end()) out.insert(music + 1, {Kind::Value, kMatchMusicVolumeRow, "MATCH MUSIC VOLUME"});
         size_t general = IndexOfHeading(out, "GENERAL");
         // default.xbe's alone, as nobody walks in Driving.xbe
         if (game::ScoresMissions()) {
             constexpr Row kOnFoot[] = {{Kind::Value, kLaserBlindsRow, "LASER WATCH BLINDS ENEMIES"},
                                        {Kind::Value, kMissionPistolRow, "MISSION PISTOL"},
                                        {Kind::Value, kPistolModelRow, "P99 MODEL"}};
+            if (WeaponModelsHere()) out.insert(out.begin() + std::ptrdiff_t(general), {Kind::Value, kWeaponModelsRow, "WEAPON MODELS"});
             out.insert(out.begin() + std::ptrdiff_t(general), std::begin(kOnFoot), std::end(kOnFoot));
+            out.insert(out.begin() + std::ptrdiff_t(general), {Kind::Value, kWeaponSwayRow, "WEAPON SWAY"});
         }
         out.insert(out.begin() + std::ptrdiff_t(general), {Kind::Value, kWeaponAutoSwitchRow, "WEAPON AUTO SWITCH"});
         InsertGameOptions(out, general, game::OptionPlace::Gameplay);
@@ -1506,11 +1544,14 @@ void RestoreDefaults(int page) {
     game::Opt().heat_haze = game::Options{}.heat_haze;
     game::Opt().explosions = game::Options{}.explosions;
     game::Opt().explosion_shake = game::Options{}.explosion_shake;
+    game::Opt().volumetric_smoke = game::Options{}.volumetric_smoke;
     game::Opt().better_goggles = game::Options{}.better_goggles;
     game::Opt().gadget_screens = game::Options{}.gadget_screens;
     game::Opt().modern_terminals = game::Options{}.modern_terminals;
     game::Opt().pc_pistol = game::Options{}.pc_pistol;
+    game::Opt().retro_looks = game::Options{}.retro_looks;
     game::Opt().weapon_auto_switch = game::Options{}.weapon_auto_switch;
+    game::Opt().weapon_sway = game::Options{}.weapon_sway;
     game::Opt().laser_blinds = game::Options{}.laser_blinds;
     game::Opt().space_sky = game::Options{}.space_sky;
     game::Opt().space_flares = game::Options{}.space_flares;
@@ -1534,6 +1575,7 @@ void RestoreDefaults(int page) {
     game::Opt().mission_pistol = game::Options{}.mission_pistol;
     game::Opt().language = game::Options{}.language;
     game::Opt().voice_volume = game::Options{}.voice_volume;
+    game::Opt().match_music_volume = game::Options{}.match_music_volume;
     audio::SetOutputMode(s.audio_output);
     game::Opt().monitor = game::Options{}.monitor;
     game::Opt().players = game::Options{}.players;

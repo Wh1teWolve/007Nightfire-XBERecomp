@@ -28,6 +28,9 @@ GAME_ENDINGS = (".xbe", ".iso", ".007", ".bin", ".nav", ".vis", ".otf", ".ttf", 
                 ".xrp", ".pcg", ".mdl", ".bsp", ".wpt", ".dds", ".ico", ".pdb", ".obj", ".cpp")
 GAME_STARTS = (b"XBEH", b"KXC\x04", b"KXE\x06", b"KXT\x06", b"XRM2", b"XRY1", b"XRP1", b"PCG3", b"PCS1", b"NFPM", b"NFRV", b"RIFF",
                b"DDS ", b"OTTO", b"\0\1\0\0\0")
+# RetroWars' installer and patches, and what tools/retrowars makes of them: only the scripts go in
+RETROWARS = re.compile(r"(^|/)(retrowars_maps/|(dossier_)?rw_[^/]*$|ma(de_as|king)\.txt$|retrowar_?installer|([^/]*-)?patch[-_]\d+[^/]*\.zip$)|\.(light|chf|msi)$", re.I)
+RETROWARS_SIZE = 830167678  # of the installer, whatever it is called
 GAME_CODE = ("nightfire.dll", "driving.dll")
 BUNDLED = REPO / ".local/bundled"
 NOT_FOR_PLAYERS = ("tools/make_release.py", "tools/get_bundled.py", "tools/check_repo.py", "tools/build_info.cmake", "tools/patch_code/",
@@ -75,6 +78,16 @@ def contents():
     files["models/knife.pcg"] = REPO / "third_party/m9_knife/knife.pcg"
     files["models/knife-licence.txt"] = REPO / "third_party/m9_knife/README.txt"
     OURS.add("models/knife.pcg")
+    # the hit sound (src/game/impacts.cpp), Pixabay's, beside the exe as the build has it
+    files["hitmarker.wav"] = REPO / "third_party/hitmarker/hitmarker.wav"
+    files["licenses/hitmarker.txt"] = REPO / "third_party/hitmarker/README.txt"
+    OURS.add("hitmarker.wav")
+    knife = {f"sounds/knife/{p.name}": p for p in sorted((REPO / "third_party/knife_sounds").glob("*.wav"))}
+    if len(knife) != 4:
+        stop("third_party/knife_sounds needs its four sounds")
+    OURS.update(knife)
+    files |= knife
+    files["licenses/knife_sounds.txt"] = REPO / "third_party/knife_sounds/README.txt"
     # the starter shaders (src/d3d/shader_store.h): pipeline keys and templates holding only hashes of the game's shader
     # code, made by tools/shader_seed.py from the seed tour, so that a first play compiles nothing at a draw
     seeds = {f"shaderseed/{p.name}": p for p in sorted((REPO / "shaderseed").glob("*.seed"))}
@@ -126,6 +139,8 @@ def check(files):
     for name, path in files.items():
         if not path.is_file():
             stop(f"{path} is missing")
+        if RETROWARS.search(name) or RETROWARS.search(path.name) or path.stat().st_size == RETROWARS_SIZE:
+            stop(f"{name} is of RetroWars")
         data = path.read_bytes()
         if name not in OURS and (name.lower().endswith(GAME_ENDINGS) or data.startswith(GAME_STARTS)) or name.rsplit("/")[-1].lower() in GAME_CODE:
             stop(f"{name} looks like the game's")

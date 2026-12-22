@@ -9,6 +9,7 @@
 #include "core/log.h"
 #include "game/pc_maps.h"
 #include "game/ravine.h"
+#include "game/spawn_weapons.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -118,6 +119,29 @@ bool SeesEnemy(uint32_t own, uint32_t brain) {
 
 bool Ours() { return R32(kMatch) && (game::PcMapNumber() || game::OnRavine()); }
 
+// the nearest of the others he can fight, by their slot, and how far; the one he is after unless that one is much
+// farther; -1 for none
+int NearestEnemy(X86Context& ctx, uint32_t who, int after, float& far) {
+    constexpr float kMuchFarther = 10;  // metres: he is asked again on his way, and would turn round between two
+    constexpr uint32_t kIsOut = 0x9E6A0, kSameSide = 0x9DF20;  // (object), (object, object)
+    const X86Context before = ctx;
+    int nearest = -1;
+    float after_far = -1;
+    for (uint32_t i = 0; i < match_slots::kAll; i++) {
+        uint32_t other = R32(match_slots::kObjects + i * match_slots::kSize);
+        if (!other || other == who) continue;
+        if (kernel::CallGuest(ctx, kIsOut, {other}) & 0xFF || kernel::CallGuest(ctx, kSameSide, {who, other}) & 0xFF) continue;
+        const float *a = &G<float>(who + kPlace), *b = &G<float>(other + kPlace);
+        float to = std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+        if (int(i) == after) after_far = to;
+        if (nearest >= 0 && to >= far) continue;
+        nearest = int(i);
+        far = to;
+    }
+    ctx = before;
+    return after_far >= 0 && after_far < far + kMuchFarther ? after : nearest;
+}
+
 // paused, everyone stands still: none of it is being stuck
 bool Paused() {
     uint32_t state = R32(kGameState);
@@ -216,4 +240,21 @@ X86_FUNC(sub_0004B010) {
         w->walks = 0;
     }
     __imp__sub_0004B010(ctx, base);
+}
+
+// Whom a computer player goes after, cdecl (its own data): a slot, -1 for nobody. By their character some never hunt and
+// others only at times; they live off the weapons lying about. In a mode that leaves none (Gun Game, Infection, One in the
+// Chamber) those had nothing to do and stood where they came in, on any map: they go for the nearest instead.
+X86_EXTERN_FUNC(__imp__sub_0001DA80);
+X86_FUNC(sub_0001DA80) {
+    constexpr uint32_t kOwner = 0x0C, kCharacter = 0x83, kAfter = 0x75F;
+    constexpr uint8_t kCoward = 2;  // who runs from one this near, as the game has just told him to
+    constexpr float kTooNear = 4.5f;
+    uint32_t own = R32(ctx.esp + 4), who = R32(own + kOwner), brain = R32(own + kBrain);
+    __imp__sub_0001DA80(ctx, base);
+    if (int8_t(ctx.eax) >= 0 || !who || !brain || !R32(kMatch) || !game::ModeSpawnWeapons()) return;
+    float far = 0;
+    int enemy = NearestEnemy(ctx, who, G<int8_t>(brain + kAfter), far);
+    if (enemy < 0 || (G<uint8_t>(brain + kCharacter) == kCoward && far < kTooNear)) return;
+    ctx.eax = (ctx.eax & ~0xFFu) | uint32_t(enemy);
 }

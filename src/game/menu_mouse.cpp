@@ -87,6 +87,7 @@ constexpr int kTrackInset = 16;  // its arrows' room at each end of a bar with n
 // A carousel shows its value as five texts of one id, subs 0 to 4 the index -2 to +2, sub 2 in the band (0x7F680).
 constexpr uint32_t kCarouselTexts = 5;
 constexpr uint32_t kBand = 2;
+constexpr int kChoiceArrow = 26, kChoiceReach = 5;  // a choice row's arrows at its ends, and the room around it
 constexpr int kRowSlack = 7;  // the rows are 17 high and 29 apart: the gaps go to the nearer row
 // player 1's action values and their state bits, as the menus read them (0x72D70); 0x6CF50 makes both anew each frame
 constexpr uint32_t kPlayer1Actions = 0x1FE6E4;
@@ -344,12 +345,15 @@ bool MousePoint(int& x, int& y) {
     return true;
 }
 
+bool NearChoice(Rect r, int px, int py) {
+    return px >= r.x - kChoiceReach && px <= r.x + r.w + kChoiceReach && py >= r.y - kChoiceReach && py <= r.y + r.h + kChoiceReach;
+}
+
 // The Join Game pages' agent boxes, one a player by the widgets' sub: a choice row (type 9) between arrows under a
 // picture, as Choose Codename has them on the first and Choose Character and Health Handicap on the one after the map. Neither takes the pointer, so a click on an arrow is that player's left or right,
 // and one on the row or the picture its Enter.
 bool PointAtAgentBox(uint32_t page, int px, int py, bool click) {
     constexpr uint32_t kJoinGame = 0x40000019, kAfterMap = 0x40000051, kPicture = 0x100001A0;
-    constexpr int kArrow = 26, kReach = 5;
     if (!click || (R32(page + kId) != kJoinGame && R32(page + kId) != kAfterMap)) return false;
     int n = 0;
     for (uint32_t w = FirstWidget(page); w && n < kMaxWidgets; w = R32(w), n++) {
@@ -362,8 +366,27 @@ bool PointAtAgentBox(uint32_t page, int px, int py, bool click) {
             return true;
         }
         if (TypeOf(w) != kChoiceRow) continue;
-        if (py < r.y - kReach || py > r.y + r.h + kReach || px < r.x - kReach || px > r.x + r.w + kReach) continue;
-        Tap(px < r.x + kArrow ? kMenuLeft : px > r.x + r.w - kArrow ? kMenuRight : kAccept, player);
+        if (!NearChoice(r, px, py)) continue;
+        Tap(px < r.x + kChoiceArrow ? kMenuLeft : px > r.x + r.w - kChoiceArrow ? kMenuRight : kAccept, player);
+        return true;
+    }
+    return false;
+}
+
+// The other pages' choice rows, one value between arrows (Game Rules, Weapons and Loadout): the pointer over one
+// focuses it, and a click on an arrow is its Left or Right. Those that stand for a button of ours take an Enter.
+bool PointAtChoice(uint32_t record, uint32_t page, int px, int py, bool click) {
+    if (!click) return false;
+    int n = 0;
+    for (uint32_t w = FirstWidget(page); w && n < kMaxWidgets; w = R32(w), n++) {
+        if (TypeOf(w) != kChoiceRow || G<uint8_t>(w + kFlags)) continue;
+        Rect r = RectOf(w);
+        bool button = game::WeaponSetButton(R32(w + kId));
+        if (button ? !r.Around(px, py) : !NearChoice(r, px, py)) continue;
+        bool left = px < r.x + kChoiceArrow, right = px > r.x + r.w - kChoiceArrow;
+        if (!button && !left && !right) return false;
+        RestOn(record, RectOf(page), w);
+        Tap(button ? kAccept : left ? kMenuLeft : kMenuRight);
         return true;
     }
     return false;
@@ -436,6 +459,7 @@ void Point(X86Context& ctx, uint32_t record, uint32_t page) {
     if (game::PointAtDrivingArrows(ctx, page, px, py, click)) return;
     if (game::PointAtLoadouts(ctx, page, px, py, click)) return;
     if (PointAtAgentBox(page, px, py, click)) return;
+    if (PointAtChoice(record, page, px, py, click)) return;
     // A value's bar changes only under the button: a click on an arrow steps it, a click or a drag on its track sets
     // it from the point, held from where the drag began wherever the pointer goes. Passing over the row only focuses
     // it (below), as Left and Right step it then.
@@ -521,7 +545,6 @@ X86_FUNC(sub_00095A80) {
     if (current) game::UpdateBotsScreen(ctx, record, input);
     if (current) game::UpdateCodePage(ctx, record);
     if (current && R32(record + kRecordPage) == page) game::UpdateWeaponSetKeys(ctx, record, page, input);
-    else if (current) game::LeaveWeaponSetPage(page);  // gone with the page, not after it
     if (current) game::UpdateDrivingStart(ctx, record, input);
     if (current && R32(record + kRecordPage) == page) game::UpdateDossierPages(ctx, record, page);
     if (!input || !current) return;

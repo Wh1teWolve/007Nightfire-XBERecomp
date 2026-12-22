@@ -8,7 +8,7 @@
 
 namespace game {
 
-// Two more weapon sets for matches, PC Weapons and Custom, which the game keeps as Random, and any of them edited
+// More weapon sets for matches, PC Weapons, RetroWars's three and Custom, which the game keeps as Random, and any of them edited
 
 // a menu's widget takes a message (0x72820 as tell: page, widget, message, value, value; pc_fighters.cpp): the rows of
 // the weapon sets have ours before Random
@@ -20,11 +20,14 @@ bool ExplainWeaponSet(X86Context& ctx, uint32_t page);
 // each frame on the menus' page: Up and Down through its rows, a set's weapons changed on their cards, the loadouts
 // added, opened and removed, and a line of keys below for the one selected
 void UpdateWeaponSetKeys(X86Context& ctx, uint32_t record, uint32_t page, bool input);
-void LeaveWeaponSetPage(uint32_t page);  // the page was left this frame: its overlay goes at once
+bool ShowsWeaponSets(uint32_t record);  // the page is the one these menus are on
+void LeaveWeaponSetPage();              // it was left just now: its overlay goes at once
 bool IsWeaponSetKeys(std::string_view text);  // that line: its ~Y stands for the reload key
 bool WeaponSetHolds(uint32_t action);         // a menu key (0x72E20's) the page takes for itself, not the game's
 // the mouse over the page's cards, at x, y of the page: its arrows and its wheel change one at once; true when taken
 bool PointAtLoadouts(X86Context& ctx, uint32_t page, int x, int y, bool click);
+
+bool WeaponSetButton(uint32_t id);  // a choice row of the page with no arrows of its own: the cards, a loadout, Add Loadout
 
 // the multiplayer options name the Player Mods page Weapons and Loadout: its name and description, 0 for other texts
 uint32_t LoadoutText(uint32_t id);
@@ -65,6 +68,7 @@ using MatchWeapons = std::array<uint32_t, 6>;  // the last 0 but for Custom
 uint32_t MatchWeaponSet();  // which of those the game keeps as Random
 void SetMatchWeaponSet(uint32_t set);
 void DropPcWeaponSet();  // PC Weapons chosen where a match can't have them: Random again
+void DropRetroWeaponSet();  // the same for RetroWars's
 MatchWeapons PickMatchWeapons(X86Context& ctx);      // what Random would have for the next match
 void GiveMatchWeapons(const MatchWeapons* weapons);  // in place of what it would have, null no more
 

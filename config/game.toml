@@ -459,6 +459,19 @@ call = "SmokeEmitterDue"
 on_true = 0xCD85C
 on_false = 0xCD8BB
 
+# the smoke grenade's can and a smouldering object's smoke puff on 60 fps frames (src/game/fpsfixes/particles.cpp)
+[[hook]]
+at = 0x21727
+call = "SmokeCanDue"
+on_true = 0x2174B
+on_false = 0x217DE
+
+[[hook]]
+at = 0x216CA
+call = "SmoulderDue"
+on_true = 0x216DE
+on_false = 0x217DE
+
 # a window's glass shards wait, fall and fade at their 60 fps speed (src/game/fpsfixes/glass_shards.cpp)
 [[hook]]
 at = 0x1FC70

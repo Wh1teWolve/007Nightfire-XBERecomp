@@ -7,20 +7,29 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <numbers>
+#include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "common/options.h"
 #include "common/save_keep.h"
 #include "common/resources.h"
+#include "common/ui_atlas.h"
+#include "common/weapon_wheel.h"
 #include "core/log.h"
 #include "d3d/surfaces.h"
 #include "game/auto_switch.h"
 #include "game/bones.h"
 #include "game/knife.h"
+#include "game/weapon_sway.h"
+#include "game/loadouts.h"
 #include "game/pc_content.h"
 #include "game/pc_guns.h"
+#include "game/fpsfixes/step.h"
 #include "game/pc_model.h"
 #include "game/scope_pictures.h"
 #include "kernel/memory.h"
@@ -34,6 +43,7 @@
 // the renderer reads the vertices after the draw is recorded.
 // The FAMAS comes from the console's own disc, where it is only a gun on a stand. It is drawn part by part in place of
 // the AIMS-20, which holds its magazine behind the grip as well, so its arms and animations are the console's.
+// RetroWars's looks are drawn the same way for weapons that stay the game's in all else, by the setting WEAPON MODELS.
 namespace {
 
 using kernel::G;
@@ -44,13 +54,14 @@ using pcmodel::Model;
 using pcmodel::Reader;
 using pcmodel::Word;
 
-constexpr uint32_t kPlayers = 0x1F6654;  // the players' objects, 4
+constexpr uint32_t kPlayerObjects = 0x1F6654;  // the players' objects, 4
 constexpr uint32_t kPlayerCharacter = 0xB8;
 constexpr uint32_t kPlayerController = 0xBC;
 constexpr uint32_t kWeaponInHand = 0x52;     // signed byte, in the character
 constexpr uint32_t kControllerHand = 0x778;  // the first-person figure
 constexpr uint32_t kRounds = 0x15C;          // in the controller, by weapon: the clip's rounds a word
 constexpr uint32_t kRoundsSize = 12;
+constexpr uint32_t kSpeed = 0x20;            // in the controller: metres on foot a 60th of a second
 constexpr uint32_t kObjectMatrix = 0x70;     // left, up, forward, position, 16 bytes apart
 constexpr uint32_t kMatrixSize = 0x40;
 
@@ -85,10 +96,14 @@ constexpr uint32_t kRecords = 0x18CFA0;
 constexpr uint32_t kRecordSize = 0x10C;
 
 constexpr uint32_t kRecordWorldMesh = 0x80;
+constexpr uint32_t kRecordStand = 0xE0;  // where its figure stands from the eyes
+constexpr uint32_t kHandState = 0xD0;    // word, in the first-person figure
+constexpr int16_t kThrowing = 12;        // a grenade leaves the hand
 
 constexpr uint32_t kMultiplayer = 0x260018;
 constexpr uint32_t kFindResource = 0x6B610;  // (id), what it is loaded as or 0
 constexpr uint32_t kFirstText = 0x1000820;   // past the game's texts and the fighters': a name and a short one each
+constexpr uint32_t kExplosiveText = kFirstText - 1;  // the AW50F's rounds
 constexpr uint32_t kTableSize = 0x800;
 
 constexpr uint32_t kMeshes = 0x2A0E68;
@@ -100,7 +115,8 @@ using pcmodel::kVertexSize;
 constexpr uint32_t kCopies = 24;      // of the vertices: four players' draws over the frames the renderer may be behind
 
 enum Role {
-    kIdle, kIdle2, kIdle3, kFire, kReload, kReloadEmpty, kDraw, kHolster,
+    kIdle, kIdle2, kIdle3, kFire,  // the second idle of RetroWars's is its walk
+    kReload, kReloadEmpty, kDraw, kHolster,
     kSpinUp, kSpinDown, kSpin,  // the minigun's barrels
     kRoles
 };
@@ -115,6 +131,8 @@ struct ArmBone {
     uint32_t bone;
     Bone fit;
 };
+
+using Pivot = std::array<float, 3>;
 
 struct Sequence {
     uint32_t frames = 0;
@@ -141,6 +159,15 @@ struct Traits {
     bool silenced = false;
     float reload = 0;  // seconds, 0 for the console weapon's
     float burst_spread = 0;  // of its second mode, three rounds at a time; 0 without one
+    // RetroWars's alone
+    float zoom = 1;          // as far as aiming goes, through its scope if it has one
+    std::optional<game::ScopeStyle> scope = {};
+    bool shells = false;     // loaded one by one, reload the seconds each takes
+    float flash = 1;
+    float blast = 0;         // metres around where a round hits
+    float rocket = 0;        // metres it flies in a 60th of a second
+    bool thrown = false;     // a grenade: its shot is the arm going back, its reload the throw
+    std::array<float, 3> sight = {};  // the back of its scope from the eyes, left, up and ahead: raised to the eye before one looks through it
 };
 
 // from where the PC has a gun before the eyes to where the console's are: further aside, its muzzle turned in
@@ -165,7 +192,8 @@ struct Gun {
     bool read = false, good = false;
     Model held, world;  // in the player's hands, and in others' or on the ground
     Model magazine;     // of one in parts, whose gun in hand is without it
-    Model slide;        // and its cocking handle, the last group of the gun in hand as well; none in an older file
+    Model slide;        // and its cocking handle, the last group of the gun in hand as well; none in an older file. A rifle's bolt
+    Model cap;          // what is behind that bolt, which goes back with it but does not turn
     std::vector<SkinVertex> vertices;
     std::vector<uint8_t> vertex_bones;  // 4 each
     struct Point {
@@ -174,14 +202,43 @@ struct Gun {
     } muzzle{}, shells{};  // where the flash and the spent shells come from, at rest
     uint32_t bones = 0;
     Sequence sequences[kRoles];
+    std::vector<Pivot> pivots;  // of each bone at rest: the wrist of its hand, the right one's for the gun
     std::vector<ArmBone> arms;  // the console arms' bones, in their order; none if the file hasn't them
     uint32_t own_groups = 0;    // of the mesh in hand: the gun's, with the PC's sleeves and hands after them
     uint32_t copy = 0;
     uint32_t world_mesh = 0;  // the number of the console mesh its own stands in for
+    uint32_t resource = 0;    // ours, while it is in a spare record
 };
 
 constexpr uint32_t kAuto = 0x5000006;  // text
 constexpr uint32_t kUntilReleased = 0x3E7;
+constexpr uint32_t kSemi = 0x500000E;
+using Scope = game::ScopeStyle;
+struct Extra {
+    float reload = 2.667f, zoom = 1;
+    std::optional<Scope> scope = {};
+    float blast = 0, rocket = 0;
+    bool shells = false;
+    float flash = 0.4f;  // of the rifles' own flash, which is too large on guns held closer
+    std::array<float, 3> sight = {};
+};
+// one that is not automatic has the text of the weapon it is like, a pistol's its own
+Gun Retro(const wchar_t* file, uint32_t lender, uint32_t like, const char* name, float damage, float spread, uint32_t pause,
+          uint16_t clip, const Extra& extra = {}) {
+    const bool automatic = like == 0x19;
+    const uint32_t mode = automatic ? kAuto : like == 0x0E || name == std::string_view("Dragunov SVD") ? kSemi : 0;
+    Traits t{like, name, name, mode, damage, spread, automatic ? kUntilReleased : 1, clip, 0x430, pause, false, extra.reload};
+    t.zoom = extra.zoom, t.scope = extra.scope, t.shells = extra.shells, t.blast = extra.blast, t.rocket = extra.rocket, t.flash = extra.flash, t.sight = extra.sight;
+    return {file, lender, t};
+}
+Gun Look(const wchar_t* file, const char* name, bool thrown = false, bool in_parts = false) {
+    Traits t{};
+    t.name = t.brief = name, t.thrown = thrown;
+    Gun gun{file, 0, t};
+    gun.in_parts = in_parts;
+    return gun;
+}
+constexpr float kSmallFlash = 0.22f;
 constexpr float kMinigunReload = 6;  // s, not 2.5; its sound is made for that
 Gun g_guns[] = {
     {L"p90.pcg", 0x14, {0x15, "P90", "P90", kAuto, 3.5f, 12.0f, kUntilReleased, 50, 0x427, 4},
@@ -192,13 +249,46 @@ Gun g_guns[] = {
      {4, 1, {-0.05f, -0.02f, 0}}, true, false, 1, false, 1, {0, 0.07f, 0}},
     {L"famas.pcg", 0x16, {0x19, "FAMAS", "FAMAS", kAuto, 4.0f, 10.0f, kUntilReleased, 25, 0x422, 4, false, 0, 6.0f},
      {}, false, false, 1, true},
+    // RetroWars's, which tools/retrowars has put before the eyes already. In the order of GUNS in retro_guns.py
+    Retro(L"rw_ak47.pcg", 0x16, 0x19, "AK-47", 4.5f, 12, 6, 30),
+    Retro(L"rw_m4a1.pcg", 0x16, 0x19, "M4A1", 3.75f, 9, 5, 30),
+    Retro(L"rw_g36c.pcg", 0x16, 0x19, "G36C", 3.5f, 11, 5, 30),
+    Retro(L"rw_mp5.pcg", 0x12, 0x19, "MP5", 3.0f, 9, 5, 30, {.flash = kSmallFlash}),
+    Retro(L"rw_mp7.pcg", 0x12, 0x19, "MP7", 2.75f, 10, 4, 40, {.flash = kSmallFlash}),
+    Retro(L"rw_tmp9.pcg", 0x12, 0x19, "TMP9", 2.25f, 13, 4, 30, {.flash = kSmallFlash}),
+    Retro(L"rw_winchester.pcg", 0x1C, 0x1C, "Winchester 1300", 3.5f, 32, 50, 8, {.reload = 0.5f, .shells = true}),
+    Retro(L"rw_colt.pcg", 0x0E, 0x0E, "Colt", 3.5f, 12, 12, 7),
+    Retro(L"rw_m249.pcg", 0x16, 0x19, "M249", 3.0f, 20, 4, 100, {.reload = 3.333f}),
+    Retro(L"rw_aug.pcg", 0x16, 0x19, "AUG", 4.0f, 9, 5, 30, {.zoom = 3, .scope = Scope::Aug}),
+    Retro(L"rw_l85a1.pcg", 0x16, 0x19, "L85A1", 4.0f, 8, 6, 30, {.zoom = 4, .scope = Scope::L85a1}),
+    Retro(L"rw_tar21.pcg", 0x16, 0x19, "TAR-21", 3.75f, 10, 5, 30, {.zoom = 2, .scope = Scope::Tar21}),
+    Retro(L"rw_dragunov.pcg", 0x24, 0x1E, "Dragunov SVD", 22, 40, 22, 10, {.zoom = 7, .scope = Scope::Dragunov, .sight = {-0.087f, -0.019f, 0.116f}}),
+    Retro(L"rw_aw50f.pcg", 0x1E, 0x1F, "AW50F", 256, 100, 120, 5, {.zoom = 12, .scope = Scope::Aw50f, .blast = 0.55f, .sight = {-0.093f, -0.004f, 0.190f}}),
+    Retro(L"rw_rpg7.pcg", 0x2E, 0x2F, "RPG-7", 100, 6, 60, 1, {.reload = 3.333f, .zoom = 4, .scope = Scope::Rpg7, .rocket = 1.0f, .sight = {-0.110f, -0.005f, 0.209f}}),
+    // the looks, never lent a record. In the order of LOOKS there
+    Look(L"rw_deagle.pcg", "Desert Eagle"),
+    Look(L"rw_famas.pcg", "FAMAS"),
+    Look(L"rw_p90.pcg", "P90"),
+    Look(L"rw_aiaw.pcg", "AI AW", false, true),  // on the arms and animations of the rifle it stands in for
+    Look(L"rw_k400.pcg", "K400", true),
+    Look(L"rw_smoke.pcg", "Smoke Grenade", true),
+    Look(L"rw_flash.pcg", "Flashbang", true),
+    Look(L"rw_knife.pcg", "Knife"),  // the M7's animations with the matches' knife; optional, an import before it has none
 };
-constexpr size_t kGuns = std::size(g_guns);
-static_assert(kGuns == game::kPcGuns);
+constexpr size_t kGuns = game::kAllGuns, kLooks = std::size(g_guns) - kGuns;
+enum LookOf { kLookDeagle, kLookFamas, kLookP90, kLookAiAw, kLookK400, kLookSmoke, kLookFlash, kLookKnife, kLookNone };
+static_assert(kLooks == kLookNone);
+bool IsLook(const Gun& gun) { return &gun >= g_guns + kGuns; }
 // for a gun whose own lender is in the match as itself: loaded in every match, and enough for any set and Gun Game
 constexpr uint32_t kOtherLenders[] = {0x16, 0x0E, 0x10, 0x1C, 0x14, 0x12, 0x1E, 0x24};
 // the FAMAS needs one with a second mode right after it
 constexpr uint32_t kTwoModeLenders[] = {0x16, 0x0E, 0x1C, 0x12, 0x14, 0x1E};
+// and for those that these are not enough for, which RetroWars's Gun Game and full loadouts have: records of weapons
+// no match has beside them, enough with the others for every gun a match can ask for. They come without a mesh of their own to tell them by, so a gun in one has a resource and a slot of ours.
+constexpr uint32_t kSpareRecords[] = {0x19, 0x22, 0x20, 0x28, 0x26, 0x0C, 0x0A, 0x08, 0x04, 0x02};
+constexpr uint32_t kTwoModeSpares[] = {0x22, 0x20, 0x28, 0x26, 0x0A, 0x08, 0x04, 0x02};
+constexpr uint32_t kSpareMesh = 0x02000F80;  // the first gun's resource, and the others' after it
+constexpr uint32_t kSpareSlot = 0x7C0;       // and their slots of the mesh table, far past a level's
 
 // The guns in the missions: each a weapon of its own beside the console's, in a record the game never hands out there. It
 // lends the figure, animations and ammunition of a gun the level has loaded.
@@ -226,7 +316,7 @@ struct Mission {
     {0x46, kMinigunLenders, kCountdown, kRifle},  // never in a level with the MAC-10
     {0x22, kFamasLenders, kPhoenixFire, kRifle},  // a sniper rifle's two, which Phoenix Fire hasn't
 };
-static_assert(std::size(kMissions) == kGuns);
+static_assert(std::size(kMissions) == game::kPcGuns);
 constexpr size_t kP90 = 0;
 constexpr uint32_t kMissionMesh = 0x02000FF0;  // the first gun's resource, and the others' after it
 constexpr uint32_t kMissionSlot = 0x7F0;       // and their slots of the mesh table, far past a level's
@@ -234,7 +324,7 @@ constexpr uint32_t kResourceSize = 0x60;
 struct InMission {
     uint32_t lender = 0;    // 0 while it is not in the level
     uint32_t resource = 0;  // the lender's mesh resource, with our mesh
-} g_mission[kGuns];
+} g_mission[game::kPcGuns];
 uint32_t g_rounds = 0;       // the P90's sheet of rounds, once it was in hand in the level
 uint32_t g_game_rounds = 0;  // the one it is made from
 
@@ -243,17 +333,29 @@ struct Hands {
     const Gun* gun = nullptr;
     Role role = kIdle;
     std::vector<Bone> pose, from;
+    float stride = 0;            // how far into the walk, 1 a whole one
     float since = 0;  // seconds in this animation
     float part = 0;   // of the figure's done
+    float raised = 0;  // to the eye, 1 as its scope is looked through
     float spin = 0;   // the minigun's barrels, 1 at full speed
+    float turned = 0;  // and their angle, radians
     bool trigger = false;
     int rounds = 0;  // in the clip
+    int slash = 0;   // the knife's: which of its three slashes, each strike the next
+    Role shown = kIdle;            // and which of its animations is shown,
+    float mixing = 1;              // seconds since that changed or a slash began,
+    std::vector<Bone> mixed;       // and the pose it goes on from
+    float drawn = 0;               // seconds since it was taken out
+    bool fresh = false;  // its first frame, on which the game's figure is still the last weapon's: nothing shown
     std::chrono::steady_clock::time_point last;
 };
 Hands g_hands[4];
 
 bool g_active = false;  // in the match
+bool g_triggers[4] = {};  // the players' held down
 bool InPlay() { return g_active || game::MissionGuns(); }
+
+enum class Part { kOwn, kGun, kMagazine, kNone, kBolt };
 
 struct Drawing {
     Gun* gun = nullptr;
@@ -261,6 +363,13 @@ struct Drawing {
     bool drawn = false, inside = false;
     bool arms = false;  // the figure's own arms are drawn, on the PC's bones
 } g_drawing;
+
+// a part of the rifle look waiting for its case
+struct Waiting {
+    Part part;
+    uint32_t item, mesh, own;
+    bones::M at;  // as the console has it
+};
 
 void Place(const Placing& p, Bone& bone) {
     constexpr float kDegrees = 57.29578f;
@@ -299,6 +408,60 @@ void Lighten(std::vector<uint8_t>& dxt) {
     }
 }
 
+// The AI AW's DXT1 pictures as he would have them: the green a little greyer and lighter, the black steel a little brighter.
+// glass: its middle and half width on the picture, left as it is (d3d/glass.cpp shades it); none if its width is 0.
+void Retone(pcmodel::Texture& t, const float (&glass)[3]) {
+    constexpr float kGrey = 0.2f;        // of the way to grey
+    constexpr float kGreen = 1.3f;       // and so much lighter: the original tactical's green
+    constexpr float kSteelGrey = 0.3f;   // the rest, less brown
+    constexpr float kSteel = 1.3f;       // and lighter, toward the original scopes' grey steel
+    // rounded the same in every block, to the 5 and 6 bits nearest it in lightness and hue (red and blue step coarser than
+    // green: rounding each its own way tints dark steel); the darkest steel cannot be a step lighter without a tint
+    auto retone = [](uint16_t c) {
+        float v[3] = {float(c >> 11) / 31, float(c >> 5 & 63) / 63, float(c & 31) / 31};
+        float green = std::clamp((v[1] - std::max(v[0], v[2])) * 8, 0.0f, 1.0f);
+        float grey = 0.3f * v[0] + 0.59f * v[1] + 0.11f * v[2];
+        for (float& x : v) x = std::min((x + (grey - x) * (kSteelGrey + (kGrey - kSteelGrey) * green)) * (kSteel + (kGreen - kSteel) * green), 1.0f);
+        const int most[3] = {31, 63, 31};
+        auto light = [](const float (&x)[3]) { return 0.3f * x[0] + 0.59f * x[1] + 0.11f * x[2]; };
+        const float aim = light(v);
+        int best[3] = {}, step[3];
+        float least = 1e9f;
+        for (int k = 0; k < 27; k++) {  // a step either side of each, for a grey: green steps twice as fine
+            float x[3];
+            for (int i = 0; i < 3; i++) {
+                const int way = k / (i == 0 ? 1 : i == 1 ? 3 : 9) % 3 - 1;
+                step[i] = std::clamp(int(std::lround(v[i] * float(most[i]))) + way, 0, most[i]);
+                x[i] = float(step[i]) / float(most[i]);
+            }
+            const float l = light(x);
+            float off = (l - aim) * (l - aim);
+            for (int i = 0; i < 3; i++) off += 4 * ((x[i] - l) - (v[i] - aim)) * ((x[i] - l) - (v[i] - aim));
+            if (off < least) least = off, std::copy(step, step + 3, best);
+        }
+        return uint16_t(best[0] << 11 | best[1] << 5 | best[2]);
+    };
+    std::vector<uint8_t>& dxt = t.dxt;
+    size_t at = 0;
+    for (uint32_t w = t.width, h = t.height; w >= 4 && h >= 4 && at + size_t(w) * h / 2 <= dxt.size(); w /= 2, h /= 2)
+    for (uint32_t y = 0; y < h / 4; y++)
+    for (uint32_t x = 0; x < w / 4; x++, at += 8) {
+        const float u = (float(x) * 4 + 2) / float(w) - glass[0], v = (float(y) * 4 + 2) / float(h) - glass[1];
+        if (std::hypot(u, v) < glass[2]) continue;
+        uint16_t c[2];
+        uint32_t texels;
+        std::memcpy(c, &dxt[at], 4), std::memcpy(&texels, &dxt[at + 4], 4);
+        bool four = c[0] > c[1];  // colours between the two, or three and a clear one
+        c[0] = retone(c[0]), c[1] = retone(c[1]);
+        if (four && c[0] == c[1]) texels = 0;
+        if (four != (c[0] > c[1]) && c[0] != c[1]) {
+            std::swap(c[0], c[1]);
+            texels ^= four ? 0x55555555 : ~(texels >> 1) & 0x55555555;
+        }
+        std::memcpy(&dxt[at], c, 4), std::memcpy(&dxt[at + 4], &texels, 4);
+    }
+}
+
 // how much of it is strong red
 size_t Reds(const std::vector<uint8_t>& dxt) {
     size_t reds = 0;
@@ -314,7 +477,40 @@ size_t Reds(const std::vector<uint8_t>& dxt) {
 // muzzle and of the spent shells; the bone count, the animation count and each: frames, frames a second, every bone's
 // matrix by frame, from the place at rest; the model for others' hands and the ground. Then, if it has them, "ARMS", how
 // many of the first model's groups are the gun, and the console arms' bones. One in parts has only its models: the gun
-// in hand without its magazine, the magazine, the whole and, by itself, the cocking handle.
+// in hand without its magazine, the magazine, the whole and, by itself, the cocking handle; or the bolt and what is
+// behind it, then the icon.
+void ReadIcon(Reader& r, const Gun& gun) {
+    constexpr uint32_t kIcon = 0x4E4F4349;
+    constexpr int kIconWidth = 128, kIconHeight = 64;
+    if (!gun.good || r.b.size() - r.p < 4 + kIconWidth * kIconHeight / 2 || r.Word() != kIcon) return;
+    std::vector<uint8_t> mask;  // 4 bits a pixel, the high ones first
+    r.Many(mask, kIconWidth * kIconHeight / 2);
+    ui::Picture picture{wheel::GunIcon(int(&gun - g_guns)), kIconWidth, kIconHeight, {}, float(kIconHeight)};
+    for (uint8_t two : mask)
+        for (uint32_t cover : {two >> 4, two & 15}) picture.bgra.push_back(cover * 17 << 24 | 0xFFFFFF);
+    ui::AddPicture(std::move(picture));
+}
+
+// the glass of its scope, on one of its pictures
+void AddScope(const Gun& gun) {
+    struct {
+        std::wstring_view file;
+        size_t picture;
+        gpu::surfaces::Kind kind;
+    } constexpr kScopes[] = {{L"rw_aiaw.pcg", 1, gpu::surfaces::Kind::LensAiAw},
+                             {L"rw_aw50f.pcg", 0, gpu::surfaces::Kind::LensAw50f},
+                             {L"rw_dragunov.pcg", 0, gpu::surfaces::Kind::LensDragunov},
+                             {L"rw_aug.pcg", 0, gpu::surfaces::Kind::LensAug},
+                             {L"rw_l85a1.pcg", 2, gpu::surfaces::Kind::LensL85a1},
+                             {L"rw_tar21.pcg", 0, gpu::surfaces::Kind::LensTar21},
+                             {L"rw_rpg7.pcg", 1, gpu::surfaces::Kind::LensRpg7}};
+    for (const auto& scope : kScopes) {
+        if (!gun.good || gun.file != scope.file || scope.picture >= gun.held.textures.size()) continue;
+        const pcmodel::Texture& t = gun.held.textures[scope.picture];
+        gpu::surfaces::Add(scope.kind, t.width, t.height, t.dxt.data());
+    }
+}
+
 void Read(Gun& gun) {
     gun.read = true;
     std::ifstream in(game::Resource("xray") / gun.file, std::ios::binary);
@@ -323,6 +519,20 @@ void Read(Gun& gun) {
     r.b.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     if (r.Word() != 0x33474350) return;
     if (!pcmodel::ReadModel(r, gun.held)) return;
+    if (gun.in_parts && IsLook(gun)) {
+        gun.good = pcmodel::ReadModel(r, gun.magazine) && pcmodel::ReadModel(r, gun.world) && pcmodel::ReadModel(r, gun.slide) &&
+                   pcmodel::ReadModel(r, gun.cap);
+        ReadIcon(r, gun);
+        if (&gun == &g_guns[kGuns + kLookAiAw])  // his ask; before the glass is known by its picture
+            for (Model* m : {&gun.held, &gun.magazine, &gun.world, &gun.slide, &gun.cap})
+                for (size_t k = 0; k < m->textures.size(); k++) {
+                    constexpr float kGlass[3] = {0.841f, 0.718f, 0.15f}, kNone[3] = {};
+                    Retone(m->textures[k], m == &gun.held && k == 1 ? kGlass : kNone);
+                }
+        AddScope(gun);
+        LOGR("pc guns: %ls %s", gun.file, gun.good ? "read" : "is not a gun for this version");
+        return;
+    }
     if (gun.in_parts) {
         gun.good = pcmodel::ReadModel(r, gun.magazine) && pcmodel::ReadModel(r, gun.world);
         if (gun.good) {
@@ -371,6 +581,17 @@ void Read(Gun& gun) {
                     std::all_of(gun.arms.begin(), gun.arms.end(), [&](const ArmBone& a) { return a.bone < gun.bones; });
         if (!fits) gun.arms.clear();
     }
+    gun.pivots.assign(gun.bones, {});
+    if (!gun.arms.empty()) {
+        auto wrist = [&](uint32_t side) {
+            const auto& fit = gun.arms[side + 3].fit.m;
+            return Pivot{fit[0][3], fit[1][3], fit[2][3]};
+        };
+        gun.pivots.assign(gun.bones, wrist(kArmSide));
+        for (uint32_t i = 1; i <= kArmSide; i++) gun.pivots[gun.arms[i].bone] = wrist(0);
+    }
+    ReadIcon(r, gun);
+    AddScope(gun);
     if (gun.good && gun.dark) {
         // the sleeves and hands come after the gun
         size_t own = gun.own_groups ? gun.own_groups : gun.held.textures.size();
@@ -396,76 +617,279 @@ Role RoleOf(uint32_t record, uint32_t animation) {
     return kIdle;
 }
 
+// The two mixed, w of b, about a place that goes straight. Their turns are mixed as turns: a mean of the matrices of two far apart is squashed, and a hand
+// with it, as in the reloads that go far and back.
+Bone Mix(const Bone& a, const Bone& b, float w, const Pivot& about) {
+    Bone out;
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 4; c++) out.m[r][c] = a.m[r][c] * (1 - w) + b.m[r][c] * w;
+    float trace = 0;  // of the turn from a to b, 1 + 2 cos
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++) trace += a.m[r][c] * b.m[r][c];
+    constexpr float kNear = 2.98f;
+    auto turns = [](const Bone& bone) {  // a part put out of sight has no size
+        float all = 0;
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++) all += bone.m[r][c] * bone.m[r][c];
+        return std::abs(all - 3) < 0.3f;
+    };
+    if (turns(a) != turns(b)) return w < 0.5f ? a : b;
+    if (w <= 0 || w >= 1 || trace > kNear || !turns(a)) return out;
+    auto turn = [](const Bone& bone, float (&q)[4]) {
+        const auto& m = bone.m;
+        const float four[4] = {1 + m[0][0] + m[1][1] + m[2][2], 1 + m[0][0] - m[1][1] - m[2][2],
+                               1 - m[0][0] + m[1][1] - m[2][2], 1 - m[0][0] - m[1][1] + m[2][2]};
+        const int most = int(std::max_element(four, four + 4) - four);
+        const float x = m[2][1] - m[1][2], y = m[0][2] - m[2][0], z = m[1][0] - m[0][1];
+        const float xy = m[1][0] + m[0][1], xz = m[0][2] + m[2][0], yz = m[2][1] + m[1][2];
+        const float rows[4][4] = {{four[0], x, y, z}, {x, four[1], xy, xz}, {y, xy, four[2], yz}, {z, xz, yz, four[3]}};
+        const float size = 0.5f / std::sqrt(std::max(four[most], 1e-6f));
+        for (int i = 0; i < 4; i++) q[i] = rows[most][i] * size;
+    };
+    float qa[4], qb[4], q[4], dot = 0, size = 0;
+    turn(a, qa), turn(b, qb);
+    for (int i = 0; i < 4; i++) dot += qa[i] * qb[i];
+    for (int i = 0; i < 4; i++) q[i] = qa[i] * (1 - w) + qb[i] * (dot < 0 ? -w : w), size += q[i] * q[i];
+    size = 1 / std::sqrt(std::max(size, 1e-9f));
+    for (float& v : q) v *= size;
+    const float s = q[0], x = q[1], y = q[2], z = q[3];
+    const float m[3][3] = {{1 - 2 * (y * y + z * z), 2 * (x * y - s * z), 2 * (x * z + s * y)},
+                           {2 * (x * y + s * z), 1 - 2 * (x * x + z * z), 2 * (y * z - s * x)},
+                           {2 * (x * z - s * y), 2 * (y * z + s * x), 1 - 2 * (x * x + y * y)}};
+    for (int r = 0; r < 3; r++) {
+        float place = out.m[r][3];
+        for (int c = 0; c < 3; c++) place += (a.m[r][c] * (1 - w) + b.m[r][c] * w - m[r][c]) * about[size_t(c)];
+        std::copy_n(m[r], 3, out.m[r]);
+        out.m[r][3] = place;
+    }
+    return out;
+}
+
+Bone Then(const Bone& a, const Bone& b) {  // a, then b
+    Bone out;
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 4; c++)
+            out.m[r][c] = b.m[r][0] * a.m[0][c] + b.m[r][1] * a.m[1][c] + b.m[r][2] * a.m[2][c] + (c == 3 ? b.m[r][3] : 0);
+    return out;
+}
+
+Bone Back(const Bone& a) {  // of one that only turns and moves
+    Bone out;
+    for (int r = 0; r < 3; r++) {
+        out.m[r][3] = 0;
+        for (int c = 0; c < 3; c++) out.m[r][c] = a.m[c][r], out.m[r][3] -= a.m[c][r] * a.m[c][3];
+    }
+    return out;
+}
+
+// Every bone of the two. The fingers are mixed as their hand has them, or some would turn over the other way than it.
+void MixAll(const Gun& gun, const Bone* a, const Bone* b, float w, Bone* out) {
+    std::array<uint32_t, 2> hands{};
+    std::vector<uint8_t> of(gun.bones, 0);  // 1 and 2: the left and the right arm's
+    if (!gun.arms.empty())
+        for (uint32_t side : {0u, 1u}) {
+            hands[side] = gun.arms[side * kArmSide + 3].bone;
+            for (uint32_t i = 1; i <= kArmSide; i++) of[gun.arms[side * kArmSide + i].bone] = uint8_t(side + 1);
+        }
+    std::array<Bone, 2> back_a, back_b, now;
+    for (uint32_t side = 0; !gun.arms.empty() && side < 2; side++) {
+        const uint32_t hand = hands[side];
+        back_a[side] = Back(a[hand]), back_b[side] = Back(b[hand]);
+        now[side] = Mix(a[hand], b[hand], w, gun.pivots[hand]);
+    }
+    for (uint32_t i = 0; i < gun.bones; i++) {
+        if (const uint32_t side = of[i] - 1u; side < 2)
+            out[i] = Then(Mix(Then(a[i], back_a[side]), Then(b[i], back_b[side]), w, gun.pivots[i]), now[side]);
+        else out[i] = Mix(a[i], b[i], w, gun.pivots[i]);
+    }
+}
+
 void Pose(const Gun& gun, const Sequence& seq, float part, std::vector<Bone>& out) {
     float at = std::clamp(part, 0.0f, 1.0f) * float(seq.frames - 1);
     uint32_t a = uint32_t(at), b = std::min(a + 1, seq.frames - 1);
     float w = at - float(a);
     out.resize(gun.bones);
     const Bone *pa = &seq.bones[size_t(a) * gun.bones], *pb = &seq.bones[size_t(b) * gun.bones];
-    for (uint32_t i = 0; i < gun.bones; i++)
-        for (int r = 0; r < 3; r++)
-            for (int c = 0; c < 4; c++) out[i].m[r][c] = pa[i].m[r][c] * (1 - w) + pb[i].m[r][c] * w;
+    MixAll(gun, pa, pb, w, out.data());
 }
+
+uint32_t PlayerOf(uint32_t figure);
+constexpr uint32_t kViews = 0x1F661C;    // the players'
+constexpr uint32_t kViewWorld = 0x108;  // the camera, as an object's matrix
 
 constexpr float kSpinUpTime = game::kSpinUpSeconds;
 constexpr float kSpinDownTime = 1.17f;
+constexpr float kSlashLonger = 1.1f, kSlashEase = 1.5f;  // the knife's slashes: than RetroWars's, how fast they start
 constexpr float kBlend = 0.12f;  // seconds from one animation to the next
 
+// The barrels of a gun that spins, on a bone of their own, at the angle they have come to. The PC's animations each turn
+// them at a speed of their own, slower in the shooting than in the ones round it.
+void TurnBarrels(const Hands& hands, const Gun& gun, std::vector<Bone>& pose) {
+    constexpr uint32_t kBody = 0, kBarrels = 3;
+    const Sequence& spin = gun.sequences[kSpin];
+    if (spin.frames < 2 || gun.bones <= kBarrels) return;
+    const Bone* rest = spin.bones.data();
+    const Bone by = Then(Back(rest[kBarrels]), rest[gun.bones + kBarrels]);  // a frame's turn, about the way they point
+    const auto& m = by.m;
+    const bones::V twice = {m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1]}, moved = {m[0][3], m[1][3], m[2][3]};
+    const float sine = bones::Length(twice) / 2, cosine = (m[0][0] + m[1][1] + m[2][2] - 1) / 2;
+    if (sine < 1e-4f) return;
+    const bones::V axis = twice * (0.5f / sine);
+    const bones::V middle = (moved + bones::Cross(axis, moved) * ((1 + cosine) / sine)) * 0.5f;  // on the line it turns about
+    const float c = std::cos(hands.turned), d = std::sin(hands.turned);
+    Bone turn;
+    const bones::V sides[] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, middle * -1.0f};
+    for (int i = 0; i < 4; i++) {
+        bones::V to = sides[i] * c + bones::Cross(axis, sides[i]) * d + axis * (bones::Dot(axis, sides[i]) * (1 - c));
+        if (i == 3) to = to + middle;
+        turn.m[0][i] = to.x, turn.m[1][i] = to.y, turn.m[2][i] = to.z;
+    }
+    pose[kBarrels] = Then(Then(Then(rest[kBarrels], turn), Back(rest[kBody])), pose[kBody]);
+}
+
 // the hands as the figure's animation has them now
-void Follow(Hands& hands, const Gun& gun, uint32_t record, uint32_t figure, int rounds) {
+void Follow(Hands& hands, const Gun& gun, uint32_t record, uint32_t figure, int rounds, float speed) {
+    constexpr float kWalks = 0.015f, kRun = 0.062f;  // metres a 60th of a second
+    const bool retro = size_t(&gun - g_guns) >= game::kPcGuns;
     uint32_t body = R32(figure + kFigure), animation = body ? R32(body + kFigureAnimation) : 0;
     Role role = animation ? RoleOf(record, R32(animation + kAnimationId)) : kIdle;
+    if (gun.traits.thrown && role == kFire && G<int16_t>(figure + kHandState) == kThrowing) role = kReload;
+    if (gun.traits.shells && animation) {  // the hand goes for the first shell, and back after the last
+        constexpr int16_t kStarts = 5, kEnds = 7;
+        int16_t state = G<int16_t>(figure + kHandState);
+        if (state == kStarts) role = kSpinUp;
+        if (state == kEnds) role = kSpinDown;
+    }
     float part = 0;
     if (animation) {
         float frames = float(G<uint16_t>(animation + kAnimationFrames));
         if (frames > 1) part = (G<float>(animation + kAnimationFrame) - 1) / (frames - 1);
     }
+    constexpr uint32_t kToScope = 0xB8;
+    const uint32_t raising = R32(record + kToScope);  // back down it plays backwards
+    hands.raised = animation && raising && R32(animation + kAnimationId) == raising ? std::clamp(part, 0.0f, 1.0f) : 0;
     // the console figure is still when idle; the PC's breathes, by a clock that stops with the game
     auto now = std::chrono::steady_clock::now();
     float step = std::min(std::chrono::duration<float>(now - hands.last).count(), 0.1f);
     hands.last = now;
     uint32_t state = R32(kGameState);
-    if (!state || !G<uint8_t>(state + kPaused)) hands.since += step;
+    const bool paused = state && G<uint8_t>(state + kPaused);
+    if (!paused) hands.since += step;
     hands.rounds = rounds;
     if (gun.spins) {
         bool running = !state || !G<uint8_t>(state + kPaused);
         bool turns = hands.trigger && rounds > 0 && (role <= kFire || role > kHolster);
         if (running) hands.spin = std::clamp(hands.spin + (turns ? step / kSpinUpTime : -step / kSpinDownTime), 0.0f, 1.0f);
-        if (role == kReload || role == kDraw || role == kHolster) hands.spin = 0;
+        if (role == kDraw || role == kHolster) hands.spin = 0;
+        constexpr float kFastest = 21;  // radians a second: a third of a barrel's place in each of 60 frames
+        if (running) hands.turned = std::fmod(hands.turned + step * kFastest * hands.spin, 2 * std::numbers::pi_v<float>);
         if (role <= kFire && hands.spin > 0) role = hands.spin == 1 ? kFire : turns ? kSpinUp : kSpinDown;
     }
+    // The console's other idles are nothing to RetroWars's, whose second one is its run, at the pace of the player's. The
+    // sniper rifles' second idle is their reload's animation, which is one only while they are loaded.
+    if (retro && (role == kIdle2 || role == kIdle3 || (role == kReload && !G<int16_t>(figure + kHandState)))) role = kIdle;
+    if (retro && role == kIdle && speed > kWalks) {
+        role = kIdle2;
+        const Sequence& walk = gun.sequences[kIdle2];
+        if (!paused) hands.stride = std::fmod(hands.stride + step * walk.rate / float(walk.frames - 1) * std::min(speed / kRun, 1.5f), 1.0f);
+    }
+    // RetroWars's FAMAS has no animation for its other mode: the hand goes to the handle over it and back
+    constexpr int16_t kChanging = 8;  // the figure's state
+    const bool changes = retro && role == kIdle && G<int16_t>(figure + kHandState) == kChanging;
+    if (changes) role = kIdle3;
     // a reload from an empty clip works the bolt too
     if (role == kReload && (hands.role == kReload || hands.role == kReloadEmpty)) role = hands.role;
-    else if (role == kReload && rounds == 0) role = kReloadEmpty;
+    else if (role == kReload && rounds == 0 && !gun.traits.thrown) role = kReloadEmpty;
+    // the knife's slashes, one after another: the second and third are where a gun has its reloads
+    const bool knife = &gun == &g_guns[kGuns + kLookKnife];
+    if (knife && role == kDraw) role = kIdle;  // the fists' own: the knife has its draw by its own clock
+    if (knife && role == kFire && (hands.role != kFire || part < hands.part)) hands.slash = (hands.slash + 1) % 3;
+    hands.fresh = hands.gun != &gun;
     if (hands.gun != &gun) {
         hands.from.clear();
+        hands.drawn = 0;
         hands.gun = &gun;
         hands.role = role;
         hands.since = 0;
     } else if (hands.role != role) {
-        hands.from = role == kFire || role == kDraw ? std::vector<Bone>{} : hands.pose;
+        hands.from = (role == kFire && !gun.traits.thrown) || role == kDraw || (gun.traits.thrown && role == kReload) ? std::vector<Bone>{} : hands.pose;
         hands.role = role;
         hands.since = 0;
     }
     // a shot while the last still plays starts over, and goes at the PC's own pace
     if (role == kFire && part < hands.part && !gun.spins) hands.since = 0;
+    // the hand has a way to go from one shell in to the next
+    if (gun.traits.shells && (role == kReload || role == kReloadEmpty) && part < hands.part) hands.from = hands.pose, hands.since = 0;
     hands.part = part;
-    if (role == kFire) part = hands.since * gun.sequences[kFire].rate / float(gun.sequences[kFire].frames - 1);
+    if (role == kFire && !gun.traits.thrown) {
+        part = hands.since * gun.sequences[kFire].rate / float(gun.sequences[kFire].frames - 1);
+        // RetroWars's own is done by the next shot
+        constexpr uint32_t kPause = 0x40;
+        if (retro && R32(record + kPause)) part = std::max(part, hands.since * 60 / float(R32(record + kPause)));
+    }
     if (role == kFire && gun.spins) part = std::fmod(part, 1.0f);
-    if (role == kSpinUp) part = hands.spin;
-    if (role == kSpinDown) part = 1 - hands.spin;
+    if (role == kSpinUp && gun.spins) part = hands.spin;
+    if (role == kSpinDown && gun.spins) part = 1 - hands.spin;
     if (role == kIdle) {
         const Sequence& idle = gun.sequences[kIdle];
         part = std::fmod(hands.since * idle.rate / float(idle.frames - 1), 1.0f);
     }
-    Pose(gun, gun.sequences[role], part, hands.pose);
+    if (role == kIdle2 && retro) part = hands.stride;
+    Role shown = role;
+    if (knife) {
+        // the fists it is held as have no draw: it has its own once taken out, and a slash goes fast, then slows, and back
+        // to the idle once done
+        constexpr float kLonger = kSlashLonger, kEase = kSlashEase;  // than RetroWars's, and how fast it starts
+        if (!paused) hands.drawn += step;
+        const Sequence& draw = gun.sequences[kDraw];
+        const float draws = draw.frames > 1 ? float(draw.frames - 1) / draw.rate : 0;
+        if (role == kFire) {
+            shown = std::array{kFire, kReload, kSpinDown}[hands.slash];
+            // how much of each is the slash: the second's last frames swing the hand up out of the view, where
+            // RetroWars is already on its way back to the idle
+            constexpr float kEnds[] = {1, 0.8f, 1};
+            const Sequence& slash = gun.sequences[shown];
+            const float u = hands.since * slash.rate / (float(slash.frames - 1) * kEnds[hands.slash] * kLonger);
+            if (u >= 1) shown = kIdle, part = 0;
+            else part = (1 - std::pow(1 - u, kEase)) * kEnds[hands.slash];
+        } else if (hands.drawn < draws) {
+            shown = kDraw, part = hands.drawn / draws;
+        }
+    }
+    // and now and then, idle, its flourish (where the minigun has its spin up)
+    constexpr float kFlourishEvery = 11;  // seconds
+    if (const Sequence& f = gun.sequences[kSpinUp]; knife && role == kIdle && shown == kIdle && f.frames > 1) {
+        const float takes = float(f.frames - 1) / f.rate, at = std::fmod(hands.since, kFlourishEvery) - (kFlourishEvery - takes);
+        if (at > 0) shown = kSpinUp, part = at / takes;
+    }
+    // the knife goes on from wherever its hands are into a slash, the next slash, the flourish and back: RetroWars's own
+    // clips start and end far from its idle
+    if (knife) {
+        constexpr float kInto = 0.12f, kBack = 0.28f;  // seconds
+        if ((shown != hands.shown || (role == kFire && hands.since == 0)) && shown != kDraw && !hands.pose.empty())
+            hands.mixed = hands.pose, hands.mixing = 0;
+        hands.shown = shown;
+        if (!paused) hands.mixing += step;
+        Pose(gun, gun.sequences[shown], part, hands.pose);
+        const float takes = shown == kIdle || shown == kIdle2 ? kBack : kInto;
+        if (hands.mixed.size() != hands.pose.size() || hands.mixing >= takes) return;
+        float w = hands.mixing / takes;
+        w = w * w * (3 - 2 * w);
+        const std::vector<Bone> to = hands.pose;
+        return MixAll(gun, hands.mixed.data(), to.data(), w, hands.pose.data());
+    }
+    if (changes) {
+        constexpr float kAtHandle = 0.78f;  // of the reload, whose end the way there and back is
+        const float way = std::sin(std::clamp(hands.part, 0.0f, 1.0f) * std::numbers::pi_v<float>);
+        Pose(gun, gun.sequences[kReload], 1 - (1 - kAtHandle) * way, hands.pose);
+    } else {
+        Pose(gun, gun.sequences[shown], part, hands.pose);
+    }
     if (hands.from.size() != hands.pose.size() || hands.since >= kBlend) return;
     float w = hands.since / kBlend;
     w = w * w * (3 - 2 * w);
-    for (size_t i = 0; i < hands.pose.size(); i++)
-        for (int r = 0; r < 3; r++)
-            for (int c = 0; c < 4; c++)
-                hands.pose[i].m[r][c] = hands.from[i].m[r][c] * (1 - w) + hands.pose[i].m[r][c] * w;
+    const std::vector<Bone> to = hands.pose;
+    MixAll(gun, hands.from.data(), to.data(), w, hands.pose.data());
 }
 
 uint32_t PackNormal(const float n[3]) {
@@ -496,22 +920,134 @@ void Skin(const Gun& gun, const std::vector<Bone>& pose, uint32_t to) {
 }
 
 // the parts of the AIMS-20 in the player's hands, by their meshes' names: what the FAMAS has there
-enum class Part { kOwn, kGun, kMagazine, kNone };
-Part PartOf(uint32_t mesh) {
+Part PartOf(uint32_t mesh, bool rifle) {
     constexpr uint32_t kName = 0x2C, kNameSize = 0x20;
-    struct {
+    struct Named {
         std::string_view name;
         Part part;
     } constexpr kParts[] = {{"Case", Part::kGun},           {"Magazine2", Part::kMagazine}, {"Magazine", Part::kNone},
-                            {"Cockinglever", Part::kNone}, {"Cockinglever1", Part::kNone}, {"Shellejector", Part::kNone}};
+                            {"Cockinglever", Part::kNone}, {"Cockinglever1", Part::kNone}, {"Shellejector", Part::kNone}},
+      kRifle[] = {{"Case", Part::kGun}, {"Magazine", Part::kMagazine}, {"Bolt", Part::kBolt}, {"Trigger", Part::kNone}};  // the tactical sniper rifle's
     const char* at = &G<char>(R32(kMeshes + mesh * 4) + kName);
     std::string_view name(at, strnlen(at, kNameSize));
-    for (const auto& p : kParts)
+    for (const auto& p : rifle ? std::span<const Named>(kRifle) : kParts)
         if (p.name == name) return p.part;
     return Part::kOwn;  // the arms and the trigger
 }
 
 uint32_t Record(uint32_t weapon) { return kRecords + weapon * kRecordSize; }
+
+bool LooksHere() {
+    for (Gun& gun : std::span(g_guns).subspan(kGuns, kLookKnife)) {
+        if (!gun.read) Read(gun);
+        if (!gun.good) return false;
+    }
+    return true;
+}
+
+// the look a weapon has in place of its own, null for its own: gun is the one of ours it is, -1 for the console's
+Gun* LookFor(uint32_t weapon, int gun) {
+    constexpr uint32_t kDesertEagle = 0x10, kTactical = 0x1E, kTacticalLast = 0x23, kFrag = 0x34, kStun = 0x35, kSmoke = 0x36;
+    if (!weapon || !game::RetroLooksWanted() || !LooksHere()) return nullptr;
+    LookOf look = kLookNone;
+    if (gun >= 0) look = gun == int(kP90) ? kLookP90 : gun == int(game::kFamas) ? kLookFamas : kLookNone;
+    else if (weapon == kDesertEagle) look = kLookDeagle;
+    else if (weapon >= kTactical && weapon <= kTacticalLast) look = kLookAiAw;
+    else if (weapon == kFrag) look = kLookK400;
+    else if (weapon == kStun) look = kLookFlash;
+    else if (weapon == kSmoke) look = kLookSmoke;
+    else if (weapon == game::kKnifeRecord && game::KnifeInPlay()) {
+        Gun& knife = g_guns[kGuns + kLookKnife];
+        if (!knife.read) Read(knife);
+        if (knife.good) look = kLookKnife;
+    }
+    return look == kLookNone ? nullptr : &g_guns[kGuns + look];
+}
+Gun* LookFor(uint32_t weapon) { return LookFor(weapon, game::PcGunAt(weapon)); }
+
+// The grenades are held and thrown in the console's own hands, which were made for its own: RetroWars's stand in them for
+// its body, turned and sized to it (its top at the other's top, its lever on the same side, as thick as the fingers close
+// round).
+constexpr uint32_t kMeshName = 0x2C, kMeshNameSize = 0x20;
+struct Grenade {
+    bones::M in_hand;
+    float turn = 0;  // then turned about its own upright line, degrees: the smoke's and the flash's markings to the eyes
+    float in = 0;    // and moved so far along the hand's z, metres: the fingers over its lever, not through it
+    float ring[2] = {0, 0};  // its pin's ring at rest, turned about its x and z from the console's: hanging, radians
+    bones::V hangs{};  // where its ring is made smaller about, in the ring's own space: its top, on the pin, if 0
+};
+constexpr Grenade kGrenades[] = {
+    {{{{0.4811f, 0.5824f, -0.8107f}, {-0.3632f, 0.9404f, 0.4601f}, {0.9299f, 0.0659f, 0.5992f}}, {-0.0009f, -0.0032f, -0.0026f}}, 0, 0, {0.5f, 0}},  // the frag: hung from its pin's knob, down below it (his ask)
+    {{{{0.7777f, 0.6563f, -0.8692f}, {-0.4766f, 0.9289f, 0.6744f}, {1.0974f, -0.0617f, 0.9088f}}, {-0.0011f, -0.0165f, 0.0046f}}, 200, -0.02f, {-0.2f, 0.6f}},
+    {{{{0.8433f, 0.6812f, -1.0074f}, {-0.6541f, 0.8387f, 0.8432f}, {1.3133f, -0.0196f, 1.0668f}}, {-0.0063f, -0.0109f, -0.0039f}}, 200, -0.02f, {-0.2f, 0.6f}},  // the flash: as the smoke (his ask)
+};
+constexpr float kRingTestX = 0, kRingTestZ = 0;
+constexpr float kRingSize = 0.67f;  // of the console's: clear of the grenade's top (his ask)
+// the ring's turn about where it hangs: at rest as the grenade has it, and swinging after the view's turn
+bones::M RingTurn(uint32_t player, const float (&rest)[2], const bones::V& hangs) {
+    // a pendulum: pulled after the weapon's sway (which lags the view's turn), it overshoots and swings back before it
+    // settles, under its own weight
+    constexpr float kSwings = 90;     // radians the sway's metre pulls it
+    constexpr float kStiff = 160;     // its pull back to hanging, per second squared: a swing of about half a second
+    constexpr float kDamp = 3.5f;     // how soon it settles, per second
+    struct Swing { float at[2] = {}, speed[2] = {}; std::chrono::steady_clock::time_point last{}; };
+    static Swing swings[4];
+    Swing& w = swings[player < 4 ? player : 0];
+    const auto now = std::chrono::steady_clock::now();
+    float dt = std::chrono::duration<float>(now - w.last).count();
+    w.last = now;
+    if (!(dt > 0) || dt > 0.1f) dt = 0;
+    float off[2] = {};
+    game::WeaponSwayOf(player, off);
+    const float pull[2] = {off[1] * kSwings, off[0] * kSwings};
+    for (float left = dt; left > 0; left -= 0.005f) {
+        const float h = std::min(left, 0.005f);
+        for (int k = 0; k < 2; k++) {
+            w.speed[k] += (kStiff * (pull[k] - w.at[k]) - kDamp * w.speed[k]) * h;
+            w.at[k] = std::clamp(w.at[k] + w.speed[k] * h, -0.9f, 0.9f);
+        }
+    }
+    const float x = rest[0] + kRingTestX + w.at[0];
+    const float z = rest[1] + kRingTestZ + w.at[1];
+    const float cx = std::cos(x), sx = std::sin(x), cz = std::cos(z), sz = std::sin(z);
+    const bones::M about_x{{{1, 0, 0}, {0, cx, sx}, {0, -sx, cx}}, {}}, about_z{{{cz, sz, 0}, {-sz, cz, 0}, {0, 0, 1}}, {}};
+    bones::M m = bones::Then(about_z, about_x);
+    for (bones::V& row : m.r) row = row * kRingSize;
+    m.t = hangs - bones::Turned(hangs, m);  // turned about its top on the pin, and made smaller about hangs
+    return m;
+}
+bool IsRing(std::string_view name) { return name == "Ringpull"; }  // not the pin it hangs from
+constexpr float kGrenadeSize = 0.85f;  // across, of what fits the console's hand: thinner to the eye, as tall
+bool InGrenadeHand(const Gun& gun) { return &gun >= &g_guns[kGuns + kLookK400] && &gun < &g_guns[kGuns + kLookK400] + std::size(kGrenades); }
+
+// The look of what others hold and what lies on the ground, by its mesh. The console's weapons are looked for in the
+// level now and then until it has them.
+Gun* LookOfMesh(X86Context& ctx, uint32_t mesh) {
+    if (!mesh || !game::RetroLooksWanted() || !LooksHere()) return nullptr;
+    constexpr uint32_t kWeapons[] = {0x10, 0x1E, 0x34, 0x35, 0x36};
+    static struct {
+        uint32_t mesh = 0;
+        std::chrono::steady_clock::time_point looked;
+    } known[std::size(kWeapons)];
+    constexpr auto kAgain = std::chrono::milliseconds(500);
+    const auto now = std::chrono::steady_clock::now();
+    for (size_t i = 0; i < std::size(kWeapons); i++) {
+        if (now - known[i].looked > kAgain) {
+            const X86Context before = ctx;
+            uint32_t id = R32(Record(kWeapons[i]) + kRecordWorldMesh);
+            uint32_t found = id ? kernel::CallGuest(ctx, kFindResource, {id}) : 0;
+            ctx = before;
+            known[i] = {found ? R32(found + 4) : 0, now};
+        }
+        // one that is lent has the lender's mesh, and is not the console's weapon now
+        if (known[i].mesh == mesh && game::PcGunAt(kWeapons[i]) < 0) return LookFor(kWeapons[i]);
+    }
+    for (size_t g : {kP90, game::kFamas}) {
+        const bool here = g_active ? g_guns[g].record && g_guns[g].world_mesh == mesh : g_mission[g].lender && mesh == kMissionSlot + g;
+        if (here) return &g_guns[kGuns + (g == kP90 ? kLookP90 : kLookFamas)];
+    }
+    return nullptr;
+}
 
 // The AIMS-20's hands take hold of a magazine further back than the FAMAS has its own, which would float before them. So
 // it moves into them as it leaves the gun, and back as the next one goes in; while it is in the gun, the hand that
@@ -522,6 +1058,12 @@ struct HeldParts {
     bones::M magazine_in_figure{};  // as it was before it moved into the hand
     bool seen = false;
     bones::V arm{};  // where the left arm was put
+    bones::V drift{};  // how far the console's walk and turn have put the parts off the case (the rifle's look)
+    // The game draws each part of the rifle as an object of its own, in missions the bolt and the magazine before the
+    // case: they wait for this frame's case, or they trailed it by a frame and slid off it as the gun moved and swayed.
+    uint32_t case_frame = ~0u, wait_frame = 0;
+    Waiting wait[2]{};
+    uint32_t waiting = 0;
     float out = 0;               // how far the magazine has gone to the hand, 1 in it
     std::chrono::steady_clock::time_point shot;  // the last one
 } g_held_parts[4];
@@ -621,11 +1163,11 @@ struct OfLevel {
     struct Buffers {
         uint32_t vertex, index;
         bool tried;
-    } buffers[4] = {};
+    } buffers[5] = {};
 };
 
 auto ModelsOf(Gun& gun) {
-    return std::array{&gun.held, &gun.magazine, &gun.world, &gun.slide};
+    return std::array{&gun.held, &gun.magazine, &gun.world, &gun.slide, &gun.cap};
 }
 
 const bool g_keep_guns = [] {
@@ -659,7 +1201,7 @@ const bool g_keep_guns = [] {
 }();
 
 void TakeBack() {
-    for (const Lent& l : g_lent) std::memcpy(&G<uint8_t>(Record(l.record)), l.own.data(), kRecordSize);
+    for (const Lent& l : std::views::reverse(g_lent)) std::memcpy(&G<uint8_t>(Record(l.record)), l.own.data(), kRecordSize);
     g_lent.clear();
     for (Gun& gun : g_guns) gun.record = 0;
     g_active = false;
@@ -688,13 +1230,23 @@ void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
     G<float>(r + 0x0C) = t.damage;
     G<float>(r + 0x24) = t.spread;
     G<uint16_t>(r + 0x28) = uint16_t(t.burst);
-    W32(r + 0x30, t.mode);
+    if (t.mode) W32(r + 0x30, t.mode);
+    if (t.blast > 0) W32(r + 0x30, kExplosiveText);
     W32(r + 0x38, name);
     W32(r + 0x3C, name + 1);
     // the shot others hear: a number of ours, the game's own in a gun of two modes (pc_gun_sounds.cpp). The lender's own
     // number would be shared with that gun wherever it is in play as itself, and the sample swapped for both.
     W32(r + 0x60, gun.in_parts ? t.sound : game::kMissionShot + uint32_t(&gun - g_guns));
-    W32(r + 0x68, R32(r + 0x68) & ~game::kAimsThroughScope);  // the SG552's, which none of them has
+    W32(r + 0x68, R32(r + 0x68) & ~game::kAimsThroughScope);  // the SG552's, which only RetroWars's may have
+    if (game::IsRetroGun(int(&gun - g_guns))) {
+        constexpr uint32_t kBlast = 0x08, kFlies = 0x20, kDoes = 0x70, kBursts = 4, kZoom = 0x88, kToScope = 0xB8, kSniper = 0x1E;
+        G<float>(r + kZoom) = t.zoom;
+        if (t.scope) W32(r + 0x68, R32(r + 0x68) | game::kAimsThroughScope);
+        if (t.blast > 0) G<float>(r + kBlast) = t.blast, W32(r + kDoes, R32(r + kDoes) | kBursts);
+        if (t.rocket > 0) G<float>(r + kFlies) = t.rocket;
+        // up to the eye in the time the sniper rifles take, or at once as the guns the console has no animation for
+        W32(r + kToScope, t.sight[2] > 0 ? OwnWord(kSniper, kToScope) : 0);
+    }
     if (t.pause) W32(r + 0x40, t.pause);
     if (t.silenced) {  // no flash, light or noise, as the console's silenced weapons have it
         W32(r + 0x48, 0);
@@ -706,8 +1258,7 @@ void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
         W32(r + 0x68, R32(r + 0x68) | 0x880);
     }
     G<uint16_t>(r + 0x92) = t.clip;
-    constexpr uint32_t kHeldAt = 0xE0;
-    for (uint32_t i = 0; i < 3; i++) gun.stand[i] = G<float>(r + kHeldAt + i * 4);
+    for (uint32_t i = 0; i < 3; i++) gun.stand[i] = G<float>(r + kRecordStand + i * 4);
 }
 
 // and the record after it, its second mode: bursts first, then automatic. They are held as the AIMS-20, whose other mode
@@ -745,20 +1296,70 @@ bool Loaded(X86Context& ctx, uint32_t weapon) {
 // the player whose first-person figure this is, 4 if none's
 uint32_t PlayerOf(uint32_t figure) {
     for (uint32_t i = 0; figure && i < 4; i++) {
-        uint32_t player = R32(kPlayers + i * 4);
+        uint32_t player = R32(kPlayerObjects + i * 4);
         uint32_t controller = player ? R32(player + kPlayerController) : 0;
         if (controller && R32(controller + kControllerHand) == figure) return i;
     }
     return 4;
 }
 
-// the eyes' matrix with the figure's sway: the figure's own, moved by where it stands
+// how fast its player walks, for the gun's own walk: the console's guns are held still by one who goes crouched
+float Pace(uint32_t player, uint32_t controller) {
+    constexpr uint32_t kPosture = 0xD2;  // word
+    constexpr int16_t kCrouched = 4;
+    return G<int16_t>(player + kPosture) == kCrouched ? 0 : G<float>(controller + kSpeed);
+}
+
+// The eyes' matrix with the figure's sway: the figure's own, moved by where it stands. These guns are made smaller than
+// the console's and are held as much closer, which looks the same until the figure moves: its walk, its turn about a point
+// behind the eyes as one aims and the way it stays lower as one crouches are made as much smaller.
 uint32_t EyeMatrix(const Gun& gun, uint32_t figure) {
+    constexpr float kRetroSize = 0.41f, kPcSize = 0.62f;  // of the console's
+    constexpr float kFar = 3;                            // metres: no eyes of this figure
+    // what the console's turn about as one aims, from the eyes: below and before them; and ours, by their hands
+    constexpr bones::V kTurns = {0, -0.2f, 0.5f}, kRetroTurns = {0, -0.1f, 0.11f}, kPcTurns = {0, -0.12f, 0.22f};
     static const uint32_t matrix = mem::AllocSystem(kMatrixSize);
+    const bool retro = size_t(&gun - g_guns) >= game::kPcGuns;
     for (uint32_t i = 0; i < kMatrixSize; i += 4) W32(matrix + i, R32(figure + kObjectMatrix + i));
     for (uint32_t i = 0; i < 3; i++)
         for (uint32_t axis = 0; axis < 3; axis++)
             G<float>(matrix + 48 + i * 4) -= gun.stand[axis] * G<float>(matrix + axis * 16 + i * 4);
+    const uint32_t player = PlayerOf(figure), view = player < 4 ? R32(kViews + player * 4) : 0;
+    if (!view) return matrix;
+    bones::M m = bones::Load(matrix);
+    const bones::M sees = bones::Load(view + kViewWorld);
+    const bones::V eyes = sees.t;
+    auto turned = [&](const bones::V& at) {  // how far a turn about there moves the eyes' own place
+        bones::V by{};
+        const float each[] = {at.x, at.y, at.z};
+        for (int i = 0; i < 3; i++) by = by + (sees.r[i] - m.r[i]) * each[i];
+        return by;
+    };
+    const bones::V away = m.t - eyes - turned(kTurns);
+    if (bones::Length(away) < kFar) m.t = eyes + away * (retro ? kRetroSize : kPcSize) + turned(retro ? kRetroTurns : kPcTurns);
+    // the knife swings with the mouse more than the guns: the sway at full, and the blade tipping after it
+    if (&gun == &g_guns[kGuns + kLookKnife]) {
+        constexpr float kMore = 1.84f, kTips = 10.4f;  // of the sway the figure has, and radians for a metre of it
+        float off[2] = {};
+        if (game::WeaponSwayOf(player, off)) {
+            m.t = m.t + (m.r[0] * off[0] + m.r[1] * off[1]) * (kMore - kRetroSize);  // the place is left and up of the eyes
+            const bones::V up = bones::Unit(m.r[1] + m.r[0] * (off[0] * kTips)), ahead = bones::Unit(m.r[2] + m.r[1] * (off[1] * kTips));
+            m = bones::Then(m, bones::TurnAbout(m.r[1], up, m.t));
+            m = bones::Then(m, bones::TurnAbout(m.r[2], ahead, m.t));
+        }
+    }
+    if (retro) {
+        if (const auto& sight = gun.traits.sight; sight[2] > 0 && g_hands[player].raised > 0) {
+            constexpr float kNear = 0.07f, kDip = 0.012f, kTilt = 0.10f;  // metres from the eye; low and tilted on the way
+            float w = g_hands[player].raised;
+            w = w * w * (3 - 2 * w);
+            const float way = std::sin(w * std::numbers::pi_v<float>);
+            m.t = eyes + (m.t - eyes) * (1 - w) - m.r[0] * (sight[0] * w) - m.r[1] * (sight[1] * w + kDip * way) + m.r[2] * ((kNear - sight[2]) * w);
+            const bones::V up = bones::Unit(m.r[1] + m.r[0] * (kTilt * way));
+            m = bones::Then(m, bones::TurnAbout(m.r[1], up, eyes));
+        }
+    }
+    bones::Store(matrix, m);
     return matrix;
 }
 
@@ -829,7 +1430,7 @@ bool IsPartOf(uint32_t object, uint32_t figure) {
 bool game::HidesPart(uint32_t object) {
     if (!object) return false;
     for (uint32_t i = 0; i < 4; i++) {
-        uint32_t player = R32(kPlayers + i * 4);
+        uint32_t player = R32(kPlayerObjects + i * 4);
         uint32_t controller = player ? R32(player + kPlayerController) : 0;
         if (controller && g_hands[i].gun && IsPartOf(object, R32(controller + kControllerHand))) return true;
     }
@@ -838,15 +1439,23 @@ bool game::HidesPart(uint32_t object) {
 
 void game::BeginHeldPart(X86Context& ctx, uint32_t object) {
     g_drawing = {};
-    if (!object || !InPlay()) return;
+    if (!object || (!InPlay() && !RetroLooksWanted())) return;
     for (uint32_t i = 0; i < 4; i++) {
-        uint32_t player = R32(kPlayers + i * 4), controller = player ? R32(player + kPlayerController) : 0;
+        uint32_t player = R32(kPlayerObjects + i * 4), controller = player ? R32(player + kPlayerController) : 0;
         uint32_t character = controller ? R32(player + kPlayerCharacter) : 0;
         int weapon = character ? G<int8_t>(character + kWeaponInHand) : 0;
+        Gun* look = weapon > 0 ? LookFor(uint32_t(weapon)) : nullptr;
+        if (look && InGrenadeHand(*look)) {
+            if (!IsPartOf(object, R32(controller + kControllerHand))) continue;
+            if (pcmodel::Build(ctx, look->world, 1)) g_drawing = {look, R32(controller + kControllerHand), i};
+            return;
+        }
         int at = weapon > 0 ? PcGunAt(uint32_t(weapon)) : -1;
-        if (at < 0 || !g_guns[at].in_parts || !IsPartOf(object, R32(controller + kControllerHand))) continue;
-        Gun& gun = g_guns[at];
-        if (pcmodel::Build(ctx, gun.held, 1) && pcmodel::Build(ctx, gun.magazine, 1))
+        if (!look && at < 0) continue;
+        Gun& gun = look ? *look : g_guns[at];
+        if (!gun.in_parts || !IsPartOf(object, R32(controller + kControllerHand))) continue;
+        if (pcmodel::Build(ctx, gun.held, 1) && pcmodel::Build(ctx, gun.magazine, 1) &&
+            (!look || (pcmodel::Build(ctx, gun.slide, 1) && pcmodel::Build(ctx, gun.cap, 1))))
             g_drawing = {&gun, R32(controller + kControllerHand), i};
         return;
     }
@@ -856,9 +1465,28 @@ void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
     g_drawing = {};
     uint32_t i = PlayerOf(object);
     if (i == 4) return;
-    uint32_t player = R32(kPlayers + i * 4), controller = R32(player + kPlayerController);
+    uint32_t player = R32(kPlayerObjects + i * 4), controller = R32(player + kPlayerController);
     int weapon = G<int8_t>(R32(player + kPlayerCharacter) + kWeaponInHand);
+    Gun* look = weapon > 0 ? LookFor(uint32_t(weapon)) : nullptr;
+    if (look && !look->in_parts) {
+        Gun& gun = *look;
+        if (InGrenadeHand(gun)) {  // the console's own hands and throw: only the grenade in them is changed, as its part draws
+            if (g_hands[i].gun) StopGunSound(i);
+            g_hands[i].gun = nullptr;
+            return;
+        }
+        if (!pcmodel::Build(ctx, gun.held, kCopies)) return;
+        const uint32_t record = Record(uint32_t(weapon));
+        for (uint32_t k = 0; k < 3; k++) gun.stand[k] = G<float>(record + kRecordStand + k * 4);
+        Role before = g_hands[i].gun == &gun ? g_hands[i].role : kIdle;
+        Follow(g_hands[i], gun, record, object, G<int16_t>(controller + kRounds + uint32_t(weapon) * kRoundsSize), Pace(player, controller));
+        // the P90's and the FAMAS's sounds are ours as well, the others' the game's
+        if (int own = PcGunAt(uint32_t(weapon)); own >= 0) Sound(ctx, i, size_t(own), before, g_hands[i].role, object + kObjectMatrix + 48);
+        g_drawing = {&gun, object, i, false, false, !gun.arms.empty() && HasArms(object)};
+        return;
+    }
     for (Gun& gun : g_guns) {
+        if (look) break;  // its parts draw by themselves, and the arms are the game's
         if (weapon <= 0 || PcGunAt(uint32_t(weapon)) != int(&gun - g_guns)) continue;
         if (gun.in_parts) {  // its parts draw by themselves
             g_drawing = {&gun, object, i, false, false, HasArms(object)};
@@ -866,8 +1494,13 @@ void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
         }
         if (!pcmodel::Build(ctx, gun.held, kCopies)) return;
         Role before = g_hands[i].gun == &gun ? g_hands[i].role : kIdle;
+        constexpr uint32_t kToScope = 0xB8;
+        // a level without the sniper rifles' way up to the eye
+        if (const uint32_t raise = Record(gun.record) + kToScope; g_hands[i].gun != &gun && R32(raise) && !kernel::CallGuest(ctx, kFindResource, {R32(raise)}))
+            W32(raise, 0);
         Follow(g_hands[i], gun, Record(gun.record), object,
-               G<int16_t>(controller + kRounds + gun.record * kRoundsSize));
+               G<int16_t>(controller + kRounds + gun.record * kRoundsSize), Pace(player, controller));
+        if (gun.spins) TurnBarrels(g_hands[i], gun, g_hands[i].pose);
         Sound(ctx, i, size_t(&gun - g_guns), before, g_hands[i].role, object + kObjectMatrix + 48);
         g_drawing = {&gun, object, i, false, false, !gun.arms.empty() && HasArms(object)};
         return;
@@ -889,6 +1522,20 @@ bool game::IsFamas(int record) { return record > 0 && PcGunAt(uint32_t(record)) 
 
 bool game::PcGunInPlay(size_t gun) { return g_guns[gun].record != 0; }
 
+game::ScopeStyle game::PcGunScope(size_t gun) { return g_guns[gun].traits.scope.value_or(ScopeStyle::Sniper); }
+
+float game::PcGunFlash(size_t gun) { return g_guns[gun].traits.flash; }
+
+bool game::FliesAsRocket(uint32_t record) {
+    int gun = PcGunAt(record);
+    return gun >= 0 && g_guns[gun].traits.rocket > 0;
+}
+
+bool game::BurstsWhereItHits(uint32_t record) {
+    int gun = PcGunAt(record);
+    return gun >= 0 && g_guns[gun].traits.blast > 0;
+}
+
 uint32_t game::PcGunRecord(size_t gun) { return gun < kGuns ? g_guns[gun].record : 0; }
 
 void game::SlowPcGunReload(uint32_t player) {
@@ -896,13 +1543,24 @@ void game::SlowPcGunReload(uint32_t player) {
     uint32_t character = player ? R32(player + kPlayerCharacter) : 0;
     uint32_t controller = player ? R32(player + kPlayerController) : 0;
     uint32_t figure = controller ? R32(controller + kControllerHand) : 0;
-    if (!character || !figure || G<int16_t>(figure + kHandState) != kHandLoading) return;
+    if (!character || !figure) return;
+    const int16_t state = G<int16_t>(figure + kHandState);
     int record = G<int8_t>(character + kWeaponInHand);
     int gun = record > 0 ? PcGunAt(uint32_t(record)) : -1;
-    if (gun < 0 || g_guns[gun].traits.reload == 0) return;
+    if (gun < 0) return;
+    // The Dragunov fires as the sniper rifle does, whose bolt keeps the hands for two seconds. An automatic gun's hands
+    // are kept by the console's animation for half a second after its last shot, and the reload's key did nothing until then.
+    const Traits& t = g_guns[gun].traits;
+    const uint32_t i = PlayerOf(figure);
+    const bool let_go = i < 4 && t.burst == kUntilReleased && !g_triggers[i] && !g_guns[gun].spins && !g_guns[gun].in_parts;
+    const bool fires = state == kHandFiring && t.pause && (let_go || (IsRetroGun(gun) && t.burst == 1));
+    const float seconds = fires ? float(t.pause) / 60 : state == kHandLoading ? t.reload : 0;
+    if (seconds == 0) return;
     uint32_t body = R32(figure + kFigure), animation = body ? R32(body + kFigureAnimation) : 0;
-    if (!animation || R32(animation + kAnimationId) != R32(Record(uint32_t(record)) + kRecordReload)) return;
-    G<float>(animation + kAnimationSpeed) = float(G<uint16_t>(animation + kAnimationFrames)) / 60 / g_guns[gun].traits.reload;
+    if (!animation) return;
+    if (fires ? RoleOf(Record(uint32_t(record)), R32(animation + kAnimationId)) != kFire
+              : R32(animation + kAnimationId) != R32(Record(uint32_t(record)) + kRecordReload)) return;
+    G<float>(animation + kAnimationSpeed) = float(G<uint16_t>(animation + kAnimationFrames)) / 60 / seconds;
 }
 
 bool game::FamasAt(uint32_t place) {
@@ -910,7 +1568,7 @@ bool game::FamasAt(uint32_t place) {
     float nearest = 1e9f;
     bool famas = false;
     for (uint32_t i = 0; i < 4; i++) {
-        uint32_t player = R32(kPlayers + i * 4), controller = player ? R32(player + kPlayerController) : 0;
+        uint32_t player = R32(kPlayerObjects + i * 4), controller = player ? R32(player + kPlayerController) : 0;
         uint32_t figure = controller ? R32(controller + kControllerHand) : 0;
         if (!figure) continue;
         float away = 0;
@@ -927,13 +1585,15 @@ int game::PcGunChanging(bool up) {
     constexpr uint32_t kChange = 0xD0;  // word, in the first-person figure
     constexpr int kGoingDown = 2, kComingUp = 4;
     for (uint32_t i = 0; i < 4; i++) {
-        uint32_t player = R32(kPlayers + i * 4);
+        uint32_t player = R32(kPlayerObjects + i * 4);
         uint32_t controller = player ? R32(player + kPlayerController) : 0;
         uint32_t figure = controller ? R32(controller + kControllerHand) : 0;
         if (!figure || G<int16_t>(figure + kChange) != (up ? kComingUp : kGoingDown)) continue;
         int weapon = G<int8_t>(R32(player + kPlayerCharacter) + kWeaponInHand);
         for (size_t g = 0; g < kGuns; g++)
             if (weapon > 0 && uint32_t(weapon) == g_guns[g].record && !g_guns[g].in_parts) return int(g);
+        // the knife has its own draw sounds (pc_gun_sounds.cpp), in either look
+        if (up && weapon == int(kKnifeRecord) && KnifeInPlay()) return kKnifeComingUp;
     }
     return -1;
 }
@@ -943,9 +1603,9 @@ void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uin
     constexpr float kFlashAway = 1.6f;  // the PC's guns are shorter: as far as the console's, or the flash looks too big
     uint32_t i = point <= 4 ? PlayerOf(object) : 4;
     if (i == 4) return;
-    uint32_t player = R32(kPlayers + i * 4), character = player ? R32(player + kPlayerCharacter) : 0;
+    uint32_t player = R32(kPlayerObjects + i * 4), character = player ? R32(player + kPlayerCharacter) : 0;
     int weapon = character ? G<int8_t>(character + kWeaponInHand) : 0, at_hand = weapon > 0 ? PcGunAt(uint32_t(weapon)) : -1;
-    if (at_hand >= 0 && g_guns[at_hand].in_parts) {
+    if (at_hand >= 0 && g_guns[at_hand].in_parts && !LookFor(uint32_t(weapon))) {
         if (point == kShells) return;
         bones::V by = Turned(g_held_parts[i].gun, kMuzzleShorter);
         for (uint32_t to : {position, matrix ? matrix + 48 : 0}) {
@@ -974,7 +1634,7 @@ void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uin
 
 void game::PcGunShot(uint32_t shooter) {
     for (uint32_t i = 0; shooter && i < 4; i++)
-        if (R32(kPlayers + i * 4) == shooter) g_held_parts[i].shot = std::chrono::steady_clock::now();
+        if (R32(kPlayerObjects + i * 4) == shooter) g_held_parts[i].shot = std::chrono::steady_clock::now();
 }
 
 bool game::PosesHeldArms(uint32_t object) { return g_drawing.arms && g_drawing.figure == object; }
@@ -1006,6 +1666,10 @@ void game::PoseHeldArms(uint32_t instance) {
             placed[bone].r[1] = y * c - x * n;
         }
     }
+    // a weapon's first frame: the figure is the last one's, whose arms ours did not fit (the knife after the AW50F
+    // showed a whole arm across the view for a frame). Its draw starts out of the view anyway: none of them
+    if (g_hands[g_drawing.player].fresh)
+        for (bones::M& bone : placed) bone = {{}, eyes.t};
     for (uint32_t i = 0; i < kArmBones; i++) bones::Store(world + i * bones::kMatrixSize, placed[i]);
     // Bond's left sleeve in the missions is partly on a bone of its own, hinged far to the side of the forearm
     uint32_t rest = R32(R32(instance + bones::kModel) + kModelRest);
@@ -1017,17 +1681,124 @@ void game::PoseHeldArms(uint32_t instance) {
     W32(instance + bones::kMade, R32(instance + bones::kMade) & ~kSkinMade);
 }
 
-void game::EndHeldGun() { g_drawing = {}; }
+// one part of the rifle look, its case drawn first this frame (held.gun). The console's walk and turn put its bolt and
+// magazine centimetres off the case, which its small bolt hides and ours did not: so the bolt is drawn from the case,
+// turned about its own line as the console's is and slid back only when turned, as a bolt is; the magazine as far off.
+void DrawRiflePart(X86Context& ctx, const Gun& gun, HeldParts& held, const Waiting& p, uint32_t matrix) {
+    constexpr float kBoltLine = 0.069f;                 // above the case's
+    constexpr float kTurnFrom = 0.7f, kTurned = 1.05f;  // radians: no slide before, all of it after
+    constexpr float kSlideMost = 0.16f;                 // metres back
+    auto draw = [&](const Model& model) {
+        W32(kMeshes + p.mesh * 4, model.data);
+        g_drawing.inside = true;
+        kernel::CallGuest(ctx, kDrawMesh, {p.item, matrix, 0});
+        g_drawing.inside = false;
+        W32(kMeshes + p.mesh * 4, p.own);
+    };
+    const bones::M& at = p.at;
+    bones::M m = at;
+    bones::V slid{};
+    if (p.part == Part::kGun) {
+        held.gun = at, held.drift = {};
+    } else {
+        const bones::M& g = held.gun;
+        const bones::V x = bones::Unit(g.r[0]), y = bones::Unit(g.r[1]), z = bones::Unit(g.r[2]);
+        if (p.part == Part::kBolt) {
+            const float turn = std::atan2(bones::Dot(at.r[0], y), bones::Dot(at.r[0], x));
+            const float c = std::cos(turn), n = std::sin(turn);
+            float w = std::clamp((std::abs(turn) - kTurnFrom) / (kTurned - kTurnFrom), 0.0f, 1.0f);
+            w = w * w * (3 - 2 * w);
+            slid = z * (w * std::clamp(bones::Dot(at.t - g.t, z), -kSlideMost, 0.0f));
+            const bones::V to = x * (n * kBoltLine) + y * ((1 - c) * kBoltLine) + slid;
+            held.drift = at.t - g.t - to;
+            m.r[0] = g.r[0] * c + g.r[1] * n, m.r[1] = g.r[1] * c - g.r[0] * n, m.r[2] = g.r[2];
+            m.t = g.t + to;
+        } else {
+            m.t = at.t - held.drift;
+        }
+    }
+    bones::Store(matrix, m);
+    draw(p.part == Part::kGun ? gun.held : p.part == Part::kMagazine ? gun.magazine : gun.slide);
+    if (p.part == Part::kBolt) {  // what is behind the bolt slides with it and does not turn
+        bones::M cap = held.gun;
+        cap.t = cap.t + slid;
+        bones::Store(matrix, cap);
+        draw(gun.cap);
+    }
+}
+
+// the bolt first, which the magazine is placed from
+void DrawWaiting(X86Context& ctx, const Gun& gun, HeldParts& held, uint32_t matrix) {
+    const bones::M before = bones::Load(matrix);
+    for (bool bolt : {true, false})
+        for (uint32_t k = 0; k < held.waiting; k++)
+            if ((held.wait[k].part == Part::kBolt) == bolt) DrawRiflePart(ctx, gun, held, held.wait[k], matrix);
+    held.waiting = 0;
+    bones::Store(matrix, before);
+}
+
+void game::EndHeldGun() {
+    g_drawing = {};
+}
 
 bool game::DrawHeldGun(X86Context& ctx, uint32_t item, uint32_t matrix) {
     if (!g_drawing.gun || g_drawing.inside) return false;
     uint32_t mesh = item ? R32(item + 4) : 0;
+    if (InGrenadeHand(*g_drawing.gun)) {
+        const Grenade& grenade = kGrenades[g_drawing.gun - g_guns - kGuns - kLookK400];
+        const uint32_t own = mesh ? R32(kMeshes + mesh * 4) : 0;
+        if (!own) return false;
+        const char* at = &G<char>(own + kMeshName);
+        const std::string_view name(at, strnlen(at, kMeshNameSize));
+        if (name == "Handle") return true;  // the lever, which the other's body has with it; the pin and its ring stay
+        if (name != "Frag" && name != "Grenade") {  // the pin's ring swings as the view turns, about where it hangs
+            if (!IsRing(name)) return false;
+            const bones::M before = bones::Load(matrix);
+            bones::Store(matrix, bones::Then(RingTurn(g_drawing.player, grenade.ring, grenade.hangs), before));
+            g_drawing.inside = true;
+            kernel::CallGuest(ctx, kDrawMesh, {item, matrix, 0});
+            g_drawing.inside = false;
+            bones::Store(matrix, before);
+            return true;
+        }
+        const bones::M before = bones::Load(matrix);
+        const float a = grenade.turn * std::numbers::pi_v<float> / 180, c = std::cos(a), s = std::sin(a);
+        const bones::M turned{{{c, 0, -s}, {0, 1, 0}, {s, 0, c}}, {}};
+        const float k = kGrenadeSize;
+        const bones::M in{{{k, 0, 0}, {0, 1, 0}, {0, 0, k}}, {0, 0, grenade.in}};  // as tall
+        bones::Store(matrix, bones::Then(bones::Then(bones::Then(grenade.in_hand, turned), in), before));
+        W32(kMeshes + mesh * 4, g_drawing.gun->world.data);
+        g_drawing.inside = true;
+        kernel::CallGuest(ctx, kDrawMesh, {item, matrix, 0});
+        g_drawing.inside = false;
+        bones::Store(matrix, before);
+        W32(kMeshes + mesh * 4, own);
+        return true;
+    }
     if (g_drawing.gun->in_parts) {
-        Part part = mesh && R32(kMeshes + mesh * 4) ? PartOf(mesh) : Part::kOwn;
+        const bool rifle = IsLook(*g_drawing.gun);
+        Part part = mesh && R32(kMeshes + mesh * 4) ? PartOf(mesh, rifle) : Part::kOwn;
         if (part == Part::kOwn || part == Part::kNone) return part == Part::kNone;
         uint32_t own = R32(kMeshes + mesh * 4);
         Gun& gun = *g_drawing.gun;
         HeldParts& held = g_held_parts[g_drawing.player];
+        if (rifle) {
+            const bones::M at = bones::Load(matrix);
+            const uint32_t frame = R32(game::kFrameCount);
+            if (part != Part::kGun && held.case_frame != frame) {
+                if (held.waiting && held.wait_frame != frame) DrawWaiting(ctx, gun, held, matrix);  // no case came for them
+                held.wait_frame = frame;
+                if (held.waiting < std::size(held.wait)) held.wait[held.waiting++] = {part, item, mesh, own, at};
+                return true;
+            }
+            DrawRiflePart(ctx, gun, held, {part, item, mesh, own, at}, matrix);
+            if (part == Part::kGun) {
+                held.case_frame = frame;
+                DrawWaiting(ctx, gun, held, matrix);
+            }
+            bones::Store(matrix, at);
+            return true;
+        }
         bool slides = part == Part::kGun && !gun.slide.mesh.empty() && pcmodel::Build(ctx, gun.slide, 1);
         if (part == Part::kGun) W32(gun.held.data + 0x10, Layout(gun.held).groups - slides);
         W32(kMeshes + mesh * 4, part == Part::kGun ? gun.held.data : gun.magazine.data);
@@ -1049,6 +1820,7 @@ bool game::DrawHeldGun(X86Context& ctx, uint32_t item, uint32_t matrix) {
     }
     if (g_drawing.drawn || !mesh) return !g_drawing.arms;
     g_drawing.drawn = true;
+    if (g_hands[g_drawing.player].fresh) return !g_drawing.arms;  // as its arms
     Gun& gun = *g_drawing.gun;
     Layout l(gun.held);
     gun.copy = (gun.copy + 1) % kCopies;
@@ -1066,6 +1838,7 @@ bool game::DrawHeldGun(X86Context& ctx, uint32_t item, uint32_t matrix) {
 }
 
 uint32_t game::WorldGun(X86Context& ctx, uint32_t mesh) {
+    if (Gun* look = LookOfMesh(ctx, mesh)) return pcmodel::Build(ctx, look->world, 1) ? look->world.data : 0;
     if (!g_active || !mesh) return 0;
     for (Gun& gun : g_guns) {
         if (!gun.record) continue;
@@ -1090,9 +1863,9 @@ uint32_t game::WorldGunMatrix(uint32_t item, uint32_t matrix) {
     const Gun* drawn = nullptr;
     for (uint32_t g = 0; g < kGuns; g++) {
         const Gun& gun = g_guns[g];
-        if ((g_active && gun.record && gun.world_mesh == mesh) || (g_mission[g].lender && mesh == kMissionSlot + g)) drawn = &gun;
+        if ((g_active && gun.record && gun.world_mesh == mesh) || (g < kPcGuns && g_mission[g].lender && mesh == kMissionSlot + g)) drawn = &gun;
     }
-    if (!drawn) return matrix;
+    if (!drawn || (RetroLooksWanted() && (drawn == &g_guns[kP90] || drawn == &g_guns[kFamas]) && LooksHere())) return matrix;
     float size = drawn->world_size, shift[3] = {drawn->world_shift[0], drawn->world_shift[1], drawn->world_shift[2]};
     if (size == 1 && !shift[0] && !shift[1] && !shift[2]) return matrix;
     constexpr uint32_t kMatrixBytes = 0x3C, kRing = 64;
@@ -1111,6 +1884,11 @@ uint32_t game::WorldGunMatrix(uint32_t item, uint32_t matrix) {
 
 uint32_t game::PcGunText(uint32_t id) {
     constexpr uint32_t kTextSize = 0x40;
+    if (id == kExplosiveText) {
+        static uint32_t text = 0;
+        if (!text) strcpy_s(&G<char>(text = mem::AllocSystem(kTextSize)), kTextSize, "Explosive");
+        return text;
+    }
     if (id < kFirstText || id >= kFirstText + kGuns * 2) return 0;
     static uint32_t texts = 0;
     if (!texts) {
@@ -1129,7 +1907,11 @@ bool game::PcGunsOffered() { return PcContent() & kPcGunsToo; }
 
 bool game::FamasOffered() { return PcContent() & kFamasToo; }
 
-bool game::PcGunOffered(size_t gun) { return gun == kFamas ? FamasOffered() : PcGunsOffered(); }
+bool game::RetroGunsOffered() { return PcContent() & kRetroGunsToo; }
+
+bool game::PcGunOffered(size_t gun) {
+    return gun == kFamas ? FamasOffered() : IsRetroGun(int(gun)) ? RetroGunsOffered() : PcGunsOffered();
+}
 
 bool game::FamasHere() {
     if (!g_guns[kFamas].read) Read(g_guns[kFamas]);
@@ -1137,12 +1919,47 @@ bool game::FamasHere() {
 }
 
 bool game::PcGunsHere() {
-    for (size_t g = 0; g < kGuns; g++) {
+    for (size_t g = 0; g < kPcGuns; g++) {
         if (g == kFamas) continue;
         if (!g_guns[g].read) Read(g_guns[g]);
         if (!g_guns[g].good) return false;
     }
     return true;
+}
+
+bool game::RetroGunsHere() {
+    for (Gun& gun : std::span(g_guns).subspan(kPcGuns, kRetroGuns)) {
+        if (!gun.read) Read(gun);
+        if (!gun.good) return false;
+    }
+    return true;
+}
+
+int game::GunSoundsOf(size_t gun) {
+    if ((gun != kP90 && gun != kFamas) || !RetroLooksWanted() || !LooksHere()) return int(gun);
+    return int(kGuns) + (gun == kP90 ? kLookP90 : kLookFamas);
+}
+
+bool game::RetroGrenades() { return RetroLooksWanted() && LooksHere(); }
+
+bool game::HasRetroLook(uint32_t weapon) { return LookFor(weapon) != nullptr; }
+pcmodel::Model* game::AiAwLook(size_t model) {
+    if (!RetroLooksWanted() || !LooksHere() || model >= 5) return nullptr;
+    return ModelsOf(g_guns[kGuns + kLookAiAw])[model];
+}
+
+// the knife's look keeps the knife's own picture
+static const Gun* PictureLook(const Gun* look) { return look == &g_guns[kGuns + kLookKnife] ? nullptr : look; }
+
+int game::GunPictureAt(uint32_t record) {
+    const Gun* look = PictureLook(LookFor(record));
+    return look ? int(look - g_guns) : PcGunAt(record);
+}
+
+int game::GunPictureOf(uint32_t weapon) {
+    const int gun = weapon >= kPcGun && weapon < kPcGun + kGuns ? int(weapon - kPcGun) : -1;
+    const Gun* look = PictureLook(LookFor(weapon, gun));
+    return look ? int(look - g_guns) : gun;
 }
 
 uint32_t game::OwnWeaponWord(uint32_t weapon, uint32_t offset) { return OwnWord(weapon, offset); }
@@ -1167,25 +1984,37 @@ X86_FUNC(sub_0001EDB0) {
 }
 
 void game::LendPcGuns(std::span<uint32_t> weapons) {
+    const std::vector<uint32_t> loadouts = LoadoutConsoleWeapons();
     auto taken = [&](uint32_t record) {
         uint32_t mesh = R32(Record(record) + kRecordWorldMesh);
-        for (uint32_t w : weapons)
-            if (w == record || (w < kPcGun && R32(Record(w) + kRecordWorldMesh) == mesh)) return true;
+        if (std::ranges::find(kSpareRecords, record) != std::end(kSpareRecords)) mesh = 0;  // it gets one of ours
+        for (std::span<const uint32_t> of : {std::span<const uint32_t>(weapons), std::span<const uint32_t>(loadouts)})
+            for (uint32_t w : of)
+                if (w == record || (w < kPcGun && mesh && R32(Record(w) + kRecordWorldMesh) == mesh)) return true;
         return std::ranges::any_of(g_guns, [&](const Gun& gun) { return gun.record == record; });
     };
-    constexpr size_t kOrder[] = {kFamas, 0, 1, 2};  // the one with the fewest to choose from first
-    static_assert(std::size(kOrder) == kGuns);
-    for (size_t g : kOrder) {
+    for (size_t n = 0; n < kGuns; n++) {
+        const size_t g = n == 0 ? kFamas : n <= kFamas ? n - 1 : n;  // the one with the fewest to choose from first
         Gun& gun = g_guns[g];
         if (!PcGunOffered(g) || std::ranges::find(weapons, kPcGun + uint32_t(g)) == weapons.end()) continue;
         uint32_t record = gun.lender;
         for (uint32_t other : gun.in_parts ? std::span<const uint32_t>(kTwoModeLenders) : kOtherLenders)
             if (taken(record)) record = other;
+        const bool spare = taken(record);
+        if (spare)
+            for (uint32_t other : gun.in_parts ? std::span<const uint32_t>(kTwoModeSpares) : kSpareRecords)
+                if (taken(record)) record = other;
+        if (taken(record)) {  // never over another weapon
+            LOGR("pc guns: no record left for %s", gun.traits.name);
+            std::ranges::replace(weapons, kPcGun + uint32_t(g), 0x06u);
+            continue;
+        }
         // the mesh on the ground tells whose it is, so it stays the lender's
-        uint32_t mesh = R32(Record(record) + kRecordWorldMesh);
+        uint32_t mesh = spare ? kSpareMesh + uint32_t(g) : R32(Record(record) + kRecordWorldMesh);
         if (gun.in_parts) LendModes(gun, record);
         else LendRecord(gun, record, gun.traits.like);
         W32(Record(record) + kRecordWorldMesh, mesh);
+        if (gun.in_parts) W32(Record(record + 1) + kRecordWorldMesh, mesh);
         std::ranges::replace(weapons, kPcGun + uint32_t(g), record);
         g_active = true;
         LOGR("pc guns: %s in play as weapon %X", gun.traits.name, record);
@@ -1201,11 +2030,13 @@ void game::FreePcGuns(X86Context& ctx) {
             m->tried = false;
         }
         gun.world_mesh = 0;
+        const uint32_t slot = kMeshes + (kSpareSlot + uint32_t(&gun - g_guns)) * 4;
+        if (gun.resource && gun.world.data && R32(slot) == gun.world.data) W32(slot, 0);
     }
     for (Hands& hands : g_hands) hands.gun = nullptr;
     g_rounds = 0;
     if (!MissionGuns()) return;
-    for (uint32_t g = 0; g < kGuns; g++)
+    for (uint32_t g = 0; g < kPcGuns; g++)
         if (g_mission[g].lender) W32(kMeshes + (kMissionSlot + g) * 4, 0);
     TakeBack();
 }
@@ -1236,7 +2067,7 @@ void game::LendMissionGuns(X86Context& ctx) {
     TakeBackKnife();  // whose record is one of theirs
     TakeBack();
     if (R32(kMultiplayer)) return;
-    for (uint32_t g = 0; g < kGuns; g++) {
+    for (uint32_t g = 0; g < kPcGuns; g++) {
         Gun& gun = g_guns[g];
         const Mission& mission = kMissions[g];
         if (!mission.levels.empty() && std::ranges::find(mission.levels, R32(kLevel)) == mission.levels.end()) continue;
@@ -1267,7 +2098,7 @@ bool game::MissionGuns() {
 
 uint32_t game::MissionRecord(size_t gun) { return kMissions[gun].record; }
 
-uint32_t game::MissionGunLender(size_t gun) { return g_mission[gun].lender; }
+uint32_t game::MissionGunLender(size_t gun) { return gun < kPcGuns ? g_mission[gun].lender : 0; }
 
 uint32_t game::MissionGunMesh(size_t gun) { return g_mission[gun].resource; }
 
@@ -1280,7 +2111,7 @@ game::ShotAsLender::ShotAsLender(uint32_t contact) {
     uint32_t data = R32(shot + kObjectData), r = data ? R32(data + kShotRecord) : 0;
     if (r < kRecords || (r - kRecords) % kRecordSize) return;
     int gun = PcGunAt((r - kRecords) / kRecordSize);
-    if (gun < 0 || !g_mission[gun].lender) return;
+    if (gun < 0 || !MissionGunLender(size_t(gun))) return;
     record = r;
     own = G<uint16_t>(r);
     G<uint16_t>(r) = uint16_t(g_mission[gun].lender);
@@ -1293,11 +2124,12 @@ game::ShotAsLender::~ShotAsLender() {
 game::HeldGun game::PcGunHeldBy(uint32_t object) {
     constexpr uint32_t kHandState = 0xD0;  // word, in the first-person figure
     for (uint32_t i = 0; object && i < 4; i++) {
-        if (R32(kPlayers + i * 4) != object) continue;
+        if (R32(kPlayerObjects + i * 4) != object) continue;
         uint32_t character = R32(object + kPlayerCharacter), controller = R32(object + kPlayerController);
         uint32_t figure = controller ? R32(controller + kControllerHand) : 0;
         int weapon = character ? G<int8_t>(character + kWeaponInHand) : 0;
-        return {weapon > 0 ? PcGunAt(uint32_t(weapon)) : -1, figure ? G<int16_t>(figure + kHandState) : int16_t(0)};
+        const int gun = weapon > 0 ? PcGunAt(uint32_t(weapon)) : -1;
+        return {gun, figure ? G<int16_t>(figure + kHandState) : int16_t(0), gun < 0 ? 0 : g_guns[gun].traits.pause};
     }
     return {};
 }
@@ -1309,7 +2141,7 @@ void game::ShowPcGunRounds(X86Context& ctx, uint32_t panel, uint32_t player) {
     if (R32(kMultiplayer) || G<uint16_t>(panel + kItemCount) <= kRoundsOfClip) return;
     uint32_t character = R32(player + kPlayerCharacter);
     int gun = character && MissionGuns() ? PcGunAt(G<uint8_t>(character + kWeaponInHand)) : -1;
-    if (gun >= 0 && g_guns[gun].spins) {  // no sheet has that many: the number alone
+    if (gun >= 0 && g_guns[gun].spins && !game::Opt().ammo_counter) {  // no sheet has that many: the number alone
         constexpr uint32_t kLayer = 0x38;
         for (uint32_t i : {kRoundsLeft, kRoundsOfClip})
             if (uint32_t item = R32(R32(panel + kItems) + i * 4)) G<uint8_t>(item + kLayer) = 0xFF;
@@ -1328,21 +2160,41 @@ void game::ShowPcGunRounds(X86Context& ctx, uint32_t panel, uint32_t player) {
     }
 }
 
+// the mesh resource of a gun in a spare record, as the knife has one (knife.cpp): 0 for any other id
+uint32_t SpareResource(X86Context& ctx, uint32_t id) {
+    const uint32_t g = id - kSpareMesh;
+    if (g >= kGuns || !g_guns[g].record) return 0;
+    Gun& gun = g_guns[g];
+    const uint32_t slot = kSpareSlot + g;
+    if (gun.resource && gun.world.data && R32(kMeshes + slot * 4) == gun.world.data) return gun.resource;
+    if (!pcmodel::Build(ctx, gun.world, 1)) return 0;
+    constexpr uint32_t kDesertEagle = 0x10;  // loaded in every match; ours is like it but for its mesh
+    uint32_t like = kernel::CallGuest(ctx, kFindResource, {R32(Record(kDesertEagle) + kRecordWorldMesh)});
+    if (!like) return 0;
+    if (!gun.resource) gun.resource = mem::AllocSystem(kResourceSize);
+    for (uint32_t i = 0; i < kResourceSize; i += 4) W32(gun.resource + i, R32(like + i));
+    W32(gun.resource + 4, slot);
+    W32(kMeshes + slot * 4, gun.world.data);
+    return gun.resource;
+}
+
 // what a resource is loaded as, cdecl (id)
 X86_EXTERN_FUNC(__imp__sub_0006B610);
 X86_FUNC(sub_0006B610) {
     if (uint32_t knife = game::KnifeResource(ctx, R32(ctx.esp + 4))) return kernel::Return(ctx, knife, 0);
+    if (uint32_t spare = SpareResource(ctx, R32(ctx.esp + 4))) return kernel::Return(ctx, spare, 0);
     uint32_t gun = R32(ctx.esp + 4) - kMissionMesh;
-    if (gun < kGuns && g_mission[gun].lender) return kernel::Return(ctx, g_mission[gun].resource, 0);
+    if (gun < game::kPcGuns && g_mission[gun].lender) return kernel::Return(ctx, g_mission[gun].resource, 0);
     __imp__sub_0006B610(ctx, base);
 }
 
-// a player gets a weapon, cdecl (its own, weapon, rounds): the first FAMAS of a match comes with two magazines to spare
+// a player gets a weapon, cdecl (its own, weapon, rounds): the first FAMAS or RetroWars gun of a match comes with
+// two magazines to spare, or as many rounds as its kind allows
 X86_EXTERN_FUNC(__imp__sub_000BA5E0);
 X86_FUNC(sub_000BA5E0) {
     constexpr uint32_t kMagazines = 3;
     int gun = R32(kMultiplayer) ? game::PcGunAt(R32(ctx.esp + 8) & 0xFFFF) : -1;
-    if (gun == int(game::kFamas)) {
+    if (gun == int(game::kFamas) || game::IsRetroGun(gun)) {
         uint32_t rounds = ctx.esp + 12, carried = R32(ctx.esp + 4) + kRounds + g_guns[gun].record * 12;
         if (!G<uint8_t>(carried + 2)) W32(rounds, std::max(R32(rounds) & 0xFFFF, g_guns[gun].traits.clip * kMagazines));
     }
@@ -1359,7 +2211,7 @@ void HoldBurst(X86Context& ctx, uint16_t player) {
         bool down = false;
         ULONGLONG since = 0;
     } triggers[4];
-    uint32_t figure = R32(kPlayers + player * 4), character = figure ? R32(figure + kPlayerCharacter) : 0;
+    uint32_t figure = R32(kPlayerObjects + player * 4), character = figure ? R32(figure + kPlayerCharacter) : 0;
     int weapon = character ? G<int8_t>(character + kWeaponInHand) : 0;
     uint32_t famas = g_guns[game::kFamas].record;
     auto& trigger = triggers[player];
@@ -1381,6 +2233,7 @@ void game::HoldFire(X86Context& ctx, uint16_t player, uint32_t action, uint32_t 
     if (!InPlay() || action != kFireAction || player >= 4) return;
     Hands& hands = g_hands[player];
     if (which == 1) HoldBurst(ctx, player);
+    if (which == 1) g_triggers[player] = (ctx.eax & 0xFFFF) != 0;
     if (!hands.gun || !hands.gun->spins) return;
     // Not drawn of late: the player is at a turret or driving a mini-vehicle, whose own gun fires as the game's does. The
     // minigun stays the weapon in hand all the while, its barrels still.
@@ -1390,4 +2243,21 @@ void game::HoldFire(X86Context& ctx, uint16_t player, uint32_t action, uint32_t 
     if (hands.rounds <= 0) return;
     // the press was before the barrels were ready: it counts for as long as it is held
     ctx.eax = (ctx.eax & 0xFFFF0000) | (hands.spin == 1 && hands.trigger ? 1 : 0);
+}
+
+bool game::KnifeLooked() { return LookFor(kKnifeRecord, -1) != nullptr; }
+
+bool game::KnifePoking(uint32_t object) {
+    for (uint32_t i = 0; object && i < 4; i++)
+        if (R32(kPlayerObjects + i * 4) == object) return g_hands[i].gun == &g_guns[kGuns + kLookKnife] && g_hands[i].slash == 2;
+    return false;
+}
+
+// how much more than others the weapon in that player's hand sways: RetroWars's grenades in the console's hands as its knife
+float game::SwayMore(uint32_t player) {
+    const uint32_t object = player < 4 ? R32(kPlayerObjects + player * 4) : 0;
+    const uint32_t character = object ? R32(object + kPlayerCharacter) : 0;
+    const int weapon = character ? G<int8_t>(character + kWeaponInHand) : 0;
+    const Gun* look = weapon > 0 ? LookFor(uint32_t(weapon)) : nullptr;
+    return look && InGrenadeHand(*look) ? 1.6f : 1;
 }

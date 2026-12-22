@@ -63,6 +63,9 @@ void EndKnife();
 bool PosesKnifeArms(uint32_t object);
 void PoseKnifeArms(uint32_t instance);
 void DrawKnife(X86Context& ctx, uint32_t item);
+// another's right hand, its bones just posed (bones.cpp), closed round the knife it holds
+bool HoldsKnife(uint32_t object);
+void CloseFist(uint32_t object, uint32_t instance);
 uint32_t KnifeWorldMatrix(uint32_t item, uint32_t matrix);  // another's knife, stood up in the hand
 
 }  // namespace game

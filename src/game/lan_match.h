@@ -11,6 +11,7 @@
 namespace game {
 
 void LanFrame(X86Context& ctx);  // each frame, once the input is read
+void ShowCodenameLater(X86Context& ctx);  // a codename page's own codename, picked the frame after its list is filled
 
 // The codename loaded on the main menu, empty for none. The multiplayer pages name a match's people Player 1 to 4 or by
 // a profile of their own (Default); the first is given the codename instead, each frame, offline as well as over LAN.

@@ -53,6 +53,8 @@ void game::ColourNames(uint32_t player, uint32_t items, uint32_t count) {
     }
 }
 
+bool game::RadarEnemy(uint32_t player, uint32_t other) { return !Friends(player, other); }
+
 uint32_t game::TeamColour(uint32_t player) {
     constexpr uint32_t kMultiplayer = 0x260018;
     if (!R32(kMultiplayer) || !HasSides() || player >= kRecordCount) return 0;

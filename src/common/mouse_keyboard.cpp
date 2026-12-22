@@ -431,6 +431,16 @@ void LimitDiagonal(float* values) {
 constexpr int64_t kClickHoldMs = 100;
 std::atomic<int64_t> g_menu_actions[kActionValues] = {};
 
+// a list over play's own keys (KeepKeys): each does nothing else until it is let go after the list has closed
+std::vector<int> g_kept;  // game thread
+bool g_keeping = false;   // asked for since the last frame's keys
+
+void LeaveKept(Binds& binds) {
+    if (!std::exchange(g_keeping, false)) std::erase_if(g_kept, [](int vk) { return !Down(vk); });
+    if (g_kept.empty()) return;
+    for (auto& keys : binds) std::erase_if(keys, [](int vk) { return std::ranges::find(g_kept, vk) != g_kept.end(); });
+}
+
 Use PressActions(const Binds& binds, bool menu, bool typing, float* values) {
     static bool pause_held;
     static bool pause_backs;
@@ -495,6 +505,7 @@ Use Press(float* values, bool menu) {
         if (!g_menu && (Down(VK_RETURN) || Down(VK_SPACE) || Down(VK_LBUTTON))) return {};
         g_from_menu = false;
     }
+    LeaveKept(binds);
     bool typing = Typing();
     Use use = PressActions(binds, menu, typing, values);
     if (use.any || std::any_of(std::begin(kFixed), std::end(kFixed), Down)) SetKeyboard(true);
@@ -725,6 +736,14 @@ bool KeyHeld(int vk) {
     if (!Active() || !Down(vk)) return false;
     SetKeyboard(true);
     return true;
+}
+
+void KeepKeys(std::vector<int> vks, std::initializer_list<std::string_view> ids) {
+    std::lock_guard lock(g_bind_lock);
+    for (size_t i = 0; i < kCount; i++)
+        if (std::ranges::find(ids, kActions[i].action.id) != ids.end()) vks.insert(vks.end(), g_binds[i].begin(), g_binds[i].end());
+    g_kept = std::move(vks);
+    g_keeping = true;
 }
 
 const Action* Actions(size_t* count) {

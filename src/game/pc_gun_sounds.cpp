@@ -1,9 +1,11 @@
 #define NOMINMAX
 #include <windows.h>
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -11,6 +13,8 @@
 #include "common/resources.h"
 #include "core/log.h"
 #include "game/mission_hands.h"
+#include "game/explosive_rounds.h"
+#include "game/knife.h"
 #include "game/pc_guns.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -52,6 +56,7 @@ constexpr uint32_t kRaise = 0x282, kLower = 0x283;  // any gun's
 constexpr uint32_t kPlayers = 4;
 constexpr size_t kGuns = 3;  // the FAMAS has the console's
 static_assert(kGuns == game::kFamas);
+constexpr uint32_t kRetroShot = 0x430, kRetroReload = 0x058;  // RetroWars's play as these, in every match
 
 // the console sounds the PC's stand in for
 struct Ids {
@@ -82,13 +87,21 @@ uint32_t MissionShotLike(size_t gun) {
 struct Sample {
     uint32_t data, size, rate;
 };
-std::vector<Sample> g_samples[kGuns][size_t(game::GunSound::kCount)];
+std::vector<Sample> g_samples[game::kAllGuns + game::kRetroLooks][size_t(game::GunSound::kCount)];  // none of the FAMAS
 bool g_good = false;
 struct FamasSample {
     uint32_t id;
     Sample sample;
 };
 std::vector<FamasSample> g_famas;  // its own shot (mission_hands.h)
+// the match knife's own, from sounds\knife beside the exe, which the build copies from
+// third_party/knife_sounds (Pixabay's). Any missing leaves the game's own sound where it would play.
+struct KnifeSamples {
+    std::vector<Sample> draws;  // one at random as it is taken out
+    Sample slash{}, stab{};     // a strike that hits someone: the poke of the RetroWars look's is a stab
+    Sample swish{};             // one that hits no one, with the game's own swing
+};
+KnifeSamples g_knife;
 
 struct Asked {
     uint32_t request = 0, id = 0;
@@ -104,7 +117,7 @@ constexpr ULONGLONG kLongestWait = 100;  // ms, for a shot: the game drops some
 std::vector<Waiting> g_waiting;
 bool g_read = false;  // the file
 bool g_ours = false;  // a sound we ask for ourselves
-save::Keep g_keep{g_samples, g_good, g_famas, g_waiting, g_read};
+save::Keep g_keep{g_samples, g_good, g_famas, g_knife, g_waiting, g_read};
 
 uint32_t Keep(const uint8_t* from, uint32_t size) {
     uint32_t to = mem::AllocContiguous(size, 0, 0xFFFFFFFF, 4);
@@ -113,13 +126,9 @@ uint32_t Keep(const uint8_t* from, uint32_t size) {
 }
 
 // "PCS1"; each gun's sounds by kind: a count and each: rate, size, ADPCM
-void Read() {
-    if (g_read) return;
-    g_read = true;
-    for (const game::FamasSound& sound : game::FamasSounds())
-        if (uint32_t data = Keep(sound.data.data(), uint32_t(sound.data.size())))
-            g_famas.push_back({sound.id, {data, uint32_t(sound.data.size()), sound.rate}});
-    std::ifstream in(game::Resource("xray") / "pc_guns.snd", std::ios::binary);
+bool ReadGuns(const wchar_t* file, std::span<std::vector<Sample>[size_t(game::GunSound::kCount)]> guns) {
+    std::ifstream in(game::Resource("xray") / file, std::ios::binary);
+    if (!in) return false;
     std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     size_t p = 0;
     bool ok = true;
@@ -130,25 +139,111 @@ void Read() {
         p += 4;
         return v;
     };
-    if (word() != 0x31534350) return;
-    for (auto& gun : g_samples)
+    if (word() != 0x31534350) return false;
+    for (auto& gun : guns)
         for (auto& kind : gun)
             for (uint32_t n = word(); ok && n; n--) {
                 uint32_t rate = word(), size = word();
-                if (!ok || !size || size > b.size() - p) return;
+                if (!ok || !size || size > b.size() - p) return false;
                 uint32_t data = Keep(b.data() + p, size);
-                if (!data) return;
+                if (!data) return false;
                 kind.push_back({data, size, rate});
                 p += size;
             }
-    g_good = ok;
-    LOGR("pc guns: sounds %s", ok ? "read" : "are cut short");
+    LOGR("pc guns: %ls %s", file, ok ? "read" : "is cut short");
+    return ok;
+}
+
+// mono 16 bit RIFF WAVE as the console's ADPCM: blocks of 65 samples, the first whole, 4 bits for each of the others
+// (tools/retrowars/retro_gun_sounds.py encode)
+Sample ReadWav(const std::wstring& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::vector<uint8_t> w((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (w.size() < 12 || std::memcmp(w.data(), "RIFF", 4) || std::memcmp(w.data() + 8, "WAVE", 4)) return {};
+    uint32_t rate = 0, channels = 0, bits = 0;
+    std::vector<int> x;
+    for (size_t p = 12; p + 8 <= w.size();) {
+        uint32_t size = 0;
+        std::memcpy(&size, w.data() + p + 4, 4);
+        const uint8_t* body = w.data() + p + 8;
+        if (size > w.size() - p - 8) break;
+        if (!std::memcmp(w.data() + p, "fmt ", 4) && size >= 16) {
+            channels = body[2] | body[3] << 8;
+            std::memcpy(&rate, body + 4, 4);
+            bits = body[14] | body[15] << 8;
+        } else if (!std::memcmp(w.data() + p, "data", 4) && channels == 1 && bits == 16) {
+            for (uint32_t i = 0; i + 1 < size; i += 2) x.push_back(int16_t(body[i] | body[i + 1] << 8));
+        }
+        p += 8 + size + (size & 1);
+    }
+    if (x.empty() || !rate) return {};
+    static constexpr int kIndex[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+    static constexpr int kSteps[89] = {
+        7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107,
+        118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876,
+        963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358,
+        5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086,
+        29794, 32767};
+    x.resize(x.size() + (64 - x.size() % 64) % 64 + 1, 0);
+    std::vector<uint8_t> out;
+    int index = 0;
+    for (size_t start = 0; start + 1 < x.size(); start += 64) {
+        int at = x[start];
+        out.push_back(uint8_t(at & 0xFF)), out.push_back(uint8_t(at >> 8 & 0xFF)), out.push_back(uint8_t(index)), out.push_back(0);
+        uint8_t low = 0;
+        for (size_t k = 0; k < 64; k++) {
+            const int v = x[start + 1 + k], step = kSteps[index];
+            int away = std::abs(v - at), nibble = v < at ? 8 : 0, move = step >> 3;
+            for (auto [bit, part] : {std::pair{4, step}, {2, step >> 1}, {1, step >> 2}})
+                if (away >= part) nibble |= bit, away -= part, move += part;
+            at = std::clamp(nibble & 8 ? at - move : at + move, -32768, 32767);
+            index = std::clamp(index + kIndex[nibble & 7], 0, 88);
+            if (k % 2 == 0) low = uint8_t(nibble);
+            else out.push_back(uint8_t(low | nibble << 4));
+        }
+    }
+    const uint32_t data = Keep(out.data(), uint32_t(out.size()));
+    return data ? Sample{data, uint32_t(out.size()), rate} : Sample{};
+}
+
+void ReadKnife() {
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    const std::wstring s = path, folder = s.substr(0, s.find_last_of(L"\\/") + 1) + L"sounds\\knife\\";
+    for (const wchar_t* name : {L"draw-03.wav"})
+        if (Sample draw = ReadWav(folder + name); draw.data) g_knife.draws.push_back(draw);
+    g_knife.slash = ReadWav(folder + L"slash.wav");
+    g_knife.stab = ReadWav(folder + L"stab-1.wav");
+    g_knife.swish = ReadWav(folder + L"swish.wav");
+    LOGR("knife sounds: %zu draws%s%s%s", g_knife.draws.size(), g_knife.slash.data ? ", slash" : "", g_knife.stab.data ? ", stab" : "",
+         g_knife.swish.data ? ", swish" : "");
+}
+
+void Read() {
+    if (g_read) return;
+    g_read = true;
+    ReadKnife();
+    for (const game::FamasSound& sound : game::FamasSounds())
+        if (uint32_t data = Keep(sound.data.data(), uint32_t(sound.data.size())))
+            g_famas.push_back({sound.id, {data, uint32_t(sound.data.size()), sound.rate}});
+    const bool pc = ReadGuns(L"pc_guns.snd", std::span(g_samples).first(kGuns));
+    // the looks' come last; a file without them is an older one
+    const bool retro = game::RetroGunsHere() && (ReadGuns(L"rw_guns.snd", std::span(g_samples).subspan(game::kPcGuns)) ||
+                                                 !g_samples[game::kAllGuns - 1][size_t(game::GunSound::kShot)].empty());
+    g_good = pc || retro;
 }
 
 const Sample* Pick(size_t gun, game::GunSound kind) {
     static uint32_t turn = 0;
+    if (size_t look = size_t(game::GunSoundsOf(gun)); !g_samples[look][size_t(kind)].empty()) gun = look;
     const auto& of = g_samples[gun][size_t(kind)];
     return of.empty() ? nullptr : &of[turn++ % of.size()];
+}
+
+// the console's own shot that one of RetroWars's guns has, as others hear it, or 0: the MP5K's, the SPAS-12's
+uint32_t ConsoleShot(size_t gun) {
+    constexpr size_t kMp5 = game::kPcGuns + 3, kWinchester = game::kPcGuns + 6;
+    return gun == kMp5 ? 0x427 : gun == kWinchester ? 0x42F : 0;
 }
 
 const Sample* Silence() {
@@ -172,6 +267,13 @@ const Sample* InPlaceOf(uint32_t id) {
     }
     if (id == kRaise || id == kLower) {
         int gun = game::PcGunChanging(id == kRaise);
+        if (gun == game::kKnifeComingUp) {
+            // ours play as it is taken out (KnifeTakenOut); without them the look's is the silenced MP9's (his pick):
+            // RetroWars has none for drawing a knife
+            constexpr size_t kSilencedMp9 = 1;
+            if (!g_knife.draws.empty()) return Silence();
+            return game::KnifeLooked() ? Pick(kSilencedMp9, kDraw) : nullptr;
+        }
         return gun < 0 ? nullptr : Pick(size_t(gun), id == kRaise ? kDraw : kHolster);
     }
     return nullptr;  // the others are taken where they are asked for
@@ -184,7 +286,88 @@ uint32_t Request(const Asked& asked) {
     return 0;
 }
 
+// the knife's strikes of late, each till its swing sounds: whether it hit someone, and the game's sounds of the hit
+struct Strike {
+    uint32_t shooter = 0;
+    ULONGLONG at = 0;
+    bool hit = false;
+};
+std::array<Strike, 8> g_strikes{};
+constexpr ULONGLONG kStrikeSounds = 400;  // ms: the swing and the hit sound in the frame its round is made
+constexpr uint32_t kSwing = 0x142;        // the fists', from their figure's animation
+constexpr uint32_t kFlesh[] = {0x8B, 0x3B3, 0x3B5};  // a punch that lands, from where a round hits (0x37486)
+constexpr uint32_t kOfHit = 0x37486;
+
+Strike* StrikeBy(uint32_t shooter) {
+    for (Strike& s : g_strikes)
+        if (s.shooter == shooter && GetTickCount64() - s.at < kStrikeSounds) return &s;
+    return nullptr;
+}
+
+// the knife's latest strike near where a punch lands
+Strike* StrikeNear(uint32_t place) {
+    constexpr float kNear = 4;  // m: the lunge brings the striker to the one it strikes
+    Strike* latest = nullptr;
+    for (Strike& s : g_strikes) {
+        if (!s.shooter || GetTickCount64() - s.at >= kStrikeSounds || (latest && latest->at > s.at)) continue;
+        float d = 0;
+        for (uint32_t i = 0; i < 3; i++) d += (G<float>(s.shooter + 0x24 + i * 4) - G<float>(place + i * 4)) * (G<float>(s.shooter + 0x24 + i * 4) - G<float>(place + i * 4));
+        if (d < kNear * kNear) latest = &s;
+    }
+    return latest;
+}
+
+// a sound of the knife's: the game's own swing, with ours on a miss; the punch's landing, as ours. True if done.
+bool KnifeSound(X86Context& ctx, uint32_t from, uint32_t id, uint32_t place) {
+    if (!game::KnifeInPlay()) return false;
+    Read();
+    if (from == kOfHit && std::ranges::find(kFlesh, id) != std::end(kFlesh)) {
+        Strike* s = place ? StrikeNear(place) : nullptr;
+        if (!s) return false;
+        const Sample* own = s->hit ? Silence() : game::KnifePoking(s->shooter) && g_knife.stab.data ? &g_knife.stab : g_knife.slash.data ? &g_knife.slash : nullptr;
+        s->hit = true;
+        if (own) g_waiting.push_back({kOthers, id, own, GetTickCount64()});
+        return true;
+    }
+    constexpr uint32_t kOfAnimation = 0x1810D;
+    if (from != kOfAnimation || id != kSwing || !g_knife.swish.data) return false;
+    Strike* s = StrikeBy(ctx.esi);
+    if (!s || s->hit) return false;
+    s->shooter = 0;
+    // the swish asked for first, as the swing's number, and the swing then as itself: the two start together
+    g_waiting.push_back({kOthers, kSwing, &g_knife.swish, GetTickCount64()});
+    const X86Context before = ctx;
+    g_ours = true;
+    kernel::CallGuest(ctx, kPlayAt, {kSwing, place, kLevel, kLevel, 0, 0, 0, 0});
+    g_ours = false;
+    ctx = before;
+    g_waiting.push_back({kOthers, kSwing, nullptr, GetTickCount64()});
+    return true;
+}
+
 }  // namespace
+
+void game::KnifeTakenOut(X86Context& ctx, uint32_t player) {
+    Read();
+    if (g_knife.draws.empty() || !player) return;
+    static uint32_t turn = 0;
+    turn += 1 + uint32_t(GetTickCount64() % 3);  // one or the other at random
+    // played as the fists' swing, which every match has loaded
+    g_waiting.push_back({kOthers, kSwing, &g_knife.draws[turn % g_knife.draws.size()], GetTickCount64()});
+    const X86Context before = ctx;
+    g_ours = true;
+    kernel::CallGuest(ctx, kPlayAt, {kSwing, player + 0x24, kLevel, kLevel, 0, 0, 0, 0});
+    g_ours = false;
+    ctx = before;
+}
+
+void game::KnifeStrikeMade(uint32_t shooter) {
+    if (!shooter) return;
+    Strike* s = &g_strikes[0];
+    for (Strike& k : g_strikes)
+        if (k.shooter == shooter || k.at < s->at) s = &k;
+    *s = {shooter, GetTickCount64(), false};
+}
 
 void game::StopGunSound(uint32_t player) {
     if (uint32_t request = Request(g_asked[player])) G<uint8_t>(request + kAskedState) = 2;
@@ -209,7 +392,7 @@ void game::StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound 
         if (seconds > 0 && seconds < kSpinUpSeconds) slow.rate = uint32_t(float(sample->rate) * seconds / kSpinUpSeconds);
         sample = &slow;
     }
-    uint32_t id = (MissionGuns() ? MissionIds(gun) : kIds[gun]).reload[0];
+    uint32_t id = MissionGuns() ? MissionIds(gun).reload[0] : gun >= kGuns ? kRetroReload : kIds[gun].reload[0];
     std::erase_if(g_waiting, [&](const Waiting& w) { return w.player == player; });  // one the game never started
     g_waiting.push_back({player, id, sample, GetTickCount64()});
     const X86Context before = ctx;
@@ -223,14 +406,18 @@ namespace {
 
 // the FAMAS's reload, also while another PC gun silences the sounds it has (InPlaceOf)
 uint32_t FamasClick(uint32_t id) {
+    // RetroWars's plays whole from the start
+    const Sample* silence = Pick(game::kFamas, game::GunSound::kReload) ? Silence() : nullptr;
     for (const auto& [borrowed, own] : kFamasClicks)
-        if (id == borrowed) return g_waiting.push_back({kOthers, own, nullptr, GetTickCount64()}), own;
+        if (id == borrowed) return g_waiting.push_back({kOthers, own, silence, GetTickCount64()}), own;
     return id;
 }
 
 // the FAMAS's shot in a match, in anyone's hands
 uint32_t FamasShot() {
     Read();
+    if (const Sample* look = Pick(game::kFamas, game::GunSound::kShot))
+        return g_waiting.push_back({kOthers, kFamasShot, look, GetTickCount64()}), kFamasShot;
     for (const FamasSample& own : g_famas)
         if (own.id == kFamasShot) g_waiting.push_back({kOthers, kFamasShot, &own.sample, GetTickCount64()});
     return kFamasShot;
@@ -242,6 +429,7 @@ uint32_t MissionSound(uint32_t id, uint32_t place) {
     uint32_t like = 0;
     const Sample* sample = nullptr;
     auto famas = [&](uint32_t which) {
+        if ((sample = Pick(game::kFamas, game::GunSound::kShot))) return;
         for (const FamasSample& own : g_famas)
             if (own.id == which) sample = &own.sample;
     };
@@ -261,17 +449,30 @@ uint32_t MissionSound(uint32_t id, uint32_t place) {
 }
 
 // a sound of a first-person figure's animation, asked for by the player's object: while that player holds one of ours, the
-// lender's shot is ours and its reload silent. True if taken.
+// lender's shot is ours, but for those of ConsoleShot, and its reload silent. True if taken.
 bool HandSound(uint32_t object, uint32_t id) {
     const game::HeldGun held = game::PcGunHeldBy(object);
     if (held.gun < 0 || held.gun == int(game::kFamas) || id == kRaise || id == kLower) return false;
     const size_t gun = size_t(held.gun);
-    const Ids& ids = game::MissionGuns() ? MissionIds(gun) : kIds[gun];
+    const bool retro = game::IsRetroGun(held.gun);
+    const Ids& ids = game::MissionGuns() ? MissionIds(gun) : kIds[retro ? 0 : gun];
     const Sample* sample = nullptr;
-    if (held.state == game::kHandFiring) {
+    // the lender's bolt or pump after a shot is no second one: a rifle worked by hand keeps the sound, any other has it in
+    // its shot
+    static uint32_t shooter = 0;
+    static ULONGLONG shot = 0;
+    const ULONGLONG now = GetTickCount64();
+    const bool after = retro && held.state == game::kHandFiring && shooter == object && now - shot < held.pause * 1000 * 4 / (60 * 5);
+    constexpr uint32_t kByHand = 50;  // the pause of one, at the least
+    if (after && held.pause >= kByHand) return false;
+    if (after) {
+        sample = Silence();
+    } else if (held.state == game::kHandFiring) {
+        shooter = object, shot = now;
+        if (ConsoleShot(gun)) return false;  // the lender's animation has it
         Read();
         sample = g_good ? Pick(gun, game::GunSound::kShot) : nullptr;
-    } else if (std::find(std::begin(ids.reload), std::end(ids.reload), id) != std::end(ids.reload)) {
+    } else if (retro ? held.state == game::kHandLoading && !g_samples[gun][size_t(game::GunSound::kReload)].empty() : std::find(std::begin(ids.reload), std::end(ids.reload), id) != std::end(ids.reload)) {
         sample = Silence();
     }
     if (!sample) return false;
@@ -282,11 +483,13 @@ bool HandSound(uint32_t object, uint32_t id) {
 // a shot of ours in others' hands in a match: by our number in the record, played as the lender's
 uint32_t MatchSound(uint32_t id) {
     const uint32_t gun = id - game::kMissionShot;
-    if (gun >= game::kFamas || !game::PcGunInPlay(gun)) return id;
+    if (gun >= game::kAllGuns || gun == game::kFamas || !game::PcGunInPlay(gun)) return id;
+    if (const uint32_t own = ConsoleShot(gun)) return own;
+    const uint32_t like = game::IsRetroGun(int(gun)) ? kRetroShot : kIds[gun].shot;
     Read();
     if (const Sample* sample = g_good ? Pick(gun, game::GunSound::kShot) : nullptr)
-        g_waiting.push_back({kOthers, kIds[gun].shot, sample, GetTickCount64()});
-    return kIds[gun].shot;
+        g_waiting.push_back({kOthers, like, sample, GetTickCount64()});
+    return like;
 }
 
 }  // namespace
@@ -294,10 +497,29 @@ uint32_t MatchSound(uint32_t id) {
 // a sound is asked for by number: a match's FAMAS has its own shot and reload
 X86_EXTERN_FUNC(__imp__sub_000CB8C0);
 X86_FUNC(sub_000CB8C0) {
+    constexpr uint32_t kBounce = 0x51C, kOfBounce = 0x21F87;  // a grenade's, by who asks
+    constexpr size_t kExplosive = game::kPcGuns + 13, kGrenade = game::kAllGuns + 4;  // the AW50F, the K400
+    const Sample* pop = g_read ? Pick(kExplosive, game::GunSound::kSpinUp) : nullptr;
+    if (game::QuietPop(R32(ctx.esp), ctx.esp + 4, pop != nullptr) && pop) {
+        g_waiting.push_back({kOthers, R32(ctx.esp + 4), pop, GetTickCount64()});
+        return __imp__sub_000CB8C0(ctx, base);
+    }
+    if (R32(ctx.esp + 4) == kBounce && R32(ctx.esp) == kOfBounce && game::RetroGrenades()) {
+        Read();
+        // it rolls out in a dozen small ones, each a whole sound
+        static ULONGLONG last = 0;
+        constexpr ULONGLONG kApart = 140;
+        const ULONGLONG now = GetTickCount64();
+        const bool soon = now - last < kApart;
+        if (!soon) last = now;
+        if (const Sample* bounce = soon ? Silence() : Pick(kGrenade, game::GunSound::kShot)) g_waiting.push_back({kOthers, kBounce, bounce, GetTickCount64()});
+        return __imp__sub_000CB8C0(ctx, base);
+    }
     constexpr uint32_t kOfRound = 0x215F5;  // the call by who makes the rounds of carried guns; a stand's gun has its own
     constexpr uint32_t kOfComputer = 0x67BC4;  // a computer player's shot (0x677F0), whose rounds are made without one
     constexpr uint32_t kOfAnimation = 0x1810D;  // an animation's sound (0x17E75), the object it plays for in esi
     const uint32_t from = R32(ctx.esp);
+    if (!g_ours && KnifeSound(ctx, from, R32(ctx.esp + 4), R32(ctx.esp + 8))) return __imp__sub_000CB8C0(ctx, base);
     if (g_ours || (!game::PcGunsInPlay() && !game::MissionGuns())) return __imp__sub_000CB8C0(ctx, base);
     const uint32_t id = R32(ctx.esp + 4), place = R32(ctx.esp + 8);
     const size_t waiting = g_waiting.size();
@@ -318,9 +540,9 @@ X86_FUNC(sub_000CB8C0) {
 X86_EXTERN_FUNC(__imp__sub_000C9E20);
 X86_FUNC(sub_000C9E20) {
     uint32_t what = R32(ctx.esp + 4), bank = R32(ctx.esp + 8), sound = R32(ctx.esp + 12);
-    if ((!game::PcGunsInPlay() && !game::MissionGuns()) || int32_t(R32(what)) < 0) return __imp__sub_000C9E20(ctx, base);
+    if ((!game::PcGunsInPlay() && !game::MissionGuns() && !game::RetroGrenades() && !game::KnifeInPlay()) || int32_t(R32(what)) < 0) return __imp__sub_000C9E20(ctx, base);
     Read();
-    const Sample* sample = g_good || !g_famas.empty() ? InPlaceOf(R32(sound + kSoundId) & kIdMask) : nullptr;
+    const Sample* sample = g_good || !g_famas.empty() || game::KnifeInPlay() ? InPlaceOf(R32(sound + kSoundId) & kIdMask) : nullptr;
     if (!sample) return __imp__sub_000C9E20(ctx, base);
     uint32_t row = R32(kBanks + bank * kRowSize) + R32(what) * kRowSize;
     uint32_t own[kRowSize / 4];

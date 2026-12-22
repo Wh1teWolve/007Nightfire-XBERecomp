@@ -18,6 +18,12 @@ set "VSWHERE=%VSINST%\vswhere.exe"
 rem Use "build.bat debug" for the release build plus full logs
 set "PRESET=release"
 if /i "%~1"=="debug" set "PRESET=debug"
+set "IMPORT_RETROWARS="
+if /i "%~1"=="retrowars" set "IMPORT_RETROWARS=1"
+if /i "%~2"=="retrowars" set "IMPORT_RETROWARS=1"
+if defined IMPORT_RETROWARS echo   RetroWars maps, fighters and weapons come from RetroWar_Installer_Beta.exe ^(830,167,678 bytes^),
+if defined IMPORT_RETROWARS echo   which goes in %CD%\assets
+if defined IMPORT_RETROWARS echo.
 set "OUT=%CD%\out\build\%PRESET%"
 
 if not exist assets\%GAME_XBE% goto :nogame
@@ -63,6 +69,10 @@ rem game
 echo [3/3] Game code
 echo       first build recompiles %GAME_XBE% and %DRIVING_XBE%, expect 30 to 90 minutes each ...
 cmake --build "%OUT%" %BUILD_ARGS% || goto :fail
+if defined IMPORT_RETROWARS (
+    echo       Importing RetroWars maps, fighters and weapons ...
+    python -B tools\retrowars\import_retrowars.py --out "%OUT%" || goto :fail
+)
 
 echo.
 echo   %GAME_TITLE% built.

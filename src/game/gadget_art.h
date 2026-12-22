@@ -25,6 +25,6 @@ Image Phone(const Moment& m);       // inside, over the keys: the grapple's find
 Image PhoneFront(const Moment& m);  // the small one, half as high: the clock
 Image DecryptorFront(const Moment& m);  // the clock too, and at a lock its code
 Image Decryptor(const Moment& m);   // the code it looks for
-Image DecryptorLid(const Moment& m);  // an iris that opens on that code
+Image DecryptorLid(const Moment& m);  // lines of code as it starts, then that
 
 }  // namespace game::gadget_art

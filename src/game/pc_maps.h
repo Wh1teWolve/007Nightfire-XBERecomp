@@ -12,7 +12,14 @@ bool SetPcMapNumber(uint32_t number);  // as PcMapNumber has them; false when it
 uint32_t PcMapsHere();   // whose files are there, a bit each from the first
 uint32_t PcMapNumber();  // the one chosen, from 1, 0 for none: all are played as one level of the game
 
-bool OnCustomMap();      // the one chosen is the player's own, from custom_maps
+bool OnCustomMap();      // the one chosen is the player's own, from custom_maps, or one of RetroWars's
+bool PcMapHere(uint32_t number);     // its file is there
+bool PcMapAllowed(uint32_t number);  // the match may have it: with other copies only what the host allows (pc_content.h)
+void KeepMapList(X86Context& ctx);   // while its page is up: a guest may have joined that has not got every map
+bool RetroMapsHere();    // all of RetroWars's but Artifact, which few have
+constexpr uint32_t kRetroOwnMapNumber = 25;  // Artifact: with other copies only while all of them have it
+uint32_t RetroMadeAs();  // the number its files were made as, 0 for none
+void PcMapFrame();       // tells the renderer which of a RetroWars map's walls have light of their own
 bool PcMapPods();        // Caviar: its water is its fish farm's pods, which the renderer draws as such
 void PrepareCustomMaps();  // once, at the start
 

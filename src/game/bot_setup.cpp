@@ -138,8 +138,8 @@ std::vector<uint32_t> Offered(X86Context& ctx, int bot, uint32_t person = 0) {
     std::vector<uint32_t> all;
     constexpr uint32_t kEveryProfile = 0xFF;
     kernel::CallGuest(ctx, kApplyUnlocks, {kEveryProfile});
-    bool fighters = game::PcContent() & game::kPcFighters;
-    for (uint32_t c = 0; c < kCharacters || (fighters && game::PcFighterName(c)); c++) {
+    for (uint32_t c = 0; c < kCharacters || game::PcFighterName(c); c++) {
+        if (c >= kCharacters && !game::PcFighterOffered(c)) continue;
         uint32_t row = RowOf(ctx, c);
         if (!row || !(G<uint8_t>(row + kRowUnlocked) || G<uint8_t>(kAllUnlocked))) continue;
         if (IsBond(c) && !(person ? BondFreeFor(person) : BondFree(bot))) continue;
@@ -413,9 +413,8 @@ OpenList::OpenList(X86Context& ctx, uint32_t args) : ctx_(ctx) {
     G<uint8_t>(kMi6Taken) = bond ? 0xFF : 0;
     barred_ = R32(args + 8);
     kernel::W32(args + 8, 0);
-    bool fighters = game::PcContent() & game::kPcFighters;
-    for (uint32_t c = 0; c < kCharacters || (fighters && game::PcFighterName(c)); c++) {
-        if (IsBond(c)) continue;
+    for (uint32_t c = 0; c < kCharacters || game::PcFighterName(c); c++) {
+        if (IsBond(c) || (c >= kCharacters && !game::PcFighterOffered(c))) continue;
         uint32_t traits = Traits(ctx, c);
         if (!traits || G<uint8_t>(traits + kPhoenixAt)) continue;
         G<uint8_t>(traits + kPhoenixAt) = 1;

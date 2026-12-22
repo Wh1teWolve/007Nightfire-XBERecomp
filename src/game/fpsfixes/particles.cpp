@@ -120,6 +120,24 @@ bool PuffEmitterWaits(X86Context& ctx, uint8_t*) {
     return false;
 }
 
+// The smoke grenade's can (0x21680, each frame) puffs when its frame count and a number of its own make a multiple of 15
+// (0x21727), and a smouldering object's smoke on every fourth (0x216CA): both on frames drawn, so past 60 fps it puffed
+// more often than the console's 4 a second, and below it less. They puff on 60 fps frames of their own.
+constexpr uint32_t kCanEvery = 15;
+
+// at 0x21727, in place of the can's test up to 0x21745; true goes on to its puff (0x2174B), false past it (0x217DE)
+bool SmokeCanDue(X86Context& ctx, uint8_t*) {
+    Frames frames = TakeFrames(ctx.esi);
+    for (uint32_t i = frames.first; i < frames.last; i++)
+        if (i % kCanEvery == 0) return true;
+    return false;
+}
+
+// at 0x216CA, in place of the smoke's every fourth test up to 0x216D8; true goes on to its puff (0x216DE)
+bool SmoulderDue(X86Context& ctx, uint8_t*) {
+    return PuffDue(TakeFrames(ctx.esi), 0, kEveryFourth);
+}
+
 // at 0xCD83A, in place of type 10's frame count test up to 0xCD85C; true goes on to its puff, false to 0xCD8BB
 bool SmokeEmitterDue(X86Context& ctx, uint8_t*) {
     return PuffDue(TakeFrames(ctx.esi), 0, kEveryEighth);

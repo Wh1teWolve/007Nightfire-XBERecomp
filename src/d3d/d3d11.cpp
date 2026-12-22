@@ -430,6 +430,7 @@ private:
         ID3D11RenderTargetView* rtv;
         Onto onto = Onto::Replace;
         Target* depth = nullptr;
+        ID3D11ShaderResourceView* flat = nullptr;  // read in place of depth
         ID3D11ShaderResourceView* src = nullptr;
         ID3D11ShaderResourceView* scene = nullptr;
         float step_x = 0;
@@ -666,6 +667,9 @@ private:
     uint32_t bloom_w_ = 0;
     uint32_t bloom_h_ = 0;
     PassTarget ao_[2];         // occlusion, then blurred across
+    PassTarget flat_;          // the multisampled depth, flattened
+    uint32_t flat_w_ = 0;
+    uint32_t flat_h_ = 0;
     PassTarget beneath_;       // the scene and its depth before the view's first water
     bool beneath_kept_ = false;
     surfaces::Seen seen_surfaces_;
@@ -1900,7 +1904,7 @@ void D3D11Backend::ApplyStates(const State& s, const PsoKey& k, uint32_t surface
 
 void D3D11Backend::UploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k, const DrawTextures& stages,
                                    GuestExtent size, DrawConstants& c) {
-    FillSurfaceConstants(s, size, c);
+    FillSurfaceConstants(s, stages, size, c);
     // points: host pixels per console pixel, also keeps them off the far edge pull out of screen passes
     if (k.topo == uint32_t(Topology::Points)) c.surf[3] = TargetScale();
     if (sh.sky) c.surf[3] = sky::Seconds();
@@ -2127,7 +2131,7 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     if ((sh.metal || sh.glass || sh.lens) && !BindRoom(s, stages)) return;
     sh.sky = bound_rt_ ? sky::Part(s, a, stages.surface) : 0;
     sh.lights = bound_rt_ ? lights::Lit(s, a, bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_) : 0;
-    if (sh.metal || sh.lens || sh.sky || sh.lights) {
+    if (sh.metal || sh.lens || sh.sky || sh.lights || sh.paint == paint::kWallLight) {
         sh.vkey = VertexKey(s, a, sh);
         EnsureVertexShader(s, a, sh);
     }
@@ -2402,12 +2406,12 @@ ID3D11ShaderResourceView* D3D11Backend::StencilView(Target& t) {
 
 // false when its shaders can't be made; the target goes on first, so no view it reads is unbound for it
 bool D3D11Backend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
-    const char* hlsl = AoHlsl(pass.depth && f.depth_samples > 1).c_str();
+    const char* hlsl = (pass.flat ? FlatAoHlsl() : AoHlsl(pass.depth && f.depth_samples > 1)).c_str();
     uint64_t source_seed = uint64_t(reinterpret_cast<uintptr_t>(hlsl));
     const Pass* shaders = EnsurePass(Hash(pass.entry, std::strlen(pass.entry), source_seed), hlsl, pass.vs, pass.entry);
     if (!shaders) return false;
     ctx_->OMSetRenderTargets(1, &pass.rtv, nullptr);
-    ID3D11ShaderResourceView* depth = pass.depth ? pass.depth->srv.Get() : nullptr;
+    ID3D11ShaderResourceView* depth = pass.depth ? pass.depth->srv.Get() : pass.flat;
     ID3D11ShaderResourceView* stencil = pass.depth ? StencilView(*pass.depth) : nullptr;
     ID3D11ShaderResourceView* views[4] = {depth, pass.src, stencil, pass.scene};
     ctx_->PSSetShaderResources(0, 4, views);
@@ -2482,8 +2486,14 @@ void D3D11Backend::DrawSurfaces(Target& rt, Target& ds, const AoFrame& f) {
     ID3D11ShaderResourceView* scene = Feedback(rt);
     if (!scene) return;
     bound_rt_ = bound_ds_ = nullptr;
+    if (f.depth_samples > 1 && (flat_w_ != rt.w || flat_h_ != rt.h)) {
+        flat_w_ = flat_h_ = 0;
+        if (CreatePassTarget(flat_, kFlatFormat, rt.w, rt.h)) flat_w_ = rt.w, flat_h_ = rt.h;
+    }
+    bool flat = f.depth_samples > 1 && flat_w_ && DrawAoPass(f, {.entry = "flattened", .rtv = flat_.rtv.Get(), .depth = &ds});
     AoPass surfaces{.entry = SurfaceEntry(f.kind), .rtv = rt.rtv.Get(),
-                    .src = beneath_kept_ ? beneath_.srv.Get() : nullptr, .depth = &ds, .scene = scene};
+                    .depth = flat ? nullptr : &ds, .flat = flat ? flat_.srv.Get() : nullptr,
+                    .src = beneath_kept_ ? beneath_.srv.Get() : nullptr, .scene = scene};
     DrawAoPass(f, surfaces);
     beneath_kept_ = false;
     rt.drawn = true;

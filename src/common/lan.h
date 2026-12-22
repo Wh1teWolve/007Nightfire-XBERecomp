@@ -41,7 +41,7 @@ struct Rules {
     std::array<uint32_t, 6> weapons;  // for the sets the game keeps as Random, the last 0 but for Custom
     uint32_t radar;
     uint32_t auto_switch;
-    uint32_t gun_game;    // the mode, which the options have as Arena
+    uint32_t gun_game;    // the mode, which the options have as Arena: 1, or 2 with RetroWars's weapons
     uint32_t round_mode;  // Infection 1, One in the Chamber 2 (game::RoundMode), on Team Arena and Arena
     uint32_t pc_content;  // what everyone must have of it, by game::PcContent's bits
     uint32_t map_weapons;    // weapons lie about the map
@@ -146,6 +146,9 @@ void Search(bool on);
 std::vector<Game> Games();  // those of the network first
 
 // what this copy tells the others, kept up by the game each frame
+// a guest's extra content (game/pc_content.h), told to the host; and whether every guest has told of all of that
+void SetContent(uint32_t content);
+bool GuestsHave(uint32_t content);
 void SetPlayers(const std::vector<Player>& players);  // the host's computer players with its own
 void SetBodies(const std::vector<std::pair<uint8_t, Body>>& bodies);  // by their place here, none outside a match
 void SetRules(const Rules& rules, const std::string& map);

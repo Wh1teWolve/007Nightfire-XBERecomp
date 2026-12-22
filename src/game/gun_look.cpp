@@ -85,6 +85,7 @@ int PickupWeapon(uint32_t object) {
 bool IsGlock(int weapon) { return weapon == kGlock || weapon == kGlockBursts; }
 
 d3d::Detail DetailOf(int weapon, bool own) {
+    if (weapon > 0 && (game::PcGunAt(uint32_t(weapon)) >= 0 || game::HasRetroLook(uint32_t(weapon)))) return d3d::Detail::None;  // of ours in that record
     if (IsGlock(weapon)) return d3d::Detail::Marks;
     if (weapon != kScorpion && weapon != kScorpionUnguided) return d3d::Detail::None;
     return own ? d3d::Detail::Band : d3d::Detail::BandElsewhere;

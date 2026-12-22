@@ -18,7 +18,7 @@ struct Item {
     bool gadget = false;
     bool silenced = false;  // its silencer is on
     bool scoped = false;    // the SG5 with the sight, which shares its name with the one without
-    int pc_gun = -1;        // one of the PC version's: the P90, the silenced MP9 or the minigun
+    int pc_gun = -1;        // one of the PC version's: the P90, the silenced MP9 or the minigun; or of RetroWars's
     bool knife = false;     // the multiplayer knife (game/knife.h)
     bool usable = false;   // has the ammo to be taken out
     bool current = false;  // in hand
@@ -41,5 +41,7 @@ void DrawItemIcon(ImDrawList* list, float x, float y, float high, const Item& it
 
 // the host's interface frame (app::DrawUi)
 void Draw(const std::string& key);
+
+std::string GunIcon(int pc_gun);  // the name of its picture (ui::AddPicture), for those that bring one
 
 }  // namespace wheel

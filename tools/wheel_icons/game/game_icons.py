@@ -60,6 +60,9 @@ MODELS = {
     "Lighter": ("Lighter_Case", 1030, 5, (), 0),
     "Phone": ("CellPhoneBase", 526, 3, (), 0),
 }
+# parts that a file keeps about a point of their own, put where they belong: the stun grenade's lever, whose hole goes on
+# the head's, and the pin through both (the frag grenade's are in place)
+PLACES = {"Flash": {"Handle": (0, 0.138, 0.037), "Pin": (0, 0.1225, -0.0265), "Ringpull": (0.03, 0.1225, -0.0265)}}
 BOLD = {"Crossbow"}  # its bow is too thin to see at the wheel's size
 THIN_UP = {"Hat"}  # seen with the thinnest side up, not toward the viewer
 # the PC version's guns, from the build's xray folder where it has them: the file, and the parts of the first-person
@@ -233,7 +236,7 @@ def load(b, o):
     return v, np.array(tris, dtype=np.int64).reshape(-1, 3)
 
 
-def model(path, offset, count, skip):
+def model(path, offset, count, skip, places={}):
     b = open(path, "rb").read()
     recs = [r for r in records(b) if r[0] >= offset][:count]
     vs, ts, n = [], [], 0
@@ -241,6 +244,7 @@ def model(path, offset, count, skip):
         if name in skip or "GLOW" in name:
             continue
         v, t = load(b, o)
+        v += np.array(places.get(name, (0, 0, 0)), np.float32)
         if len(t):
             vs.append(v)
             ts.append(t + n)
@@ -377,7 +381,7 @@ def main():
         if name not in found:
             continue
         path, offset = found[name][:2]
-        v, t = model(path, offset, count, skip)
+        v, t = model(path, offset, count, skip, PLACES.get(name, {}))
         im = icon(v, t, turn, name in THIN_UP)
         if name in BOLD:
             im.putalpha(im.getchannel("A").filter(ImageFilter.MaxFilter(5)))

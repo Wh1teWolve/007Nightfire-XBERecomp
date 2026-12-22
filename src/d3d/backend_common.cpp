@@ -32,6 +32,7 @@
 #include "d3d/surfaces.h"
 #include "d3d/tv_static.h"
 #include "d3d/visor_hlsl.h"
+#include "d3d/wall_light.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -621,6 +622,7 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
     if (sh.metal || sh.lens) vkey ^= kGoldSalt;
     if (sh.sky) vkey ^= kSkySalt;
     if (sh.lights) vkey ^= kLightsSalt;
+    if (sh.paint == paint::kWallLight) vkey ^= paint::kWallLight * kPaintSalt;
     if (!sh.prog) vkey = Hash(&sh.fk, sizeof(sh.fk), vkey);
     return vkey;
 }
@@ -634,6 +636,7 @@ std::string VertexHlslOf(const std::vector<uint32_t>& program, uint16_t regs, bo
         if (sh.metal || sh.lens) src = gold::VertexHlsl(std::move(src));
         if (sh.sky) src = sky::VertexHlsl(std::move(src));
         if (sh.lights) src = lights::VertexHlsl(std::move(src), sh.lights);
+        if (sh.paint == paint::kWallLight) src = wall_light::VertexHlsl(std::move(src));
         if (sh.output == SceneOutput::Motion) return MotionVertexHlsl(std::move(src));
         return sh.sprite ? SpriteSizeHlsl(std::move(src)) : src;
     }
@@ -1094,6 +1097,11 @@ const std::string& AoHlsl(bool ms) {
     return ms ? many : one;
 }
 
+const std::string& FlatAoHlsl() {
+    static const std::string flat = "#define FLAT 1\n" + AoHlsl(false);
+    return flat;
+}
+
 void KeyRasterizer(const State& s, const Assembled& a, PsoKey& k) {
     uint32_t cull = s.rs[kRsCullMode];
     k.cull = cull != 0 && a.topology == Topology::Triangles;
@@ -1181,12 +1189,23 @@ void FillFogConstants(const State& s, bool vertex_program, DrawConstants& c) {
     c.fog[3] = float(s.rs[kRsFogTableMode]);
 }
 
-void FillSurfaceConstants(const State& s, GuestExtent size, DrawConstants& c) {
+// The console's cut-out pictures (DXT1) have an alpha of 0 or 255, and the games draw whatever of them is over 0. The
+// texture pack's have a grain of 1 to 3 where nothing is to be seen, and a soft edge: specks all round a cable.
+constexpr uint32_t kDxt1Format = 0x0C;
+float AlphaRef(const State& s, const StageInfo& stages) {
+    constexpr uint32_t kFromGrain = 32;
+    uint32_t ref = SimpleState(s, kMAlphaRef) & 0xFF;
+    TextureDesc d;
+    if (ref >= kFromGrain || !stages.pack[0] || !Describe(s.textures[0], d) || d.format != kDxt1Format) return float(ref);
+    return float(kFromGrain);
+}
+
+void FillSurfaceConstants(const State& s, const StageInfo& stages, GuestExtent size, DrawConstants& c) {
     c.surf[0] = float(size.w);
     c.surf[1] = float(size.h);
     c.surf[2] = 1.0f / s.zscale;
     Color(s.rs[kRsFogColor], c.fog_color);
-    c.misc[0] = float(SimpleState(s, kMAlphaRef) & 0xFF);
+    c.misc[0] = AlphaRef(s, stages);
     c.misc[1] = SimpleState(s, kMAlphaTestEnable) ? float(CmpFunc(SimpleState(s, kMAlphaFunc)) - 1) : kAlphaTestAlways;
     c.misc[2] = float(CmpFunc(s.rs[kRsShadowFunc]) - 1);
     c.misc[3] = s.rs[kRsSpecularEnable] ? 1.0f : 0.0f;

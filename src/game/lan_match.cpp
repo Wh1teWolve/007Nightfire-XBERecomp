@@ -1215,7 +1215,7 @@ lan::Rules game::LanRules() {
     rules.weapon_set = MatchWeaponSet();
     rules.radar = MatchRadar();
     rules.auto_switch = OwnMatchAutoSwitch();
-    rules.gun_game = GunGame();
+    rules.gun_game = GunGame() ? 1 + GunGameRetro() : 0;
     rules.round_mode = uint32_t(RoundModeOn() ? ChosenRoundMode() : RoundMode::None);
     rules.pc_content = PcContent();
     LoadoutRules loadouts = OwnLoadoutRules();
@@ -1232,9 +1232,9 @@ lan::Rules game::LanRules() {
 bool game::TakeLanRules(const lan::Rules& rules) {
     if (!SoundOptions(rules.options)) return false;
     for (uint32_t weapon : rules.weapons)
-        if (weapon > kLastWeapon && weapon - kPcGun >= kPcGuns) return false;
+        if (weapon > kLastWeapon && weapon - kPcGun >= kAllGuns) return false;
     for (uint32_t weapon : rules.loadouts)
-        if (weapon > kLastWeapon && weapon - kPcGun >= kPcGuns) return false;
+        if (weapon > kLastWeapon && weapon - kPcGun >= kAllGuns) return false;
     if (rules.loadout_count < 1 || rules.loadout_count > kMostLoadouts) return false;
     uint32_t humans = R32(kHumans), bots = R32(kBots);
     std::memcpy(&G<uint8_t>(kOptions), rules.options, sizeof rules.options);
@@ -1244,6 +1244,7 @@ bool game::TakeLanRules(const lan::Rules& rules) {
     SetMatchRadar(rules.radar != 0);
     SetMatchAutoSwitch(rules.auto_switch != 0);
     SetGunGame(rules.gun_game != 0);
+    if (!lan::Hosting()) SetGunGameRetro(rules.gun_game == 2);
     SetRoundMode(rules.round_mode <= uint32_t(RoundMode::Chamber) ? RoundMode(rules.round_mode) : RoundMode::None);
     LoadoutRules loadouts{rules.loadouts_on != 0, rules.map_weapons != 0, {}};
     for (size_t i = 0; i < rules.loadout_count; i++) loadouts.loadouts.push_back({rules.loadouts[i * 2], rules.loadouts[i * 2 + 1]});
@@ -1344,11 +1345,14 @@ void game::NameFirstPlayer(X86Context& ctx) {
 }
 
 void game::LanFrame(X86Context& ctx) {
+    ShowCodenameLater(ctx);
     chat::Frame(input::KeyboardPlayer());
     static bool was_on = false;
     if (was_on && !lan::On()) LeaveSession();
+    if (!was_on && lan::Hosting() && PcMapNumber() == kRetroOwnMapNumber) SetPcMap("");  // from a match before: asks for it only when chosen
     was_on = lan::On();
     if (!was_on) return;
+    lan::SetContent(PcContentHere());
     Unlock(true);
     bool menus = R32(kLevel) == kMenusLevel;
     if (g_playing && menus) EndMatch();
@@ -1363,6 +1367,7 @@ void game::LanFrame(X86Context& ctx) {
             if (ThingIndex(thing) >= 0) Aside(ctx, [&] { kernel::CallGuest(ctx, kFindRoom, {thing, 0, R32(kRooms)}); });
     } else if (!g_on && menus) {
         KeepToPcContent();
+        KeepMapList(ctx);
         TakeHostTeams();
         lan::SetPlayers(OwnPlayers(ctx));
         if (lan::Hosting()) lan::SetRules(LanRules(), MapName(ctx));
@@ -1607,4 +1612,88 @@ bool game::LanMayScore(uint32_t thing) {
         g_touches.size() < lan::kMostThings)
         g_touches.push_back({peer, local, uint8_t(index | lan::kTouchDelivers)});  // the host's puppet brings it there
     return lan::Hosting() || g_may_score;
+}
+
+namespace {
+constexpr uint32_t kSaveList = 0x2251B8, kSaveEntry = 0x20, kSaveCount = 0x17D544, kFirstSaved = 2, kMostSaved = 64;
+constexpr uint32_t kWidgetMessage = 0x72630;  // (widget, message, a, b)
+constexpr uint32_t kSelectRow = 0x1D;         // (index)
+
+// the entry of the saved codename played last, else of the first saved; 0 for none
+uint32_t OwnCodenameEntry() {
+    std::string last = g_own_codename.empty() ? game::LastCodename() : g_own_codename;
+    uint32_t count = std::min(R32(kSaveCount), kMostSaved), chosen = 0;
+    for (uint32_t slot = kFirstSaved; slot < count; slot++) {
+        const char* name = &G<char>(kSaveList + slot * kSaveEntry);
+        std::string saved(name, strnlen(name, kSaveEntry));
+        if (saved.empty()) continue;
+        if (!chosen || saved == last) chosen = slot;
+        if (saved == last) break;
+    }
+    return chosen;
+}
+
+void ShowEntry(X86Context& ctx, uint32_t widget, uint32_t message, uint32_t index, uint32_t entry, const char* when) {
+    uint32_t eax = ctx.eax;
+    kernel::CallGuest(ctx, kWidgetMessage, {widget, message, index, 0});
+    ctx.eax = eax;
+    LOGR("codename: list %08X %s, shows %s (row %u)", R32(widget + 0x18), when, &G<char>(kSaveList + entry * kSaveEntry), index);
+}
+
+// The codename pages pick their Default row themselves right after their list is filled or read, so their codename's
+// row is picked on the next frame, while the same page shows
+constexpr uint32_t kSetChoice = 0x2E;  // (row)
+struct Later {
+    uint32_t widget = 0, page = 0, row = 0, entry = 0;
+    const char* when = "";
+} g_later;
+
+uint32_t PageShown() {
+    constexpr uint32_t kRecord = 0x25F1D0, kRecordPage = 0x1BC, kPageId = 0x18;
+    uint32_t page = R32(kRecord + kRecordPage);
+    return page ? R32(page + kPageId) : 0;
+}
+
+void ShowLater(uint32_t widget, uint32_t row, uint32_t entry, const char* when) { g_later = {widget, PageShown(), row, entry, when}; }
+}  // namespace
+
+void game::ShowCodenameLater(X86Context& ctx) {
+    Later later = std::exchange(g_later, Later{});
+    if (!later.widget || PageShown() != later.page) return;
+    ShowEntry(ctx, later.widget, kSetChoice, later.row, later.entry, later.when);
+    ShowEntry(ctx, later.widget, kSelectRow, later.row, later.entry, later.when);
+}
+
+// A codename list filled (cdecl (widget), 0x754C0): Default (New Codename on NightFire's Select Codename page) first,
+// then the saved codenames in their order, the game showing the first. It is filled as a player joins a Join Game box,
+// and again on the codename pages after a codename is made or changed. With saved codenames, the one played last shows
+// instead, else the first saved; in the Join Game boxes only for this PC's first player, whose codename it is.
+X86_EXTERN_FUNC(__imp__sub_000754C0);
+X86_FUNC(sub_000754C0) {
+    constexpr uint32_t kWidgetSub = 0x20, kWidgetType = 0x7B;
+    constexpr uint8_t kRows = 6, kChoiceRow = 9, kCarousel = 10;
+    uint32_t widget = R32(ctx.esp + 4);
+    __imp__sub_000754C0(ctx, base);
+    if (!widget || G<uint8_t>(widget + kWidgetSub) != 0) return;
+    uint8_t type = G<uint8_t>(widget + kWidgetType);
+    if (type != kRows && type != kChoiceRow && type != kCarousel) return;
+    uint32_t chosen = OwnCodenameEntry();
+    if (!chosen) return;
+    // a Join Game box's row counts from 0 at Default's entry (1); the codename pages' lists have New Codename (0) above it
+    if (type == kChoiceRow) return ShowEntry(ctx, widget, kSelectRow, chosen - 1, chosen, "filled");
+    ShowLater(widget, chosen, chosen, "filled");
+}
+
+// The saved codenames read from the disk a few a frame (0x755E0) into the list the page has at 0x17D554: New Codename,
+// Default ("Play without saving"), then the saves, a row each, the game showing Default. As they are all read (its
+// state 7), the codename played last shows instead, else the first saved: NightFire's Select Codename page and the
+// main menu's Codenames.
+X86_EXTERN_FUNC(__imp__sub_000755E0);
+X86_FUNC(sub_000755E0) {
+    constexpr uint32_t kState = 0x224F58, kRead = 7, kList = 0x17D554;
+    uint32_t was = R32(kState);
+    __imp__sub_000755E0(ctx, base);
+    uint32_t list = R32(kList);
+    if (was == kRead || R32(kState) != kRead || !list) return;
+    if (uint32_t chosen = OwnCodenameEntry()) ShowLater(list, chosen, chosen, "read");
 }

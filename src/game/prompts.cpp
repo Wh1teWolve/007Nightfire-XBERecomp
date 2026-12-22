@@ -14,6 +14,7 @@
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "common/translations.h"
+#include "game/lan_lobby.h"
 #include "game/main_menu.h"
 #include "game/match_end.h"
 #include "game/options_label.h"
@@ -286,6 +287,16 @@ std::string OneWayBack(std::string_view text, int& count) {
     return rest;
 }
 
+// the lobby's line of keys with the one that opens the picked player's options, before Back; empty for other texts
+std::string LobbyKeys(std::string_view text, int& count) {
+    size_t back = text.find("~B");
+    if (back == text.npos || back == 0 || text.find("~X") != text.npos || !game::LobbyOffers()) return {};
+    std::string line(text);
+    line.insert(back, "~X " + game::GameText("Options") + "  ");
+    if (count >= int(text.size())) count = int(line.size());
+    return line;
+}
+
 void SetText(X86Context& ctx, const std::string& text, int count) {
     static const uint32_t scratch = mem::AllocSystem(kScratchSize);
     size_t length = std::min<size_t>(text.size(), kScratchSize - 1);
@@ -317,6 +328,7 @@ char game::LegendButtonAt(X86Context& ctx, uint32_t widget, int x) {
     std::string shown(label);
     if (std::string quit = QuitLegend(shown, count); !quit.empty()) shown = quit;
     if (std::string back = OneWayBack(shown, count); !back.empty()) shown = back;
+    if (std::string keys = LobbyKeys(shown, count); !keys.empty()) shown = keys;
     if (shown.find(kGlyph) == shown.npos || !Legend(shown)) return 0;
     uint32_t style = kernel::R32(widget + kStyle);
     uint8_t align = 0;
@@ -365,6 +377,8 @@ X86_FUNC(sub_00069C50) {
     if (!quit.empty()) text = changed = quit;
     std::string back = OneWayBack(text, count);
     if (!back.empty()) text = changed = back;
+    std::string lobby = LobbyKeys(text, count);
+    if (!lobby.empty()) text = changed = lobby;
     if (!changed.empty()) SetText(ctx, changed, count);
     std::vector<Key> keys;
     bool match_end = game::MatchEndWaits() && input::KeyboardActive();

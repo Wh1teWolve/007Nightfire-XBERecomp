@@ -140,6 +140,7 @@ X86_FUNC(sub_000211F0) {
     kernel::W32(ctx.esp + 0x10, game::KnifeStrikeRecord(record));
     game::LanRound shot{R32(ctx.esp + 8), record, R32(ctx.esp + 0x14), R32(ctx.esp + 0x18), R32(ctx.esp + 0x1C)};
     if (!game::LanMayShoot(shot.shooter)) return kernel::Return(ctx, 0, 0);
+    if (game::KnifeStrikeRecord(record) != record) game::KnifeStrikeMade(shot.shooter);
     __imp__sub_000211F0(ctx, base);
     game::KnifeStruck(record, ctx.eax);
     game::LanShot(shot);

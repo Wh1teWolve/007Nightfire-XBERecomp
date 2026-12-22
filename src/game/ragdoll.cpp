@@ -11,6 +11,11 @@
 // or a blast turns one, and hardly at all about the upright while its torso lies on something: what the steps' fixes
 // added to its turning, which spun bodies round on the floor, goes again.
 //
+// A pose the animation leaves can break the limits, or be held against a wall, and then the steps put it right for good.
+// That is no strength of the body's own: it lifts, rolls or speeds up nothing, or the body flails about. So what the
+// joints do to each other is taken off again as far as it moves or turns the whole body, no joint gets faster by it, and
+// a shoulder or hip that starts beyond its reach has that for its reach.
+//
 // The animation knows no walls or steps and can end inside them. So each joint is looked for from the one it hangs from,
 // the pelvis from the object's middle, which the game keeps in the open: what the level is in front of is brought back
 // out, a little a step.
@@ -25,6 +30,8 @@
 #include "game/bones.h"
 #include "game/fpsfixes/step.h"
 #include "game/level_start.h"
+#include "kernel/memory.h"
+#include "kernel/ram.h"
 
 namespace {
 
@@ -55,7 +62,7 @@ constexpr float kSticks = 0.004f;   // a step's sliding less than this stops
 constexpr float kMostFalling = 7.0f;  // units a second
 constexpr int kPasses = 10;
 constexpr float kPushReach = 0.08f;
-constexpr float kPushAll = 0.25f;  // the share of a push the whole body takes
+constexpr float kPushAll = 0.32f;  // the share of a push the whole body takes
 constexpr float kOwnReach = 2.5f;     // a joint further from the pelvis is one the model doesn't pose
 constexpr float kStill = 0.0015f;     // a step's motion
 constexpr int kStillSteps = 24;
@@ -87,9 +94,12 @@ constexpr float kPlayedLeast = 0.5f;  // seconds, as a fall can start slowly
 constexpr float kPlayedMost = 6.0f;
 
 // a bullet into a body on the ground: what of its way is level, and a hop, as the floor would take the rest
-constexpr float kHop = 0.1f;
-constexpr float kBodyPush = 3.0f;  // a second, where it went in
-constexpr float kNextPellet = 0.06f;  // the share of it each further one in a frame gets: a shotgun's
+constexpr float kHop = 0.15f;
+constexpr float kBodyPush = 7.0f;  // a second, where it went in
+constexpr float kShotMost = 1.2f;    // times it: the speed shots give a body in all, or a burst would send it off
+constexpr float kNextRound = 0.25f;  // the least share of it a round soon after another gets,
+constexpr float kRecovers = 0.17f;   // and the seconds until one gets all of it again
+constexpr float kNextPellet = 0.12f;  // the share of it each further one in a frame gets: a shotgun's
 
 // an explosion: what it throws a lying body at where it went off, a second, less further out
 constexpr float kBlastOut = 2.1f;
@@ -103,13 +113,13 @@ constexpr float kObjectStrays = 0.15f;
 
 // someone walking into one: upright, round, about the object's middle
 constexpr float kWalkerRadius = 0.28f;
-constexpr float kWalkerFeet = 0.95f;  // below it
+constexpr float kWalkerFeet = 1.25f;  // below it, as it is 1 to 1.2 off the floor and limbs lie flat on that
 constexpr float kWalkerTop = 0.6f;
 constexpr float kWalks = 0.4f;        // units a second: slower ones are stood on
 constexpr float kMostWalks = 12.0f;   // faster was put there
-constexpr float kShoved = 0.25f;      // of the way out of them, a step
-constexpr float kTorsoShoved = 0.08f;  // and of a torso's, which is heavy
-constexpr float kMostShoved = 0.012f;
+constexpr float kShoved = 0.5f;      // of the way out of them, a step
+constexpr float kTorsoShoved = 0.5f;  // and of a torso's, which is heavy
+constexpr float kMostShoved = 0.045f;
 
 // how a torso's weight shares a limb's pull
 constexpr float kTorsoGives = 0.2f;
@@ -125,6 +135,9 @@ constexpr float kRoundMost = 0.02f;
 // the pose a body holds: what of the way back to it a step takes, and how fast it gives in to the new one
 constexpr float kHolds = 0.04f;
 constexpr float kYields = 0.01f;
+
+// what the solving moves a joint further than it was going, a step
+constexpr float kPutRight = 0.02f;
 
 // how fast a body turns as a whole, radians a second: in the air, and with its torso on something; and what of its turn
 // about the upright is lost a step lying
@@ -256,6 +269,7 @@ struct Body {
     std::vector<float> lengths;  // of Links
     std::vector<float> held;     // the pose it holds: from each of kHeld to each of kTorso
     Axes axes;                   // at the start
+    float reach[std::size(kReaches)];  // degrees: kReaches', or the animation's own, which knows no such limits
     V clear;                     // where the pelvis was last in the open
     Met met[kJoints];
     V anchor[2];
@@ -299,13 +313,22 @@ std::vector<Walker> g_walkers;
 uint32_t g_level = 0;  // the level start these belong to
 save::Keep g_keep{g_bodies, g_alive, g_dying, g_stood, g_walkers, g_level};
 
-// a push where it went in, and some of it on the whole body; way in units a second
-void Push(Body& b, V at, V way) {
+// a push where it went in, and some of it on the whole body; way in units a second. One that goes that way already gets
+// what is missing to the most
+void Push(Body& b, V at, V way, float most) {
+    V along = Unit(way);
     for (int i = 0; i < kJoints; i++) {
         V off = b.at[i] - at;
         float share = kPushAll + (1 - kPushAll) * std::exp(-Dot(off, off) / kPushReach);
-        b.last[i] = b.last[i] - way * (share * kStep);
+        float has = Dot(b.at[i] - b.last[i], along) / kStep;
+        float gets = std::clamp(most * share - has, 0.0f, Length(way) * share);
+        b.last[i] = b.last[i] - along * (gets * kStep);
     }
+}
+
+// how much of its push a shot gives a body: a burst moves it about as far at any rate of fire
+float ShotShare(const Body& b) {
+    return b.asleep ? 1 : std::clamp(float(b.steps) * kStep / kRecovers, kNextRound, 1.0f);
 }
 
 float BlastShare(const Blast& blast, V at) { return std::clamp(1 - Length(at - blast.at) / blast.reach, 0.0f, 1.0f); }
@@ -352,6 +375,12 @@ void Start(Body& b, uint32_t object, uint32_t holder, uint32_t world, uint32_t f
         b.lengths.push_back(length);
     }
     b.axes = TorsoAxes(b.at);
+    for (size_t i = 0; i < std::size(kReaches); i++) {
+        const Reach& r = kReaches[i];
+        V middle = Unit(b.axes.side * r.side + b.axes.up * r.up + b.axes.front * r.front);
+        float along = std::clamp(Dot(Unit(b.at[r.to] - b.at[r.from]), middle), -1.0f, 1.0f);
+        b.reach[i] = std::max(r.degrees, std::acos(along) * 180 / 3.14159265f);
+    }
     std::copy(std::begin(kRadius), std::end(kRadius), b.radius);
     for (Joint limb : kHeld) {
         for (Joint torso : kTorso) b.held.push_back(Length(b.at[limb] - b.at[torso]));
@@ -505,12 +534,13 @@ void OnePiece(Body& b) {
 
 void WithinReach(Body& b) {
     Axes axes = TorsoAxes(b.at);
-    for (const Reach& r : kReaches) {
+    for (size_t i = 0; i < std::size(kReaches); i++) {
+        const Reach& r = kReaches[i];
         if (!b.posed[r.from] || !b.posed[r.to]) continue;
         V middle = Unit(axes.side * r.side + axes.up * r.up + axes.front * r.front);
         V limb = b.at[r.to] - b.at[r.from];
         V way = Unit(limb);
-        float most = r.degrees * 3.14159265f / 180;
+        float most = b.reach[i] * 3.14159265f / 180;
         float along = Dot(way, middle);
         if (along >= std::cos(most)) continue;
         V aside = Unit(way - middle * along);
@@ -618,53 +648,105 @@ void Shoved(Body& b) {
     }
 }
 
-// the body's turning as a whole kept within kMostTurn, and that about the upright dying away while it lies
-void Unspin(Body& b, const Met (&met)[kJoints]) {
-    float weight[kJoints], all = 0;
-    V middle{}, speed{};
+// how the joints' ways move and turn the body as a whole
+struct Whole {
+    bool sound = false;
+    V middle;
+    V move;
+    V turn;  // radians
+    V At(V at) const { return move + Cross(turn, at - middle); }
+};
+
+float WeightOf(const Body& b, int i) { return !b.posed[i] ? 0 : OfTorso(Joint(i)) ? 3.0f : i == kHead ? 2.0f : 1.0f; }
+
+Whole AsWhole(const Body& b, const V (&from)[kJoints], const V (&to)[kJoints]) {
+    Whole w;
+    float all = 0;
     for (int i = 0; i < kJoints; i++) {
-        weight[i] = !b.posed[i] ? 0 : OfTorso(Joint(i)) ? 3.0f : i == kHead ? 2.0f : 1.0f;
-        middle = middle + b.at[i] * weight[i];
-        speed = speed + (b.at[i] - b.last[i]) * weight[i];
-        all += weight[i];
+        float weight = WeightOf(b, i);
+        w.middle = w.middle + to[i] * weight;
+        w.move = w.move + (to[i] - from[i]) * weight;
+        all += weight;
     }
-    if (all <= 0) return;
-    middle = middle * (1 / all);
-    speed = speed * (1 / all);
+    if (all <= 0) return w;
+    w.middle = w.middle * (1 / all);
+    w.move = w.move * (1 / all);
     // its turning: the momentum of the joints about the middle, over how hard the body is to turn
     V momentum{};
     float in[3][3] = {};
     for (int i = 0; i < kJoints; i++) {
-        if (!weight[i]) continue;
-        V r = b.at[i] - middle;
-        momentum = momentum + Cross(r, b.at[i] - b.last[i] - speed) * weight[i];
+        float weight = WeightOf(b, i);
+        if (!weight) continue;
+        V r = to[i] - w.middle;
+        momentum = momentum + Cross(r, to[i] - from[i] - w.move) * weight;
         float rr = Dot(r, r), v[3] = {r.x, r.y, r.z};
         for (int a = 0; a < 3; a++)
-            for (int c = 0; c < 3; c++) in[a][c] += weight[i] * ((a == c ? rr : 0) - v[a] * v[c]);
+            for (int c = 0; c < 3; c++) in[a][c] += weight * ((a == c ? rr : 0) - v[a] * v[c]);
     }
     M hard{{{in[0][0], in[0][1], in[0][2]}, {in[1][0], in[1][1], in[1][2]}, {in[2][0], in[2][1], in[2][2]}}, {}};
     M easy;
-    if (!Inverse(hard, easy)) return;
-    V turn = Turned(momentum, easy);  // radians a step
-    if (!Finite(turn)) return;
-    bool lying = false;
-    for (Joint i : kTorso)
-        lying |= b.posed[i] && met[i].floor.met && Over(b.at[i], met[i].floor, b.radius[i]) <= kLying;
-    V kept = turn;
+    if (!Inverse(hard, easy)) return w;
+    w.turn = Turned(momentum, easy);
+    w.sound = Finite(w.turn) && Finite(w.move);
+    return w;
+}
+
+// What a body's joints do to each other moves and turns it no way as a whole: without this it would lift and roll
+// itself, as a limb is put right without the torso being pushed back as hard
+void NoWayByItself(Body& b, const V (&from)[kJoints]) {
+    Whole w = AsWhole(b, from, b.at);
+    if (!w.sound) return;
+    for (int i = 0; i < kJoints; i++) {
+        if (b.posed[i]) b.at[i] = b.at[i] - w.At(b.at[i]);
+    }
+}
+
+// the body's turning as a whole kept within kMostTurn, and that about the upright dying away while it lies
+void Unspin(Body& b, bool lying) {
+    Whole w = AsWhole(b, b.last, b.at);
+    if (!w.sound) return;
+    V kept = w.turn;
     if (lying) kept.y *= 1 - kLyingSpinLost;
     float most = (lying ? kMostTurnLying : kMostTurn) * kStep;
     if (float now = Length(kept); now > most) kept = kept * (most / now);
-    V lost = turn - kept;
+    V lost = w.turn - kept;
     if (Length(lost) < 1e-6f) return;
     for (int i = 0; i < kJoints; i++) {
-        if (weight[i]) b.last[i] = b.last[i] + Cross(lost, b.at[i] - middle);
+        if (b.posed[i]) b.last[i] = b.last[i] + Cross(lost, b.at[i] - w.middle);
     }
+}
+
+// Putting joints right is no push either: a limb whose bounds are at odds with each other or with a wall would be thrown
+// about by them for good. A joint goes no faster than it, or the body as a whole, was going.
+void Calm(Body& b, const V (&going)[kJoints]) {
+    V all{};
+    float count = 0;
+    for (int i = 0; i < kJoints; i++) {
+        if (b.posed[i]) all = all + going[i], count++;
+    }
+    float whole = count ? Length(all) / count : 0;
+    for (int i = 0; i < kJoints; i++) {
+        float most = std::max(Length(going[i]), whole);
+        V jump = b.at[i] - b.before[i];
+        if (Length(jump) > most + kPutRight) b.at[i] = b.before[i] + Unit(jump) * (most + kPutRight);
+        V moved = b.at[i] - b.last[i];
+        if (Length(moved) > most) b.last[i] = b.at[i] - Unit(moved) * most;
+    }
+}
+
+bool Lies(const Body& b, const Met (&met)[kJoints]) {
+    for (Joint i : kTorso) {
+        if (met[i].floor.met && Over(b.at[i], met[i].floor, b.radius[i]) <= kLying) return true;
+    }
+    return false;
 }
 
 void Solve(Body& b, const Met (&met)[kJoints]) {
     const std::vector<Link>& links = Links();
-    BendForward(b);
+    V was[kJoints];
     for (int pass = 0; pass < kPasses; pass++) {
+        std::copy(std::begin(b.at), std::end(b.at), was);
+        if (!pass) BendForward(b);
         for (size_t i = 0; i < links.size(); i++) {
             const Link& l = links[i];
             bool heavy_a = OfTorso(l.a);
@@ -680,6 +762,7 @@ void Solve(Body& b, const Met (&met)[kJoints]) {
         }
         WithinReach(b);
         OnePiece(b);
+        NoWayByItself(b, was);
         KeepOut(b, met);
     }
 }
@@ -728,15 +811,21 @@ void Step(X86Context& ctx, uint32_t object, Body& b) {
         b.last[i] = b.at[i];
         b.at[i] = b.at[i] + moved * kKept - kUp * (kGravity * kStep * kStep);
     }
+    V was[kJoints];
+    std::copy(std::begin(b.at), std::end(b.at), was);
     Hold(b);
+    NoWayByItself(b, was);
     Shoved(b);
+    V going[kJoints];
+    for (int i = 0; i < kJoints; i++) going[i] = b.at[i] - b.before[i];
     Meet(ctx, object, b);
     if (!b.measured) Measure(b);
     Met met[kJoints];
     Ease(b, met);
     Solve(b, met);
+    Calm(b, going);
     DragAll(b, met);
-    Unspin(b, met);
+    Unspin(b, Lies(b, met));
     bool sound = true;
     for (int i = 0; i < kJoints; i++) {
         V moved = b.at[i] - b.last[i];
@@ -803,7 +892,7 @@ void ForgetLastLevel(uint32_t frame) {
 
 bool Alive(uint32_t object) {
     // the game's memory, as an object remembered for some frames can be gone
-    auto there = [](uint32_t at) { return at - 0x80000000u < 0x3FFF000u; };
+    auto there = [](uint32_t at) { return at - mem::kContiguousBase < mem::kRam - mem::kPage; };
     uint32_t data = R32(object + kObjectData);
     uint8_t type = G<uint8_t>(object + kObjectType);
     if (!there(data) || (type != kCharacter && type != kPlayer)) return false;
@@ -892,11 +981,11 @@ void game::ShoveBody(uint32_t object, const float at[3], const float way[3]) {
     if (it == g_bodies.end() || !it->second.whole) return;
     Body& b = it->second;
     V level{way[0], 0, way[2]};
-    Wake(b);
     uint32_t frame = R32(kFrameCount);
-    float share = b.shot == frame ? kNextPellet : 1;
+    float share = b.shot == frame ? kNextPellet : ShotShare(b);
+    Wake(b);
     b.shot = frame;
-    Push(b, {at[0], at[1], at[2]}, (level + kUp * kHop) * (kBodyPush * share));
+    Push(b, {at[0], at[1], at[2]}, (level + kUp * kHop) * (kBodyPush * share), kBodyPush * kShotMost);
 }
 
 void game::BlastBodies(X86Context& ctx, const float at[3], float radius) {

@@ -81,9 +81,9 @@ float LensSpot(float2 at, float lamp) {
     return (spot + 0.2 * exp(-dot(across, across) / 0.03)) * lerp(0.6, 1, strong);
 }
 // drawn: the gun's own pixel; own: its texture; lit: the game's light on it, half its scale; place, outer,
-// inner, edge, stain and spot: LensPlace's; lamp: where the light comes from, glass::Lamp's
+// inner, edge, stain, spot and keep: LensPlace's; lamp: where the light comes from, glass::Lamp's
 float3 Lens(VOut i, float3 drawn, float3 own, float3 lit, float4 place, float4 outer, float3 inner, float edge,
-            float stain, float spot, float lamp) {
+            float stain, float spot, float keep, float lamp) {
     float2 p = (i.tc0.xy / i.tc0.w - place.xy) / place.zw / edge;
     float2 px = ddx(p), py = ddy(p);
     float3 ax = ddx(i.gold_at), ay = ddy(i.gold_at);
@@ -115,6 +115,7 @@ float3 Lens(VOut i, float3 drawn, float3 own, float3 lit, float4 place, float4 o
     // deep inside it is dark; of the texture its color stays, the painted gleams go
     float grey = min(own.r, min(own.g, own.b));
     sum += (own - grey * 0.85) * light * 0.9 * stain;
+    if (keep > 0) sum += drawn * keep;
     if (edge == 1) return lerp(saturate(sum), drawn, smoothstep(0.92, 1, r));
     // a black metal rim stands up around the glass, rounded across, and shades its border
     float over = (r - 1) / (1 / edge - 1);

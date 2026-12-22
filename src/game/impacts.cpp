@@ -16,7 +16,7 @@
 // SIZE; with IMPROVED EXPLOSIONS snow sprays flakes in place of its puff.
 // BLOOD makes a bullet's contact with a character (object type 2) as the unused LAST entry (22), which has nothing,
 // for the call, and sprays blood (blood.cpp) in its place. HIT SOUND plays, on the host when player 1's
-// shot hits a character, resources\hitmarker.wav if the player put one there; none comes with the game.
+// shot hits a character, hitmarker.wav: the build's own, or one the player put beside the exe or in resources.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -48,6 +48,7 @@
 #include "game/blood.h"
 #include "game/bones.h"
 #include "game/character_hit.h"
+#include "game/explosions.h"
 #include "game/feats.h"
 #include "game/impacts.h"
 #include "game/knife.h"
@@ -264,7 +265,8 @@ void ApplyTable() {
     }
 }
 
-// Hit sound: the player's own hitmarker.wav; none comes with the game, so without one there is no sound.
+// Hit sound: hitmarker.wav beside the exe, the build's own (third_party/hitmarker) or one the player put there in its
+// place; without one there is no sound.
 
 std::vector<uint8_t> LoadHitSound() {
     std::ifstream in(game::Resource("hitmarker.wav"), std::ios::binary);
@@ -509,7 +511,9 @@ X86_FUNC(sub_00036430) {
         kernel::Return(ctx, ctx.eax, 0);
         return;
     }
+    game::HitFlash(true);
     __imp__sub_00036430(ctx, base);
+    game::HitFlash(false);
 }
 
 // the hit effects, cdecl (contact, shot, flags, scale)

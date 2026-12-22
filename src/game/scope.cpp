@@ -158,6 +158,43 @@ float game::ZoomSmear(uint32_t view) {
     return 1;
 }
 
+// The zoom a scope comes up at is the one it was last left at, kept by weapon in the player's own (+0x158, 12 bytes
+// apart) and at first the root of the weapon's most. The game keeps it under the record the weapon's rounds are counted
+// in: its first mode's. A rifle whose scope is its second mode, as RetroWars' are and the game's own sniper rifle is when
+// its first record is lent to another gun, has a first mode with no zoom, and its scope came up at 1 each time. Such a
+// one keeps its zoom under its own record, while the zoom is taken and kept.
+class OwnZoom {
+public:
+    explicit OwnZoom(uint32_t player) {
+        constexpr uint32_t kWeapon = 0xB8, kInHand = 0x52;
+        const uint32_t weapon = player ? R32(player + kWeapon) : 0;
+        const int record = weapon ? G<int8_t>(weapon + kInHand) : 0;
+        if (record <= 0) return;
+        const uint32_t own = kRecords + uint32_t(record) * kRecordSize, first = G<uint16_t>(own + kRoundsIn);
+        if (first == uint32_t(record) || G<float>(kRecords + first * kRecordSize + kMost) > 1 || !(G<float>(own + kMost) > 1)) return;
+        at_ = own;
+        G<uint16_t>(at_ + kRoundsIn) = uint16_t(record);
+        first_ = uint16_t(first);
+    }
+    ~OwnZoom() {
+        if (at_) G<uint16_t>(at_ + kRoundsIn) = first_;
+    }
+    OwnZoom(const OwnZoom&) = delete;
+    OwnZoom& operator=(const OwnZoom&) = delete;
+
+private:
+    static constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C, kRoundsIn = 0x02, kMost = 0x88;
+    uint32_t at_ = 0;
+    uint16_t first_ = 0;
+};
+
+// the scope comes up (player), cdecl: its zoom as it was left
+X86_EXTERN_FUNC(__imp__sub_000B7100);
+X86_FUNC(sub_000B7100) {
+    OwnZoom own(R32(ctx.esp + 4));
+    __imp__sub_000B7100(ctx, base);
+}
+
 // a player's zoom each frame (player), cdecl; the share of the last picture stays as it was, so the mix of a flash
 // grenade or a blow still shows
 X86_EXTERN_FUNC(__imp__sub_000B7190);
@@ -165,7 +202,10 @@ X86_FUNC(sub_000B7190) {
     constexpr uint32_t kLastPictureShare = 0x1F667C;  // byte, 0x80 at most; 0xDAC20 takes 16 off it a frame
     uint32_t player = R32(ctx.esp + 4);
     uint8_t share = G<uint8_t>(kLastPictureShare);
-    __imp__sub_000B7190(ctx, base);
+    {
+        OwnZoom own(player);  // and where it is kept
+        __imp__sub_000B7190(ctx, base);
+    }
     G<uint8_t>(kLastPictureShare) = share;
     if (!player) return;
     for (uint32_t i = 0; i < kOwnViews; i++) {

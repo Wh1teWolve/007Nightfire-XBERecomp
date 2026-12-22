@@ -1945,6 +1945,117 @@ Image Atlas(const Scene& m, const Side& side) {
 Image PhoenixPenAtlas(const Scene& m) { return pen::Atlas(m, kPhoenixSide); }
 Image Mi6PenAtlas(const Scene& m) { return pen::Atlas(m, kMi6Side); }
 
+// in the game's own texels, 128 a side: its walls as it has them, from outside in
+Image FloorPlan(const Scene& m) {
+    constexpr float k = 4;
+    constexpr Light kWall{0.62f, 0.90f, 0.88f}, kNote{0.20f, 0.86f, 0.82f};
+    float t = Hour(m.time), sweep = Turns(m.time, 9) * 700 - 90;
+    Screen s(512, 512);
+    Fill(s, [&](float x, float y) {
+        Light c = Mix({0.055f, 0.23f, 0.25f}, {0.025f, 0.12f, 0.15f}, std::hypot(x - 300, y - 200) / 460);
+        float gx = std::fabs(std::fmod(x, 32.0f) - 16) - 16, gy = std::fabs(std::fmod(y, 32.0f) - 16) - 16;
+        Add(c, {0.10f, 0.34f, 0.35f}, 0.30f * Edge(-std::max(gx, gy) - 0.6f));
+        float near = Clamp(1 - std::fabs(y - sweep) / 60);
+        Add(c, {0.06f, 0.26f, 0.27f}, y < sweep ? near * near * 0.8f : 0);
+        return c;
+    });
+    auto path = [&](std::initializer_list<Pt> points, float half, Light c) {
+        std::vector<Segment> lines;
+        const Pt* last = nullptr;
+        for (const Pt& p : points) {
+            if (last) lines.push_back({{last->x * k, last->y * k}, {p.x * k, p.y * k}});
+            last = &p;
+        }
+        Lines(s, lines, half, c);
+    };
+    auto block = [&](float x0, float y0, float x1, float y1, float light) {
+        Area a{x0 * k, y0 * k, x1 * k, y1 * k};
+        Box(s, a, 2, Light{0.42f, 0.62f, 0.62f} * light);
+        Frame(s, a, 2, 0.8f, kWall * light);
+    };
+    auto note = [&](float x0, float y0, float x1, float y1, uint32_t seed) {
+        Writing(s, {x0 * k, y0 * k, x1 * k, y1 * k}, 9, seed, 1, kNote * (0.75f + 0.15f * std::sin(t * 1.1f + float(seed))));
+    };
+    // the west wing
+    path({{33, 25}, {33, 9}, {15.5f, 9}, {1.5f, 21}, {1.5f, 72}, {15.5f, 84.5f}, {33, 84.5f}, {33, 65}, {42.5f, 56.5f}, {52, 56.5f}}, 1.6f, kWall * 0.85f);
+    path({{33, 27}, {42.5f, 36.5f}, {49, 36.5f}}, 1.6f, kWall * 0.85f);
+    Arc(s, 16.8f * k, 47 * k, 8.4f * k, 0, kTurn, 1.4f, kWall * 0.8f);
+    path({{8, 40}, {25.5f, 49.5f}, {30, 43.5f}}, 1.4f, kWall * 0.8f);
+    path({{15.5f, 84.5f}, {15.5f, 67.5f}, {33, 67.5f}}, 1.6f, kWall * 0.8f);
+    block(16, 68, 20, 84, 0.75f);
+    block(20, 68, 30, 70.5f, 0.75f);
+    // the rooms between
+    path({{34.5f, 32}, {34.5f, 55.5f}, {52, 55.5f}}, 1.3f, kWall * 0.7f);
+    path({{42.5f, 31}, {42.5f, 14}, {52.5f, 14}, {52.5f, 12.5f}, {102.5f, 12.5f}, {102.5f, 76.5f}, {52.5f, 76.5f}, {52.5f, 19.5f}, {46.5f, 19.5f}, {46.5f, 31}, {34.5f, 31}},
+         1.6f, kWall);
+    path({{49.5f, 21.5f}, {106.5f, 21.5f}, {106.5f, 15.5f}, {95, 15.5f}, {95, 3.5f}, {70, 3.5f}, {70, 21.5f}}, 1.2f, kWall * 0.7f);
+    path({{49.5f, 21.5f}, {49.5f, 71.5f}, {113.5f, 71.5f}, {113.5f, 21.5f}, {111.5f, 21.5f}, {111.5f, 11.5f}, {63, 11.5f}}, 1.2f, kWall * 0.7f);
+    // the tower's middle, its pillars and lifts
+    for (float y : {32.3f, 46.3f, 60.3f}) {
+        for (float x : {64.5f, 79.5f, 90.5f}) {
+            if (y == 46.3f && x == 79.5f) continue;
+            block(x - 3.2f, y - 3.2f, x + 3.2f, y + 3.2f, x == 64.5f && y != 46.3f ? 1.25f : 0.7f);
+        }
+    }
+    block(69.5f, 20, 86, 23, 1.35f);
+    block(102.5f, 38.5f, 105.5f, 54.5f, 0.8f);
+    block(102.5f, 58, 107, 64.5f, 0.8f);
+    block(61, 72, 67.5f, 76, 0.8f);
+    block(72, 69, 88, 71.5f, 0.55f);
+    // the east wing below, where the marker is
+    path({{67, 77}, {67, 84}, {58.5f, 92.8f}, {40, 92.8f}, {40, 111}, {52, 124.4f}, {103.5f, 124.4f}, {115.5f, 111}, {115.5f, 92.8f}, {97, 92.8f}, {87.5f, 83}, {87.5f, 77}},
+         1.9f, kWall * 1.1f);
+    Arc(s, 78 * k, 109 * k, 7.7f * k, 0, kTurn, 1.7f, kWall * 1.1f);
+    path({{75, 96.5f}, {80, 99}, {85.5f, 99}}, 1.7f, kWall);
+    path({{80, 99}, {78, 106}, {73.5f, 115.5f}}, 1.7f, kWall);
+    block(98, 97, 101.8f, 110.8f, 1.3f);
+    block(101.8f, 106.2f, 115.5f, 110.8f, 1.3f);
+    // what is written on it
+    note(35, 48.5f, 48, 55, 11), note(53, 37, 61, 54, 23), note(72, 24, 86, 30, 31), note(64, 4, 95, 9, 37);
+    note(71, 64, 85, 68, 41), note(73, 81, 83, 84.5f, 43), note(107, 58, 124, 65, 47), note(115, 33, 124, 42, 53);
+    note(106, 96, 113, 103, 59), note(3, 25, 13, 33, 61), note(21, 72, 31, 82, 67), note(64, 114, 71, 118, 71), note(6, 90, 34, 122, 73);
+    // the marker, with a ring that goes out from it
+    float beat = Turns(m.time, 1.8f), mx = 62 * k, my = 101.8f * k;
+    Cover(s, {mx - 19, my - 19, mx + 19, my + 19}, 6, {0.25f, 0.86f, 0.10f}, 0.95f);
+    Disc(s, mx, my, 2, {0.12f, 0.40f, 0.05f}, 46);
+    Arc(s, mx, my, 24 + 36 * beat, 0, kTurn, 1.4f, Light{0.35f, 0.95f, 0.20f} * (1 - beat));
+    return Finish(s, m.time, 8);
+}
+
+Image GreenPanel(const Scene& m) {
+    Screen s(128, 128);
+    Fill(s, [&](float x, float y) {
+        float fine = 0.02f + 0.012f * Chance(uint32_t(x), uint32_t(y));
+        return Light{fine, fine, fine * 1.1f};
+    });
+    constexpr Area kGlass{8, 33, 122, 118};
+    Cover(s, {kGlass.x0 - 3, kGlass.y0 - 3, kGlass.x1 + 3, kGlass.y1 + 3}, 4, {0.07f, 0.08f, 0.07f});
+    for (float y = kGlass.y0; y < kGlass.y1; y++) {
+        Cover(s, {kGlass.x0, y, kGlass.x1, y + 1}, 0, Mix({0.62f, 0.78f, 0.22f}, {0.52f, 0.68f, 0.20f}, (y - kGlass.y0) / (kGlass.y1 - kGlass.y0)));
+    }
+    constexpr Light kInkGreen{0.10f, 0.20f, 0.08f};
+    Cover(s, {14, 39, 116, 52}, 1.5f, {0.06f, 0.24f, 0.52f});
+    auto mark = [&](float x0, float y0, float x1, float y1) { Cover(s, {x0, y0, x1, y1}, 0.6f, kInkGreen, 0.85f); };
+    uint32_t page = uint32_t(m.time / 6);
+    for (int i = 0; i < 5; i++) Box(s, {18 + 12 * float(i), 43, 27 + 12 * float(i), 48}, 0.8f, Light{0.5f, 0.6f, 0.4f});
+    for (int row = 0; row < 5; row++) {
+        float y = 60 + 10.5f * float(row);
+        for (float x = 16, end = 50 + 12 * Chance(uint32_t(row), 3); x < end;) {
+            float wide = 5 + 9 * Chance(uint32_t(row) * 7 + page, uint32_t(x));
+            mark(x, y, std::min(x + wide, end), y + 4);
+            x += wide + 3;
+        }
+    }
+    for (int i = 0; i < 6; i++) {  // a gauge of bars
+        float tall = 8 + 34 * (0.5f + 0.5f * std::sin(Hour(m.time) * (0.6f + 0.13f * float(i)) + float(i) * 1.9f));
+        mark(72 + 7.2f * float(i), 108 - tall, 77 + 7.2f * float(i), 108);
+    }
+    mark(70, 110, 116, 111.5f);
+    bool lit = std::fmod(m.time, 2.0) < 1.6;
+    Disc(s, 118, 8, 4.5f, Light{0.85f, 0.03f, 0.04f} * (lit ? 1.0f : 0.35f), lit ? 6.0f : 0.0f);
+    return Finish(s, m.time, 9, {}, 128, 128);
+}
+
 Image Keys(const Scene&) {
     // in the places of the game's: three columns of four keys, a dark well at their right
     constexpr int kAcrossPx = 128, kDownPx = 256, kWellLeft = 98, kWellWide = 23;
@@ -2390,6 +2501,208 @@ Image Remote(const Scene& m) {
     auto byte = [](float v) { return uint32_t(std::lround(255 * Clamp(v))); };
     for (size_t i = 0; i < s.px.size(); i++) out.px[i] = 0xFF000000 | byte(s.px[i].r) << 16 | byte(s.px[i].g) << 8 | byte(s.px[i].b);
     return out;
+}
+
+// ---- Chain Reaction: a power unit's panel, and the laptop with a plan of the power station
+
+// The unit's whole front plate, twice as wide as tall, laid out as the game's: a breaker at each side of a green glass,
+// four small lamps under it, and labels too worn to read.
+Image PowerPanel(const Scene& m) {
+    constexpr int kAcross = 512, kDown = 256;
+    constexpr Area kGlass{167, 48, 337, 160};
+    constexpr Light kLit{0.28f, 0.74f, 0.33f}, kDark{0.015f, 0.10f, 0.03f};
+    Screen s(kAcross, kDown), ink(kAcross, kDown), ghost(kAcross, kDown);
+    Fill(s, [&](float x, float y) {
+        float d = BoxDistance(x, y, kGlass, 5);
+        if (d < 0) {
+            float u = (x - kGlass.x0) / (kGlass.x1 - kGlass.x0) - 0.5f, v = (y - kGlass.y0) / (kGlass.y1 - kGlass.y0) - 0.4f;
+            return kLit * (1.12f - 0.55f * (u * u + v * v)) * Clamp(-d / 2.5f + 0.4f);
+        }
+        if (d < 12) return Light{0.012f, 0.012f, 0.013f} * (1 + d * 0.12f);
+        float edge = std::min({x, y, float(kAcross) - x, float(kDown) - y});
+        float grain = 0.070f + 0.012f * Chance(uint32_t(x / 5), uint32_t(y)) + 0.006f * std::sin(y * 0.03f);
+        if (edge < 3) grain += 0.05f * (1 - edge / 3);
+        return Light{grain * 0.95f, grain, grain * 0.96f};
+    });
+    auto screw = [&](float x, float y, float turn) {
+        Cover(s, {x - 7, y - 7, x + 7, y + 7}, 7, {0.02f, 0.02f, 0.02f});
+        Disc(s, x, y, 5.2f, Light{0.27f, 0.28f, 0.28f}, 0);
+        Disc(s, x - 1.2f, y - 1.4f, 2.6f, Light{0.10f, 0.10f, 0.10f}, 2);
+        float dx = std::cos(turn) * 4.2f, dy = std::sin(turn) * 4.2f;
+        for (float k = -1; k <= 1; k += 0.1f) Cover(s, {x + dx * k - 0.8f, y + dy * k - 0.8f, x + dx * k + 0.8f, y + dy * k + 0.8f}, 0.8f, {0.02f, 0.02f, 0.02f});
+    };
+    screw(14, 14, 0.5f), screw(498, 14, 2.1f), screw(14, 242, 1.2f), screw(498, 242, 2.8f);
+    // a breaker: its frame, a lamp, and a rocker that is up
+    auto breaker = [&](float cx, Light lamp, float lit) {
+        Cover(s, {cx - 46, 30, cx + 46, 164}, 5, {0.010f, 0.010f, 0.011f});
+        Frame(s, {cx - 32, 41, cx + 32, 152}, 3, 1.6f, {0.27f, 0.29f, 0.28f});
+        Disc(s, cx, 71, 9, Light{0.12f, 0.12f, 0.12f}, 0);
+        Disc(s, cx, 71, 6, lamp * lit, 9 * lit);
+        Disc(s, cx - 2, 69, 1.8f, kWhite * 0.5f, 0);
+        for (float y = 94; y < 142; y++) {  // the rocker leans in at its top
+            float v = (y - 94) / 48, shade = v < 0.55f ? 0.34f - 0.16f * v : 0.13f + 0.10f * (v - 0.55f);
+            Cover(s, {cx - 23, y, cx + 23, y + 1}, 0, {shade, shade * 1.01f, shade});
+        }
+        Line(s, cx, 100, cx, 112, 1.3f, {0.5f, 0.5f, 0.5f});
+        Arc(s, cx, 130, 4.5f, 0, kTurn, 1.0f, {0.22f, 0.22f, 0.22f});
+        Cover(s, {cx - 26, 143, cx + 26, 148}, 1, {0.40f, 0.42f, 0.41f});
+    };
+    float beat = float(std::fmod(m.time, 2.4));
+    breaker(88, {0.35f, 1.0f, 0.42f}, 1);
+    breaker(424, {1.0f, 0.62f, 0.15f}, beat < 1.2f ? 1.0f : 0.25f);
+    // engraved labels, over and under the breakers
+    constexpr Light kPaint{0.42f, 0.44f, 0.43f};
+    auto label = [&](const char* text, float cx, float y, float h) { Type(s, text, cx - Step(h) * float(std::strlen(text)) / 2, y, h, h * 0.10f, kPaint); };
+    label("L1", 88, 13, 10), label("L2", 424, 13, 10);
+    label("220V 50A", 88, 183, 9), label("AUX 24V", 424, 183, 9);
+    Frame(s, {48, 173, 128, 193}, 2, 0.6f, kPaint * 0.6f), Frame(s, {384, 173, 464, 193}, 2, 0.6f, kPaint * 0.6f);
+    for (int i = 0; i < 4; i++) {  // the lamps under the glass, one after another
+        float x = 204 + 32 * float(i);
+        Cover(s, {x - 9, 179, x + 9, 197}, 9, {0.02f, 0.02f, 0.02f});
+        bool on = i == 0 || i == 1 + int(m.time * 1.6) % 3;
+        Disc(s, x, 188, 5.4f, (i ? Light{0.75f, 0.95f, 0.80f} : Light{0.35f, 1.0f, 0.42f}) * (on ? 0.9f : 0.16f), on ? 6.0f : 0.0f);
+    }
+    for (int i = 0; i < 26; i++) {  // the grille at its foot
+        float x = 106 + 12 * float(i);
+        Cover(s, {x, 216, x + 6, 238}, 3, {0.012f, 0.012f, 0.012f});
+    }
+    // the glass: volts in a pale box, the load of three phases, and the wave between them
+    Cover(s, {253, 58, 328, 95}, 2, {0.72f, 0.94f, 0.74f});
+    char line[24];
+    std::snprintf(line, sizeof(line), "%3d", 218 + int(std::lround(2.4 * std::sin(m.time * 0.7) + 1.2 * std::sin(m.time * 2.3))));
+    SevenLine(ink, ghost, line, 262, 64, 11, 24, 6, 1.7f);
+    Type(ink, "V", 313, 83, 9, 0.9f, kWhite);
+    Type(ink, "50.0 HZ", 176, 62, 7, 0.75f, kWhite);
+    Type(ink, "ON LINE", 176, 76, 7, 0.75f, kWhite);
+    for (int i = 0; i < 3; i++) {
+        float x = 178 + 21 * float(i), high = 34 + 9 * std::sin(float(std::fmod(m.time, 600.0)) * (0.8f + 0.3f * float(i)) + 2 * float(i));
+        for (int k = 0; k < 9; k++) Box(150 - 6.4f * float(k) > 150 - high ? ink : ghost, {x, 145 - 6.4f * float(k), x + 13, 149.5f - 6.4f * float(k)}, 0.4f, kWhite);
+    }
+    std::vector<Segment> wave;
+    Pt last{};
+    for (float x = 252; x <= 328; x += 1.5f) {
+        Pt at{x, 126 - 17 * std::sin((x - 252) * 0.166f - float(std::fmod(m.time * 5, double(kTurn))))};
+        if (x > 252) wave.push_back({last, at});
+        last = at;
+    }
+    Lines(ink, wave, 1.0f, kWhite);
+    Line(ghost, 252, 126, 328, 126, 0.6f, kWhite);
+    Box(ink, {250, 104, 251, 150}, 0, kWhite), Box(ink, {250, 149, 329, 150}, 0, kWhite);
+    return Liquid(s, ink, ghost, kGlass, kDark, 0.13f);
+}
+
+// The laptop's page, laid out as the game's: a plan on a pale sheet, all the ground within a green circle, a river down
+// it, a building within a bright frame, the reactors' sign, and notes. A sweep goes round and the frame's corners close.
+Image SitePlan(const Scene& m) {
+    Screen s(kW, kH);
+    constexpr float kX = 256, kY = 200, kR = 206;  // the circle, a little wider than tall on the texture, round on the screen
+    constexpr Light kGround{0.52f, 0.84f, 0.47f}, kOlive{0.45f, 0.58f, 0.22f}, kFrame{0.10f, 0.86f, 0.04f};
+    float sweep = Turns(m.time, 7) * kTurn;
+    auto river = [](float y) { return 142 + 12 * std::sin(y * 0.013f + 0.6f) + 5 * std::sin(y * 0.031f); };
+    Fill(s, [&](float x, float y) {
+        float v = y / kTall;
+        Light sheet = Mix({0.80f, 0.82f, 0.85f}, {0.92f, 0.94f, 0.97f}, v);
+        if (std::fmod(x, 32.0f) < 1 || std::fmod(y, 32.0f) < 1) sheet = sheet * 0.955f;
+        float d = std::hypot(x - kX, y - kY) - kR, in = Edge(d);
+        float wet = Edge(std::fabs(x - river(y)) - 15);
+        if (in > 0) {
+            Light land = Mix(kGround, {0.62f, 0.92f, 0.58f}, v);
+            float contour = std::sin(x * 0.021f + 1.7f * std::sin(y * 0.017f)) + std::cos(y * 0.024f + std::sin(x * 0.013f));
+            float line = std::fabs(contour * 2.2f - std::round(contour * 2.2f));
+            if (line < 0.045f) land = land * 0.88f;
+            float behind = Wrap(sweep - std::atan2(y - kY, x - kX));
+            land = Mix(land, {0.80f, 1.0f, 0.72f}, 0.55f * Clamp(1 - behind / 1.1f));
+            sheet = Mix(sheet, land, in);
+        }
+        sheet = Mix(sheet, in > 0.5f ? Light{0.42f, 0.66f, 0.62f} : Light{0.72f, 0.80f, 0.90f}, wet);
+        return std::fabs(d) < 1.6f ? Mix(sheet, {0.24f, 0.60f, 0.22f}, 0.8f) : sheet;
+    });
+    for (float r : {69.0f, 138.0f}) {
+        for (float a = 0; a < kTurn; a += 0.05f) Cover(s, {kX + r * std::cos(a) - 1, kY + r * std::sin(a) - 1, kX + r * std::cos(a) + 1, kY + r * std::sin(a) + 1}, 1, {0.28f, 0.58f, 0.26f}, 0.55f);
+    }
+    auto dark = [&](Area a, float corner, Light c, float part = 1.0f) { Cover(s, a, corner, c, part); };
+    // roads: from the gate past the halls and over the river
+    dark({186, 40, 194, 388}, 0, {0.86f, 0.90f, 0.78f}, 0.8f), dark({72, 246, 452, 253}, 0, {0.86f, 0.90f, 0.78f}, 0.8f);
+    // the turbine hall in the frame, its cooling towers, and the long store beside it
+    dark({232, 108, 274, 204}, 2, kOlive), dark({238, 114, 268, 198}, 1, kOlive * 1.22f);
+    for (int i = 0; i < 5; i++) dark({241, 119 + 16 * float(i), 265, 128 + 16 * float(i)}, 1, kOlive * 0.85f);
+    for (float y : {126.0f, 166.0f}) dark({280, y - 14, 308, y + 14}, 14, kOlive), dark({285, y - 9, 303, y + 9}, 9, kOlive * 1.35f);
+    dark({330, 146, 432, 164}, 1, kOlive), dark({330, 170, 420, 206}, 1, kOlive);
+    for (int i = 0; i < 6; i++) dark({335 + 14 * float(i), 175, 344 + 14 * float(i), 201}, 1, kOlive * 1.25f);
+    dark({424, 176, 446, 212}, 1, kOlive), dark({336, 214, 372, 228}, 1, kOlive * 1.1f);
+    dark({330, 268, 408, 296}, 1, kOlive * 1.15f), dark({346, 304, 386, 322}, 1, kOlive);
+    // guards that walk their rounds
+    auto guard = [&](float x0, float y0, float x1, float y1, float each, float from) {
+        float t = Turns(m.time + from, each) * 2, k = Ease(t < 1 ? t : 2 - t), x = x0 + (x1 - x0) * k, y = y0 + (y1 - y0) * k;
+        dark({x - 4.5f, y - 4.5f, x + 4.5f, y + 4.5f}, 4.5f, {1, 1, 1}), dark({x - 3, y - 3, x + 3, y + 3}, 3, {0.84f, 0.10f, 0.08f});
+    };
+    guard(320, 120, 320, 240, 13, 0), guard(200, 250, 430, 250, 19, 4), guard(442, 226, 398, 262, 11, 2);
+    // the frame, its corners marked, and what it is on
+    constexpr Area kPicked{147, 36, 318, 226};
+    float pulse = 0.5f + 0.5f * std::sin(float(std::fmod(m.time, 600.0)) * 3);
+    Cover(s, kPicked, 0, {0.5f, 1.0f, 0.4f}, 0.10f + 0.06f * pulse);
+    auto rule = [&](Area a, float wide, Light c) {
+        dark({a.x0, a.y0, a.x1, a.y0 + wide}, 0, c), dark({a.x0, a.y1 - wide, a.x1, a.y1}, 0, c);
+        dark({a.x0, a.y0, a.x0 + wide, a.y1}, 0, c), dark({a.x1 - wide, a.y0, a.x1, a.y1}, 0, c);
+    };
+    rule(kPicked, 5, kFrame);
+    float out = 7 + 4 * pulse;
+    for (int i = 0; i < 4; i++) {
+        float x = i & 1 ? kPicked.x1 + out : kPicked.x0 - out, y = i & 2 ? kPicked.y1 + out : kPicked.y0 - out, dx = i & 1 ? -16.0f : 16.0f, dy = i & 2 ? -16.0f : 16.0f;
+        dark({std::min(x, x + dx), y - 1.2f, std::max(x, x + dx), y + 1.2f}, 0, {0.05f, 0.42f, 0.03f});
+        dark({x - 1.2f, std::min(y, y + dy), x + 1.2f, std::max(y, y + dy)}, 0, {0.05f, 0.42f, 0.03f});
+    }
+    // the sign of radiation where the game has its yellow one
+    dark({246, 238, 318, 310}, 36, {0.20f, 0.16f, 0.02f}), dark({249, 241, 315, 307}, 33, {1.0f, 0.78f, 0.06f});
+    for (int y = 238; y < 311; y++) {
+        for (int x = 246; x < 319; x++) {
+            float dx = float(x) + 0.5f - 282, dy = float(y) + 0.5f - 274, r = std::hypot(dx, dy), a = Wrap(std::atan2(dy, dx) + kPi / 6 + kPi / 3);
+            float off = std::fabs(std::fmod(a, kTurn / 3) - kTurn / 6) - kTurn / 12;  // three blades of a sixth each
+            float k = std::max(Edge(r - 5.5f), std::min({Edge(off * r), Edge(r - 27), Edge(9 - r)}));
+            Light& p = s.px[size_t(y) * s.w + x];
+            p = Mix(p, {0.07f, 0.06f, 0.02f}, k);
+        }
+    }
+    // the notes: its title, the plan's numbers at the left, and what the frame is on
+    auto type = [&](const char* text, float x, float y, float h, Light c = Light{0.10f, 0.11f, 0.12f}) {
+        Screen t(s.w, int(h) + 10);
+        Type(t, text, x, h / 2 + 4, h, h * 0.105f, kWhite);
+        for (int row = 0; row < t.h; row++) {
+            int to = int(y - h / 2 - 4) + row;
+            if (to < 0 || to >= s.h) continue;
+            for (int i = 0; i < s.w; i++) {
+                float k = Clamp(t.px[size_t(row) * s.w + i].g);
+                if (k > 0) s.px[size_t(to) * s.w + i] = Mix(s.px[size_t(to) * s.w + i], c, k);
+            }
+        }
+    };
+    dark({0, 0, kWide, 22}, 0, {0.24f, 0.17f, 0.17f});
+    type("POWER STATION  SITE PLAN", 14, 11, 10, {0.94f, 0.90f, 0.88f});
+    bool lit = std::fmod(m.time, 1.2) < 0.7;
+    dark({486, 6, 496, 16}, 5, lit ? Light{0.95f, 0.20f, 0.14f} : Light{0.45f, 0.16f, 0.14f});
+    type("LIVE", 446, 11, 9, {0.94f, 0.90f, 0.88f});
+    dark({160, 48, 304, 88}, 3, {0.96f, 1.0f, 0.94f}, 0.72f);
+    type("TURBINE HALL", 168, 60, 11), type("SECTOR 4", 168, 77, 9, {0.14f, 0.42f, 0.10f});
+    static constexpr const char* kNotes[] = {"N 48.21", "E 24.05", "ALT 212", "GRID C7", "WIND 04"};
+    for (int i = 0; i < 5; i++) {
+        float y = 238 + 26 * float(i);
+        dark({12, y - 9, 92, y + 9}, 2, {0.97f, 0.98f, 0.99f}, 0.62f);
+        type(kNotes[i], 17, y, 9);
+    }
+    dark({336, 336, 502, 420}, 3, {0.97f, 0.98f, 0.99f}, 0.86f);
+    type("REACTOR 2", 344, 349, 11, {0.62f, 0.24f, 0.05f});
+    char line[24];
+    std::snprintf(line, sizeof(line), "TEMP  %3d C", 284 + int(std::lround(3 * std::sin(m.time * 0.6))));
+    type(line, 344, 368, 9);
+    std::snprintf(line, sizeof(line), "LOAD  %3d MW", 610 + int(std::lround(9 * std::sin(m.time * 0.37 + 1))));
+    type(line, 344, 385, 9);
+    std::vector<Pt> trace;
+    for (int i = 0; i < 74; i++) trace.push_back({346 + 2 * float(i), 407 - 9 * Chance(uint32_t(m.time * 8) + uint32_t(i), 21) * (i % 9 ? 0.45f : 1.0f)});
+    for (size_t i = 1; i < trace.size(); i++) {
+        float top = std::min(trace[i - 1].y, trace[i].y), foot = std::max(trace[i - 1].y, trace[i].y);
+        dark({trace[i].x - 0.8f, top - 0.8f, trace[i].x + 0.8f, foot + 0.8f}, 0.5f, {0.14f, 0.52f, 0.12f});
+    }
+    return Finish(s, m.time, 11);
 }
 
 // ---- the page a code is put in on

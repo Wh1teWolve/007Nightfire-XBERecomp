@@ -1,13 +1,13 @@
 """Makes all that the game can have besides the Xbox version's own files, from the player's copies of the games.
 
-    python tools/setup/setup.py [--parts extras pc maps hd] [--pc "PC disc.iso"] [--again]
+    python tools/setup/setup.py [--parts extras pc maps retrowars hd] [--pc "PC disc.iso"] [--again]
 
 nightfire.exe runs this on its first start, after asking for the parts (src/app/setup.cpp); setup.bat asks again. It goes
 into resources/. What is done is kept in resources/setup_done.txt, so a setup that was stopped carries on, and a later one
 makes only what is new. One part that fails does not stop the others. What the tools say goes to logs/setup.log.
 
 On its output a line of "@at", how much is done (0 to 1), the minutes left and what it is at, with tabs between; one of "@failed"
-and a part for each that did not work; "@stop" and why when it can't begin.
+and a part for each that did not work, with why where it is known; "@stop" and why when it can't begin.
 """
 import argparse
 import glob
@@ -25,19 +25,20 @@ TOOLS, LOCAL, RESOURCES = (os.path.join(REPO, n) for n in ("tools", ".local", "r
 DONE = os.path.join(RESOURCES, "setup_done.txt")
 ESRGAN = os.path.join(TOOLS, "realesrgan")
 GAME = os.path.join(LOCAL, "game")  # the files of a disc image, while the tools read them
-KEPT = {"pc_files"}  # of .local: what the player's own maps are made with later
-PARTS = ("extras", "pc", "maps", "hd")
-FREE = {"extras": 1, "pc": 3, "maps": 3, "hd": 3}  # GB, with what is there only meanwhile
+KEPT = {"pc_files", "retrowars"}  # of .local: what the player's own maps are made with later, and what they put there
+PARTS = ("extras", "pc", "maps", "retrowars", "hd")
+FREE = {"extras": 1, "pc": 3, "maps": 3, "retrowars": 4, "hd": 3}  # GB, with what is there only meanwhile
 DISC = 2.2  # GB of a disc image's files
 
 
 class Step:
     """A tool to run: its part, its name for the player, how many minutes it takes or so, a number that goes up when what it makes
-    changes, its command, and which of its lines tell how far it is (done and all, or one of so many)."""
+    changes, its command, and which of its lines tell how far it is (done and all, or one of so many) and why it failed."""
 
-    def __init__(self, key, part, title, minutes, version, command, progress=None, of=0):
+    def __init__(self, key, part, title, minutes, version, command, progress=None, of=0, why=None):
         self.key, self.part, self.title, self.minutes, self.version = key, part, title, minutes, version
         self.command, self.progress, self.of = command, progress and re.compile(progress), of
+        self.why = why and re.compile(why)
 
 
 def tool(*path):
@@ -49,6 +50,10 @@ def made_as(path, before):
     before it had one, the version its step had."""
     found = re.search(r"^MADE_AS = (\d+)", open(path, encoding="utf-8").read(), re.M) if os.path.exists(path) else None
     return found.group(1) if found else before
+
+
+def retrowars_made_as():
+    return made_as(tool("retrowars", "import_retrowars.py"), "1")
 
 
 def steps(args, assets):
@@ -78,6 +83,11 @@ def steps(args, assets):
         # stay: what changes in a map is not its pictures, and one it has new goes without
         Step("maps", "maps", "The PC version's maps", 20, made_as(tool("pc_maps", "convert.py"), "2"),
              content + ["--only", "maps"] + ([] if done.get("maps") else ["--missing"]), r"^map \w+", 12),
+        # its maps are in retrowars_maps beside the game, the rest in resources/xray; made before, as for the PC's maps
+        Step("retrowars", "retrowars", "RetroWars maps, fighters and weapons", 18, retrowars_made_as(),
+             [tool("retrowars", "import_retrowars.py"), "--assets", assets] + (["--out", REPO] if os.path.exists(exe) else []) + ["--work", os.path.join(LOCAL, "retrowars_work")] +
+             (["--installer", args.retrowars] if args.retrowars else []) + ([] if done.get("retrowars") else ["--missing"]),
+             r"^(\d+) of (\d+) parts done", why=r"^RetroWars import failed: (.+)"),
         Step("hd", "hd", "HD textures", 25, "5" + ("+maps2" if has["maps"] else ""),
              [tool("hd_textures", "make_pack.py"), "--assets", assets, "--esrgan", ESRGAN] + (["--maps", maps] if has["maps"] else []),
              r"^(\d+) of (\d+) done"),
@@ -147,17 +157,31 @@ def run(step, teller, log, env):
             teller.tell()
 
     threading.Thread(target=ticks, daemon=True).start()
-    count = 0
+    count, why = 0, ""
     for line in child.stdout:
         log.write(line)
         log.flush()
+        if step.why and step.why.match(line):
+            why = step.why.match(line)[1].strip()
         found = step.progress and step.progress.match(line)
         if found:
             count += 1
             done, whole = map(int, found.groups()) if found.groups() else (count, step.of)
             teller.tell(min(done / max(whole, 1), 1))
     stop.set()
-    return child.wait() == 0
+    return child.wait() == 0, why
+
+
+def retrowars_file(path):
+    """The player's RetroWars installer, and what is wrong with it, "" when it can be used (its sum is checked by the import)."""
+    sys.path.insert(0, tool("retrowars"))
+    from pathlib import Path
+    import import_retrowars as rw
+    path = Path(path) if path else rw.find_installer(Path(REPO))
+    if not path or not path.is_file():
+        return "", f"{rw.INSTALLER} is not in the assets folder"
+    size = path.stat().st_size
+    return str(path), "" if size == rw.INSTALLER_SIZE else f"{path.name} is {size:,} bytes, not {rw.INSTALLER_SIZE:,}"
 
 
 def game_files(parts, teller):
@@ -211,6 +235,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--parts", nargs="+", choices=PARTS, default=["extras"])
     ap.add_argument("--pc", help="the PC version's disc image (.iso), its drive or folder, or its assets.007")
+    ap.add_argument("--retrowars", metavar="FILE", help="RetroWar_Installer_Beta.exe, when it is not in the assets folder")
     ap.add_argument("--check-pc", metavar="PC", help="only say whether the PC version is there")
     ap.add_argument("--again", action="store_true", help="also what is done")
     ap.add_argument("--keep", action="store_true", help="keep what is unpacked meanwhile in .local")
@@ -222,6 +247,11 @@ def main():
         return check_pc(args.check_pc)
     if not args.pc:
         args.parts = [p for p in args.parts if p not in ("pc", "maps")]
+    no_retrowars = ""
+    if "retrowars" in args.parts:
+        args.retrowars, no_retrowars = retrowars_file(args.retrowars)
+        if no_retrowars:
+            args.parts = [p for p in args.parts if p != "retrowars"]
     os.makedirs(RESOURCES, exist_ok=True)
     os.makedirs(os.path.join(REPO, "logs"), exist_ok=True)
     done = {} if args.again else read_done()
@@ -230,6 +260,8 @@ def main():
     write_done(done)
     assets = os.path.join(REPO, "assets")
     copied = not os.path.exists(os.path.join(assets, "default.xbe"))
+    if no_retrowars and done.get("retrowars") != retrowars_made_as():  # what was made from it before stays
+        print(f"@failed\tRetroWars maps, fighters and weapons: {no_retrowars}", flush=True)
     todo = [s for s in steps(args, GAME if copied else assets) if s.part in args.parts and done.get(s.key) != s.version]
     if todo:
         need = max(FREE[s.part] for s in todo) + (DISC if copied else 0)
@@ -254,13 +286,14 @@ def main():
                 return 1
         for step in todo:
             teller.begin(step.title, step.minutes)
-            if run(step, teller, log, env):
+            made, why = run(step, teller, log, env)
+            if made:
                 done[step.key] = step.version
                 write_done(done)
             else:
                 failed.append(step)
                 log.write(f"== {step.title}: failed\n")
-                print(f"@failed\t{step.title}", flush=True)
+                print(f"@failed\t{step.title}" + (f": {why}" if why else ""), flush=True)
             teller.end()
     for part in args.parts:
         if not any(s.part == part for s in failed):

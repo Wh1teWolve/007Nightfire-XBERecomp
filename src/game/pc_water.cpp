@@ -154,14 +154,26 @@ void game::PcMapMoved(uint32_t object) {
 
 // the drop the game eases toward is its own times a share
 game::PcMapEyes::PcMapEyes(uint32_t object) {
+    object_ = object;
     data_ = object && Converted() ? R32(object + kData) : 0;
     if (!data_) return;
     share_ = 1 + kLower / kCrouchDrop;
     G<float>(data_ + kEyesDrop) /= share_;
 }
 
+// The game has put the camera at the eyes by its own drop: it goes down with them. Left there, the gun in hand, which is
+// placed after this, and the shots were kLower under the view.
 game::PcMapEyes::~PcMapEyes() {
-    if (data_) G<float>(data_ + kEyesDrop) *= share_;
+    constexpr uint32_t kCameraY = 0x13C;
+    constexpr float kNear = 0.02f;  // metres: another camera, such as the dead's, is left alone
+    if (!data_) return;
+    const float own = G<float>(data_ + kEyesDrop), drop = own * share_;
+    G<float>(data_ + kEyesDrop) = drop;
+    const uint8_t player = G<uint8_t>(data_ + kPlayer);
+    const uint32_t view = player < kPlayers ? R32(kViews + player * 4) : 0;
+    if (!view) return;
+    float& y = G<float>(view + kCameraY);
+    if (std::abs(y - (G<float>(object_ + kY) + G<float>(data_ + kEyes) - own)) < kNear) y -= drop - own;
 }
 
 void game::DrawUnderwater(X86Context& ctx, uint32_t player) {

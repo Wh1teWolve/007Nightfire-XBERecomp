@@ -96,6 +96,12 @@ void LeaveThePause(X86Context& ctx, uint32_t player) {
 
 }  // namespace
 
+uint32_t game::MissionPlayed() {
+    if (R32(kMultiplayer)) return 0;
+    std::vector<Part> parts = MissionParts(R32(kLevel));
+    return parts.empty() ? 0 : parts.front().level;
+}
+
 bool game::MissionToSave() {
     if (!InMission()) return false;
     // a level that goes frees the character some frames before its pointer is cleared: the freed one has no type

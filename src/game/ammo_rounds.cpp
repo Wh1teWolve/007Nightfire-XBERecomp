@@ -236,6 +236,15 @@ bool game::PaintAmmoRounds(X86Context& ctx, uint32_t like, uint32_t view, const 
                            int clip, bool flat) {
     constexpr uint32_t kPlain = 0x808080;  // the picture's own colours: a sprite's are full at half
     if (!view || kind < 0 || kind >= kKinds || clip <= 0) return false;
+    // a long clip stands in as many columns as keep it below a height, as even as can be; more than there is width for,
+    // in a low view, is left to the number
+    constexpr float kApart = 3, kHighest = 136, kWidest = 170;
+    const Shape& shape = kShapes[kind];
+    const int most = std::max(int(std::min(place.high, kHighest) / shape.pitch), 1);
+    const int columns = (clip + most - 1) / most;
+    if (float(columns) * (shape.wide + kApart) - kApart > kWidest) return false;
+    clip -= clip % columns, left = std::min(left, clip);  // a few over an even number of rows are left out
+
     Screen screen = HudScreen();
     float k = screen.h / hud::kFrameHeight;  // pixels a unit
     auto [it, fresh] = g_made.try_emplace({kind, flat, int(std::lround(screen.h))});
@@ -249,15 +258,12 @@ bool game::PaintAmmoRounds(X86Context& ctx, uint32_t like, uint32_t view, const 
 
     hud::Painter p(ctx, like, view, kPlain);
     p.Use(made.texture);
-    const Shape& shape = kShapes[kind];
-    // a long column in a low view goes on in another to its left
-    constexpr float kApart = 3;
-    int most = std::max(int(place.high / shape.pitch), 1);
     float right = std::round(place.right * screen.w / hud::kFrameWidth), foot = std::round(place.foot * k);
     for (int i = 0; i < clip; i++) {
-        // the spent ones on top, and to the left
-        float x = right - std::round((shape.wide + float(i / most) * (shape.wide + kApart)) * k) - made.margin;
-        float y = foot - std::round(float(i % most + 1) * shape.pitch * k) - made.margin;
+        // the top row is spent first, from the left, and then the one under it
+        const int column = i % columns, up = i / columns;
+        float x = right - std::round((shape.wide + float(column) * (shape.wide + kApart)) * k) - made.margin;
+        float y = foot - std::round(float(up + 1) * shape.pitch * k) - made.margin;
         hud::Piece piece{0, i < left ? 0 : made.cell_h, made.cell_w, made.cell_h, 0, 0};
         p.DrawFrom(piece, float(made.wide), float(made.high), p.X(x * hud::kFrameWidth / screen.w), p.Y(y / k), kPlain, 1,
                    false);

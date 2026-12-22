@@ -5,6 +5,7 @@
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "core/log.h"
+#include "kernel/memory.h"
 #include "xdk/hle.h"
 
 // The game's own heap (0x70AE0 allocates, 0x705F0 frees): a summary every half minute, and what filled it when it
@@ -146,6 +147,26 @@ X86_FUNC(sub_000709C0) {
         uint32_t name = kernel::R32(kTagNames + t * 4);
         LOGR("heap:   tag %u %s %u", t, name ? kernel::ReadCString(name, 64).c_str() : "", use.tag_bytes[t]);
     }
+}
+
+// The heap's memory (0xDC870 at boot): the game asks for 49 MB of contiguous memory. A level's package is one heap
+// block, and the big imported maps' (src/game/pc_maps.cpp, up to about 24 MB) found no room, so the heap is 32 MB
+// bigger, out of the 128 MB the guest has (src/kernel/ram.h). (base out, size out), cdecl.
+constexpr uint32_t kGameHeap = 0x3100000;
+constexpr uint32_t kMoreHeap = 32u << 20;
+
+X86_FUNC(sub_000DC870) {
+    uint32_t base_out = kernel::R32(ctx.esp + 4), size_out = kernel::R32(ctx.esp + 8);
+    uint32_t size = kGameHeap + kMoreHeap;
+    uint32_t at = mem::AllocContiguous(size, 0, 0xFFFFFFFF, mem::kPage);
+    if (!at) {  // as the game would have it
+        size = kGameHeap;
+        at = mem::AllocContiguous(size, 0, 0xFFFFFFFF, mem::kPage);
+    }
+    LOGI("heap: %u MB at %08X", size >> 20, at);
+    kernel::W32(size_out, size);
+    kernel::W32(base_out, at);
+    kernel::Return(ctx, at, 0);
 }
 
 // at 0x70A72, once the heap's memory is made (0xDC870) and before the heap is laid out in it

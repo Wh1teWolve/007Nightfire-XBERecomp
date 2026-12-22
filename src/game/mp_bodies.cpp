@@ -7,6 +7,7 @@
 // A body and its blood stay until the same one dies again, and then fade.
 #include "common/match_slots.h"
 #include "common/save_keep.h"
+#include "game/explosive_rounds.h"
 #include "game/mp_bodies.h"
 
 #include <algorithm>
@@ -167,7 +168,8 @@ void DiedAgain(One& one) {
 
 }  // namespace
 
-void game::UpdateMatchBodies(X86Context&) {
+void game::UpdateMatchBodies(X86Context& ctx) {
+    game::BurnFuses(ctx);
     bool fresh = LevelStarts() != g_level;
     g_level = LevelStarts();
     if (fresh || !R32(kMultiplayer)) {

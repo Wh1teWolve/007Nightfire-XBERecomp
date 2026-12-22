@@ -16,6 +16,7 @@
 #include "game/drawn_texture.h"
 #include "game/explosions.h"
 #include "game/pc_maps.h"
+#include "game/smoke_volume.h"
 
 #include <algorithm>
 #include <cmath>
@@ -587,6 +588,7 @@ X86_EXTERN_FUNC(__imp__sub_000CD140);
 X86_FUNC(sub_000CD140) {
     TexturesToCome();
     bool hidden = game::TakeSprite(ctx);
+    hidden = game::SmokeVolume(ctx) || hidden;
     __imp__sub_000CD140(ctx, base);
     if (hidden) game::HideSprite(ctx.eax);
     game::ForgetCloud(ctx.eax);

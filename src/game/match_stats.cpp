@@ -125,7 +125,7 @@ wheel::Item ItemOf(X86Context& ctx, uint32_t weapon) {
     constexpr size_t kMost = 40;
     if (text) item.name = ui::Utf8({&G<char>(text), strnlen(&G<char>(text), kMost)});
     item.knife = weapon == game::kKnifeRecord && game::KnifeInPlay();
-    item.pc_gun = game::PcGunAt(weapon);
+    item.pc_gun = game::GunPictureAt(weapon);
     item.silenced = R32(Record(weapon) + kMode) == kSilenced;
     item.scoped = item.pc_gun < 0 && G<uint8_t>(Record(weapon) + kBase) == kScopedSg5;
     return item;

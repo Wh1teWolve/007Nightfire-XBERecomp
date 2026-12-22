@@ -101,6 +101,12 @@ foreach(file ${PIANO_NOTES})
     get_filename_component(name ${file} NAME)
     configure_file(${file} ${CMAKE_BINARY_DIR}/sounds/piano/${name} COPYONLY)
 endforeach()
+# the hit sound (src/game/impacts.cpp), beside the exe
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/hitmarker/hitmarker.wav ${CMAKE_BINARY_DIR}/hitmarker.wav COPYONLY)
+# the match knife's sounds (src/game/pc_gun_sounds.cpp), from Pixabay
+foreach(name draw-03 slash stab-1 swish)
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/knife_sounds/${name}.wav ${CMAKE_BINARY_DIR}/sounds/knife/${name}.wav COPYONLY)
+endforeach()
 # the multiplayer knife (src/game/knife.cpp): M9 Bayonet by Michael Karel, CC BY 4.0
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/m9_knife/knife.pcg ${CMAKE_BINARY_DIR}/models/knife.pcg COPYONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/m9_knife/README.txt ${CMAKE_BINARY_DIR}/models/knife-licence.txt COPYONLY)

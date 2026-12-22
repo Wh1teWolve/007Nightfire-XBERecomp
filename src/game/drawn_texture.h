@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <unordered_set>
 #include <vector>
 
 #include "game/paint.h"
@@ -35,6 +36,8 @@ void PutPixels(const OwnPixels& pixels, const FoundTexture& found, const std::ve
 void PointTexture(FoundTexture& found, const OwnPixels& pixels, bool ours);
 
 std::vector<uint32_t> Texels(paint::Image image);  // every level of its sizes, as the console keeps them
+
+std::unordered_set<uint32_t> TexturesNamed(const char* start);  // the D3D textures of the level whose names begin so
 
 void SeeTexture(uint32_t number);             // each time the game draws with one, by its header's number
 bool TextureSeen(const FoundTexture& found);  // drawn within the last frames

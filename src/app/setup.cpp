@@ -47,6 +47,9 @@ constexpr COLORREF kBarEmpty = RGB(56, 15, 13), kBarFull = RGB(189, 82, 28);
 constexpr int kWide = 520, kMargin = 10, kRow = 20;  // at 96 DPI
 constexpr float kFadeMs = 120;
 constexpr UINT kTold = WM_APP + 1, kEnded = WM_APP + 2;
+// RetroWars, whose installer the player puts in assets: the one file tools/retrowars reads
+constexpr wchar_t kRetroWars[] = L"RetroWar_Installer_Beta.exe";
+constexpr uintmax_t kRetroWarsSize = 830167678;
 constexpr int kLeave = -1;  // the page was closed
 
 fs::path Tools() { return app::ExeDir() / "tools"; }
@@ -108,6 +111,7 @@ struct Page {
     int x = -1, y = -1;  // the buttons a controller's X and Y pick; A picks the one in focus, B leaves, X else ticks the tick
     int wide = kWide;
     size_t main = 0;  // the button Enter and A press while none has the focus
+    std::wstring note;  // below the boxes to tick, in the dim colour
 };
 
 struct Window {
@@ -212,6 +216,7 @@ int Lay(HDC dc, int wide, bool draw) {
         g.boxes.push_back({m, top, wide - m, y});
         y += m / 2;
     }
+    if (!p.note.empty()) y += m / 2 + Words(dc, {m, y + m / 2, wide - m, y}, p.note, kDim, DT_LEFT, draw) + m;
     if (p.times) {
         std::wstring all = most ? L"All that is ticked: " + Minutes(least, most) : L"Nothing to make is ticked";
         Line(dc, {m, y, wide - m, y + row}, all, kText, DT_RIGHT, draw);
@@ -828,7 +833,7 @@ void Ask() {
     if ((fs::exists(Answers(), ec) && !OnCommandLine(L"--setup"))) return;
     game::Options& opt = game::Opt();
     bool fresh = !fs::exists(app::ExeDir() / app::kGame.settings, ec);
-    bool extras = true, pc = true, maps = true, hd = true, blood = fresh || opt.blood, edges = fresh || opt.msaa == 8;
+    bool extras = true, pc = true, maps = true, retrowars = true, hd = true, blood = fresh || opt.blood, edges = fresh || opt.msaa == 8;
     fs::path disc = AskForPcVersion();
     Page page{L"What do you want to add?",
               L"All of it is made on this PC from your own games, once. The times go from a fast PC to a slow one. You can stop at any time and carry on at the next start, and "
@@ -841,6 +846,13 @@ void Ask() {
         page.checks.push_back({L"The PC version's characters, guns and sounds", L"Q and Zoe, the P90, the silenced MAC-10, the minigun and the P99.", &pc, 1, 5});
         page.checks.push_back({L"The PC version's twelve maps", L"For multiplayer, with computer players.", &maps, 15, 60});
     }
+    const uintmax_t size = fs::file_size(app::ExeDir() / "assets" / kRetroWars, ec);
+    const bool has_retrowars = !ec && size == kRetroWarsSize;
+    if (has_retrowars)
+        page.checks.push_back({L"RetroWars maps, fighters and weapons", L"Twelve more multiplayer maps, Sniper, Medic and Engineer, and fifteen weapons. Made from your RetroWar_Installer_Beta.exe, which is unpacked and not installed.", &retrowars, 15, 75});
+    else if (!ec)
+        page.note = L"The RetroWar_Installer_Beta.exe in the assets folder is not the one that can be used: it should be 830,167,678 bytes.";
+    else page.note = L"For RetroWars content, put RetroWar_Installer_Beta.exe in assets and run setup.bat.";
     page.checks.push_back({L"HD textures", L"Four times as large, for the world, people and things; the menus keep the game's own. Takes 2 GB. How long is up to the graphics card.", &hd, 20, 180});
     page.checks.push_back({L"Blood", L"Can be changed in the game's settings, as can the next one.", &blood});
     page.checks.push_back({L"The smoothest edges", L"8x MSAA, for a good graphics card. Off, lighter antialiasing is used.", &edges});
@@ -851,6 +863,7 @@ void Ask() {
         if (extras) parts += " extras";
         if (pc && !disc.empty()) parts += " pc";
         if (maps && !disc.empty()) parts += " maps";
+        if (retrowars && has_retrowars) parts += " retrowars";
         if (hd) parts += " hd";
         opt.blood = blood;
         if (edges) {

@@ -11,7 +11,7 @@ is undone in reverse, so the old release is whole again. update/journal.txt list
 finds it without update/result.txt puts them back. What happened goes to update/result.txt, which the game reads on its next
 start, and to logs/update.log.
 
-Never touched: saves, settings, achievements, custom maps and music, fonts, piano.txt, the setup's resources, the game's own
+Never touched: saves, settings, achievements, custom maps and music, fonts, piano.txt, what the setup made, the game's own
 files and code, logs and the shader cache; a zip that has any of them is refused.
 
 On its output a line of "@at" and how much is done (0 to 1), and one of "@failed" and why when it does not work.
@@ -28,7 +28,7 @@ import zipfile
 ZIP_NAME = "007Nightfire-XBERecomp.zip"
 MOST = 4 << 30  # bytes unpacked
 # beside the exe: what the player made, has or the game made on this PC. Folders end in "/"; compared without case
-PLAYERS = ("hdd/", "settings.toml", "achievements.toml", "custom_maps/", "custom_music/", "fonts/", "piano.txt", "resources/",
+PLAYERS = ("hdd/", "settings.toml", "achievements.toml", "custom_maps/", "retrowars_maps/", "custom_music/", "fonts/", "piano.txt", "resources/",
            "assets/", "logs/", "update/", "shadercache/", "screenshots/", ".local/", "compiler/work/", "nightfire.dll", "driving.dll",
            "nightfire.exe.old")
 RELEASES = ("resources/readme.md",)  # in a players' folder, and the release's own

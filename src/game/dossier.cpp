@@ -39,7 +39,7 @@ constexpr uint32_t kRows = 0x17D168;  // picture, name, description, what improv
 constexpr uint32_t kRowSize = 0x18;
 constexpr uint32_t kGameRows = 27;
 
-constexpr uint32_t kGlock = 2, kMagnum = 3, kStorm = 5, kAims = 7, kSamurai = 14;  // rows
+constexpr uint32_t kGlock = 2, kMagnum = 3, kStorm = 5, kAims = 7, kShotgun = 8, kTactical = 10, kScorpion = 13, kSamurai = 14;  // rows
 // the first row is the one of Bond's four pistols he has earned last (0x869D0 sets it by the pistol's upgrade): a PPK,
 // gold PPK, P99, gold P99. Here all four are rows, the P99 and the PPK always, each gold one once it is earned.
 struct Pistol {
@@ -50,6 +50,7 @@ constexpr bool kGoldPistol[] = {false, true, false, true};
 constexpr uint32_t kNever = 0x3F;  // what improves no weapon
 
 constexpr uint32_t kFirstText = 0x1000980;     // past the game's texts and our others: a name and a description each
+constexpr int kRetro = int(game::kPcGuns);  // the first of RetroWars's, in the order of g_guns (pc_guns.cpp)
 constexpr uint32_t kFirstPicture = 0x3000F80;  // past the game's pictures and our others
 
 struct Weapon {
@@ -66,6 +67,21 @@ struct Weapon {
     {kAims, nullptr, "Bullpup assault rifle with a 25-round clip. Switch between fully automatic fire and 3-round bursts.",
      "dossier_famas", int(game::kFamas)},
     {kSamurai, nullptr, "Rotary machine gun fed by a 100-round box. Devastating sustained fire, but slow to reload.", "dossier_minigun", 2},
+    {kMagnum, nullptr, "Semi-automatic .45 pistol with a 7-round clip. Accurate, and hits harder than most sidearms.", "dossier_rw_colt", kRetro + 7},
+    {kStorm, nullptr, "Submachine gun with a 30-round clip. Fully automatic and steady at close and medium range.", "dossier_rw_mp5", kRetro + 3},
+    {kStorm, nullptr, "Compact submachine gun with a 40-round clip and a very high rate of fire.", "dossier_rw_mp7", kRetro + 4},
+    {kStorm, nullptr, "Small machine pistol with a 30-round clip. Fires very fast, but is best kept to close range.", "dossier_rw_tmp9", kRetro + 5},
+    {kAims, nullptr, "Rugged assault rifle with a 30-round clip. The hardest hitting of the automatic rifles, but slower to fire.", "dossier_rw_ak47", kRetro + 0},
+    {kAims, nullptr, "Accurate assault rifle with a 30-round clip. Fully automatic and easy to keep on target.", "dossier_rw_m4a1", kRetro + 1},
+    {kAims, nullptr, "Short assault rifle with a 30-round clip. A light, fast-firing weapon for tight spaces.", "dossier_rw_g36c", kRetro + 2},
+    {kAims, nullptr, "Bullpup assault rifle with a 30-round clip and a 3x scope. Fully automatic.", "dossier_rw_aug", kRetro + 9},
+    {kAims, nullptr, "Bullpup assault rifle with a 30-round clip and a 4x scope. The most accurate of the automatic rifles.", "dossier_rw_l85a1", kRetro + 10},
+    {kAims, nullptr, "Compact bullpup assault rifle with a 30-round clip and a 2x red dot sight.", "dossier_rw_tar21", kRetro + 11},
+    {kAims, nullptr, "Light machine gun fed by a 100-round box. Heavy sustained fire, but wide spread and slow to reload.", "dossier_rw_m249", kRetro + 8},
+    {kShotgun, nullptr, "Pump-action shotgun holding 8 shells, loaded one by one. Devastating up close.", "dossier_rw_winchester", kRetro + 6},
+    {kTactical, nullptr, "Semi-automatic sniper rifle with a 10-round clip and a 7x scope. Quick follow-up shots.", "dossier_rw_dragunov", kRetro + 12},
+    {kTactical, nullptr, "Heavy .50 sniper rifle with a 5-round clip and a 12x scope. Its explosive rounds burst where they hit.", "dossier_rw_aw50f", kRetro + 13},
+    {kScorpion, nullptr, "Shoulder-fired rocket launcher with a 4x scope. One fast rocket, then a slow reload.", "dossier_rw_rpg7", kRetro + 14},
 };
 constexpr uint32_t kCount = uint32_t(std::size(kWeapons));
 constexpr uint32_t kGlockPicture = kFirstPicture + kCount;  // of the Glock 17 as glock.h has it, in place of the game's
@@ -84,8 +100,25 @@ struct Redrawn {
 };
 constexpr uint32_t kFirstRedrawn = kGlockPicture + 1;
 
+// of the weapons drawn as RetroWars's while the setting has them so (LookFor, pc_guns.cpp)
+struct Look {
+    uint32_t picture;  // the row's own: the game's, or one of ours by its place in kWeapons
+    const char* file;
+} constexpr kLooks[] = {
+    {kFirstPicture + 0, "dossier_rw_deagle"}, {kFirstPicture + 2, "dossier_rw_p90"}, {kFirstPicture + 3, "dossier_rw_famas"},
+    {0x30000FA, "dossier_rw_aiaw"}, {0x30000EB, "dossier_rw_k400"}, {0x30000EA, "dossier_rw_flash"}, {0x30000F7, "dossier_rw_smoke"},
+};
+static_assert(kWeapons[0].gun == -1 && kWeapons[2].gun == 0 && kWeapons[3].gun == int(game::kFamas));
+constexpr uint32_t kFirstLook = kFirstRedrawn + uint32_t(std::size(kRedrawn));
+
 // the picture a row shows: the game's own, or ours of the same gun
 uint32_t Shown(uint32_t picture) {
+    if (game::RetroLooksWanted()) {
+        static int looks = 0;  // as there below
+        if (!looks) looks = std::ranges::all_of(kLooks, [](const Look& l) { return game::HasXrayFile((std::string(l.file) + ".xrp").c_str()); }) ? 1 : -1;
+        for (uint32_t i = 0; i < std::size(kLooks); i++)
+            if (looks > 0 && kLooks[i].picture == picture) return kFirstLook + i;
+    }
     static int there[std::size(kRedrawn)] = {};  // 0 not looked for yet, 1 there, -1 not
     for (uint32_t i = 0; i < std::size(kRedrawn); i++) {
         if (kRedrawn[i].picture != picture) continue;
@@ -97,6 +130,7 @@ uint32_t Shown(uint32_t picture) {
 
 bool Here(const Weapon& weapon) {
     if (weapon.gun < 0) return true;
+    if (game::IsRetroGun(weapon.gun)) return game::RetroGunsHere();
     return weapon.gun == int(game::kFamas) ? game::FamasHere() : game::PcGunsHere();
 }
 
@@ -135,7 +169,7 @@ Rows Ready() {
         for (uint32_t i = 0; i < kCount; i++) {
             if (kWeapons[i].after != own || !Here(kWeapons[i])) continue;
             uint32_t row = add();
-            if (kWeapons[i].picture) W32(row, kFirstPicture + i);
+            if (kWeapons[i].picture) W32(row, Shown(kFirstPicture + i));
             W32(row + 4, kFirstText + i * 2);
             W32(row + 8, kFirstText + i * 2 + 1);
             W32(row + 12, kNever);
@@ -151,7 +185,8 @@ constexpr uint32_t kCodenameCount = 7;
 constexpr uint32_t kDossierRow = 1;
 constexpr uint32_t kBriefcase = 0x0300019B;    // the dossier's own picture, its Records row's
 constexpr uint32_t kDossierValue = 7;          // what 0x759D0 looks for: none of the game's rows has it
-constexpr uint32_t kDossierName = 0x1000990;  // past the weapons' texts; then its description
+constexpr uint32_t kDossierName = 0x10009F0;  // past the weapons' texts; then its description
+static_assert(kFirstText + kCount * 2 <= kDossierName);
 constexpr uint32_t kDossierPage = 0x4000002B;
 
 bool g_shift = false;  // the game's handler of that list runs, past our row
@@ -214,10 +249,13 @@ uint32_t game::DossierText(uint32_t id) {
 const char* game::DossierPicture(uint32_t id) {
     if (id == kGlockPicture) return "dossier_glock";
     if (id >= kFirstRedrawn && id < kFirstRedrawn + std::size(kRedrawn)) return kRedrawn[id - kFirstRedrawn].file;
+    if (id >= kFirstLook && id < kFirstLook + std::size(kLooks)) return kLooks[id - kFirstLook].file;
     return id >= kFirstPicture && id < kFirstPicture + kCount ? kWeapons[id - kFirstPicture].picture : nullptr;
 }
 
 uint32_t game::DossierHostPicture(uint32_t id) {
+    if (id >= kFirstLook && id < kFirstLook + std::size(kLooks)) id = kLooks[id - kFirstLook].picture;
+    if (id < kFirstPicture) return id;
     if (id >= kFirstRedrawn && id < kFirstRedrawn + std::size(kRedrawn)) return kRedrawn[id - kFirstRedrawn].picture;
     uint32_t row = id == kGlockPicture ? kGlock : kWeapons[id - kFirstPicture].after;
     return R32(kRows + row * kRowSize);
@@ -1565,6 +1603,7 @@ constexpr uint32_t kGold = 0x7F6A3BFF;
 constexpr float kTotalSize = 1.15f;
 constexpr uint32_t kStatsOf = 0x5A5040FF;  // "of 30" after a result
 constexpr int kTotalGap = 6;  // TOTAL a little apart from the totals above it
+constexpr int kStatsFoot = 24;  // from TOTAL's top to the box's foot at least
 
 struct StatsPage {
     uint32_t page = 0, first = 0;  // its first widget of ours, to know ours are still there
@@ -1669,11 +1708,14 @@ void BuildStats(X86Context& ctx, uint32_t record, uint32_t page, const std::vect
     StatsPage st;
     st.page = page;
     int body = int(std::count_if(shown.begin(), shown.end(), [](const StatsLine& s) { return !s.total; }));
+    // on foot there are three more rows than in a vehicle: as close as it takes for TOTAL to stay in the box
+    int steps = std::min<int>(int(shown.size()), kMostStatsRows) - 1, room = kStatsBoxY + kStatsBoxH - kStatsFoot - kStatsTop - kTotalsGap - kTotalGap;
+    const int step = steps > 0 ? std::min(kStatsStep, room / steps) : kStatsStep;
     std::vector<int> lines;
     // halfway between a row's letters and the next's: the big letters stand from about 4 to 17 below a row's top
     constexpr int kLettersTop = 4, kLettersBottom = 17;
     for (int i = 0; i + 1 < body; i++)
-        lines.push_back(kStatsTop - kStatsBoxY + i * kStatsStep + (kLettersBottom + kStatsStep + kLettersTop) / 2);
+        lines.push_back(kStatsTop - kStatsBoxY + i * step + (kLettersBottom + step + kLettersTop) / 2);
     std::string mission;
     uint32_t level = R32(kMissionNow) ? R32(R32(kMissionNow)) : 0;
     for (const game::Achievement& a : game::Achievements())
@@ -1734,7 +1776,7 @@ void BuildStats(X86Context& ctx, uint32_t record, uint32_t page, const std::vect
             int left = G<int16_t>(r.value + kRect);
             st.token = Image(ctx, record, left - kToken - 5, y + 1, kToken, kToken, TokenPicture(), 24);
         }
-        y += kStatsStep + (last ? 2 : 0);
+        y += step;
     }
     st.made = shown.size();
     HideTheGames(page, kOurId, 70, 418);

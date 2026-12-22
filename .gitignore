@@ -17,6 +17,17 @@
 
 # players' own maps, theirs or others' work
 /custom_maps/
+# RetroWars' files and what tools/retrowars makes of them
+retrowars_maps/
+rw_*
+dossier_rw_*
+made_as.txt
+making.txt
+RetroWar_Installer*
+Patch_*.zip
+*.light
+*.chf
+*.msi
 *.bsp
 
 # runtime files

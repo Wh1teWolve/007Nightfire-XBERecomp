@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "common/match_slots.h"
@@ -24,6 +25,7 @@
 #include "core/log.h"
 #include "game/bones.h"
 #include "game/lan_match.h"
+#include "game/pc_fighters.h"
 #include "game/pc_guns.h"
 #include "game/pc_model.h"
 #include "game/weapon_fixes.h"
@@ -98,6 +100,7 @@ struct ArmTurn {
 struct Tune {
     float grip[3] = {0, 0, 0};          // the knife turned in the fist: degrees about its own x, y, z
     float at[3] = {0, 0, 0};            // and moved from its middle, in the fist's space (see FistOf)
+    float at_retro[3] = {0.03f, 0, 0};  // in the hands of RetroWars's own characters, which are larger: lower
     ArmTurn rest{-10, -30, -10, 20};
     float left_away = 1.0f;             // how far down the left arm goes, out of sight
     float size = 1.6f * 1.22f;          // the model's metres, 22% larger than first set (his ask: it read too small)
@@ -111,7 +114,15 @@ struct Tune {
     // and moved, in metres of the hand's space: the gun's place is ahead of the knuckles, the handle goes back and a
     // little down into the closed fist (his word: it floated in front of the fist)
     float held_at[3] = {0, -0.03f, -0.08f};
+    // The fist others hold it in. Their hands have a bone for the first finger, one for the other three and one for the
+    // thumb, each with one more joint: how far each part turns from straight ahead towards the palm, degrees
+    float finger[2] = {75, 172};
+    // the thumb's parts: along the hand, towards the palm, towards the first finger's side
+    float thumb_way[2][3] = {{0.25f, 0.95f, -0.1f}, {0.75f, -0.05f, -0.65f}};
+    float held_in[3] = {-0.012f, 0.024f, 0.0f};  // the handle's middle from between the knuckles, the same three ways
+    float held_lean = 12;                // the blade leaning ahead from straight out of the fist, degrees
     uint16_t run = 0x545;  // others' run with it (see RunWithKnife)
+    float thumb[3][3] = {{15, 0, -30}, {0, 0, -15}, {}};  // its joints turned about the fist's x, y, z: degrees, from the root out
     float draw_drop = 0.9f;             // taking it out: the fist starts this far below where it rests, out of view
     float draw_back = 0.2f;             // and this much nearer
     float draw_blade[3] = {0.25f, 0.35f, 1.0f};  // with the blade leading, ahead, as it comes up
@@ -209,7 +220,7 @@ M Turn(V axis, float degrees, V pivot) {
 // the thumb and the edge the way the fingers close. In it the model's own axes: x across, y the back of the blade, z the
 // blade, the handle's middle at its middle. at(bone) is where a bone is.
 template <class At>
-bool FistOf(uint32_t parents, At at, M& fist) {
+bool FistOf(uint32_t parents, At at, M& fist, std::array<uint32_t, 3>* thumb_bones = nullptr) {
     const V hand = at(kRightHand);
     // each finger's bones, from the hand out
     std::array<std::array<uint32_t, 3>, 5> fingers{};
@@ -230,6 +241,7 @@ bool FistOf(uint32_t parents, At at, M& fist) {
         for (uint32_t b = 0; b < 5; b++) sum += bones::Length(at(fingers[a][0]) - at(fingers[b][0]));
         if (sum > most) most = sum, thumb = a;
     }
+    if (thumb_bones) *thumb_bones = fingers[thumb];
     // of the four others, the root nearest the thumb's is the first finger's, the furthest the little finger's
     uint32_t first = 5, little = 5;
     float nearest = 1e9f, furthest = -1;
@@ -428,7 +440,7 @@ void game::KnifeFrame(X86Context& ctx) {
         if (knife && !(g_held[slot].who == who && g_held[slot].knife)) {
             game::RestKnife(who, game::kKnifeDrawTime);
             for (uint32_t i = 0; i < 4; i++)
-                if (R32(kPlayers + i * 4) == who) g_lunged[i].draw = 0, g_lunged[i].slash = -1;
+                if (R32(kPlayers + i * 4) == who) g_lunged[i].draw = 0, g_lunged[i].slash = -1, game::KnifeTakenOut(ctx, who);
         }
         g_held[slot] = {who, knife};
         if (!pack) continue;
@@ -452,7 +464,8 @@ uint32_t g_kept = 0;
 
 void game::BeginKnife(uint32_t figure) {
     g_drawing = {};
-    if (!KnifeInPlay() || !g_knife.good) return void(g_kept = 0);
+    // with RetroWars's looks it is held and swung as its M7 (pc_guns.cpp)
+    if (!KnifeInPlay() || !g_knife.good || KnifeLooked()) return void(g_kept = 0);
     uint32_t i = PlayerOf(figure);
     if (i == 4 || InHand(R32(kPlayers + i * 4)) != int(kKnifeRecord)) {
         if (g_kept == figure) g_kept = 0;
@@ -660,7 +673,14 @@ void game::PoseKnifeArms(uint32_t instance) {
         wanted_fist.r[0] = bones::Cross(wanted_fist.r[1], wanted_fist.r[2]);
         const M turn = Onto(fist, wanted_fist, arm[2].t);
         for (uint32_t i = 2; i < kArmSide; i++) arm[i] = bones::Then(arm[i], turn);
-        FistOf(parents, at, fist);
+        std::array<uint32_t, 3> thumb{};
+        FistOf(parents, at, fist, &thumb);
+        // the thumb, folded flat and sharp over the fists' fingers, laid along the handle
+        for (uint32_t joint = 0; joint < 3; joint++)
+            for (uint32_t axis = 0; axis < 3; axis++) {
+                const M turn = Turn(fist.r[axis], t.thumb[joint][axis], arm[thumb[joint] - kRightArm].t);
+                for (uint32_t k = joint; k < 3; k++) arm[thumb[k] - kRightArm] = bones::Then(arm[thumb[k] - kRightArm], turn);
+            }
     } else {
         fist.t = arm[2].t;
     }
@@ -701,7 +721,10 @@ void game::DrawKnife(X86Context& ctx, uint32_t item) {
     M grip = bones::Then(bones::Then(Turn({1, 0, 0}, t.grip[0], {}), Turn({0, 1, 0}, t.grip[1], {})),
                          Turn({0, 0, 1}, t.grip[2], {}));
     for (V& r : grip.r) r = r * t.size;
-    grip.t = {t.at[0], t.at[1], t.at[2]};
+    const game::FighterLook look = game::PcFighterLook(R32(kPlayers + g_drawing.player * 4));
+    const bool retro = look != game::FighterLook::None && look != game::FighterLook::Pc;
+    const float* at = retro ? t.at_retro : t.at;
+    grip.t = {at[0], at[1], at[2]};
     M placed = bones::Then(grip, hand);
     static const uint32_t matrix = mem::AllocSystem(0x40);
     for (uint32_t row = 0; row < 3; row++) {
@@ -718,6 +741,76 @@ void game::DrawKnife(X86Context& ctx, uint32_t item) {
     ctx = before;
     g_drawing.inside = false;
     W32(kMeshes + mesh * 4, own);
+}
+
+namespace {
+std::unordered_map<uint32_t, M> g_fists;  // where the knife goes in each one's fist, as last posed
+
+// a matrix of ours in place of the game's
+uint32_t Placed(uint32_t matrix, const M& held, float size) {
+    constexpr uint32_t kRing = 16;
+    static const uint32_t ring = mem::AllocSystem(0x40 * kRing);
+    static uint32_t next = 0;
+    uint32_t out = ring + (next++ % kRing) * 0x40;
+    for (uint32_t b = 0; b < 0x40; b += 4) G<uint32_t>(out + b) = G<uint32_t>(matrix + b);
+    for (uint32_t i = 0; i < 3; i++) G<V>(out + i * 16) = held.r[i] * size;
+    G<V>(out + 48) = held.t;
+    return out;
+}
+}
+
+bool game::HoldsKnife(uint32_t object) {
+    if (!object || !KnifeInPlay()) return false;
+    const uint8_t type = G<uint8_t>(object + kType);
+    return (type == kPlayer || type == kComputer) && InHand(object) == int(kKnifeRecord);
+}
+
+// Holding a pistol or nothing, a character's fingers lie open: the knife's holder closes them. Each finger's two parts
+// are turned to where a fist has them, whatever the animation did, and the knife's place in it is kept for
+// KnifeWorldMatrix.
+void game::CloseFist(uint32_t object, uint32_t instance) {
+    constexpr uint32_t kHand = 35, kThumb = 36, kFirst = 38, kOthers = 40;  // of the 73, the right's; the next bone is each's second
+    const uint32_t world = R32(instance + bones::kWorld);
+    if (!world) return;
+    auto bone = [&](uint32_t i) { return world + i * bones::kMatrixSize; };
+    const V hand = bones::Load(bone(kHand)).t, first = bones::Load(bone(kFirst)).t, others = bones::Load(bone(kOthers)).t;
+    const V knuckles = (first + others) * 0.5f;
+    const V ahead = bones::Unit(knuckles - hand);
+    V side = first - others;
+    side = bones::Unit(side - ahead * bones::Dot(side, ahead));
+    const V palm = bones::Cross(side, ahead);
+    if (!(bones::Length(palm) > 0.9f) || bones::Length(knuckles - hand) > 0.3f) return;  // also bones that are not numbers
+    auto close = [&](uint32_t root, V to, V then) {
+        M a = bones::Load(bone(root)), b = bones::Load(bone(root + 1)), back;
+        const V way = bones::Unit(b.t - a.t);
+        if (!bones::Inverse(a, back)) return;
+        // a part lies along its bone's first axis, one way in one hand and the other in the other
+        const V own{bones::Turned(way, back).x < 0 ? -1.0f : 1.0f, 0, 0};
+        M turn = bones::TurnAbout(way, to, a.t);
+        a = bones::Then(a, turn), b = bones::Then(b, turn);
+        turn = bones::TurnAbout(bones::Unit(bones::Turned(own, b)), then, b.t);
+        b = bones::Then(b, turn);
+        if (!bones::Finite(a.r[0]) || !bones::Finite(b.r[0]) || !bones::Finite(b.t)) return;
+        bones::Store(bone(root), a), bones::Store(bone(root + 1), b);
+    };
+    auto bent = [&](float degrees) {
+        const float a = degrees * 0.01745329f;
+        return ahead * std::cos(a) + palm * std::sin(a);
+    };
+    auto at = [&](const float (&v)[3]) { return ahead * v[0] + palm * v[1] + side * v[2]; };
+    const Tune& t = g_tune;
+    close(kFirst, bent(t.finger[0]), bent(t.finger[1]));
+    close(kOthers, bent(t.finger[0]), bent(t.finger[1]));
+    close(kThumb, bones::Unit(at(t.thumb_way[0])), bones::Unit(at(t.thumb_way[1])));
+    // the model's axes as in FistOf: the blade out by the thumb, its edge the way the fingers point
+    const float lean = t.held_lean * 0.01745329f;
+    M fist;
+    fist.r[2] = side * std::cos(lean) + ahead * std::sin(lean);
+    fist.r[1] = (ahead * std::cos(lean) - side * std::sin(lean)) * -1.0f;
+    fist.r[0] = bones::Cross(fist.r[1], fist.r[2]);
+    fist.t = knuckles + at(t.held_in);
+    if (g_fists.size() > 64) g_fists.clear();
+    g_fists[object] = fist;
 }
 
 // Others' hands hold a weapon's figure as a gun, along its length: the knife pointed ahead, or down with the arm. It is
@@ -741,7 +834,10 @@ uint32_t game::KnifeWorldMatrix(uint32_t item, uint32_t matrix) {
     constexpr float kLarger = 1.22f;  // as in first person: about the grip, the model's middle, so it stays in the fist
     const float size = (bones::Length(row[0]) + bones::Length(row[1]) + bones::Length(row[2])) / 3 * kLarger;
     if (!(size > 0) || !bones::Finite(row[0]) || !bones::Finite(row[1]) || !bones::Finite(row[2])) return matrix;
-    // the hand's axes squared: ahead as it is, up made square to it, left square to both on the side the game has it
+    constexpr float kInReach = 0.4f;  // of the gun's place, or the fist was another time's
+    if (const auto fist = g_fists.find(holder); fist != g_fists.end() && bones::Length(fist->second.t - at) < kInReach)
+        return Placed(matrix, fist->second, size);
+    // one drawn without a fist: the hand's axes squared: ahead as it is, up made square to it, left square to both on the side the game has it
     const V ahead = bones::Unit(row[2]);
     V up = row[1] - ahead * bones::Dot(row[1], ahead);
     if (!(bones::Length(up) > 1e-4f)) return matrix;
@@ -754,12 +850,5 @@ uint32_t game::KnifeWorldMatrix(uint32_t item, uint32_t matrix) {
     M local = turn;
     local.t = V{g_tune.held_at[0], g_tune.held_at[1], g_tune.held_at[2]};
     const M held = bones::Then(local, hand);
-    constexpr uint32_t kRing = 16;
-    static const uint32_t ring = mem::AllocSystem(0x40 * kRing);
-    static uint32_t next = 0;
-    uint32_t out = ring + (next++ % kRing) * 0x40;
-    for (uint32_t b = 0; b < 0x40; b += 4) G<uint32_t>(out + b) = G<uint32_t>(matrix + b);
-    for (uint32_t i = 0; i < 3; i++) G<V>(out + i * 16) = held.r[i] * size;
-    G<V>(out + 48) = held.t;
-    return out;
+    return Placed(matrix, held, size);
 }

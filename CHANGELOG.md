@@ -2,6 +2,69 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.7
+
+RetroWars comes to Nightfire: twelve maps, three characters and fifteen guns for multiplayer, made on your PC from your own copy of its installer. Bodies settle as they should. It plays LAN and online matches with 1.6.2 to 1.6.4 as long as the game has no RetroWars content.
+
+### New
+- **RetroWars content**, optional: put `RetroWar_Installer_Beta.exe` in `assets`, run `setup.bat` and tick **RetroWars maps, fighters and weapons**. [The README](README.md#optional-retrowars-content) says which file it is. Nothing of RetroWars is in the download.
+  - **Twelve maps** with computer players, after the PC maps in the map list.
+  - **Three characters**: Sniper, Medic and Engineer, for players and computer players.
+  - **Fifteen guns** with their own reloads and sounds, seven with scopes that mirror the room, in four weapon sets, in the lists of Custom weapons and loadouts, and in the dossier.
+  - **Weapon Models**: seven of the game's own weapons can take RetroWars' models, hands and animations. They play as before (the green sniper rifle keeps the original's animations), and the weapon set's cards show the pictures of these models.
+  - **RetroWars' knife and grenades**: with Weapon Models on, the knife takes RetroWars' look and moves, and the grenades are held and thrown in the game's own hands. The winter sniper rifle takes the green sniper's scope and bolt.
+- **Extra content**, when you host a LAN or online game: one row for None, PC, RetroWars or both. The list of games shows what each one uses, and whoever lacks it is told so.
+- **Gun Game with RetroWars' weapons**: a row on Weapons and Loadout gives Gun Game a list of RetroWars weapons only. Its last step is now the knife in place of bare fists.
+- **Game over choices**: Mission Failed offers Restart Section, Restart Level and Quit, and first of all Load Quick Save if you made one in that mission.
+- **Weapon Sway**: the weapon in hand trails very slightly as you turn. On by default.
+- **Match Music Volume**, under Music Volume in the settings: the music of multiplayer matches has a volume of its own. It is the same as Music Volume until you change it.
+- **Volumetric Smoke**, under Effects: a smoke grenade's cloud as a soft, rolling volume you can walk into, in place of flat puffs. Off by default.
+- **Radar height**: an enemy's dot on the radar shows a chevron when they are a storey above or below you.
+- **Hit Sound** comes with the game now. Put your own `hitmarker.wav` beside the exe to replace it.
+- **Knife sounds**: the match knife has its own sounds as it comes out, as it cuts or stabs someone, and as it swings through the air.
+
+### Changed
+- **Phoenix's building**: the floor plans on its monitors, tables and kiosks and its small green panels are redrawn sharp and moving. With the HD textures, so are the keyboards of the offices, kiosks and the last NIGHTFIRE terminal, the machines' keypads and the Decryptor's keys. The Decryptor starts up with lines of code.
+- **Chain Reaction**: the laptop's map and the power units' panels are redrawn sharp and moving.
+- **Night Shift**: a door you open stays open until you close it, so the offices are easier to find your way in. Doors that guards open still close.
+- **Escape signs, fire blankets and the control units** in Atlantis' racks of screens are sharp, with the HD textures.
+- **Ammo counter**: long clips such as the P90's, M249's and minigun's stand in even columns that empty row by row from the top, not as a number alone.
+- **Tranquilizer darts** look as they do in the mission's film: a steel capsule, a light cap and a long needle, in the hand and on the counter.
+- **Knife**: others hold it in a closed fist, and the thumb lies over the handle. Computer players take a moment before they strike and can be dodged.
+- **All the PC guns in one match**: weapon sets, loadouts and pickups no longer run out of places for them.
+- **Scopes** come back to the eye right after a shot. The minigun's barrels are evenly spaced.
+- **Achievements** open as a grid, with each one's state and points in a fixed place under its description.
+- **Shots and people move bodies** clearly now: a bullet pushes one more than twice as hard, and walking into one moves it aside.
+- **Choose Loadout** is smaller, with dark grey rows, and keeps its keys to itself while it is open.
+- **Starting weapon**: with map weapons and loadouts both off, the weapon set's first card stays, so you can still choose what everyone starts with.
+- **Double Cross**: no crosshair, and no forbidden sign, over the civilians, whatever is in hand.
+- **Smoke grenades** last four times as long, as one cloud, at any frame rate.
+- **Chain Reaction**: the step up to the 007 token is one of the shelf's own pallets.
+- **Codenames**: the codename list opens on your own codename instead of Default.
+- **Gloves**: characters who wear gloves have them in first person too.
+- **Split-screen and online lobbies**: the keys at the bottom show X for the selected player's options.
+
+### Fixed
+- **Slow water with MSAA**: the roof pools of Phoenix's building, and other water, could halve the frame rate. At 4K with 8x MSAA the pools' water takes about a quarter of the time it did.
+- **Computer players that stood still** in Gun Game, Infection and One in the Chamber.
+- **Mouse on menu arrows**: the arrows beside a row's choice can be clicked.
+- **Missile Silo**: its water no longer flickers, and the flooded floor is as bright as in the original game.
+- **Silent match music**: one piece, heard on Cadoro among others, began with a long silence.
+- **A large circle** that sometimes flashed on a guard hit by a dart, with Improved Explosions on.
+- **Rocket smoke**: the RPG-7's rocket leaves its trail in matches with Improved Explosions off too.
+- **Grenade icons**: smoke and stun grenades show their own pictures on the weapon set's cards.
+- **Specks on cut-out textures** with the HD textures, such as the cords of computer mice.
+- **Mission Stats**: the total no longer runs out of the bottom of its panel.
+- **HD textures in setup**: if a graphics card runs out of memory, setup tries again with less, keeps the pictures already made and says what went wrong.
+- **Bodies that flailed**: a body no longer thrashes or slides about once its death animation ends. It goes limp and comes to rest.
+- **Choose Loadout**: Up and Down work every time. Each key only counted once a match.
+- **Achievements**: going back with the last row selected no longer leaves its text on the main menu, and no stray picture shows under the list.
+- **Weapons and Loadout**: its weapons are gone as soon as you leave the page.
+- **Guns too low when crouching** on the PC and RetroWars maps: the view and the gun in hand go down together.
+- **RetroWars guns** no longer point down as you walk, and no arm flashes into view as you change weapons.
+- **Scopes of a second fire mode** come up at their own zoom again.
+- **Hits without blood** stay a spark with Improved Explosions, not an explosion's puff.
+
 ## 1.6.4
 
 A small patch: quicker play in the split-screen lobby, a gun back in hand as soon as it has ammo, and Atlantis's machines drawn again. It plays LAN and online matches with 1.6.2 and 1.6.3.

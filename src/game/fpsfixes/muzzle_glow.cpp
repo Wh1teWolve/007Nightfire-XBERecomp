@@ -51,4 +51,6 @@ void FlashSize(X86Context& ctx, uint8_t*) {
     bool rifle = pc_gun == kFamas || (pc_gun < 0 && weapon >= kSg552 && weapon <= kAimsGrenade);
     if (rifle) G<float>(flash + kScale) *= 0.88f;
     if (pc_gun == kMinigun) G<float>(flash + kScale) *= 0.85f;
+    constexpr uint32_t kRecordFlash = 0x48, kCross = 0x2000291;
+    if (game::IsRetroGun(pc_gun) && kernel::R32(ctx.edi + kRecordFlash) == kCross) G<float>(flash + kScale) *= game::PcGunFlash(size_t(pc_gun));
 }

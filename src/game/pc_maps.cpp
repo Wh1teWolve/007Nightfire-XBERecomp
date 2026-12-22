@@ -12,6 +12,8 @@
 // The player's own maps come after those: levels of the PC version's kind put in custom_maps\, next to the exe, which
 // tools/pc_maps/custom.py makes ready in custom_maps\converted\. It is started from here when one is not. They are for
 // matches on this computer: other copies of the game would not have them.
+//
+// RetroWars's are in retrowars_maps\ (tools/retrowars). Matches with other copies may have them, as the PC version's.
 
 #include <algorithm>
 #include <array>
@@ -23,17 +25,23 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "app/app.h"
 #include "common/lan.h"
 #include "common/match_slots.h"
+#include "common/options.h"
 #include "common/resources.h"
 #include "core/log.h"
+#include "d3d/wall_light.h"
 #include "game/mission_hands.h"
+#include "game/open_doors.h"
 #include "game/pc_content.h"
 #include "game/pc_maps.h"
 #include "game/dossier.h"
+#include "game/drawn_texture.h"
 #include "game/gun_game.h"
 #include "game/pc_sight.h"
 #include "game/ravine.h"
@@ -77,8 +85,29 @@ const Map kMaps[] = {
     {"knox", "Fort Knox Grounds", "Take the whole fort, from the guard posts outside to the vault below."},
 };
 constexpr uint32_t kGameMaps = uint32_t(std::size(kMaps));
-constexpr uint32_t kMapCount = 24;  // with the player's own: what a match with other copies has a bit for
+constexpr uint32_t kMapCount = 60;  // with RetroWars's and the player's own after those
 constexpr char kCustom[] = "custom_maps\\converted\\";  // what the files of those begin with
+constexpr char kRetroWars[] = "retrowars_maps\\";
+// RetroWars's come next, there or not: their numbers are the same on every PC, so a new one goes to the end. The names
+// are for the games of others with them; those here have them from the texts beside them.
+const Map kFromRetroWars[] = {
+    {"retrowars_maps\\rw_beringia", "Beringia", ""},
+    {"retrowars_maps\\rw_bloc", "Bloc", ""},
+    {"retrowars_maps\\rw_blochalloween", "Bloc Halloween", ""},
+    {"retrowars_maps\\rw_bluestorm", "Blue Storm", ""},
+    {"retrowars_maps\\rw_cadoro", "Cadoro", ""},
+    {"retrowars_maps\\rw_coldcave", "Cold Cave", ""},
+    {"retrowars_maps\\rw_harbor_elia", "Harbor Elia", ""},
+    {"retrowars_maps\\rw_khali", "Khali", ""},
+    {"retrowars_maps\\rw_khyber", "Khyber", ""},
+    {"retrowars_maps\\rw_marien", "Marien", ""},
+    {"retrowars_maps\\rw_ravello_2nd_st", "Ravello 2nd Street", ""},
+    {"retrowars_maps\\rw_redclover", "Red Clover", ""},
+    {"retrowars_maps\\rw_artifact", "Artifact", ""},
+};
+constexpr uint32_t kFixedMaps = kGameMaps + uint32_t(std::size(kFromRetroWars));
+constexpr uint32_t kArtifact = game::kRetroOwnMapNumber;
+static_assert(kArtifact == kFixedMaps);
 constexpr uint32_t kBorrowed = 0x07000026;  // Phoenix Base: one room, so it asks for no portals
 
 constexpr uint32_t kRows = 0x17C6A0;  // the map menu's: picture, name, description, level, unlocked, text while locked
@@ -89,10 +118,15 @@ constexpr uint32_t kBorrowedRow = 3;
 constexpr uint32_t kFirstText = 0x1000900;  // past the game's texts: a name and a description each
 constexpr uint32_t kFirstPicture = 0x3000F00;  // past the game's pictures too
 constexpr uint32_t kTextSize = 0x60;
+// our table's rows: 0x7F680 also reads the rows beside the one shown, row 999 where there is none, which in the
+// game's own table is harmless image memory; ours has room for it, left empty
+constexpr uint32_t kTableRows = 1000;
+static_assert(kOwnRows + kMapCount < 999, "row 999 is none");
 constexpr uint32_t kGetRow = 0x40;  // a list's messages
 constexpr uint32_t kSetRange = 0x27;
 constexpr uint32_t kListMade = 0x51;  // the map page's
 constexpr uint32_t kRowPicked = 0x4B;
+constexpr uint32_t kShowRow = 0x49, kShowRowToo = 0x54;  // the band moved to a row, and once more
 
 // a thing in the level
 constexpr uint32_t kFirstThing = 0x1DF34C;
@@ -133,9 +167,11 @@ std::string g_name;
 std::vector<uint8_t> g_file;
 uint32_t g_extra = 0;  // bytes the package being read is to grow by
 
+bool LocalMap(const std::string& name) { return name.starts_with(kCustom) || name.starts_with(kRetroWars); }
+
 std::wstring Path(const std::string& name, const wchar_t* ending = L".bin") {
     std::wstring file = std::wstring(name.begin(), name.end()) + ending;
-    if (name.starts_with(kCustom)) return (app::ExeDir() / file).wstring();
+    if (LocalMap(name)) return (app::ExeDir() / file).wstring();
     return (game::Resource("maps") / file).wstring();
 }
 
@@ -170,9 +206,23 @@ bool Replace() {
 
 bool IsThere(const std::wstring& file) { return GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
-// the maps by number: ours, then the player's own in the order they were found, which holds until the game ends
+// a map's name and line from the text beside it
+void ReadTexts(Map& map) {
+    std::ifstream in(Path(map.file, L".txt"));
+    std::string name;
+    if (!std::getline(in, name) || name.empty()) return;
+    map.name = name;
+    std::getline(in, map.about);
+}
+
+// the maps by number: ours and RetroWars's, then the player's own in the order they were found, which holds until the
+// game ends
 std::vector<Map>& Maps() {
-    static std::vector<Map> maps(std::begin(kMaps), std::end(kMaps));
+    static std::vector<Map> maps = [] {
+        std::vector<Map> all(std::begin(kMaps), std::end(kMaps));
+        all.insert(all.end(), std::begin(kFromRetroWars), std::end(kFromRetroWars));
+        return all;
+    }();
     return maps;
 }
 
@@ -182,32 +232,31 @@ std::filesystem::path CustomFolder() { return std::filesystem::path(Path(kCustom
 // the player's own that are ready and not known yet
 void FindCustom() {
     std::error_code error;
-    for (const auto& entry : std::filesystem::directory_iterator(CustomFolder() / "converted", error)) {
-        if (entry.path().extension() != L".txt" || Maps().size() >= kMapCount) continue;
+    for (const auto& entry : std::filesystem::directory_iterator(Path(kCustom, L""), error)) {
+        if (entry.path().extension() != L".txt") continue;
         std::wstring wide = entry.path().stem().wstring();
         if (std::ranges::any_of(wide, [](wchar_t c) { return c > 0x7E; })) continue;
         std::string file = kCustom + std::string(wide.begin(), wide.end());
         if (!IsThere(Path(file))) continue;
         Map map{file, "", ""};
-        std::ifstream in(entry.path());
-        std::getline(in, map.name);
-        std::getline(in, map.about);
+        ReadTexts(map);
         if (map.name.empty()) continue;
         if (auto known = std::ranges::find(Maps(), file, &Map::file); known != Maps().end()) *known = map;
-        else Maps().push_back(map);
+        else if (Maps().size() < kMapCount) Maps().push_back(map);
     }
 }
 
 std::vector<uint32_t> g_offered;
 
-// the maps whose files are there; the player's own only while their level is, and not for a match with other copies
+// the maps whose files are there and which the match may have; the player's own only while their level is
 void FindOffered() {
     g_offered.clear();
     if (!lan::On()) FindCustom();
+    for (uint32_t i = kGameMaps; i < kFixedMaps; i++) ReadTexts(Maps()[i]);
     for (uint32_t i = 0; i < Maps().size(); i++) {
         const std::string& file = Maps()[i].file;
-        bool custom = i >= kGameMaps;
-        if (!IsThere(Path(file)) || (custom && (lan::On() || !IsThere((CustomFolder() / file.substr(sizeof kCustom - 1)).wstring() + L".bsp")))) continue;
+        if (!IsThere(Path(file)) || !game::PcMapAllowed(i + 1)) continue;
+        if (file.starts_with(kCustom) && !IsThere((CustomFolder() / file.substr(sizeof kCustom - 1)).wstring() + L".bsp")) continue;
         g_offered.push_back(i);
     }
 }
@@ -231,7 +280,7 @@ void FillRows(uint32_t at) {
         W32(row + kRowLevel, kBorrowed);
         W32(row + 16, 1);
     }
-    uint32_t texts = at + (kOwnRows + kMapCount) * kRowSize;
+    uint32_t texts = at + kTableRows * kRowSize;
     for (uint32_t i = 0; i < Maps().size(); i++) {
         strncpy_s(&G<char>(texts + i * 2 * kTextSize), kTextSize, Maps()[i].name.c_str(), _TRUNCATE);
         strncpy_s(&G<char>(texts + (i * 2 + 1) * kTextSize), kTextSize, Maps()[i].about.c_str(), _TRUNCATE);
@@ -242,7 +291,7 @@ void FillRows(uint32_t at) {
 uint32_t Rows() {
     static uint32_t at = 0;
     if (at) return at;
-    at = mem::AllocSystem((kOwnRows + kMapCount) * kRowSize + kMapCount * 2 * kTextSize);
+    at = mem::AllocSystem(kTableRows * kRowSize + kMapCount * 2 * kTextSize);
     if (at) FillRows(at);
     return at;
 }
@@ -475,16 +524,42 @@ X86_FUNC(sub_000DA1D0) {
 void game::SetPcMap(const std::string& name) { g_name = name; }
 
 bool game::SetPcMapNumber(uint32_t number) {
-    bool here = !number || std::ranges::find(Offered(), number - 1) != Offered().end();
-    here = here && number <= kGameMaps;
+    bool here = !number || (PcMapHere(number) && PcMapAllowed(number));
     g_name = here && number ? Maps()[number - 1].file : "";
+    if (!g_name.empty() && !Picked() && Rows()) {  // the rows are from before the match could have it
+        FindOffered();
+        FillRows(Rows());
+    }
     return here;
+}
+
+bool game::PcMapHere(uint32_t number) { return number && number <= Maps().size() && IsThere(Path(Maps()[number - 1].file)); }
+
+bool game::PcMapAllowed(uint32_t number) {
+    if (!lan::On()) return true;
+    uint32_t may = PcContent();
+    if (number <= kGameMaps) return may & kPcMaps << (number - 1);
+    if (number != kArtifact) return number < kArtifact && (may & kRetroMaps);
+    if (may & kRetroOwnMap) return true;  // chosen, so that who joins now needs it too
+    return lan::Hosting() && (may & kRetroMaps) && PcMapHere(kArtifact) && lan::GuestsHave(kRetroOwnMap);
+}
+
+bool game::RetroMapsHere() {
+    for (uint32_t number = kGameMaps + 1; number < kArtifact; number++)
+        if (!PcMapHere(number) || !IsThere(Path(Maps()[number - 1].file, L".light"))) return false;
+    return true;
+}
+
+uint32_t game::RetroMadeAs() {
+    uint32_t number = 0;
+    std::ifstream(Path(std::string(kRetroWars) + "made_as", L".txt")) >> number;
+    return number < 1u << 12 ? number : 0;
 }
 
 uint32_t game::PcMapsHere() {
     uint32_t maps = 0;
-    for (uint32_t i : Offered())
-        if (i < kGameMaps) maps |= 1u << i;
+    for (uint32_t i = 0; i < kGameMaps; i++)
+        if (PcMapHere(i + 1)) maps |= 1u << i;
     return maps;
 }
 
@@ -495,7 +570,21 @@ uint32_t game::PcMapNumber() {
     return 0;
 }
 
-bool game::OnCustomMap() { return g_name.starts_with(kCustom); }
+bool game::OnCustomMap() { return LocalMap(g_name); }
+
+void game::PcMapFrame() {
+    constexpr uint32_t kEvery = 32;  // frames; the level's textures come and go with it alone
+    static uint32_t frame = 0;
+    static bool found = false;
+    if (!gpu::wall_light::Loaded()) {
+        found = false;
+        return;
+    }
+    if (found && ++frame % kEvery) return;
+    auto walls = TexturesNamed(gpu::wall_light::kName);
+    found = !walls.empty();
+    gpu::wall_light::SetWalls(std::move(walls));
+}
 
 bool game::PcMapPods() { return g_name == "caviar"; }
 
@@ -568,7 +657,7 @@ void game::PrepareCustomMaps() {
 
 uint32_t game::PcMapText(uint32_t id) {
     if (id < kFirstText || id >= kFirstText + kMapCount * 2 || !Rows()) return 0;
-    return Rows() + (kOwnRows + kMapCount) * kRowSize + (id - kFirstText) * kTextSize;
+    return Rows() + kTableRows * kRowSize + (id - kFirstText) * kTextSize;
 }
 
 uint32_t game::PcMapRow(uint32_t rows, uint32_t level) {
@@ -577,7 +666,7 @@ uint32_t game::PcMapRow(uint32_t rows, uint32_t level) {
 }
 
 game::PcMapIds game::PcMapOf(uint32_t number) {
-    if (!number || number > kMapCount) return {};
+    if (!number || number > kFixedMaps) return {};
     return {kFirstText + (number - 1) * 2, kFirstPicture + number - 1};
 }
 
@@ -601,30 +690,88 @@ X86_FUNC(sub_00087460) {
     game::ModeList(ctx, base, __imp__sub_00087460);
 }
 
+namespace {
+
+uint32_t g_list = 0, g_list_of = 0;  // the map page's, once made, and the player its messages come for
+bool g_show_again = false;             // its rows have changed since the page drew them
+bool MapPageUp() {
+    constexpr uint32_t kRecordPage = 0x25F1D0 + 0x1BC, kId = 0x18, kMapPage = 0x40000013;
+    uint32_t page = R32(kRecordPage);
+    return page > 0x10000 && R32(page + kId) == kMapPage;
+}
+
+// The list is made once, as the game starts: a match with other copies has other maps, by its host, its setting and who
+// has joined.
+void RefillRows(X86Context& ctx, bool made) {
+    static std::tuple<bool, uint32_t, bool> made_for;
+    std::tuple<bool, uint32_t, bool> now{lan::On(), game::PcContent(), game::PcMapAllowed(kArtifact)};
+    if (!Rows() || (!made && now == made_for)) return;  // the player's own may be ready by now
+    FindOffered();
+    FillRows(Rows());
+    made_for = now;
+    if (made) return;
+    const X86Context before = ctx;
+    uint32_t row = kernel::CallGuest(ctx, 0x72630, {g_list, kGetRow, 0, 0});
+    kernel::CallGuest(ctx, 0x72630, {g_list, kSetRange, 0, RowCount() - 1});
+    ctx = before;
+    g_show_again = row < kTableRows;  // it is on one still there now
+}
+
+}  // namespace
+
+void game::KeepMapList(X86Context& ctx) {
+    if (!g_list || !MapPageUp()) return;
+    RefillRows(ctx, false);
+    if (!std::exchange(g_show_again, false)) return;
+    const X86Context before = ctx;
+    kernel::CallGuest(ctx, 0x7F680, {g_list_of, g_list, Rows(), 0x100000E9, 0x1000000A, 0x1000000B, 0x10000105, 1u});
+    ctx = before;
+}
+
 // the map page's messages, cdecl (page, list, ..., message): it reads the rows by number, so ours lie after the game's
 // meanwhile, where another table starts
 X86_EXTERN_FUNC(__imp__sub_00087790);
 X86_FUNC(sub_00087790) {
     uint32_t list = R32(ctx.esp + 8), message = R32(ctx.esp + 16);
-    if (message == kListMade && Rows()) {  // the player's own may be ready by now
-        FindOffered();
-        FillRows(Rows());
-    }
-    if ((game::PcContent() < game::kPcMaps && (Offered().empty() || Offered().back() < kGameMaps)) || !Rows()) {
+    if (message == kListMade) g_list = list;
+    if (message == kListMade || list == g_list) RefillRows(ctx, message == kListMade);
+    if (list == g_list) g_list_of = R32(ctx.esp + 4);
+    if (Offered().empty() || !Rows()) {
         __imp__sub_00087790(ctx, base);
         return;
+    }
+    // Only these read the rows past the game's eight: 0x49 and 0x54 show the row in the band and two either side
+    // (0x7F680, given the table), 0x4B starts on the row picked. They are done here with our table, the game's own
+    // stays as it is: past its eight rows come the players' (0x17C8E0) and the bots' (0x17CB98).
+    if (message == kShowRow || message == kShowRowToo) {
+        const X86Context before = ctx;
+        uint32_t row = kernel::CallGuest(ctx, 0x72630, {list, kGetRow, 0, 0});
+        ctx = before;
+        if (row >= RowCount()) {  // none yet (0x3E9): 0x7F680 reads far past the table, harmless in the game's image only
+            __imp__sub_00087790(ctx, base);
+            return;
+        }
+        std::memcpy(&G<uint8_t>(Rows()), &G<uint8_t>(kRows), kOwnRows * kRowSize);  // the game's own may unlock
+        kernel::CallGuest(ctx, 0x7F680, {R32(ctx.esp + 4), list, Rows(), 0x100000E9, 0x1000000A, 0x1000000B, 0x10000105,
+                                         message == kShowRow ? 1u : 0u});
+        ctx = before;
+        return kernel::Return(ctx, 1, 0);
     }
     if (message == kRowPicked) {
         const X86Context before = ctx;
         uint32_t row = kernel::CallGuest(ctx, 0x72630, {list, kGetRow, 0, 0}) & 0xFF;
         ctx = before;
         g_name = row >= kOwnRows && row < RowCount() ? Maps()[Offered()[row - kOwnRows]].file : "";
+        if (!g_name.empty()) {  // ours are open to all: the game's test of 0x25D79E or +0x10 passes
+            uint32_t level = R32(Rows() + row * kRowSize + kRowLevel);
+            W32(0x260040, level);
+            W32(0x1F6588, level);
+            kernel::CallGuest(ctx, 0x7F320, {0x40000051, R32(ctx.esp + 4), 0x10000105});
+            ctx = before;
+            return kernel::Return(ctx, 1, 0);
+        }
     }
-    uint8_t saved[kMapCount * kRowSize];
-    std::memcpy(saved, &G<uint8_t>(kRows + kOwnRows * kRowSize), sizeof saved);
-    std::memcpy(&G<uint8_t>(kRows + kOwnRows * kRowSize), &G<uint8_t>(Rows() + kOwnRows * kRowSize), Offered().size() * kRowSize);
     __imp__sub_00087790(ctx, base);
-    std::memcpy(&G<uint8_t>(kRows + kOwnRows * kRowSize), saved, sizeof saved);
     if (message == kListMade) {
         const X86Context before = ctx;
         kernel::CallGuest(ctx, 0x72630, {list, kSetRange, 0, RowCount() - 1});
@@ -663,6 +810,7 @@ X86_EXTERN_FUNC(__imp__sub_000E04A0);
 X86_FUNC(sub_000E04A0) {
     g_marked.clear();
     bool replace = !g_name.empty() && Read(g_name);
+    game::g_tiled_ground = replace && g_name.starts_with(kRetroWars);
     if (replace && MapSize() > Head().replaced_size) g_extra = MapSize() - Head().replaced_size;
     uint32_t routes = game::RavineGrowth();
     if (routes) g_extra = routes;
@@ -673,6 +821,7 @@ X86_FUNC(sub_000E04A0) {
     if (routes) game::AddRavineRoutes(R32(kPackage));
     if (hands) game::AddFamasHands(R32(kPackage));
     game::LoadPcSight(replace && Replace() ? Path(g_name, L".vis") : std::wstring());
+    gpu::wall_light::Load(game::g_tiled_ground ? Path(g_name, L".light") : std::wstring());
     g_file = {};
 }
 
@@ -681,6 +830,7 @@ X86_EXTERN_FUNC(__imp__sub_0002F930);
 X86_FUNC(sub_0002F930) {
     uint32_t door = R32(ctx.esp + 4), own = R32(door + kOwn);
     uint16_t flags = DoorFlags(door), state = G<uint16_t>(door + kDoorState);
+    game::HoldDoor(door);
     if (flags & kMoves) {
         Move(ctx, door);
         float before = G<float>(own + kDoorPhase), place[] = {G<float>(door + kPlaceNow), G<float>(door + kPlaceNow + 8)};
@@ -701,12 +851,14 @@ X86_FUNC(sub_0002F930) {
 X86_EXTERN_FUNC(__imp__sub_0002F1F0);
 X86_FUNC(sub_0002F1F0) {
     uint32_t door = R32(ctx.esp + 4), who = R32(ctx.esp + 8), own = R32(door + kOwn);
-    if (R32(ctx.esp + 12) && (DoorFlags(door) & kMoves)) {
+    bool by_hand = R32(ctx.esp + 12) != 0;
+    if (by_hand && (DoorFlags(door) & kMoves)) {
         bool went = (DoorFlags(door) & kButton) && Press(ctx, G<uint8_t>(own + kDoorGroup), who);
         kernel::Return(ctx, went, 0);
         return;
     }
     __imp__sub_0002F1F0(ctx, base);
+    if (by_hand && (ctx.eax & 0xFF)) game::DoorUsed(door, who);
 }
 
 // something is in a moving door's way, cdecl (door): the game turns a shutting one back
@@ -748,6 +900,34 @@ X86_FUNC(sub_0002C5B0) {
     }
     ctx = after;
     if (sees) ctx.eax |= 1;
+}
+
+// A level's start, cdecl (place, turned, side), when it loads. RetroWars's maps have some of a third side, which the game
+// drops: all over the map, for matches without teams. Those come first in their files and then take the place of the two
+// teams' own, which stand close together.
+X86_EXTERN_FUNC(__imp__sub_0009D2B0);
+X86_FUNC(sub_0009D2B0) {
+    constexpr uint32_t kTeamPlay = 0x260024, kMode = 0x26003C, kSidesMode = 0x400;
+    constexpr uint32_t kStarts = 0x261D58, kStartSize = 0x1C, kStartUsed = 0x18, kStartCount = 64;
+    constexpr uint16_t kAnyone = 2;  // the side, and what marks a start of these as used
+    uint32_t side = ctx.esp + 12;
+    if (!g_name.starts_with(kRetroWars) || R32(kTeamPlay) || R32(kMode) == kSidesMode) {
+        __imp__sub_0009D2B0(ctx, base);
+        return;
+    }
+    auto used = [](uint32_t i) -> uint16_t& { return G<uint16_t>(kStarts + i * kStartSize + kStartUsed); };
+    if (G<uint16_t>(side) != kAnyone) {
+        for (uint32_t i = 0; i < kStartCount; i++) {
+            if (used(i) == kAnyone) G<uint16_t>(side) = kAnyone;  // dropped
+        }
+        __imp__sub_0009D2B0(ctx, base);
+        return;
+    }
+    uint32_t next = 0;
+    while (next < kStartCount && used(next)) next++;
+    G<uint16_t>(side) = 0;
+    __imp__sub_0009D2B0(ctx, base);
+    if (next < kStartCount && used(next)) used(next) = kAnyone;
 }
 
 // a pickup's frame, cdecl (pickup)

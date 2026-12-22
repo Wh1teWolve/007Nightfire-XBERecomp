@@ -11,7 +11,8 @@ namespace game {
 void PcMapMoving(X86Context& ctx, uint32_t object);
 void PcMapMoved(uint32_t object);
 
-// round the game's easing of a player's eyes down as they crouch (0xA8A60): there they go kLower further down
+// round the game's easing of a player's eyes down as they crouch (0xA8A60): there they go kLower further down,
+// and the camera with them
 class PcMapEyes {
 public:
     explicit PcMapEyes(uint32_t object);
@@ -20,7 +21,7 @@ public:
     PcMapEyes& operator=(const PcMapEyes&) = delete;
 
 private:
-    uint32_t data_ = 0;
+    uint32_t object_ = 0, data_ = 0;
     float share_ = 1;
 };
 

@@ -32,7 +32,6 @@ constexpr uint32_t kAmmoPanel = 0x180FBC;
 constexpr uint32_t kRadarSlot = kAmmoSlot + 14 * 0x20, kRadarPanel = 0x1806D8;
 constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C, kKind = 0x90, kClip = 0x92;
 constexpr uint8_t kBlueBar = 0x14;
-constexpr int kMostRounds = 60;  // a longer column has no room
 // 2D item
 constexpr uint32_t kText = 0x18, kTextLength = 0x20, kItemY = 0x26, kItemH = 0x2E, kItemLayer = 0x38;
 constexpr uint8_t kHidden = 0xFF;
@@ -73,7 +72,7 @@ Shown ShownFor(uint32_t player) {
         return shown;
     }
     shown.kind = game::RoundsOf(kind), shown.clip = G<uint16_t>(record + kClip);
-    return shown.kind < 0 || shown.clip <= 0 || shown.clip > kMostRounds ? none : shown;
+    return shown.kind < 0 || shown.clip <= 0 ? none : shown;
 }
 
 // where the column must end: below the radar, in the same corner, or at the top of the view

@@ -49,9 +49,11 @@ constexpr float kNoFlakes = 1000;
 constexpr float kRoof = 15, kHallRoof = 30;  // a cutscene shows halls from high up or far off
 constexpr uint32_t kFirstThing = 0x1DF34C;
 constexpr uint32_t kLevel = 0x1F658C;
+constexpr uint32_t kMatch = 0x260018;
 constexpr uint32_t kAtlantis = 0x07000023;  // its floors and walls mirror nothing (his ask): water stays water
 constexpr uint32_t kPhoenixBase = 0x07000026;  // its pool (d3d/surfaces.cpp)
 constexpr uint32_t kSubPen = 0x07000025;       // its pens
+constexpr uint32_t kMissileSilo = 0x07000028;  // its flooded bottom floor
 constexpr uint32_t kFortKnox = 0x07000027;  // marble and steel all over: at full strength a hall of mirrors (his ask)
 constexpr uint32_t kNextThing = 0x14;
 
@@ -108,14 +110,20 @@ void AddNearLights(const float (&eye)[3], float* out) {
         near.push_back({Squared(at, eye), light});
     }
     size_t count = std::min<size_t>(near.size(), gpu::kSurfaceLights);
-    std::partial_sort(near.begin(), near.begin() + std::ptrdiff_t(count), near.end(),
+    size_t sorted = std::min(near.size(), count + 1);
+    std::partial_sort(near.begin(), near.begin() + std::ptrdiff_t(sorted), near.end(),
                       [](const Near& a, const Near& b) { return a.away < b.away; });
+    // of more lights than there is room for, one fades out as the first left out comes as near as it: Missile Silo's 53
+    // reach 100 m each, and taken in and out at once their glints on its flooded floor flickered at every few steps
+    constexpr float kFades = 1.5f;  // metres
+    const float next = sorted > count ? std::sqrt(near[count].away) : INFINITY;
     for (size_t i = 0; i < count; i++, out += 8) {
         float at[3];
         for (uint32_t c = 0; c < 3; c++) at[c] = G<float>(near[i].light + kLightAt + c * 4);
         game::ToView(at, 1, out);
         out[3] = G<float>(near[i].light + kLightReach);
-        for (uint32_t c = 0; c < 3; c++) out[4 + c] = G<uint8_t>(near[i].light + kLightColour + c) / 255.0f;
+        float share = std::min((next - std::sqrt(near[i].away)) / kFades, 1.0f);
+        for (uint32_t c = 0; c < 3; c++) out[4 + c] = G<uint8_t>(near[i].light + kLightColour + c) / 255.0f * share;
     }
 }
 
@@ -250,10 +258,11 @@ void game::ApplySurfaces(X86Context& ctx, bool late) {
     float* on = more + 3 * 4;
     on[0] = std::fmod(now, kClock);
     // Caviar's pods: 2, or its water's level and 1000 once one has swum in it (the renderer lays caustics under it);
-    // Phoenix Base's pool and Sub Pen's pens: 3, Caviar's dark mirror without the fish pens
+    // Phoenix Base's pool and Sub Pen's pens: 3, Caviar's dark mirror without the fish pens; Missile Silo's flooded
+    // floor: 1.25, about as bright as the game's own
     float level = PcMapPods() ? PcMapWaterLevel() : kNoPcWater;
     uint32_t here = R32(kLevel);
-    on[1] = !o.water ? 0.0f : PcMapPods() ? level > kNoPcWater ? 1000 + level : 2.0f : here == kPhoenixBase || here == kSubPen ? 3.0f : 1.0f;
+    on[1] = !o.water ? 0.0f : PcMapPods() ? level > kNoPcWater ? 1000 + level : 2.0f : here == kPhoenixBase || here == kSubPen ? 3.0f : here == kMissileSilo ? 1.25f : 1.0f;
     bool mirrors = o.reflections && here != kAtlantis;
     on[2] = !mirrors ? 0.0f : here == kFortKnox ? 0.5f : 1.0f;  // and how strongly
     on[3] = o.bumps;
@@ -262,7 +271,8 @@ void game::ApplySurfaces(X86Context& ctx, bool late) {
     bool snow = o.snow && !late;
     weather[0] = snow ? 1 + FlakesFrom(ctx, eye, now) : 0;
     weather[1] = snow ? kFlakes : 0;
-    weather[2] = mirrors;
+    // it rains on none of the matches' maps: the rings the renderer takes for rain's are of steps and shots in water
+    weather[2] = mirrors && !R32(kMatch);
     float* flakes = more + 5 * 4;
     for (int i = 0; i < 3; i++) flakes[i] = kFall[i] * std::fmod(now, kClock);
     flakes[3] = kFlakesLit;

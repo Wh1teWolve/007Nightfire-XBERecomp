@@ -63,6 +63,20 @@ bool game::FindTexture(FoundTexture& f, const char* name) {
     return false;
 }
 
+std::unordered_set<uint32_t> game::TexturesNamed(const char* start) {
+    std::unordered_set<uint32_t> found;
+    const size_t length = std::strlen(start);
+    for (uint32_t r = 0; r < kTextureRecordCount; r++) {
+        uint32_t record = R32(kTextureRecords + r * 4);
+        if (record < mem::kContiguousBase || !mem::IsCommitted(record) || R32(record) != kRecordMagic) continue;
+        if (std::strncmp(&G<char>(record + kRecordName), start, length)) continue;
+        FoundTexture f{.record = record, .count = std::clamp(R32(record + kRecordPictures), 1u, FoundTexture::kMost)};
+        for (uint32_t i = 0; i < f.count; i++) found.insert(Texture(f, i));
+    }
+    found.erase(0);
+    return found;
+}
+
 bool game::MakePixels(OwnPixels& o, uint32_t width, uint32_t height) {
     constexpr uint32_t kA8R8G8B8 = 0x06, kTwoDimensions = 0x29, kPage = 0x1000;
     if (o.data) return true;

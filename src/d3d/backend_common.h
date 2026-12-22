@@ -428,6 +428,8 @@ void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_
 uint32_t MarkRef(bool character, uint32_t object, uint32_t surface);
 // kAoHlsl, kSurfaceHlsl, kHazeHlsl, kVisorHlsl, kIceHlsl and kParticlesHlsl, for a multisampled depth or not
 const std::string& AoHlsl(bool ms);
+const std::string& FlatAoHlsl();  // the same, reading what its entry flattened draws in place of a multisampled depth
+constexpr DXGI_FORMAT kFlatFormat = DXGI_FORMAT_R32G32_FLOAT;
 void KeyRasterizer(const State& s, const Assembled& a, PsoKey& k);
 bool UnitTexcoords(const Assembled& a);
 bool AnyStageWraps(const State& s);
@@ -436,7 +438,7 @@ bool SpriteOnStage3(const State& s, uint32_t prim);
 State SpriteStageZero(const State& s);
 
 // draw constants
-void FillSurfaceConstants(const State& s, GuestExtent size, DrawConstants& c);
+void FillSurfaceConstants(const State& s, const StageInfo& stages, GuestExtent size, DrawConstants& c);
 void FillFogConstants(const State& s, bool vertex_program, DrawConstants& c);
 void FillCombinerConstants(const State& s, DrawConstants& c);
 void FillDepthConstants(const State& s, const DrawShaders& sh, const PsoKey& k, DrawConstants& c);

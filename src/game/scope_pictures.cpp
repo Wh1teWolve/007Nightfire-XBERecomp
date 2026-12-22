@@ -56,6 +56,12 @@ constexpr Glass GlassOf(ScopeStyle style) {
         case ScopeStyle::Rocket: return {0.81f, 0.05f, 0.3f, 0xFF2C7F39, true};
         case ScopeStyle::Sentinel: return {0.81f, 0.05f, 0.3f, 0xFF7F1A1C, true};
         case ScopeStyle::Aims: return {0.88f, 0.06f, 0, 0xFF7F3A30, false, 0.55f, 0.07f, 0.55f};
+        case ScopeStyle::Aw50f: return {0.90f, 0.04f, 0, 0xFF7F0F08};
+        case ScopeStyle::Dragunov: return {0.86f, 0.045f, 0.03f, 0xFF6E3004};
+        case ScopeStyle::Aug: return {0.80f, 0.07f, 0, 0xFF000000, false, 0.72f};
+        case ScopeStyle::L85a1: return {0.82f, 0.07f, 0, 0xFF7F1408, false, 0.72f};
+        case ScopeStyle::Tar21: return {0.74f, 0.04f, 0.02f, 0xFF7F0C08, false, 0.5f};
+        case ScopeStyle::Rpg7: return {0.84f, 0.04f, 0.04f, 0xFF7F4A08};
         default: return {0.885f, 0.05f, 0, 0xFF000000};
     }
 }
@@ -108,10 +114,11 @@ public:
     }
 
     // its point in the middle, sharp, and its arms down to half either side, each so thick from top to bottom
-    void Chevron(float half, float slope, float thick) {
+    void Chevron(float half, float slope, float thick) { ChevronAt(0, half, slope, thick); }
+    void ChevronAt(float top, float half, float slope, float thick) {
         float h = half * unit_, t = std::max(thick * unit_, 2.0f), across = std::hypot(1.0f, slope);
-        Each(X(-half) - 1, X(0) - 1, X(half) + 1, X(half * slope + thick) + 2, [&](float x, float y) {
-            float out = std::fabs(x - X(0)), under = y - X(0) - out * slope;
+        Each(X(-half) - 1, X(top) - 1, X(half) + 1, X(top + half * slope + thick) + 2, [&](float x, float y) {
+            float out = std::fabs(x - X(0)), under = y - X(top) - out * slope;
             return std::min({under / across, (t - under) / across, h - out});
         });
     }
@@ -125,6 +132,34 @@ public:
             float wide = std::min(point + std::max(along / unit_ - from, 0.0f) * 0.11f, half);
             return std::min(wide * unit_ - across, along - from * unit_);
         });
+    }
+
+    // a pointer up from the bottom of the glass to the middle, its sides straight from its tip to half at the bottom, and on
+    void Obelisk(float half, float bottom) {
+        float point = Pixels(1.5f);
+        Each(0, X(0) - 1, float(extent_), float(extent_), [&](float x, float y) {
+            float wide = point + (half - point) * (y - X(0)) / unit_ / bottom;
+            return std::min(wide * unit_ - std::fabs(x - X(0)), y - X(0) + 0.5f);
+        });
+    }
+
+    // a short line out from the middle, as wide on either side of it whatever the picture's size
+    void Tick(float dx, float dy, float from, float to, float width) {
+        float half = std::max(width * unit_, 1.0f) / 2;
+        Each(0, 0, float(extent_), float(extent_), [&](float x, float y) {
+            float along = (x - X(0)) * dx + (y - X(0)) * dy, across = std::fabs((x - X(0)) * dy - (y - X(0)) * dx);
+            return std::min({half - across, along - from * unit_, to * unit_ - along});
+        });
+    }
+
+    // the dark marks end in what is round the glass, as dark as that where they meet it
+    void MeetTheEdge() {
+        for (int y = 0; y < extent_; y++) {
+            for (int x = 0; x < extent_; x++) {
+                float in = (Out(float(x) + 0.5f - X(0), float(y) + 0.5f - X(0)) - glass_.radius) / glass_.soft;
+                dark_[size_t(y) * size_t(extent_) + size_t(x)] *= 1 - std::clamp(in, 0.0f, 1.0f);
+            }
+        }
     }
 
     // faint dark rows, as a screen has them
@@ -393,9 +428,142 @@ void DrawAims(Canvas& c) {
     }
 }
 
+// a long gun's: hairlines with a tick each step and a longer one each second, heavy bars out from them, and the drop of its
+// slow rounds under a lit point
+void DrawAw50f(Canvas& c) {
+    constexpr float kStep = 0.055f, kFineTo = 0.55f, kGap = 0.016f, kBar = 0.017f;
+    float line = c.Pixels(2);
+    for (float s : {-1.0f, 1.0f}) {
+        c.Line(s, 0, s * kFineTo, 0, kBar), c.Line(s * kFineTo, 0, s * kGap, 0, c.Fine());
+        c.Line(0, s * kFineTo, 0, s * kGap, c.Fine());
+        for (int i = 1; i < 10; i++) {
+            float at = s * float(i) * kStep, tall = i % 2 ? 0.009f : 0.018f;
+            c.Line(at, -tall, at, tall, c.Fine());
+            if (s < 0) c.Line(-tall, at, tall, at, c.Fine());
+        }
+    }
+    c.Line(0, kFineTo, 0, 1, kBar);
+    constexpr Rung kRungs[] = {{0.11f, 0.1f, "6"}, {0.22f, 0.085f, "8"}, {0.33f, 0.07f, "10"}, {0.44f, 0.055f, "12"}};
+    for (const Rung& r : kRungs) {
+        c.Line(-r.half, r.y, r.half, r.y, line);
+        for (float s : {-1.0f, 1.0f}) c.Line(s * r.half, r.y - 0.01f, s * r.half, r.y + 0.01f, line);
+        c.Number(r.number, r.half + 0.025f, r.y - 0.015f, 0.03f);
+    }
+    // a man's height by his distance, on the left
+    constexpr float kLow = 0.42f;
+    float x = -0.62f;
+    c.Line(-0.64f, kLow, -0.3f, kLow, line);
+    for (float tall : {0.15f, 0.115f, 0.09f, 0.07f}) c.Line(x, kLow - tall, x + 0.055f, kLow - tall, line), x += 0.08f;
+    c.Light(true);
+    c.Dot(0, 0, 0.0026f, 0.0026f);
+}
+
+// the Russian PSO-1's: a chevron to aim by and three under it for further off, ticks to the sides, and a curve a man fits
+// under by his distance
+void DrawDragunov(Canvas& c) {
+    float line = c.Pixels(2);
+    constexpr float kStep = 0.034f;
+    for (float s : {-1.0f, 1.0f}) {
+        for (int i = 2; i <= 10; i++) {
+            float x = s * (0.02f + float(i) * kStep), tall = i % 5 ? 0.02f : 0.036f;
+            c.Line(x, 0, x, tall, line);
+        }
+        c.Line(s * (0.02f + 2 * kStep), 0, s * (0.02f + 10 * kStep), 0, c.Fine());
+        c.Number("10", s * (0.02f + 10 * kStep) - 0.026f, 0.052f, 0.034f);
+    }
+    // the curve: half as high at twice the distance
+    constexpr float kLow = 0.5f, kLeft = -0.62f, kWide = 0.36f;
+    constexpr std::string_view kFar[] = {"2", "4", "6", "8", "10"};
+    auto high = [](float far) { return 0.36f / far; };  // far in units of 200 m, from 1 to 5
+    auto across = [&](float far) { return kLeft + kWide * (far - 1) / 4; };
+    c.Line(kLeft - 0.03f, kLow, kLeft + kWide + 0.03f, kLow, line);
+    for (int i = 0; i < 48; i++) {
+        float a = 1 + float(i) / 12, b = a + 1.0f / 12;
+        c.Line(across(a), kLow - high(a), across(b), kLow - high(b), line);
+    }
+    for (int i = 0; i < 5; i++) {
+        float far = float(i + 1), x = across(far), y = kLow - high(far);
+        c.Line(x, y, x, y - 0.018f, line);
+        c.Number(kFar[i], x - (i == 4 ? 0.022f : 0.008f), y - 0.058f, 0.03f);
+    }
+    c.Light(true);
+    c.Chevron(0.0145f, 1.15f, 0.0042f);
+    for (float y : {0.1f, 0.17f, 0.25f}) c.ChevronAt(y, 0.011f, 1.15f, 0.0033f);
+}
+
+// the AUG's own ring round the one it is on, thin, with a point in it, and bars in from the edge
+void DrawAug(Canvas& c) {
+    constexpr float kRing = 0.075f;
+    float line = c.Pixels(2);
+    c.Ring(0, 0, kRing, line);
+    for (float s : {-1.0f, 1.0f}) {
+        c.Tick(s, 0, kRing, 0.13f, line), c.Tick(0, s, kRing, 0.13f, line);
+        c.Tick(s, 0, 0.45f, 1, 0.011f), c.Tick(0, s, 0.45f, 1, 0.011f);
+    }
+    c.Dot(0, 0, 0.0055f, 0.0055f);
+    c.MeetTheEdge();
+}
+
+// the L85A1's SUSAT: no lines, but a pointer from below whose tip is where the round goes, lit along its middle
+void DrawL85a1(Canvas& c) {
+    c.Obelisk(0.034f, 0.86f);
+    for (float s : {-1.0f, 1.0f}) {
+        c.Tick(s, 0, 0.66f, 1, 0.016f);
+        for (int i = 0; i < 3; i++) {
+            float x = s * (0.3f + float(i) * 0.1f);
+            c.Line(x, -0.014f, x, 0.014f, c.Pixels(2));
+        }
+    }
+    c.MeetTheEdge();
+    c.Light(true);
+    c.Tick(0, 1, 0.05f, 0.3f, 0.005f);
+    c.Dot(0, 0.004f, 0.0045f, 0.0045f);
+}
+
+// the TAR-21's, which only lights its marks up: a small ring with four ticks out of it and a dot
+void DrawTar21(Canvas& c) {
+    constexpr float kRing = 0.085f, kThick = 0.004f;
+    c.Light(true);
+    c.Ring(0, 0, kRing, kThick);
+    for (float s : {-1.0f, 1.0f}) c.Tick(s, 0, kRing, kRing + 0.022f, kThick), c.Tick(0, s, kRing, kRing + 0.022f, kThick);
+    c.Dot(0, 0, 0.0045f, 0.0045f);
+}
+
+// the RPG-7's PGO-7: a net of ranges, 200 to 500 m, by the wind's ticks to the sides, and the curve for a tank's height
+void DrawRpg7(Canvas& c) {
+    float line = c.Pixels(2);
+    constexpr float kDown = 0.095f, kAcross = 0.075f;
+    constexpr std::string_view kFar[] = {"2", "3", "4", "5"};
+    for (int row = 0; row < 4; row++) {
+        float y = float(row) * kDown, half = kAcross * float(row < 3 ? 5 : 3);
+        for (float s : {-1.0f, 1.0f}) c.Line(s * 0.035f, y, s * half, y, row ? line : c.Fine());
+        c.Number(kFar[row], half + 0.03f, y - 0.018f, 0.036f);
+    }
+    for (float s : {-1.0f, 1.0f}) {
+        for (int i = 1; i <= 5; i++) {
+            float x = s * float(i) * kAcross;
+            c.Line(x, i % 5 ? -0.014f : -0.03f, x, (i <= 3 ? 3 : 2) * kDown, c.Fine());
+        }
+    }
+    c.Line(0, 0.045f, 0, 3 * kDown + 0.12f, line);
+    constexpr float kLow = 0.62f, kLeft = 0.16f, kWide = 0.36f;
+    c.Line(kLeft, kLow, kLeft + kWide, kLow, line);
+    for (int i = 0; i < 36; i++) {
+        auto at = [&](int n) { return std::pair{kLeft + kWide * float(n) / 36, kLow - 0.36f / (2 + float(n) / 6)}; };
+        auto [x0, y0] = at(i);
+        auto [x1, y1] = at(i + 1);
+        c.Line(x0, y0, x1, y1, line);
+        if (i % 9 == 0) c.Line(x0, y0, x0, y0 - 0.02f, line);
+    }
+    c.Light(true);
+    constexpr float kThin = 0.005f;
+    for (float s : {-1.0f, 1.0f}) c.Line(s * 0.012f, 0, s * 0.032f, 0, kThin), c.Line(0, s * 0.012f, 0, s * 0.032f, kThin);
+}
+
 }  // namespace
 
 ScopeStyle game::StyleOfScope(uint32_t weapon) {
+    if (int gun = PcGunAt(weapon); gun >= 0) return PcGunScope(size_t(gun));
     if (weapon >= kWinterFirst && weapon <= kWinterLast) return ScopeStyle::Winter;
     if (weapon == kCrossbow) return ScopeStyle::Crossbow;
     if (std::ranges::find(kScopedSg552, weapon) != std::end(kScopedSg552)) return ScopeStyle::Rifle;
@@ -435,6 +603,12 @@ Picture game::DrawStyledScope(ScopeStyle style, uint32_t side) {
     if (style == ScopeStyle::Grenade) DrawGrenade(canvas);
     if (style == ScopeStyle::Rocket || style == ScopeStyle::Sentinel) DrawRocket(canvas, style == ScopeStyle::Sentinel);
     if (style == ScopeStyle::Aims) DrawAims(canvas);
+    if (style == ScopeStyle::Aw50f) DrawAw50f(canvas);
+    if (style == ScopeStyle::Dragunov) DrawDragunov(canvas);
+    if (style == ScopeStyle::Aug) DrawAug(canvas);
+    if (style == ScopeStyle::L85a1) DrawL85a1(canvas);
+    if (style == ScopeStyle::Tar21) DrawTar21(canvas);
+    if (style == ScopeStyle::Rpg7) DrawRpg7(canvas);
     return canvas.Finish();
 }
 
@@ -475,6 +649,7 @@ void game::GiveScopes() {
         for (uint32_t at : kHeldForward) G<float>(Record(weapon) + at) = kAimsForward;
     for (uint32_t weapon : kGrenadeLaunchers) Flags(weapon) |= kAimsThroughScope;
     for (uint32_t weapon = kRocketFirst; weapon <= kRocketLast; weapon++) {
+        if (PcGunAt(weapon) >= 0) continue;
         Flags(weapon) |= kAimsThroughScope;
         G<float>(Record(weapon) + kRecordZoom) = kRocketZoom;
     }

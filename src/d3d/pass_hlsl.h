@@ -244,6 +244,10 @@ Texture2DMS<float> depth : register(t0);
 Texture2DMS<uint2> stencil : register(t2);
 float Raw(int2 p) { return depth.Load(p, 0); }
 uint Marks(int2 p) { return stencil.Load(p, 0).g; }
+#elif defined(FLAT)
+Texture2D<float2> depth : register(t0);  // flattened's
+float Raw(int2 p) { return depth.Load(int3(p, 0)).x; }
+uint Marks(int2 p) { return uint(depth.Load(int3(p, 0)).y); }
 #else
 Texture2D<float> depth : register(t0);
 Texture2D<uint2> stencil : register(t2);
@@ -354,6 +358,9 @@ float2 gtao(float4 pos : SV_Position) : SV_Target {
     }
     return float2(pow(saturate(vis / 3), 2.2), c.z);
 }
+// a multisampled depth and its stencil in one plain texture, for a pass that reads them many times at each pixel: reading
+// here and there in one of 8 samples took most of the time over Phoenix's roof pools
+float2 flattened(float4 pos : SV_Position) : SV_Target { return float2(Raw(int2(pos.xy)), Marks(int2(pos.xy))); }
 // for contact's marches, whether a pixel casts shadows and the view's z: far quicker to read here and there than a depth
 // buffer of many samples
 float2 depths(float4 pos : SV_Position) : SV_Target {

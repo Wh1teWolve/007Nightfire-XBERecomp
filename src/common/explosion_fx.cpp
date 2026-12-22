@@ -77,6 +77,22 @@ constexpr float kShakeMost = 0.006f;  // radians at the middle of a big one: a t
 
 std::vector<Particle> g_parts;
 size_t g_next = 0;
+
+// a smoke grenade's cloud (SmokeCloud), drawn as one volume (particles_hlsl.h's kind 12)
+struct Cloud {
+    V foot;  // the can, where the puffs come from
+    float made = 0, last = 0, puff_seconds = 0, seed = 0;
+    int steps = 16;
+};
+constexpr size_t kMostClouds = 8;
+constexpr float kCloudRadius = 4.0f;   // grown, metres: a mound some 5 m across and 4 m high, as much of the view as the game's own
+constexpr float kCloudGrows = 4.0f;    // seconds to its full width from the first puff (its height rises for 12)
+constexpr float kCloudGather = 3.0f;   // a puff this near the last one's can is the same cloud, metres
+constexpr float kCloudJoins = 4.0f;    // and this soon after it, seconds
+constexpr float kCloudSinks = 0.3f;     // its foot this far below the can's puffs, which lie on the floor (the scene's depth
+                                        // cuts off what is under it)
+constexpr int kCloudKind = 12;
+std::vector<Cloud> g_clouds;
 constexpr int kExplosionBursts = 32, kSprayBursts = 32;  // each their own, so quick shots don't take an explosion's
 std::array<Burst, kExplosionBursts + kSprayBursts> g_bursts;
 int g_next_burst = 0, g_next_spray = 0;
@@ -248,6 +264,7 @@ void fx::Clear() {
     g_parts.clear();
     g_next = 0;
     g_marks.clear();
+    g_clouds.clear();
     for (Jolted& j : g_jolts) j = {};
 }
 
@@ -295,9 +312,10 @@ void fx::Step(float dt) {
         if (p.kind == kDrop && v.y < 0 && p.pos.y < p.water) p.age = p.life;  // back in the water
     }
     std::erase_if(g_marks, [](const Mark& m) { return g_clock - m.made > kMarkFull + kMarkFades; });
+    std::erase_if(g_clouds, [](const Cloud& c) { return g_clock > c.last + c.puff_seconds; });
 }
 
-void fx::Burst(const float (&at)[3], float radius, const Room& room, bool scorch, float grow, float close) {
+void fx::Burst(const float (&at)[3], float radius, const Room& room, bool scorch, float grow, float close, float brief) {
     V c{at[0], at[1], at[2]};
     if (!Finite(c) || !(radius > 0)) return;
     int id = g_next_burst;
@@ -309,15 +327,15 @@ void fx::Burst(const float (&at)[3], float radius, const Room& room, bool scorch
     // close by, the fire and smoke a smaller, denser ball and the chips fewer, so they do not fill the eye's view; the
     // sparks, thin streaks, all there. A bigger one's sparks (grow) a little thicker and faster, to be seen further off
     float n = std::clamp(close, 0.1f, 1.0f), f = s * n, few = std::sqrt(n), g2 = std::sqrt(g);
-    Throw(c, kUpward, kFireColour, {kFire, 70 * s * few, 3.4f * f, 1.6f, 0.6f * f, 0.85f, 0.45f * f, 0.8f, 0.4f, 0.1f}, id);
-    Throw(c, kUpward, kSmokeColour, {kSmokePuff, 24 * s * few, 1.4f * f, 1.2f, 0.7f * f, 4.0f, 0.5f * f, 0.7f, 0.4f, 0.6f}, id);
-    Throw(c, kUpward, kSparkColour, {kSpark, 80 * s, 14.0f * g2, 1.6f, 0.02f * g2, 1.4f, 0.3f, 0.7f, 0.3f, 0}, id);
-    Throw(c, kUpward, kChipColour, {kChip, 36 * s * few, 9.0f, 1.0f, 0.028f * std::sqrt(s), 3.0f, 0.3f * s, 0.7f, 0.5f, 0}, id);
+    Throw(c, kUpward, kFireColour, {kFire, 70 * s * few, 3.4f * f, 1.6f, 0.6f * f, 0.85f * brief, 0.45f * f, 0.8f, 0.4f, 0.1f}, id);
+    Throw(c, kUpward, kSmokeColour, {kSmokePuff, 24 * s * few, 1.4f * f, 1.2f, 0.7f * f, 4.0f * brief, 0.5f * f, 0.7f, 0.4f, 0.6f * brief}, id);
+    Throw(c, kUpward, kSparkColour, {kSpark, 80 * s, 14.0f * g2, 1.6f, 0.02f * g2, 1.4f * brief, 0.3f, 0.7f, 0.3f, 0}, id);
+    Throw(c, kUpward, kChipColour, {kChip, 36 * s * few, 9.0f, 1.0f, 0.028f * std::sqrt(s), 3.0f * brief, 0.3f * s, 0.7f, 0.5f, 0}, id);
     // what lies on the floor near it: the dust it blows along, the mark it leaves
     float above = c.y - room.floor;
     if (room.floor_known && above > -0.3f && above < std::max(1.6f, 0.4f * rm)) {
         V floor{c.x, room.floor, c.z};
-        Ring(floor, f, id);  // low on the ground, as the fire close by
+        if (brief == 1) Ring(floor, f, id);  // low on the ground, as the fire close by
         if (scorch) {
             float r = std::clamp(0.2f * rm, 0.6f, 2.0f);
             std::erase_if(g_marks, [&](const Mark& m) { return Length(m.at - floor) < 0.3f * r; });  // over an old one
@@ -434,6 +452,24 @@ void fx::Puff(const float (&at)[3], float size, bool smoke) {
     else Throw(c, kUpward, kFireColour, {kFire, 1, 1.0f, 0.5f, 0.5f * sm, 0.6f, 0.2f * sm, 0.5f, 0.3f, 0}, -1);
 }
 
+void fx::SmokeCloud(const float (&at)[3], float puff_seconds, int steps) {
+    V c{at[0], at[1], at[2]};
+    if (!Finite(c) || !std::isfinite(puff_seconds)) return;
+    puff_seconds = std::clamp(puff_seconds, 5.0f, 120.0f);  // never gone at once
+    for (Cloud& k : g_clouds) {
+        // a slow frame rate puts puffs far apart in seconds: a new cloud for each made it jump about
+        if (g_clock - k.last < kCloudJoins && Length(k.foot - c) < kCloudGather) {
+            // the can rolls on: the cloud follows it slowly. Set to each puff's place it jumped about, the more so as
+            // the grenade's own puffs and their copies after it (explosions.cpp) come from places a little apart
+            k.foot = k.foot + (c - k.foot) * 0.05f;
+            k.last = g_clock, k.puff_seconds = puff_seconds, k.steps = steps;
+            return;
+        }
+    }
+    if (g_clouds.size() >= kMostClouds) g_clouds.erase(g_clouds.begin());
+    g_clouds.push_back({c, g_clock, g_clock, puff_seconds, Rnd(), steps});
+}
+
 void fx::Draw(Params base, ToView to_view) {
     struct Seen {
         float z;
@@ -449,6 +485,14 @@ void fx::Draw(Params base, ToView to_view) {
         if (v[2] < 0.12f || v[2] > 400) continue;
         seen.push_back({v[2], i});
     }
+    const uint32_t first_cloud = uint32_t(g_parts.size());
+    for (uint32_t i = 0; i < g_clouds.size(); i++) {
+        const Cloud& k = g_clouds[i];
+        float v[3];
+        to_view({k.foot.x, k.foot.y, k.foot.z}, 1, v);
+        if (v[2] < -2 * kCloudRadius || v[2] > 400) continue;
+        seen.push_back({std::max(v[2], 0.0f), first_cloud + i});
+    }
     if (seen.empty()) return;
     // the nearest if there are too many, then far to near, so smoke blends over what is behind it
     std::sort(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) { return a.z < b.z; });
@@ -457,7 +501,7 @@ void fx::Draw(Params base, ToView to_view) {
     // the rings first, far to near: they lie on the water, under all a splash throws up. A ring is the water under it
     // bent (the scene before this pass, without the particles), so one drawn after a column, a crown or drops at about
     // its own distance painted the water back over them
-    std::stable_partition(seen.begin(), seen.end(), [](const Seen& s) { return g_parts[s.i].kind == kRipple; });
+    std::stable_partition(seen.begin(), seen.end(), [&](const Seen& s) { return s.i < first_cloud && g_parts[s.i].kind == kRipple; });
     static std::vector<float> all;
     all.assign(base.begin(), base.end());
     all[9] = gpu::kAoParticles;
@@ -465,6 +509,24 @@ void fx::Draw(Params base, ToView to_view) {
     float* light = &all[gpu::kOcclusionParams];
     light[0] = light[1] = light[2] = 0.75f;
     for (const Seen& s : seen) {
+        if (s.i >= first_cloud) {
+            // its size and how thick: growing from a small one while the can puffs, thinning out over the last third
+            // of its puffs' life once it is done, a little drift up as it goes
+            const Cloud& k = g_clouds[s.i - first_cloud];
+            float age = g_clock - k.made, since = g_clock - k.last;
+            float u = std::clamp(age / kCloudGrows, 0.0f, 1.0f);
+            float radius = kCloudRadius * (0.35f + 0.65f * u * (2 - u));
+            float thick = std::clamp(age * 2.5f, 0.0f, 1.0f) * std::clamp((k.puff_seconds - since) / (k.puff_seconds / 3), 0.0f, 1.0f);
+            V mid = k.foot + V{0, radius * 0.85f - kCloudSinks, 0};
+            float at[3], up[3];
+            to_view({mid.x, mid.y, mid.z}, 1, at);
+            to_view({0, 1, 0}, 0, up);
+            const float q[12] = {at[0], at[1], at[2], float(kCloudKind) * 16 + radius, up[0], up[1], up[2],
+                                 std::clamp(age / (age + k.puff_seconds - since), 0.0f, 1.0f),
+                                 std::min(age, 600.0f), k.seed, thick, float(k.steps)};
+            all.insert(all.end(), q, q + 12);
+            continue;
+        }
         const Particle& p = g_parts[s.i];
         float at[3], way[3];
         to_view({p.pos.x, p.pos.y, p.pos.z}, 1, at);

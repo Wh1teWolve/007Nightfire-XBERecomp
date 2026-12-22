@@ -5,6 +5,10 @@
 
 #include "xdk/hle.h"
 
+namespace pcmodel {
+struct Model;
+}
+
 namespace game {
 
 // The PC version's guns in the player's hands: xray\<name>.pcg holds one with the PC's hands and animations
@@ -35,11 +39,27 @@ uint32_t PcGunText(uint32_t id);  // the text by one of our ids, 0 for the game'
 // in a match's weapon set (weapon_sets.cpp) a gun is kPcGun and its number, until a console weapon's record is lent to it
 constexpr size_t kPcGuns = 4;  // the P90, the silenced MP9, the minigun; and the FAMAS, which is the console's own
 constexpr size_t kFamas = 3;
+// RetroWars's guns come after them (tools/retrowars), in matches only: they are there once someone imported them. Their
+// numbers are the same on every PC: a new one goes after the last.
+constexpr size_t kRetroGuns = 15;
+constexpr size_t kAllGuns = kPcGuns + kRetroGuns;
+constexpr bool IsRetroGun(int gun) { return gun >= int(kPcGuns); }
 constexpr uint32_t kPcGun = 0x100;
 bool PcGunsHere();     // their files are there
 bool PcGunsOffered();  // and a match may have them (pc_content.h)
 bool FamasHere();      // the same for the FAMAS alone
 bool FamasOffered();
+bool RetroGunsHere();  // and for all of RetroWars's
+bool RetroGunsOffered();
+// RetroWars's looks for seven of the game's weapons, whose play stays as it is (setting WEAPON MODELS)
+bool RetroLooksWanted();  // the setting (pc_content.cpp)
+bool KnifeLooked();
+float SwayMore(uint32_t player);  // of the view of that index: RetroWars's grenades sway more (weapon_sway.cpp)       // the knife of the matches is held and swung as RetroWars's M7, its look
+bool HasRetroLook(uint32_t weapon);     // a weapon record is drawn with one now
+// the AI AW's models while the looks are on, else null (covert_silencer.cpp): 0 in hand, 3 its bolt, 4 what is behind it
+pcmodel::Model* AiAwLook(size_t model = 0);
+int GunPictureAt(uint32_t record);      // whose picture the wheel and the lists have for it (wheel::GunIcon), or -1
+int GunPictureOf(uint32_t weapon);      // the same for a weapon as the sets have it: the PC's and RetroWars's by kPcGun
 bool PcGunOffered(size_t gun);
 uint32_t PcGunName(size_t gun);
 void LendPcGuns(std::span<uint32_t> weapons);  // theirs become the records lent, none a weapon among the rest
@@ -51,32 +71,46 @@ void HoldFire(X86Context& ctx, uint16_t player, uint32_t action, uint32_t which)
 
 // their sounds (pc_gun_sounds.cpp), from xray\pc_guns.snd
 constexpr float kSpinUpSeconds = 1.764f;  // the minigun's barrels coming up to speed: 1.8 times 0.98 s
+constexpr size_t kRetroLooks = 7;  // whose sounds come after the guns' in their file
+int GunSoundsOf(size_t gun);  // whose sounds it has: its own, or those of the RetroWars look it is drawn with
+bool RetroGrenades();         // the grenades are RetroWars's
 enum class GunSound { kShot, kReload, kReloadEmpty, kDraw, kHolster, kSpinUp, kSpinDown, kCount };
 void StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound kind,
                    uint32_t place);  // in place of that player's last
 void MoveGunSound(uint32_t player, uint32_t place);
 void StopGunSound(uint32_t player);
 bool PcGunsInPlay();
-int PcGunAt(uint32_t record);  // the PC gun a weapon record is now, in a match or a mission; -1 if none
+int PcGunAt(uint32_t record);  // the PC or RetroWars gun a weapon record is now, in a match or a mission; -1 if none
 bool PcGunInPlay(size_t gun);
 uint32_t PcGunRecord(size_t gun);  // the record lent to it now, 0 while not in play
+enum class ScopeStyle : uint8_t;
+ScopeStyle PcGunScope(size_t gun);  // what it is aimed through
+float PcGunFlash(size_t gun);  // how large its flash is, of its record's
+bool FliesAsRocket(uint32_t record);     // the RPG-7
+bool BurstsWhereItHits(uint32_t record);  // a gun of ours with explosive rounds (explosive_rounds.cpp)
 bool IsFamas(int record);  // a weapon record is the FAMAS now, in either mode
 // the first-person weapon was updated (0xBCAA0, reload_cancel.cpp): a reload that takes longer than the lender's is
 // played slower, and its rounds come as it ends
 void SlowPcGunReload(uint32_t player);
 bool FamasAt(uint32_t place);  // of the first-person weapons the one nearest there is the FAMAS
-int PcGunChanging(bool up);  // the PC gun a player is raising, or putting away; -1 if none
+int PcGunChanging(bool up);  // the PC gun a player is raising, or putting away; -1 if none, kKnifeComingUp
+constexpr int kKnifeComingUp = -2;  // the match's knife, as it is taken out
+bool KnifePoking(uint32_t object);  // a player's strike with the RetroWars look's knife is its poke, not a slash
+// the knife's own sounds (pc_gun_sounds.cpp): a knife's round is about to be made, by that shooter
+void KnifeStrikeMade(uint32_t shooter);
+void KnifeTakenOut(X86Context& ctx, uint32_t player);  // one of the four people's, at its draw
 // what a player's object holds in the first-person figure, and what that figure is doing (word +0xD0)
 constexpr int16_t kHandFiring = 9, kHandLoading = 6;
 struct HeldGun {
     int gun = -1;  // -1 for none of the PC guns, or for an object that is no player
     int16_t state = 0;
+    uint32_t pause = 0;  // between its shots, in 60ths of a second
 };
 HeldGun PcGunHeldBy(uint32_t object);
 
 // the PC guns in a mission, beside the console's weapons (pc_gun_places.cpp puts them there). One has a record of its own,
 // and the figure, the animations and the sounds of a console weapon the level has loaded
-constexpr uint32_t kMissionShot = 0x0FF1;  // the first gun's shot, a sound of ours, and the others' after it
+constexpr uint32_t kMissionShot = 0x0FE0;  // the first gun's shot, a sound of ours, and the others' after it
 void LendMissionGuns(X86Context& ctx);     // the level is loaded
 bool MissionGuns();                        // it has one
 uint32_t MissionRecord(size_t gun);        // the one it has where it is

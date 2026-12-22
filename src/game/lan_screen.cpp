@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,6 +34,7 @@
 #include "game/panel_art.h"
 #include "game/pc_content.h"
 #include "game/pc_maps.h"
+#include "game/xray.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -80,7 +82,7 @@ constexpr int kListX = 50, kListY = 78, kListW = 412, kListH = kRowsAt + kRows *
 constexpr int kCardW = kListW - 28, kCardH = kRowTall - 3;
 constexpr int kTextAt = 5;  // of a row's texts, down from its top
 constexpr int kIcon = 22, kIconX = kListX + 6, kNameX = kListX + 35, kNameW = 122;
-constexpr int kMapX = kListX + 159, kMapW = 136, kPlayersX = kListX + 298, kPlayersW = 58, kBadgeX = kListX + kCardW - 31;
+constexpr int kMapX = kListX + 159, kMapW = 136, kPlayersX = kListX + 287, kPlayersW = 58, kBadgeX = kListX + kCardW - 26;
 constexpr int kValueW = 170, kValueX = kListX + kCardW - kValueW - 14, kArrow = 12;
 constexpr int kSideX = 468, kSideW = 124, kBig = 116, kBoxTall = 44, kBoxX = 458, kBoxW = 144;
 constexpr int kBigY = 86, kSideTextY = kBigY + kBig + 4, kBoxY = kSideTextY + 3 * 17 + 8;
@@ -143,8 +145,8 @@ enum Slot {
 struct Screen {
     uint32_t page = 0;
     uint32_t list = 0;
-    uint32_t subtitle = 0, status = 0, how = 0;  // the last two under the list
-    uint32_t cards[kRows] = {}, icons[kRows] = {}, badges[kGameSlots] = {}, names[kRows] = {}, values[kRows] = {}, maps[kRows] = {};
+    uint32_t subtitle = 0, legend = 0, status = 0, how = 0;  // the last two under the list
+    uint32_t cards[kRows] = {}, icons[kRows] = {}, badges[kGameSlots][2] = {}, names[kRows] = {}, values[kRows] = {}, maps[kRows] = {};
     uint32_t outline = 0, heading = 0;
     uint32_t track = 0, thumb = 0, arrows[2] = {};
     uint32_t nothing = 0, no_games = 0, no_games_how = 0;  // in the games' place while there are none
@@ -203,8 +205,21 @@ bool Passed(int row) { return IsHeading(row) || (IsSlot(row) && !GameAt(row)); }
 // which match it is, whatever has changed about it
 bool SameGame(const lan::Game& a, const lan::Game& b) { return a.code == b.code && a.ip == b.ip && a.port == b.port && a.host == b.host; }
 
-bool HasPcContent(const lan::Game& g) { return g.about.pc_content & ~game::kFamasToo; }
-bool CanPlay(const lan::Game& g) { return !(g.about.pc_content & ~game::PcContentHere()); }
+bool HasPcContent(const lan::Game& g) { return g.about.pc_content & game::kAllOfPc; }
+bool HasRetroWars(const lan::Game& g) { return g.about.pc_content & game::kRetroParts; }
+bool CanPlay(const lan::Game& g) { return !game::MissingOf(g.about.pc_content).Any(); }
+
+// The extra content the games hosted here have: a bit for the PC version's and one for RetroWars's, and the row's words
+// for each sum of them. Only what is here is offered.
+constexpr uint32_t kPcExtra = 1, kRetroExtra = 2;
+constexpr const char* kExtras[] = {"None", "PC", "RetroWars", "PC and RetroWars"};
+uint32_t ExtrasHere() {
+    return (game::PcContentHere() & game::kAllOfPc ? kPcExtra : 0) | (game::RetroWarsWhole() ? kRetroExtra : 0);
+}
+uint32_t Extras() {
+    const game::Options& o = game::Opt();
+    return ExtrasHere() & ((o.host_pc_content ? kPcExtra : 0) | (o.host_retrowars ? kRetroExtra : 0));
+}
 bool IsFull(const lan::Game& g) { return g.about.players >= match_slots::kMostHumans; }
 
 std::string GuestText(X86Context& ctx, uint32_t id) {
@@ -228,23 +243,31 @@ std::string MapOf(X86Context& ctx, const lan::Game& g) {
     return g.about.level || !g.map.empty() ? g.map : game::GameText("Not chosen yet");
 }
 
+// one of ours, from its file and cut round as the game's own are; null without it
+const game::KeyPicture* OurMapPicture(uint32_t number) {
+    static std::map<uint32_t, game::KeyPicture> made;
+    auto [it, fresh] = made.try_emplace(number);
+    if (fresh) {
+        game::XrayPicture file = game::ReadXrayPicture(game::PcMapPicture(game::PcMapOf(number).picture).c_str());
+        std::vector<uint32_t> pixels = file.plain || file.width != file.height ? std::vector<uint32_t>() : game::RoundPixels(file.dxt, file.width);
+        if (!pixels.empty()) it->second = game::MakePicture(int(file.width), int(file.height), std::move(pixels));
+    }
+    return it->second.texture ? &it->second : nullptr;
+}
+
 void ShowMap(X86Context& ctx, uint32_t widget, const lan::Game& g) {
-    constexpr uint32_t kSetImage = 0x24, kImagePart = 0x2D;  // (id), (left and top, width - 1 << 16 | height - 1)
     uint32_t row = TableRow(kMapRows, kMapCount, g.about.level);
     uint32_t pc = game::PcMapOf(g.about.pc_map).picture;
     uint32_t own = pc ? game::PcMapHostPicture() : row ? R32(row) : kHostPicture;
     game::LoadMenuImages(ctx, {own});
-    const game::KeyPicture* picture = game::MenuImage(own);
-    ShowPicture(ctx, widget, picture);
-    if (!pc || !picture || !(g.about.pc_content & game::PcContentHere() & game::kPcMaps << (g.about.pc_map - 1))) return;
-    Post(ctx, widget, kImagePart, 0, uint32_t(picture->width - 1) << 16 | uint32_t(picture->height - 1));  // it takes that one's size
-    Post(ctx, widget, kSetImage, pc);
+    const game::KeyPicture* ours = pc ? OurMapPicture(g.about.pc_map) : nullptr;
+    ShowPicture(ctx, widget, ours ? ours : game::MenuImage(own));
 }
 
 void Label(X86Context& ctx, uint32_t widget, int slot, const std::string& text) { Post(ctx, widget, kSetLabel, Put(slot, text)); }
 
-std::string Legend() {
-    return "~V " + game::GameText("Scroll") + "  ~H " + game::GameText("Who can join") + "  ~A " + game::GameText("Select") + "  ~B " +
+std::string Legend(int row = kHostRow) {
+    return "~V " + game::GameText("Scroll") + "  ~H " + game::GameText(row == kPcRow ? "Change" : "Who can join") + "  ~A " + game::GameText("Select") + "  ~B " +
            game::GameText("Back");
 }
 
@@ -262,7 +285,7 @@ bool Build(X86Context& ctx, uint32_t record) {
     auto image = [&](Place at, const game::KeyPicture* picture) { return MakeImage(ctx, record, kPlainId, at, picture); };
     text(kTitle, {50, 34, 376, 17, 26}, game::GameText("LAN and online"), false);
     s.subtitle = text(kSubtitle, {50, 51, 376, 17, 26}, " ", false);
-    text(kLegend, {50, 419, 540, 21, 26}, Legend(), true);
+    s.legend = text(kLegend, {50, 419, 540, 21, 26}, Legend(), true);
     image({434, 34, 156, 43, 26}, game::MenuImage(kLogo));
     image({0x181, 0xE2, 255, 255, 45}, game::MenuImage(kCorner));
 
@@ -272,8 +295,10 @@ bool Build(X86Context& ctx, uint32_t record) {
         uint32_t own = i == kHostRow ? kHostPicture : i == kCodeRow ? kCodePicture : i == kHideRow ? kHidePicture : kPcPicture;
         if (!IsHeading(i))
             s.icons[i] = image({kIconX, RowY(i) + (kRowTall - kIcon) / 2, kIcon, kIcon, 24}, IsSlot(i) ? nullptr : game::MenuImage(own));
-        if (IsSlot(i))
-            s.badges[i - kFirstSlot] = image({kBadgeX, RowY(i) + (kRowTall - game::kBadgeTall) / 2, game::kBadgeWide, game::kBadgeTall, 24}, nullptr);
+        for (int last : {0, 1})
+            if (IsSlot(i))
+                s.badges[i - kFirstSlot][last] = image({kBadgeX - (last ? 0 : game::kBadgeWide + 1), RowY(i) + (kRowTall - game::kBadgeTall) / 2,
+                                                        game::kBadgeWide, game::kBadgeTall, 24}, nullptr);
     }
     s.outline = image({kListX, RowY(0) + 1, kCardW, kCardH, 40}, game::SelectedOutline(kCardW, kCardH));
     s.nothing = image({kListX, RowY(kFirstSlot) + 1, kCardW, kGameSlots * kRowTall - 2, 42}, game::RowCard(kCardW, kGameSlots * kRowTall - 2, false));
@@ -286,7 +311,7 @@ bool Build(X86Context& ctx, uint32_t record) {
 
     constexpr std::pair<int, const char*> kRowLabels[] = {
         {kHostRow, "Host a game"}, {kCodeRow, "Join with a code"}, {kGamesHeading, "Active games"},
-        {kHideRow, "Obfuscate my IP"}, {kPcRow, "PC content when I host"}};
+        {kHideRow, "Obfuscate my IP"}, {kPcRow, "Extra content"}};
     for (const auto& [row, label] : kRowLabels) {
         bool heading = IsHeading(row);
         uint32_t widget = text(kLabels + row, {heading ? kListX + 4 : kNameX, RowY(row) + kTextAt, 210, 17, 24}, game::GameText(label), false);
@@ -306,8 +331,10 @@ bool Build(X86Context& ctx, uint32_t record) {
     s.thumb = image({kBarX, kTrackY, kBarW, kTrackH, 23}, nullptr);
     for (bool down : {false, true})
         s.arrows[down] = image({kBarX + (kBarW - kBarArrow) / 2, down ? kBarY + kBarH - kBarArrow : kBarY, kBarArrow, kBarArrow, 24}, nullptr);
-    for (bool right : {false, true})
-        image({right ? kValueX + kValueW : kValueX - kArrow, RowY(kHostRow) + (kRowTall - kArrow) / 2, kArrow, kArrow, 24}, game::ChoiceArrow(right));
+    for (int row : {int(kHostRow), int(kPcRow)})
+        for (bool right : {false, true})
+            if (row == kHostRow || ExtrasHere())
+                image({right ? kValueX + kValueW : kValueX - kArrow, RowY(row) + (kRowTall - kArrow) / 2, kArrow, kArrow, 24}, game::ChoiceArrow(right));
     s.no_games = text(kNoGames, {kListX, RowY(kFirstSlot + 1) + 8, kCardW, 17, 24}, " ", true);
     s.no_games_how = text(kNoGamesHow, {kListX, RowY(kFirstSlot + 2) + 1, kCardW, 17, 24}, " ", true);
 
@@ -345,11 +372,10 @@ void Say(X86Context& ctx, const char* english, const char* more = kAbout) {
 void ShowSettings(X86Context& ctx) {
     Screen& s = g_screen;
     const game::Options& o = game::Opt();
-    bool here = game::PcContentHere() & ~game::kFamasToo;
     Label(ctx, s.values[kHostRow], kValues + int(kHostRow), game::GameText(kHostFor[o.host_for]));
     Colour(ctx, s.values[kHideRow], o.hide_address ? kOrange : kSand);
     Label(ctx, s.values[kHideRow], kValues + int(kHideRow), game::GameText(o.hide_address ? "ON" : "OFF"));
-    Label(ctx, s.values[kPcRow], kValues + int(kPcRow), game::GameText(!here ? "Not installed" : o.host_pc_content ? "ON" : "OFF"));
+    Label(ctx, s.values[kPcRow], kValues + int(kPcRow), game::GameText(ExtrasHere() ? kExtras[Extras()] : "Not installed"));
 }
 
 int LastFirst() { return std::max(int(g_screen.games.size()) - kGameSlots, 0); }
@@ -374,7 +400,11 @@ void ShowGames(X86Context& ctx) {
         const lan::Game* g = GameAt(row);
         ShowPicture(ctx, s.cards[row], g ? game::RowCard(kCardW, kCardH, false) : nullptr);
         ShowPicture(ctx, s.icons[row], g ? game::PlaceIcon(!g->code.empty()) : nullptr);
-        ShowPicture(ctx, s.badges[row - kFirstSlot], g && HasPcContent(*g) ? game::PcBadge(CanPlay(*g)) : nullptr);
+        game::Missing missing = game::MissingOf(g ? g->about.pc_content : 0);
+        const game::KeyPicture* pc = g && HasPcContent(*g) ? game::PcBadge(!missing.pc) : nullptr;
+        const game::KeyPicture* retro = g && HasRetroWars(*g) ? game::RetroBadge(!missing.retro && !missing.retro_other && !missing.retro_map) : nullptr;
+        ShowPicture(ctx, s.badges[row - kFirstSlot][0], retro ? pc : nullptr);  // at the end where it is the only one
+        ShowPicture(ctx, s.badges[row - kFirstSlot][1], retro ? retro : pc);
         Label(ctx, s.names[row], kLabels + row, g ? g->host : " ");
         Label(ctx, s.maps[row], kMaps + row, g ? MapOf(ctx, *g) : " ");
         Label(ctx, s.values[row], kValues + row, g ? std::to_string(g->about.players) + " / " + std::to_string(match_slots::kMostHumans) : " ");
@@ -390,12 +420,46 @@ void ShowGames(X86Context& ctx) {
 
 void ShowBox(X86Context& ctx, const lan::Game* g) {
     Screen& s = g_screen;
-    bool uses = g && HasPcContent(*g);
+    bool pc = g && HasPcContent(*g), retro = g && HasRetroWars(*g), uses = pc || retro;
+    game::Missing missing = game::MissingOf(g ? g->about.pc_content : 0);
+    const char* what = pc && retro ? "PC, RetroWars" : pc ? "PC content" : retro ? "RetroWars content" : "No extra content";
+    const char* state = !missing.Any()                ? (uses ? "You have it" : "Everyone can join.")
+                        : missing.pc && missing.retro ? "Not installed"
+                        : missing.pc                  ? "PC content missing"
+                        : missing.retro               ? "RetroWars missing"
+                        : missing.retro_map           ? "Map missing"
+                                                      : "Another version";
     ShowPicture(ctx, s.box, g ? game::RowCard(kBoxW, kBoxTall, false) : nullptr);
     Colour(ctx, s.box_title, uses ? kOrange : kSand);
-    Label(ctx, s.box_title, kBoxTitle, !g ? " " : game::GameText(uses ? "PC content ON" : "PC content OFF"));
-    Colour(ctx, s.box_state, !uses ? kSand : CanPlay(*g) ? kGreen : kRed);
-    Label(ctx, s.box_state, kBoxState, !g ? " " : game::GameText(!uses ? "Everyone can join." : CanPlay(*g) ? "You have it" : "Not installed"));
+    Label(ctx, s.box_title, kBoxTitle, !g ? " " : game::GameText(what));
+    Colour(ctx, s.box_state, missing.Any() ? kRed : uses ? kGreen : kSand);
+    Label(ctx, s.box_state, kBoxState, !g ? " " : game::GameText(state));
+}
+
+// why a game that asks for that cannot be joined
+void SayMissing(X86Context& ctx, uint32_t asked) {
+    game::Missing missing = game::MissingOf(asked);
+    constexpr char kInstall[] = "To join, install it, or ask the host to leave it out.";
+    if (missing.pc && missing.retro) return Say(ctx, "This game uses PC and RetroWars content that is not installed here.", kInstall);
+    if (missing.pc) return Say(ctx, "This game uses content from the PC version that is not installed here.", kInstall);
+    if (missing.retro)
+        return Say(ctx, "This game uses RetroWars content that is not installed here.", "To join, import it, or ask the host to leave it out.");
+    if (missing.retro_map) return Say(ctx, "The host has chosen a map that is not installed here.", "You can join when another map is chosen.");
+    Say(ctx, "The host's RetroWars files were made by another version of the import.", "Update the game on both PCs and import RetroWars again.");
+}
+
+void DescribeExtras(X86Context& ctx) {
+    constexpr char kNone[] = "Your games have only Nightfire's own content.";
+    constexpr char kPc[] = "Your games have the PC version's maps, characters and guns.";
+    constexpr char kWhoToo[] = "Only players who have them too can join.";
+    uint32_t extras = Extras();
+    if (!game::RetroWarsWhole() && (game::PcContentHere() & game::kRetroParts))  // from before online games had it, or only a part
+        return Say(ctx, extras ? kPc : kNone, "To host with RetroWars, import all of it again with this version.");
+    if (!ExtrasHere()) return Say(ctx, "No extra content is installed on this PC.", " ");
+    if (extras == (kPcExtra | kRetroExtra))
+        return Say(ctx, "Your games have the maps, characters and weapons of both.", "Only players who have both installed can join.");
+    if (extras == kRetroExtra) return Say(ctx, "Your games have RetroWars's maps, characters and weapons.", kWhoToo);
+    extras ? Say(ctx, kPc, kWhoToo) : Say(ctx, kNone, "Everyone can join.");
 }
 
 void Describe(X86Context& ctx) {
@@ -404,6 +468,7 @@ void Describe(X86Context& ctx) {
     const lan::Game* g = GameAt(s.row);
     bool hidden = HostFor(o.host_for) == HostFor::Everyone || (HostFor(o.host_for) == HostFor::Code && o.hide_address);
     ShowBox(ctx, g);
+    Label(ctx, s.legend, kLegend, Legend(s.row));
     auto side = [&](const std::string& name, const std::string& mode, const std::string& state) {
         Label(ctx, s.side_name, kSideName, name);
         Label(ctx, s.side_mode, kSideMode, mode);
@@ -419,7 +484,7 @@ void Describe(X86Context& ctx) {
         side(MapOf(ctx, *g), ours ? game::GameText(ours) : mode ? GuestText(ctx, R32(mode + 4)) : " ",
              game::GameText(IsFull(*g) ? "Full" : g->about.playing ? "Match under way" : "In the lobby"));
         if (g_failed) return;
-        if (!CanPlay(*g)) return Say(ctx, "This game uses content from the PC version that is not installed here.", "To join, install it, or ask the host to turn PC content off.");
+        if (!CanPlay(*g)) return SayMissing(ctx, g->about.pc_content);
         return g->code.empty() ? Say(ctx, "This game is on your network.") : Say(ctx, "This game is online.", kHiddenLag);
     }
     switch (s.row) {
@@ -437,10 +502,8 @@ void Describe(X86Context& ctx) {
         case kPcRow:
             ShowPicture(ctx, s.big, game::MenuImage(kPcPicture));
             side(" ", " ", " ");
-            if (g_failed) return;
-            if (!(game::PcContentHere() & ~game::kFamasToo)) return Say(ctx, "There is no content from the PC version on this PC.", " ");
-            if (o.host_pc_content) return Say(ctx, "Your games have the PC version's maps, characters and guns.", "Only players who have them too can join.");
-            return Say(ctx, "Your games leave out the PC version's maps, characters and guns.", "Everyone can join.");
+            if (!g_failed) DescribeExtras(ctx);
+            return;
         default:
             ShowPicture(ctx, s.big, game::MenuImage(kHostPicture));
             side(game::GameText("Host a game"), " ", " ");
@@ -547,6 +610,23 @@ void ChangeHostFor(X86Context& ctx, bool next) {
     constexpr uint32_t kPlaySound = 0x730F0, kSoundLower = 3, kSoundHigher = 4;
     uint32_t& who = game::Opt().host_for;
     who = (who + (next ? 1 : uint32_t(std::size(kHostFor)) - 1)) % uint32_t(std::size(kHostFor));
+    app::Save();
+    g_failed = false;
+    ShowSettings(ctx);
+    Describe(ctx);
+    kernel::CallGuest(ctx, kPlaySound, {next ? kSoundHigher : kSoundLower});
+}
+
+// to the next sum of kExtras that can be had here
+void ChangeExtras(X86Context& ctx, bool next) {
+    constexpr uint32_t kPlaySound = 0x730F0, kSoundLower = 3, kSoundHigher = 4;
+    uint32_t here = ExtrasHere(), now = Extras();
+    if (!here) return;
+    do now = (now + (next ? 1 : 3)) % 4;
+    while (now & ~here);
+    game::Options& o = game::Opt();
+    if (here & kPcExtra) o.host_pc_content = now & kPcExtra;
+    if (here & kRetroExtra) o.host_retrowars = now & kRetroExtra;
     app::Save();
     g_failed = false;
     ShowSettings(ctx);
@@ -661,13 +741,12 @@ void UpdateJoining(X86Context& ctx, uint32_t record) {
         return GoOn(ctx, record);
     }
     if (lan::Rules rules; there && lan::HostRules(rules)) {
-        if (!(rules.pc_content & ~game::PcContentHere())) return GoOn(ctx, record);
-        LOGR("lan: the host's PC content is not here: %X of %X", game::PcContentHere(), rules.pc_content);
+        if (!game::MissingOf(rules.pc_content).Any()) return GoOn(ctx, record);
+        LOGR("lan: the host's extra content is not here: %X of %X", game::PcContentHere(), rules.pc_content);
         g_joining = false;
         g_failed = true;
         lan::Leave();
-        return Say(ctx, "This game uses content from the PC version that is not installed here.",
-                   "To join, install it, or ask the host to turn PC content off.");
+        return SayMissing(ctx, rules.pc_content);
     }
     bool failed = online::Now() == online::State::Failed;
     if (!failed && GetTickCount() - g_joining_since < kAnswersWithin) return;
@@ -743,11 +822,13 @@ bool game::PointAtLanOption(X86Context& ctx, uint32_t page, int x, int y, bool d
     if (!page) return false;
     if (page == g_screen.page && R32(page + kId) == kLanPage) {
         if (!g_joining && PointAtBar(ctx, x, y, down, click)) return true;
-        // the arrows beside who can join
+        // the arrows beside who can join and the extra content
         bool left = x >= kValueX - kArrow - 4 && x < kValueX + 6, right = x >= kValueX + kValueW - 6 && x < kValueX + kValueW + kArrow + 4;
-        if (!click || g_joining || y < RowY(kHostRow) || y >= RowY(kHostRow + 1) || (!left && !right)) return false;
-        if (g_screen.row != kHostRow) MoveTo(ctx, kHostRow);
-        ChangeHostFor(ctx, right);
+        auto on = [&](int row) { return y >= RowY(row) && y < RowY(row + 1); };
+        if (!click || g_joining || (!on(kHostRow) && !on(kPcRow)) || (!left && !right)) return false;
+        int row = on(kHostRow) ? kHostRow : kPcRow;
+        if (g_screen.row != row) MoveTo(ctx, row);
+        row == kHostRow ? ChangeHostFor(ctx, right) : ChangeExtras(ctx, right);
         return true;
     }
     if (!Offered(page)) return false;
@@ -781,9 +862,10 @@ void game::UpdateLanScreen(X86Context& ctx, uint32_t record) {
     if (id == kJoinPage) UpdateOption(ctx, record, page);
     if (!up) return;
     if (int row = int(Post(ctx, g_screen.list, kSelectedRow)); row != g_screen.row && row >= 0 && row < kRows) MoveTo(ctx, row);
-    if (g_screen.row == kHostRow) {
-        if (Pressed(ctx, record, kMenuLeft)) ChangeHostFor(ctx, false);
-        if (Pressed(ctx, record, kMenuRight)) ChangeHostFor(ctx, true);
+    if (g_screen.row == kHostRow || g_screen.row == kPcRow) {
+        auto change = g_screen.row == kHostRow ? ChangeHostFor : ChangeExtras;
+        if (Pressed(ctx, record, kMenuLeft)) change(ctx, false);
+        if (Pressed(ctx, record, kMenuRight)) change(ctx, true);
     }
     std::vector<lan::Game> games = lan::Games();
     std::ranges::stable_partition(games, [](const lan::Game& g) { return !IsFull(g); });
@@ -798,10 +880,9 @@ void game::PickLanGame(X86Context& ctx, uint32_t page, uint32_t widget) {
     int row = int(Post(ctx, s.list, kSelectedRow));
     if (row != s.row || Passed(row)) return;
     g_failed = false;
-    if (row == kHideRow || row == kPcRow) {
-        bool& on = row == kHideRow ? Opt().hide_address : Opt().host_pc_content;
-        if (row == kPcRow && !(PcContentHere() & ~kFamasToo)) return;
-        on = !on;
+    if (row == kPcRow) return ChangeExtras(ctx, true);
+    if (row == kHideRow) {
+        Opt().hide_address = !Opt().hide_address;
         app::Save();
         ShowSettings(ctx);
         return Describe(ctx);
@@ -809,7 +890,7 @@ void game::PickLanGame(X86Context& ctx, uint32_t page, uint32_t widget) {
     if (const lan::Game* found = GameAt(row)) {
         const lan::Game g = *found;
         g_failed = IsFull(g) || !CanPlay(g);
-        if (!CanPlay(g)) return Say(ctx, "This game uses content from the PC version that is not installed here.", "To join, install it, or ask the host to turn PC content off.");
+        if (!CanPlay(g)) return SayMissing(ctx, g.about.pc_content);
         if (IsFull(g)) return Say(ctx, "That game is full.", " ");
         lan::Search(false);
         g.code.empty() ? lan::Join(g.ip, g.port) : lan::JoinOnline(g.code);

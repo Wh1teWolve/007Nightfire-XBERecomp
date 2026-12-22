@@ -88,13 +88,27 @@ bool Letters(float x, float y) {  // PC
     return stem || bars || bowl || side || turn(kTop + kRound, true) || turn(kFoot - kRound, false);
 }
 
-Ink Badge(float x, float y, bool here) {
+bool RetroLetters(float x, float y) {  // RW
+    constexpr float kThick = 0.75f, kTop = 3.9f, kFoot = 10.1f, kBowl = 1.75f, kLeft = 4.6f, kRight = 11.2f, kStep = 1.6f;
+    bool r = ToLine(x, y, kLeft, kTop, kLeft, kFoot) < kThick || ToLine(x, y, kLeft, kTop, kLeft + 2, kTop) < kThick ||
+             ToLine(x, y, kLeft, kTop + 2 * kBowl, kLeft + 2, kTop + 2 * kBowl) < kThick ||
+             ToLine(x, y, kLeft + 2, kTop + 2 * kBowl, kLeft + 3.9f, kFoot) < kThick ||
+             (x > kLeft + 2 && std::abs(std::hypot(x - kLeft - 2, y - kTop - kBowl) - kBowl) < kThick);
+    bool w = false;
+    for (int i = 0; i < 4; i++) {
+        float from = i % 2 ? kFoot : kTop, to = i % 2 ? kTop : kFoot;
+        w |= ToLine(x, y, kRight + kStep * float(i), from, kRight + kStep * float(i + 1), to) < kThick * 0.9f;
+    }
+    return r || w;
+}
+
+Ink Badge(float x, float y, bool retro, bool here) {
     constexpr float kEdge = 1.1f;
     float inside = RoundBox(x, y, game::kBadgeWide, game::kBadgeTall, 3.2f);
     if (inside < 0) return kNone;
     const Ink ink = here ? kGold : kGrey;
-    if (inside < kEdge || Letters(x - 1, y)) return ink;
-    if (!here && ToLine(x, y, 4, 12, 22, 2) < 0.7f) return ink;
+    if (inside < kEdge || (retro ? RetroLetters(x, y) : Letters(x + 1.9f, y))) return ink;
+    if (!here && ToLine(x, y, 3.5f, 12, 18.5f, 2) < 0.7f) return ink;
     return here ? kGoldInside : kGreyInside;
 }
 
@@ -105,11 +119,17 @@ const game::KeyPicture* game::PlaceIcon(bool online) {
     return &pictures[online];
 }
 
+static game::KeyPicture DrawBadge(bool retro, bool gold) {
+    return Draw(128, 64, game::kBadgeWide, game::kBadgeTall, [=](float x, float y) { return Badge(x, y, retro, gold); });
+}
+
 const game::KeyPicture* game::PcBadge(bool here) {
-    auto draw = [](bool gold) {
-        return Draw(128, 64, kBadgeWide, kBadgeTall, [gold](float x, float y) { return Badge(x, y, gold); });
-    };
-    static const KeyPicture pictures[] = {draw(false), draw(true)};
+    static const KeyPicture pictures[] = {DrawBadge(false, false), DrawBadge(false, true)};
+    return &pictures[here];
+}
+
+const game::KeyPicture* game::RetroBadge(bool here) {
+    static const KeyPicture pictures[] = {DrawBadge(true, false), DrawBadge(true, true)};
     return &pictures[here];
 }
 

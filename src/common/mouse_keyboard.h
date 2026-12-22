@@ -1,8 +1,10 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "core/input.h"
 
@@ -52,6 +54,9 @@ void TurnMenuWheel(int notches);  // window thread: the wheel turned over a menu
 // the keys bound to the action with this id are held and the game has the input
 bool Held(std::string_view id);
 bool KeyHeld(int vk);  // the same of a key, whatever it is bound to
+// Game thread, each frame a list is open over play: these keys and those of these actions are the list's alone, and do
+// nothing they are bound to until each is let go after it. Held and KeyHeld still tell them.
+void KeepKeys(std::vector<int> vks, std::initializer_list<std::string_view> ids);
 // each image's own: its keys onto the keyboard's port's pad, while the settings panel is closed. default.xbe's keys
 // join its actions instead (src\game\keyboard.cpp), Driving.xbe's are src\driving\keyboard.cpp.
 void ImageKeys(Pad& pad);

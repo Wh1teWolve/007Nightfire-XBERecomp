@@ -1,15 +1,18 @@
-// Q and Zoe in multiplayer, from the PC version. The game has 29 characters (0 to 0x1C), in tables its code walks with
+// Imported multiplayer fighters. The game has 29 characters (0 to 0x1C), in tables its code walks with
 // fixed ends: the menus' rows (0x17C8E0 for players, 0x17CB98 for bots), their traits (0x163628) and the templates they
-// are made from (0x1637C0). Two more numbers follow them here. The menus meet them through the functions that look rows
+// are made from (0x1637C0). Imported fighters follow them here. The menus meet them through the functions that look rows
 // and traits up, and a match makes each from a console character whose skeleton their body was fitted to: the number is
 // the host's while the game picks what to load and makes the character, and ours again after. Who wears the PC's body
 // is told by the number in the character's record.
+#include "common/lan.h"
 #include "common/match_slots.h"
 #include "common/save_keep.h"
 #include "game/mission_tally.h"
 #include "game/pc_fighters.h"
 #include "game/lan_lobby.h"
 
+#include <algorithm>
+#include <array>
 #include <cstring>
 #include <iterator>
 #include <string>
@@ -31,6 +34,7 @@ namespace {
 using kernel::G;
 using kernel::R32;
 using kernel::W32;
+using game::FighterLook;
 
 constexpr uint32_t kFirst = 0x1D;
 
@@ -41,10 +45,14 @@ struct Fighter {
     const char* picture;  // in xray\, the host's without it
     const char* round;    // and for the bot page's dial
     uint32_t host;
+    FighterLook look;
 };
 constexpr Fighter kFighters[] = {
-    {"Q", "Head of MI6's Q Branch.", "mp_q.fighter.xrm", "mp_q", "mp_q_round", 0x0D},           // Drake Suit's skeleton
-    {"Zoe", "Zoe Nightshade, CIA agent.", "mp_zoe.fighter.xrm", "mp_zoe", "mp_zoe_round", 0x04},  // Alura's
+    {"Q", "Head of MI6's Q Branch.", "mp_q.fighter.xrm", "mp_q", "mp_q_round", 0x0D, FighterLook::Pc},
+    {"Zoe", "Zoe Nightshade, CIA agent.", "mp_zoe.fighter.xrm", "mp_zoe", "mp_zoe_round", 0x04, FighterLook::Pc},
+    {"Sniper", "Sniper from RetroWars.", "rw_sniper.fighter.xrm", "rw_sniper", "rw_sniper_round", 0x0D, FighterLook::Sniper},
+    {"Medic", "Medic from RetroWars.", "rw_medic.fighter.xrm", "rw_medic", "rw_medic_round", 0x04, FighterLook::Medic},
+    {"Engineer", "Engineer from RetroWars.", "rw_engineer.fighter.xrm", "rw_engineer", "rw_engineer_round", 0x0D, FighterLook::Engineer},
 };
 constexpr uint32_t kCount = uint32_t(std::size(kFighters));
 constexpr uint32_t kLast = kFirst + kCount - 1;
@@ -79,6 +87,28 @@ constexpr uint32_t kBotChoice = 0x10000193;
 
 bool Ours(uint32_t number) { return number >= kFirst && number <= kLast; }
 uint32_t Host(uint32_t number) { return kFighters[number - kFirst].host; }
+
+bool RetroWarsFiles(const Fighter& fighter) {
+    if (!game::HasXrayFile(fighter.body)) return false;
+    constexpr const char* kHands[] = {"malewhite", "maleblack", "femwhite", "femblack"};
+    for (const char* variant : kHands) {
+        std::string file = std::string(fighter.picture) + "." + variant + ".xrm";
+        if (!game::HasXrayFile(file.c_str())) return false;
+    }
+    return true;
+}
+
+bool Available(uint32_t number) {
+    const Fighter& fighter = kFighters[number - kFirst];
+    if (fighter.look == FighterLook::Pc) return (game::PcContent() & game::kPcFighters) != 0;
+    static const auto files = [] {
+        std::array<bool, kCount> present{};
+        for (uint32_t i = 0; i < kCount; i++)
+            if (kFighters[i].look != FighterLook::Pc) present[i] = RetroWarsFiles(kFighters[i]);
+        return present;
+    }();
+    return files[number - kFirst] && (!lan::On() || (game::PcContent() & game::kRetroFighters));
+}
 
 // the host's picture in place of one of ours
 uint32_t HostPicture(uint32_t i) {
@@ -117,9 +147,6 @@ const Tables& Ready() {
     return t;
 }
 
-// the menus offer them only with their bodies there: without, they would be their hosts
-bool Offered() { return (game::PcContent() & game::kPcFighters) && Ready().rows; }
-
 // the hosts' numbers in place of ours while it lives
 class AsHosts {
 public:
@@ -148,32 +175,42 @@ private:
 };
 
 bool g_listing = false;  // the players' list is being filled
-std::unordered_map<uint32_t, bool> g_wears;  // objects seen in a record, by whether the number was ours
+std::unordered_map<uint32_t, FighterLook> g_wears;  // objects seen in a match record
 save::Keep g_keep{g_wears};
 
 }  // namespace
 
-bool game::IsPcFighter(uint32_t object) {
+FighterLook game::PcFighterLook(uint32_t object) {
     if (!R32(kMultiplayer)) g_wears.clear();
-    if (!object || !R32(kMultiplayer)) return false;
+    if (!object || !R32(kMultiplayer)) return FighterLook::None;
     for (uint32_t i = 0; i < kEveryone; i++) {
-        if (R32(kObjects + i * kRecordSize) == object)
-            return g_wears[object] = Ours(R32(kRecords + i * kRecordSize));
+        if (R32(kObjects + i * kRecordSize) == object) {
+            uint32_t number = R32(kRecords + i * kRecordSize);
+            return g_wears[object] = Ours(number) ? kFighters[number - kFirst].look : FighterLook::None;
+        }
     }
     // one left behind by a bot who came back, or a copy
     auto it = g_wears.find(object);
-    return it != g_wears.end() && it->second;
+    return it != g_wears.end() ? it->second : FighterLook::None;
 }
 
-void game::CopyPcFighter(uint32_t from, uint32_t to) { g_wears[to] = IsPcFighter(from); }
+void game::CopyPcFighter(uint32_t from, uint32_t to) { g_wears[to] = PcFighterLook(from); }
 
 bool game::PcFightersHere() {
     for (const Fighter& f : kFighters)
-        if (!HasXrayFile(f.body)) return false;
+        if (f.look == FighterLook::Pc && !HasXrayFile(f.body)) return false;
     return true;
 }
 
-uint32_t game::PcFighterStandIn(uint32_t number) { return Ours(number) ? Host(number) : number; }
+bool game::PcFighterOffered(uint32_t number) { return Ours(number) && Available(number); }
+
+bool game::RetroFightersHere() {
+    return std::ranges::all_of(kFighters, [](const Fighter& f) { return f.look == FighterLook::Pc || RetroWarsFiles(f); });
+}
+
+uint32_t game::PcFighterStandIn(uint32_t number) {
+    return Ours(number) && !Available(number) ? Host(number) : number;
+}
 
 const char* game::PcFighterFace(uint32_t number) { return Ours(number) ? kFighters[number - kFirst].round : nullptr; }
 
@@ -188,11 +225,13 @@ uint32_t game::PcFighterText(uint32_t id) {
 }
 
 void game::ListPcFighters(X86Context& ctx, uint32_t widget, uint32_t message) {
-    if (!g_listing || message != kRowsDone || !Offered()) return;
+    if (!g_listing || message != kRowsDone || !Ready().rows) return;
     g_listing = false;
     const X86Context before = ctx;
-    for (uint32_t i = 0; i < kCount; i++)
-        kernel::CallGuest(ctx, 0x72630, {widget, kAddRow, PcFighterText(kFirstText + i * 2), kFirst + i});
+    for (uint32_t i = 0; i < kCount; i++) {
+        if (Available(kFirst + i))
+            kernel::CallGuest(ctx, 0x72630, {widget, kAddRow, PcFighterText(kFirstText + i * 2), kFirst + i});
+    }
     ctx = before;
 }
 
@@ -238,13 +277,18 @@ X86_FUNC(sub_0001A250) {
 X86_EXTERN_FUNC(__imp__sub_00072820);
 X86_FUNC(sub_00072820) {
     if (R32(ctx.esp + 8) == kBotChoice && R32(ctx.esp + 12) == kSetRange && R32(ctx.esp + 20) == kFirst - 1 &&
-        Offered()) {
-        uint32_t ours = kShownRows + kFirst * kRowSize;
-        std::memcpy(&G<uint8_t>(ours), &G<uint8_t>(Ready().rows + kCount * kRowSize), kCount * kRowSize);
-        // barred when the side's others are
+        Ready().rows) {
+        // the dial's row is the number the bot gets (0x8AC5B), so each keeps its own row: up to the last there, one
+        // missing before it shows barred
+        uint32_t last = kFirst - 1;
         for (uint32_t i = 0; i < kCount; i++)
-            W32(ours + i * kRowSize + kRowUnlocked, R32(kShownRows + kTraitsOf * kRowSize + kRowUnlocked));
-        W32(ctx.esp + 20, kLast);
+            if (Available(kFirst + i)) last = kFirst + i;
+        for (uint32_t number = kFirst; number <= last; number++) {
+            uint32_t row = kShownRows + number * kRowSize;
+            std::memcpy(&G<uint8_t>(row), &G<uint8_t>(Ready().rows + (kCount + number - kFirst) * kRowSize), kRowSize);
+            W32(row + kRowUnlocked, Available(number) ? R32(kShownRows + kTraitsOf * kRowSize + kRowUnlocked) : 0);
+        }
+        W32(ctx.esp + 20, last);
     }
     game::NoteStatsMessage(ctx);
     if (game::TellGunGamePoints(ctx)) return;

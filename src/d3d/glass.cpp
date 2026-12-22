@@ -15,8 +15,8 @@ namespace {
 
 // Where the glass is on each texture, its middle and its half width and height; then its coating's color at the edge,
 // with how much of the room's own color stays under it, and where one looks straight at it; last how far out the glass
-// goes, with a rim from there on, how much of the texture's own color shows, and how strong the highlight is that shows
-// whichever way one looks.
+// goes, with a rim from there on, how much of the texture's own color shows, how strong the highlight is that shows
+// whichever way one looks, and whether the glass lies over the texture as it is.
 struct LensPlace {
     surfaces::Kind kind;
     const char* hlsl;
@@ -24,22 +24,38 @@ struct LensPlace {
 constexpr LensPlace kLenses[] = {
     // dark orange, in a rim: the crossbow
     {surfaces::Kind::Lens,
-     "float4(0.5, 0.5, 0.42, 0.42), float4(0.46, 0.19, 0.05, 0.12), float3(0.54, 0.26, 0.07), 0.8, 1, 0.5"},
+     "float4(0.5, 0.5, 0.42, 0.42), float4(0.46, 0.19, 0.05, 0.12), float3(0.54, 0.26, 0.07), 0.8, 1, 0.5, 0"},
     // dark ruby
     {surfaces::Kind::LensAims,
-     "float4(0.5, 0.5, 0.49, 0.49), float4(0.32, 0.05, 0.07, 0.15), float3(0.36, 0.06, 0.05), 1, 0.3, 0"},
+     "float4(0.5, 0.5, 0.49, 0.49), float4(0.32, 0.05, 0.07, 0.15), float3(0.36, 0.06, 0.05), 1, 0.3, 0, 0"},
     // dark grey blue
     {surfaces::Kind::LensSniper,
-     "float4(0.1875, 0.9375, 0.06, 0.06), float4(0.27, 0.31, 0.37, 0.2), float3(0.2, 0.23, 0.28), 1, 1, 1"},
+     "float4(0.1875, 0.9375, 0.06, 0.06), float4(0.27, 0.31, 0.37, 0.2), float3(0.2, 0.23, 0.28), 1, 1, 1, 0"},
+    // RetroWars's own picture of the glass, gleams and all, with the room over it: blue, amber or violet
+    {surfaces::Kind::LensAug,
+     "float4(0.828, 0.724, 0.062, 0.062), float4(0.27, 0.34, 0.44, 0.3), float3(0.16, 0.24, 0.34), 1, 0, 0.6, 1"},
+    {surfaces::Kind::LensL85a1,
+     "float4(0.802, 0.409, 0.072, 0.072), float4(0.27, 0.34, 0.44, 0.3), float3(0.16, 0.24, 0.34), 1, 0, 0.6, 1"},
+    {surfaces::Kind::LensTar21,
+     "float4(0.152, 0.587, 0.063, 0.063), float4(0.36, 0.31, 0.17, 0.3), float3(0.25, 0.21, 0.11), 1, 0, 0.6, 1"},
+    {surfaces::Kind::LensRpg7,
+     "float4(0.246, 0.278, 0.074, 0.074), float4(0.34, 0.31, 0.44, 0.3), float3(0.26, 0.23, 0.36), 1, 0, 0.6, 1"},
+    {surfaces::Kind::LensDragunov,
+     "float4(0.257, 0.751, 0.1, 0.1), float4(0.34, 0.31, 0.44, 0.3), float3(0.26, 0.23, 0.36), 1, 0, 0.6, 1"},
+    {surfaces::Kind::LensAw50f,
+     "float4(0.158, 0.466, 0.054, 0.054), float4(0.27, 0.34, 0.44, 0.3), float3(0.16, 0.24, 0.34), 1, 0, 0.6, 1"},
+    // black, the AI AW's: on the tactical sniper and the covert one (his ask)
+    {surfaces::Kind::LensAiAw,
+     "float4(0.841, 0.718, 0.138, 0.138), float4(0.22, 0.22, 0.23, 0), float3(0.1, 0.1, 0.105), 1, 0, 0.6, 1"},
     // dim violet to blue and green
     {surfaces::Kind::LensRifle,
-     "float4(0.9375, 0.783, 0.06, 0.06), float4(0.36, 0.55, 0.48, 1), float3(0.47, 0.39, 0.65), 1, 0.8, 0"},
+     "float4(0.9375, 0.783, 0.06, 0.06), float4(0.36, 0.55, 0.48, 1), float3(0.47, 0.39, 0.65), 1, 0.8, 0, 0"},
     // dark green
     {surfaces::Kind::LensRocket,
-     "float4(0.89, 0.845, 0.1, 0.15), float4(0.13, 0.3, 0.06, 0.1), float3(0.05, 0.32, 0.11), 1, 1, 0"},
+     "float4(0.89, 0.845, 0.1, 0.15), float4(0.13, 0.3, 0.06, 0.1), float3(0.05, 0.32, 0.11), 1, 1, 0, 0"},
     // dark, in a rim
     {surfaces::Kind::LensGrenade,
-     "float4(0.125, 0.875, 0.112, 0.112), float4(0.19, 0.22, 0.26, 0.17), float3(0.14, 0.17, 0.21), 0.78, 1, 0.7"},
+     "float4(0.125, 0.875, 0.112, 0.112), float4(0.19, 0.22, 0.26, 0.17), float3(0.14, 0.17, 0.21), 0.78, 1, 0.7, 0"},
 };
 
 // the red sight as its picture has it, soft border, gleam and all, lit from behind

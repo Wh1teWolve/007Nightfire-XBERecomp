@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -19,6 +20,7 @@
 #include "game/round_modes.h"
 #include "game/gun_look.h"
 #include "game/knife.h"
+#include "game/gloves.h"
 #include "game/mission_bodies.h"
 #include "game/pc_fighters.h"
 #include "game/covert_silencer.h"
@@ -34,6 +36,7 @@
 #include "game/xray.h"
 #include "gpu/texture.h"
 #include "kernel/memory.h"
+#include "kernel/ram.h"
 #include "xdk/hle.h"
 
 // The PC version's x-ray glasses, back as a third vision mode. On the console, Back cycles the glasses through off,
@@ -55,9 +58,9 @@
 //
 // CHARACTER MODELS picks who is drawn: the console's characters or the PC's. In x-ray the women wear the PC's underwear
 // body; the others go see-through over the PC's skeleton, and a guard's hidden pistol shows until a weapon is in hand.
-// Options::xray_look off (Numpad 9) leaves the film, the skeletons and the guns out; the women's bodies stay. In a
-// cutscene Numpad 9 puts the women in theirs instead, with neither the glasses nor the film. A woman is one with a body
-// in underwear (kXboxXray, kPcXray): the men have only bones, which that key leaves alone.
+// Numpad 9 (Options::swap_bodies) puts the women in theirs anywhere, with neither the glasses nor the film: in play and in
+// cutscenes, until it is pressed again; in a multiplayer match it does nothing. A woman is one with a body in underwear (kXboxXray, kPcXray):
+// the men have only bones, which that key leaves alone.
 namespace {
 
 using kernel::G;
@@ -66,6 +69,7 @@ using kernel::W32;
 
 constexpr uint32_t kViews = 0x1F661C;     // a view each player, its vision mode a word at +0x206
 constexpr uint32_t kVisionMode = 0x206;
+constexpr uint32_t kMatch = 0x260018;  // not 0 in a multiplayer match: there everyone stays as they are
 constexpr uint32_t kPlayerView = 0x8DE;   // byte, in the player
 constexpr uint32_t kBattery = 0x8B0;      // float, in the player: the glasses' charge left
 constexpr uint32_t kHud = 0x770;          // in the player; the infrared panel's shown byte at +0x204, made at +0x207
@@ -109,6 +113,9 @@ enum Use : uint32_t {
     kPcXray,  // the PC character in underwear
     kBones,   // the skeleton of one who hides nothing
     kFighter,  // another character altogether, for those in multiplayer who chose them (pc_fighters.cpp)
+    kSniper,
+    kMedic,
+    kEngineer,
     kUses,
 };
 
@@ -195,14 +202,14 @@ std::vector<Loaded> g_meshes;
 std::vector<Picture> g_pictures;
 uint32_t g_gun_matrix = 0;
 bool g_see_through = false;  // a see-through body is being drawn
-bool g_on = false;       // the bodies are swapped in: through the glasses, or in a cutscene by Numpad 9
+bool g_on = false;       // the bodies are swapped in: through the glasses, or by Numpad 9
 bool g_goggles = false;  // x-ray through the glasses, out of a multiplayer match
-bool g_scene = false;    // a cutscene's women in their x-ray bodies, with no glasses and no film
+bool g_look = false;     // with the glasses' skeletons and hidden guns
 uint32_t g_drawn = 0;  // the character being drawn
 std::vector<Applied> g_applied;
 bool g_swapped = false;  // since x-ray came on: once, as a level with nothing to swap would scan memory each frame
 bool g_loaded = false;
-save::Keep g_keep{g_swaps, g_models, g_meshes, g_pictures, g_gun_matrix, g_on, g_goggles, g_scene, g_applied, g_swapped, g_loaded};
+save::Keep g_keep{g_swaps, g_models, g_meshes, g_pictures, g_gun_matrix, g_on, g_goggles, g_look, g_applied, g_swapped, g_loaded};
 
 std::wstring Folder() {
     static const std::wstring folder = game::Resource("xray").wstring() + L"\\";
@@ -419,13 +426,24 @@ void Build(X86Context& ctx, Loaded& l, Use use) {
         uint8_t& flags = G<uint8_t>(mine + g * 12 + kGroupFlags);
         uint32_t cycle = G<uint16_t>(mine + g * 12 + 2);
         if ((flags & kCycles) && (cycle >= kTableSize || !R32(kTextures + cycle * 4))) flags &= uint8_t(~kCycles);
+        // a group with a picture of ours is skin: drawn solid and into the depth, whatever the console's group in its
+        // place did. The flags say which states a group sets (0x02 the blend, 0x20 the depth write), the byte at +8 to
+        // what (0xDD4C0). The woman in red at The Exchange (dominique_party.xray) kept her dress's additive, depthless
+        // sheen on her arms and torso, and was see-through with Numpad 9 on in the library cutscene
+        constexpr uint32_t kGroupStates = 8;
+        constexpr uint8_t kSetsBlend = 0x02, kSetsDepthWrite = 0x20, kBlendBits = 0x06, kDepthWrite = 0x20;
+        if (t >= 0) {
+            uint8_t& states = G<uint8_t>(mine + g * 12 + kGroupStates);
+            states = uint8_t((states & ~kBlendBits) | kDepthWrite);
+            flags |= kSetsBlend | kSetsDepthWrite;
+        }
     }
     b.record = r;
 }
 
 // the bodies the settings call for
 void BuildWanted(X86Context& ctx, Loaded& l) {
-    for (Use use : {kGuardBones, kBones, kHiddenGun, kFighter}) Build(ctx, l, use);
+    for (Use use : {kGuardBones, kBones, kHiddenGun, kFighter, kSniper, kMedic, kEngineer}) Build(ctx, l, use);
     if (game::Opt().pc_characters) {
         Build(ctx, l, kPcBody);
         Build(ctx, l, kPcXray);
@@ -456,7 +474,7 @@ void FreeBodies(X86Context& ctx) {
 void Apply() {
     if (!g_loaded) Load();
     if (g_swaps.empty()) return;
-    for (uint32_t va = mem::kContiguousBase; va < mem::kContiguousBase + mem::kPhysicalSize; va += mem::kPage) {
+    for (uint32_t va = mem::kContiguousBase; va < mem::kContiguousBase + mem::kRam; va += mem::kPage) {
         if (!mem::IsCommitted(va)) continue;
         const uint8_t* page = &G<uint8_t>(va);
         for (uint32_t o = 0; o + 4 <= mem::kPage; o += 4) {
@@ -464,7 +482,7 @@ void Apply() {
             std::memcpy(&magic, page + o, 4);
             if (magic != kRecordMagic) continue;
             uint32_t record = va + o;
-            if (record + kRecordTexture + 4 > mem::kContiguousBase + mem::kPhysicalSize) continue;
+            if (record + kRecordTexture + 4 > mem::kContiguousBase + mem::kRam) continue;
             char name[kNameSize + 1] = {};
             std::memcpy(name, &G<char>(record + kRecordName), kNameSize);
             for (size_t i = 0; i < g_swaps.size(); i++) {
@@ -559,31 +577,32 @@ X86_FUNC(sub_000B4EC0) {
         pc = !pc;
         for (Loaded& l : g_meshes) BuildWanted(ctx, l);
     }
-    constexpr uint32_t kMatch = 0x260018;  // not 0 in a multiplayer match: there everyone stays as they are
     g_goggles = mode == kXray && !R32(kMatch);
 }
 
-// Numpad 9 flips the look of x-ray through the glasses; in a cutscene it puts its women in their x-ray bodies, or
-// back, until the cutscene ends
+// The bodies swapped in or back: by the glasses, which have no say in a cutscene, or by Numpad 9. The key stays on from
+// level to level, so the textures are swapped again once a level's have loaded.
 void game::XrayFrame() {
     constexpr uint32_t kCutscene = 0x1F6678;  // not 0 while one runs
-    static uint32_t taken = 0;
-    uint32_t presses = Opt().xray_presses;
-    bool scene = R32(kCutscene) != 0;
-    if ((presses - taken) & 1) {
-        if (scene && HasFiles())
-            g_scene = !g_scene;
-        else if (!scene)
-            Opt().xray_look = !Opt().xray_look;
+    constexpr uint32_t kSettled = 30;         // frames with as many textures as before: the level has loaded
+    static uint32_t count = 0, settling = 0;
+    static bool swap = false;
+    bool match = R32(kMatch) != 0;
+    if (match)
+        Opt().swap_bodies = swap;  // a press there is taken back
+    else
+        swap = Opt().swap_bodies;
+    g_look = g_goggles && !R32(kCutscene);
+    g_on = g_look || (swap && !match);
+    if (uint32_t now = R32(kTextureCount); now != count) {
+        count = now;
+        settling = kSettled;
     }
-    taken = presses;
-    if (!scene) g_scene = false;
-    bool on = scene ? g_scene : g_goggles;
-    g_on = on;
-    if (on != g_swapped) {
-        g_swapped = on;
-        on ? Apply() : Restore();
-    }
+    bool loaded = settling && --settling == 0;
+    if (g_on == g_swapped && !(g_on && loaded)) return;
+    if (g_swapped) Restore();
+    g_swapped = g_on;
+    if (g_on) Apply();
 }
 
 namespace {
@@ -752,7 +771,7 @@ void ColdGlows() {
     uint32_t frame = R32(kGameFrame);
     if (frame == swept) return;
     swept = frame;
-    auto there = [](uint32_t at) { return at - 0x80000000u < 0x3FFF000u; };
+    auto there = [](uint32_t at) { return at - mem::kContiguousBase < mem::kRam - mem::kPage; };
     for (Warm& w : g_warm) {
         if (!w.glows || frame - w.frame < 2) continue;
         bool same = there(w.glows) && there(w.data) && R32(w.glows + kHolds) == w.data && R32(w.data) == w.object;
@@ -936,7 +955,6 @@ uint32_t game::AlphaReference(uint32_t asked) {
 gpu::VisionKind game::VisionOf(uint32_t view) {
     switch (G<uint16_t>(view + kVisionMode)) {
         case kXray:
-            if (!Opt().xray_look) return {};
             return Opt().better_goggles ? gpu::kXrayLens : gpu::kXrayFilm;  // the film, through the others' lens
         case kNight: return Opt().better_goggles ? gpu::kNightVision : gpu::VisionKind{};
         case kInfrared: return Opt().better_goggles ? gpu::kInfraredVision : gpu::VisionKind{};
@@ -972,6 +990,18 @@ uint32_t PulledMatrix(uint32_t matrix, uint32_t object, float pull) {
     return g_gun_matrix;
 }
 
+uint32_t g_hand_owner = 0;
+
+uint32_t FighterBody(const Loaded& mesh, uint32_t object) {
+    switch (game::PcFighterLook(object)) {
+        case game::FighterLook::Pc: return mesh.built[kFighter].record;
+        case game::FighterLook::Sniper: return mesh.built[kSniper].record;
+        case game::FighterLook::Medic: return mesh.built[kMedic].record;
+        case game::FighterLook::Engineer: return mesh.built[kEngineer].record;
+        default: return 0;
+    }
+}
+
 const Loaded* Find(uint32_t mesh) {
     for (const Loaded& l : g_meshes)
         if (l.mesh == mesh && R32(kMeshes + mesh * 4) == l.original) return &l;
@@ -989,12 +1019,18 @@ uint32_t Undressed(const Loaded& l, bool pc) {
 
 }  // namespace
 
+uint32_t game::SetFirstPersonFighter(uint32_t object) {
+    uint32_t previous = g_hand_owner;
+    g_hand_owner = object;
+    return previous;
+}
+
 void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint32_t matrix) {
     constexpr float kStainPull = 0.05f;  // the two bodies' skins are about this far apart
     bool other = HasMissionBody(R32(mesh + 4));  // than the console's mesh, drawn over it
     if (const Loaded* l = Find(R32(mesh + 4))) {
         bool pc = Opt().pc_characters;
-        bool fighter = l->built[kFighter].record && IsPcFighter(object);
+        bool fighter = FighterBody(*l, object) != 0;
         if (!fighter && g_on && Undressed(*l, pc)) return;
         other = other || fighter || (pc && l->built[kPcBody].record);
     }
@@ -1017,6 +1053,7 @@ X86_FUNC(sub_000DDE50) {
         kernel::Return(ctx, ctx.eax, 0);
         return;
     }
+    const game::Gloves gloves(ctx, mesh);
     const Loaded* l = g_as_loaded ? nullptr : Find(mesh);
     game::MatchGroundGun(mesh);
     if (uint32_t drive = game::DataDrive(ctx, mesh)) {
@@ -1045,11 +1082,44 @@ X86_FUNC(sub_000DDE50) {
         W32(kMeshes + mesh * 4, own);
         return;
     }
+    if (game::HoldCovertBolt(mesh, item, R32(ctx.esp + 8))) {  // drawn after the rifle, as RetroWars's
+        kernel::Return(ctx, ctx.eax, 0);
+        return;
+    }
     if (uint32_t rifle = game::CovertRifle(ctx, mesh)) {
         uint32_t own = R32(kMeshes + mesh * 4);
+        uint32_t esp = ctx.esp, back = R32(esp), matrix = R32(esp + 8);
         W32(kMeshes + mesh * 4, rifle);
         __imp__sub_000DDE50(ctx, base);
+        if (uint32_t scope = game::CovertScope(ctx)) {  // RetroWars's in place of its own, with the same matrix
+            uint32_t eax = ctx.eax;
+            ctx.esp = esp;
+            W32(esp, back);
+            W32(esp + 4, item);
+            W32(esp + 8, matrix);
+            W32(kMeshes + mesh * 4, scope);
+            __imp__sub_000DDE50(ctx, base);
+            ctx.eax = eax;
+        }
         W32(kMeshes + mesh * 4, own);
+        const std::vector<game::CovertPart> parts = game::CovertBolt(ctx, matrix);
+        if (!parts.empty()) {
+            const uint32_t eax = ctx.eax;
+            const bones::M before = bones::Load(matrix);
+            for (const game::CovertPart& part : parts) {
+                const uint32_t its = R32(kMeshes + part.mesh * 4);
+                bones::Store(matrix, part.at);
+                ctx.esp = esp;
+                W32(esp, back);
+                W32(esp + 4, part.item);
+                W32(esp + 8, matrix);
+                W32(kMeshes + part.mesh * 4, part.record);
+                __imp__sub_000DDE50(ctx, base);
+                W32(kMeshes + part.mesh * 4, its);
+            }
+            bones::Store(matrix, before);
+            ctx.eax = eax;
+        }
         return;
     }
     if (uint32_t glock = game::GlockPart(ctx, mesh)) {
@@ -1087,8 +1157,10 @@ X86_FUNC(sub_000DDE50) {
         __imp__sub_000DDE50(ctx, base);
         W32(kMeshes + mesh * 4, l->original);
     };
-    if (l->built[kFighter].record && game::IsPcFighter(g_drawn)) {
-        draw(l->built[kFighter].record, matrix);
+    const char* name = &G<char>(l->original + 0x2C);
+    bool hands = std::string_view(name, 11) == "Bond_hands_";
+    if (uint32_t body = FighterBody(*l, hands ? g_hand_owner : g_drawn)) {
+        draw(body, matrix);
         return;
     }
     bool pc = game::Opt().pc_characters;
@@ -1105,10 +1177,9 @@ X86_FUNC(sub_000DDE50) {
     bool armed = !character || G<int8_t>(character + kWeaponInHand) > kUnarmed;
     uint32_t gun = armed ? 0 : l->built[kHiddenGun].record;
     uint32_t bones = l->built[kGuardBones].record ? l->built[kGuardBones].record : l->built[kBones].record;
-    bool look = !g_scene && game::Opt().xray_look;
-    if (!look || !bones) {
+    if (!g_look || !bones) {
         draw(body, matrix);
-        if (gun && look) draw(gun, PulledMatrix(matrix, g_drawn, kGunPull));
+        if (gun && g_look) draw(gun, PulledMatrix(matrix, g_drawn, kGunPull));
         return;
     }
     uint32_t colour[4], blend = R32(kBlendSet), reference = R32(kAlphaRefSet);

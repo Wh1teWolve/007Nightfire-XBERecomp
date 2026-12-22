@@ -22,7 +22,7 @@ struct Page {
     std::string map_title, loadouts_title;
     float left = 54, right = 567;  // of the parts
     // the set's weapons, a card each; the first is the one everyone starts with
-    float cards_top = 0, cards_high = 40;
+    float cards_top = 0, cards_high = 40, card_wide = 82, card_gap = 4;
     std::vector<wheel::Item> cards;
     std::string start_text;
     bool start_locked = false;  // the first is a loadout's (Loadouts on): dimmer, a small lock, not chosen here

@@ -51,7 +51,7 @@ constexpr uint32_t kMostSeen = 4096;
 constexpr size_t kMostPacket = 1400;
 // what others send may be anything: no more of it is kept or passed on than a match can need
 constexpr uint8_t kFirstComputer = match_slots::kPeople, kLocals = match_slots::kAll;  // a copy's places: its people's, then the host's computer players'
-constexpr uint8_t kCharacters = 0x1D + 2, kLastNumber = 250;  // the game's, then Q and Zoe (game/pc_fighters.cpp)
+constexpr uint8_t kCharacters = 0x1D + 2 + 3, kLastNumber = 250;  // the game's, Q and Zoe, then RetroWars's (game/pc_fighters.cpp)
 constexpr float kFar = 5000;  // metres
 constexpr size_t kMostArrived = 2048, kMostWaiting = 4096, kMostTracks = 64, kMostGames = 32;
 constexpr double kPacketsEachSecond = 600, kEventsEachSecond = 300;
@@ -147,12 +147,15 @@ struct Peer {
     int64_t heard = 0;
     std::vector<Player> players;
     int trip = -1;  // ms there and back, as the guest last measured it, -1 not yet
+    uint32_t content = 0;  // its extra content, 0 until it tells
 };
 struct Unacknowledged {
     Event event;
     sockaddr_in to;
     int64_t next, until;
 };
+
+std::atomic<uint32_t> g_content = 0;  // this copy's extra content
 
 // all of a session, under g_lock
 struct Session {
@@ -619,6 +622,8 @@ void HostTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from)
         for (const Player& p : players)  // it has taken the team it was put on
             if (auto move = s.moves.find(Key(p)); move != s.moves.end() && move->second == p.team) s.moves.erase(move);
         peer.players = std::move(players);
+        uint32_t content = in.Take<uint32_t>();  // none from a copy from before
+        peer.content = in.Good() ? content : 0;
     } else if (h.type == Type::Bodies) {
         for (Entry e : in.TakeAll<Entry>(h.count)) {
             e.peer = h.peer;
@@ -860,6 +865,7 @@ void GuestTells(Session& s, Every& bodies, Every& lists, Every& pings) {
     s.tell_now = false;
     Packet packet(Type::Players, Now(), s.mine.size());
     for (const Player& p : s.mine) packet.Add(p);
+    packet.Add(g_content.load());  // after them, which copies from before take no notice of
     packet.SendTo(s.socket, s.host);
 }
 
@@ -1093,6 +1099,13 @@ std::vector<Game> lan::Games() {
         games.push_back(std::move(game));
     }
     return games;
+}
+
+void lan::SetContent(uint32_t content) { g_content = content; }
+
+bool lan::GuestsHave(uint32_t content) {
+    std::lock_guard lock(g_lock);
+    return std::ranges::all_of(g_session.peers, [&](const auto& p) { return (p.second.content & content) == content; });
 }
 
 void lan::SetPlayers(const std::vector<Player>& players) {

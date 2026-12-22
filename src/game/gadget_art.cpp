@@ -256,7 +256,7 @@ Image DecryptorFront(const Moment& m) {
 Image Decryptor(const Moment& m) {
     Screen s(kSide, kSide);
     Glass(s);
-    TopBar(s, m, true);
+    TopBar(s, m, false);
     const bool lock = m.code[0] != 0;  // at work on one: its own digits, as they are found
     const int digits = lock ? 4 : 6;
     const float wide = lock ? 50.0f : 34.0f, apart = lock ? 58.7f : 38.4f;
@@ -303,47 +303,41 @@ Image Decryptor(const Moment& m) {
 }
 
 Image DecryptorLid(const Moment& m) {
-    constexpr float kIris = 1.7f, kOpening = 0.7f;  // seconds it stays closed, then how long it opens
-    constexpr float kCorner = 200;                  // past the glass
-    bool used = m.use >= 0 || m.done >= 0;
-    float open = Ease((m.on - kIris) / kOpening);
-    if (used) open = std::max(open, m.use >= 0 ? Ease(m.use / 0.4f) : 1.0f);
+    // it starts: lines of code are typed one after the other and push the ones before them up, then the menu
+    constexpr float kFirst = 0.25f, kStarts = 2.3f, kFades = 0.25f;  // seconds since it was taken out
+    constexpr float kLine = 17, kTop = 16, kHeight = 9.5f, kLeft = 14;
+    constexpr int kShown = 13;  // lines that fit
+    constexpr float kEach = 0.082f;
+    static constexpr const char* kCode[] = {
+        "BOOT 0X7C00", "ROM CRC 9F3A41C2 OK", "RAM 512K OK", "LOAD KERNEL.SYS", "MAP 0XA000-0XBFFF", "IRQ 5 / DMA 3",
+        "INIT RF.RX 433.92", "SYNC PLL ... LOCK", "MOUNT /KEYS", "KEYS 4096 READ", "SEED 7E11 D04B 92AC", "LOOP 256",
+        "  R[I] = S[I] * 0X1F", "  R[I] = R[I] - K[I]", "NEXT", "AES.SBOX 256 OK", "TBL 00-3F OK", "TBL 40-7F OK",
+        "TBL 80-FF OK", "SELFTEST 14/14", "EXEC MENU.BIN"};
+    constexpr int kLines = int(std::size(kCode));
+    const bool used = m.use >= 0 || m.done >= 0;
     Moment inside = m;
-    inside.on = used ? 10.0f : m.on - kIris + 0.4f;  // the glass is lit already
-    if (open >= 1) return Decryptor(inside);
+    inside.on = used ? 10.0f : m.on - kStarts + 0.3f;  // the glass is lit already
+    if (used || m.on >= kStarts) return Decryptor(inside);
     Screen s(kSide, kSide);
     Glass(s);
-    constexpr float kMiddle = 128;
-    constexpr int kBlades = 9;
-    float t = float(std::fmod(m.time, 3600.0)), in = Ease((m.on - 0.25f) / 0.7f), turn = t * 0.25f + (1 - in) * 2;
-    float hole = 30 + 34 * in + 3 * std::sin(t * 1.4f);
-    hole += (kCorner - hole) * open;
-    for (int i = 0; i < kBlades; i++) {
-        float a = float(i) * kTurn / kBlades + turn;
-        std::vector<Segment> edge;
-        Pt last{kMiddle + std::cos(a) * hole, kMiddle + std::sin(a) * hole};
-        for (int k = 1; k <= 10; k++) {
-            float out = hole + (190 - hole) * float(k) / 10, b = a + 1.15f * std::sqrt(float(k) / 10);
-            Pt next{kMiddle + std::cos(b) * out, kMiddle + std::sin(b) * out};
-            edge.push_back({last, next});
-            last = next;
-        }
-        Lines(s, edge, 1.0f, kGold * 0.6f);
+    const float typed = std::max(0.0f, (m.on - kFirst) / kEach);  // lines, the last in part
+    const int whole = std::min(int(typed), kLines);
+    const float out = 1 - Clamp((m.on - (kStarts - kFades)) / kFades);
+    const float up = std::max(0.0f, std::min(typed, float(kLines)) - float(kShown));
+    for (int i = 0; i <= std::min(whole, kLines - 1); i++) {
+        const float y = kTop + kLine * (float(i) - up) + kLine / 2;
+        if (y < kTop || float(i) > typed) continue;
+        std::string line = kCode[i];
+        const bool now = i == whole;
+        if (now) line.resize(size_t(float(line.size()) * (typed - float(i))));
+        const float wide = gpu::strokes::TextWidth(line.c_str(), kHeight);
+        const float bright = (now ? 1.0f : 0.72f) * Clamp((y - kTop) / kLine) * out;
+        if (!line.empty()) Text(s, line.c_str(), kLeft + wide / 2, y, kHeight, 1.0f, (now ? kPale : kGold) * bright);
+        if (now || (whole == kLines && i == kLines - 1))  // the cursor
+            Box(s, {kLeft + wide + 4, y - 5, kLeft + wide + 10, y + 5}, 1, kPale * (0.9f * out));
     }
-    Arc(s, kMiddle, kMiddle, hole, 0, kTurn, 1.8f, kPale * 0.95f);
-    Arc(s, kMiddle, kMiddle, hole + 9, -t * 0.8f, kPi / 2, 2.2f, kGold);
-    Arc(s, kMiddle, kMiddle, hole + 9, kPi - t * 0.8f, kPi / 2, 2.2f, kGold);
-    Text(s, "MI6", kMiddle, kMiddle, 24, 2.2f, kPale * (in * (1 - open)));
-    Image iris = Finish(s, m);
-    if (open <= 0) return iris;
-    Image code = Decryptor(inside);
-    for (uint32_t y = 0; y < iris.height; y++) {
-        for (uint32_t x = 0; x < iris.width; x++) {
-            float far = std::hypot(float(x) + 0.5f - kMiddle, float(y) + 0.5f - kMiddle);
-            if (far < hole - 2) iris.px[size_t(y) * iris.width + x] = code.px[size_t(y) * iris.width + x];
-        }
-    }
-    return iris;
+    if (whole == 0) Box(s, {kLeft, kTop + 3, kLeft + 6, kTop + 13}, 1, kPale * (std::fmod(m.on, 0.2f) < 0.1f ? 0.9f : 0.2f));
+    return Finish(s, m);
 }
 
 }  // namespace game::gadget_art

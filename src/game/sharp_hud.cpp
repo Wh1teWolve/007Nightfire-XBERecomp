@@ -4,6 +4,7 @@
 // slopes are smooth over a single pixel. The shapes and their sizes are the game's. Where the crosshair becomes an icon
 // (a door, a friend, the camera) that icon's picture is enlarged with its edges kept.
 #include "game/sharp_hud.h"
+#include "game/radar_arrows.h"
 
 #include <algorithm>
 #include <array>
@@ -258,7 +259,30 @@ Picture DrawRadar(uint32_t side, bool arcs) {
     return p;
 }
 
-// someone on the modern radar: a dot, and to its right the dark behind it, which shows around it
+// how much of the pixel at x, y (its middle at +0.5) a chevron pointing up covers, its middle at 0, 0, in a dot of
+// radius r: by samples, as its sides are slanted
+float ChevronCover(float x, float y, float r) {
+    constexpr int kSamples = 8;
+    // its outline, as designed: two arms meeting at the top
+    const float points[][2] = {{-0.66f, 0.32f}, {0, -0.45f}, {0.66f, 0.32f}, {0.40f, 0.5f}, {0, 0.05f}, {-0.40f, 0.5f}};
+    constexpr int kPoints = int(std::size(points));
+    int in = 0;
+    for (int i = 0; i < kSamples; i++) {
+        for (int j = 0; j < kSamples; j++) {
+            float px = x + (float(i) + 0.5f) / kSamples, py = y + (float(j) + 0.5f) / kSamples;
+            bool inside = false;
+            for (int k = 0, l = kPoints - 1; k < kPoints; l = k++) {
+                float x1 = points[k][0] * r, y1 = points[k][1] * r, x2 = points[l][0] * r, y2 = points[l][1] * r;
+                if ((y1 > py) != (y2 > py) && px < (x2 - x1) * (py - y1) / (y2 - y1) + x1) inside = !inside;
+            }
+            in += inside;
+        }
+    }
+    return float(in) / (kSamples * kSamples);
+}
+
+// someone on the modern radar: a dot, and to its right the dark behind it, which shows around it; below them the
+// chevrons for one above and one below (radar_arrows.h)
 Picture DrawRadarDot(uint32_t side) {
     Picture p = Blank(side * 2);
     float middle = float(side) / 2, edge = std::max(1.0f, float(side) / 8), dot = middle - edge;
@@ -267,6 +291,10 @@ Picture DrawRadarDot(uint32_t side) {
             float r = std::hypot(float(x) + 0.5f - middle, float(y) + 0.5f - middle);
             p.alpha[size_t(y) * p.width + x] = Byte(In(dot - r));
             p.alpha[size_t(y) * p.width + side + x] = Byte(std::max(0.6f * In(middle - r), In(dot - r)));
+            float up = ChevronCover(float(x) - middle, float(y) - middle, dot);
+            float down = ChevronCover(float(x) - middle, middle - float(y) - 1, dot);
+            p.alpha[size_t(side + y) * p.width + x] = Byte(up);
+            p.alpha[size_t(side + y) * p.width + side + x] = Byte(down);
         }
     }
     return p;
@@ -918,10 +946,10 @@ bool DrawCrosshairSprite(X86Context& ctx, game::SharpSprite& s) {
             return stroke ? WithStroke(cross, w, h, shape.Square()) : cross;
         });
     } else if (ForbiddenPart(part)) {
-        // in The Exchange the party's guests are only that: the crosshair goes away on them
-        constexpr uint32_t kLevel = 0x1F658C, kMultiplayer = 0x260018, kExchange = 0x07000005, kExchangeEnd = 0x07000008;
+        // no sign on Double Cross's civilians nor The Exchange's guests: the crosshair goes away on them
+        constexpr uint32_t kLevel = 0x1F658C, kMultiplayer = 0x260018, kDoubleCross = 0x07000001, kExchangeEnd = 0x07000008;
         uint32_t level = R32(kLevel);
-        if (!R32(kMultiplayer) && level >= kExchange && level <= kExchangeEnd) return true;
+        if (!R32(kMultiplayer) && level >= kDoubleCross && level <= kExchangeEnd) return true;
         w = std::max(1u, uint32_t(std::lround(float(part.w) * scale)));
         h = std::max(1u, uint32_t(std::lround(float(part.h) * scale)));
         made = Find({9, steps, part.x, part.y, stroke}, [&] {
@@ -1079,7 +1107,44 @@ bool DrawRadarDotSprite(X86Context& ctx, const game::SharpSprite& s) {
     Queue(ctx, p, screen, float(made->side), s.item, kEdge);
     p.from = 0;
     Queue(ctx, p, screen, float(made->side), s.item, s.colour);
+    if (int height = game::RadarArrow(s.item)) {
+        p.from = height > 0 ? 0 : q;
+        p.from_y = q;
+        Queue(ctx, p, screen, float(made->side), s.item, kEdge);
+    }
     return true;
+}
+
+// the game's own pip on its red radar, drawn as it is, then the chevron of one above or below over it (AfterSharp):
+// the dot's, made as large as fills the pip
+game::SharpSprite g_square;
+bool g_square_waits = false;
+
+bool DrawRadarSquare(const game::SharpSprite& s) {
+    g_square = s;
+    g_square_waits = true;
+    return false;
+}
+
+void DrawSquareChevron(X86Context& ctx, const game::SharpSprite& s) {
+    constexpr float kChevron = 1.4f;  // the dot's side for one that fills the pip
+    constexpr uint32_t kEdge = 0xFF080706;
+    int height = game::RadarArrow(s.item);
+    Screen screen = TheScreen();
+    float down = screen.h / kFrameHeight;
+    uint32_t side = uint32_t(std::lround(s.h * kChevron * down));
+    Made* made = height && side >= 6 ? Find({6, int(side), 0, 0, false}, [&] { return DrawRadarDot(side); }) : nullptr;
+    if (!made) return;
+    // the pip was added to the radar; the chevron lies over it
+    uint32_t blend = R32(kBlendNow);
+    kernel::CallGuest(ctx, kBlend, {0});
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    float q = float(side);
+    float middle_x = (s.x + s.w / 2) * screen.w / kFrameWidth, middle_y = (s.y + s.h / 2) * down;
+    Pixels p{std::round(middle_x - q / 2), std::round(middle_y - q / 2), q, q, false, false, height > 0 ? 0 : q, q};
+    Queue(ctx, p, screen, float(made->side), s.item, kEdge);
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {blend});
 }
 
 bool DrawModernBar(X86Context& ctx, const game::SharpSprite& s) {
@@ -1218,6 +1283,7 @@ bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
         case Sharp::Radar: return DrawRadarSprite(ctx, sprite);
         case Sharp::RadarTinted: return DrawRadarTinted(ctx, sprite);
         case Sharp::RadarDot: return DrawRadarDotSprite(ctx, sprite);
+        case Sharp::RadarSquare: return DrawRadarSquare(sprite);
         case Sharp::ModernBar: return DrawModernBar(ctx, sprite);
         case Sharp::Flight: return DrawFlightView(ctx, sprite);
         case Sharp::FlightTarget: return DrawFlightTarget(ctx, sprite);
@@ -1240,6 +1306,13 @@ bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
 game::Screen game::HudScreen() { return TheScreen(); }
 
 void game::EndSharp() { kernel::W32(kTextureSet, kNone); }
+
+void game::AfterSharp(X86Context& ctx) {
+    if (!g_square_waits) return;
+    g_square_waits = false;
+    DrawSquareChevron(ctx, g_square);
+    EndSharp();
+}
 
 void game::PrepareScope() {
     // A level's start (a restart too) lets the last one's go, as its guns may not be this one's. A quick save that holds

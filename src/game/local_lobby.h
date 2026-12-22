@@ -23,5 +23,6 @@ std::optional<scoreboard::Board> LocalLobbyBoard(X86Context& ctx);  // while tha
 bool LocalLobbyHolds(uint32_t port, uint32_t action);
 // the port to read for one the menu asks: the page reads any controller's (0xFFFF), which there is player 1's alone
 uint32_t LocalLobbyPort(uint32_t port);
+bool LocalLobbyOffers();  // the row player 1 is on has choices for X to open, for the page's line of keys
 
 }  // namespace game

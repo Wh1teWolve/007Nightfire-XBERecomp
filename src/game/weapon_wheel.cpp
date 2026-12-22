@@ -155,7 +155,7 @@ void Add(X86Context& ctx, uint32_t controller, int in_hand, int first, int last,
         item.name = Text(ctx, R32(Record(r) + kRecordName));
         if (item.name.empty()) item.name = Text(ctx, R32(Record(base) + kRecordName));
         item.silenced = R32(Record(r) + kRecordMode) == kSilenced;
-        item.pc_gun = game::PcGunAt(uint32_t(base));
+        item.pc_gun = game::GunPictureAt(uint32_t(base));
         item.knife = base == int(game::kKnifeRecord) && game::KnifeInPlay();
         item.scoped = base == kScopedSg5 && item.pc_gun < 0;
         if (item.silenced) item.name += " Silenced";

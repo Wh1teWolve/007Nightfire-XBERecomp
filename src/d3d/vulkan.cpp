@@ -747,6 +747,7 @@ private:
         Image* out;
         Onto onto = Onto::Replace;
         Target* depth = nullptr;
+        Image* flat = nullptr;  // read in place of depth
         Image* src = nullptr;
         VkImageView scene = VK_NULL_HANDLE;
         float step_x = 0;
@@ -1002,6 +1003,7 @@ private:
     uint32_t casts_ = 0;       // and between its marks of what casts contact shadows or moves (occlusion.h)
     Image bloom_[kBloomLevels];
     Image ao_[2];              // occlusion, then blurred across
+    Image flat_;               // the multisampled depth, flattened
     Image beneath_;            // the scene and its depth before the view's first water
     bool beneath_kept_ = false;
     surfaces::Seen seen_surfaces_;
@@ -1155,6 +1157,7 @@ VulkanBackend::~VulkanBackend() {
         for (Image& i : out_) DestroyImage(i);
         for (Image& i : ao_) DestroyImage(i);
         DestroyImage(beneath_);
+        DestroyImage(flat_);
         for (Image& i : taa_.img) DestroyImage(i);
         DestroyImage(fsr_in_);
         DestroyImage(upscaled_);
@@ -2889,7 +2892,7 @@ VkShaderModule VulkanBackend::EnsurePointShader(bool sprite) {
 // false when the ring has no room left for them
 bool VulkanBackend::UploadConstants(const State& s, const DrawShaders& sh, const PsoKey& k,
                                     const DrawTextures& stages, GuestExtent size, DrawConstants& c, Bindings& b) {
-    FillSurfaceConstants(s, size, c);
+    FillSurfaceConstants(s, stages, size, c);
     // points: host pixels per console pixel, also keeps them off the far edge pull out of screen passes
     if (k.topo == uint32_t(Topology::Points)) c.surf[3] = TargetScale();
     if (sh.sky) c.surf[3] = sky::Seconds();
@@ -3177,7 +3180,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if ((sh.metal || sh.glass || sh.lens) && !BindRoom(s, stages)) return;
     sh.sky = bound_rt_ ? sky::Part(s, a, stages.surface) : 0;
     sh.lights = bound_rt_ ? lights::Lit(s, a, bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_) : 0;
-    if (sh.metal || sh.lens || sh.sky || sh.lights) {
+    if (sh.metal || sh.lens || sh.sky || sh.lights || sh.paint == paint::kWallLight) {
         sh.vkey = VertexKey(s, a, sh);
         EnsureVertexShader(s, a, sh);
     }
@@ -3417,7 +3420,7 @@ VkImageView VulkanBackend::StencilView(Image& img) {
 
 // false when its shaders can't be made; what it reads is made readable before its target opens
 bool VulkanBackend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
-    const char* hlsl = AoHlsl(pass.depth && f.depth_samples > 1).c_str();
+    const char* hlsl = (pass.flat ? FlatAoHlsl() : AoHlsl(pass.depth && f.depth_samples > 1)).c_str();
     PassKey k{hlsl, pass.vs, pass.entry, pass.out->format, pass.out->samples};
     k.over = pass.onto == Onto::Over;
     k.onto = k.over ? Onto::Replace : pass.onto;
@@ -3429,6 +3432,10 @@ bool VulkanBackend::DrawAoPass(const AoFrame& f, const AoPass& pass) {
         views[2] = StencilView(pass.depth->img);
         if (!views[2]) return false;
         Transition(pass.depth->img, kReadOnly);
+    }
+    if (pass.flat) {
+        Transition(*pass.flat, kReadOnly);
+        views[0] = pass.flat->view;
     }
     if (pass.src) {
         Transition(*pass.src, kReadOnly);
@@ -3499,7 +3506,10 @@ void VulkanBackend::DrawParticles(Target& rt, Target& ds, const AoFrame& f) {
 void VulkanBackend::DrawSurfaces(Target& rt, Target& ds, const AoFrame& f) {
     VkImageView scene = Feedback(rt);
     if (!scene) return;
-    AoPass surfaces{.entry = SurfaceEntry(f.kind), .out = &rt.img, .depth = &ds,
+    bool fits = flat_.image && flat_.w == rt.w && flat_.h == rt.h;
+    bool flat = f.depth_samples > 1 && (fits || CreatePassImage(flat_, kFlatFormat, rt.w, rt.h)) &&
+                DrawAoPass(f, {.entry = "flattened", .out = &flat_, .depth = &ds});
+    AoPass surfaces{.entry = SurfaceEntry(f.kind), .out = &rt.img, .depth = flat ? nullptr : &ds, .flat = flat ? &flat_ : nullptr,
                     .src = beneath_kept_ ? &beneath_ : nullptr, .scene = scene};
     DrawAoPass(f, surfaces);
     beneath_kept_ = false;

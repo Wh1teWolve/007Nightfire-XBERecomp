@@ -64,6 +64,7 @@ constexpr uint32_t kPenAtlas = game::terminal_art::kPenAtlas;
 constexpr uint32_t kSubPen = 0x07000025;
 constexpr int kPenBlue = 14, kPenRed = 15;  // below
 constexpr uint32_t kEquinox = 0x0700001B;
+constexpr uint32_t kChainReaction = 0x0700000C, kChainReactionEnd = 0x07000010;
 constexpr uint32_t kDoubleCross = 0x07000001, kDoubleCrossEnd = 0x07000004;  // its four parts
 constexpr Kind kKinds[] = {
     {"ICE_compdesktop", game::terminal_art::Desktop, kSide, kSide, 33},
@@ -94,6 +95,13 @@ constexpr Kind kKinds[] = {
     {"GLASS_crop", game::terminal_art::Tuner, 128, 128, 100, kDoubleCross, kDoubleCrossEnd},
     {"GENERIC_video", game::terminal_art::Recorder, 256, 128, 100, kDoubleCross, kDoubleCrossEnd},
     {"GENERIC_turqscreen", game::terminal_art::Remote, 256, 256, 100, kDoubleCross, kDoubleCrossEnd},
+    // Phoenix's building: its plan on the monitors, the table and the kiosks, one name in its offices, another above
+    {"GLASS_LightBoxtop", game::terminal_art::FloorPlan, kSide, kSide, 66},
+    {"ICE_lightboxtop", game::terminal_art::FloorPlan, kSide, kSide, 66},
+    {"GLASS_greenscreen", game::terminal_art::GreenPanel, 128, 128, 200},
+    // Chain Reaction: the power units, in the yard and in the warehouse, and the laptop
+    {"GENERIC_batpanel01b", game::terminal_art::PowerPanel, 512, 256, 66},
+    {"GLASS_laptop", game::terminal_art::SitePlan, kSide, kSide, 66, kChainReaction, kChainReactionEnd},
 };
 constexpr size_t kScreens = std::size(kKinds);
 constexpr size_t kDesktop = 0, kKeypad = 6, kSign = 7;  // above

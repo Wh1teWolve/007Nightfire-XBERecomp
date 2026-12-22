@@ -18,6 +18,7 @@ bool HasMissionBody(uint32_t mesh);  // one is drawn for it, made already
 // round a character's draw (0x16C20, fov.cpp): the figure drawn, so a player's first-person arms can go with the
 // character they play; 0 after it
 void DrawingFigure(uint32_t object);
+int FirstPersonCharacter();  // whose first-person figure is drawn now, by the character's number: -1 for none
 
 void ForgetMissionBuffers();                // every buffer and texture let go by the game (0xE7370)
 void FreeMissionBodies(X86Context& ctx);     // the mesh and texture tables emptied for a level (0xE02E0)

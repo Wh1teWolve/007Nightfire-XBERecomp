@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <random>
 
 #include "common/guest_call.h"
 #include "common/match_slots.h"
@@ -137,6 +138,16 @@ constexpr float kLungeCone = 0.94f;   // the cosine of the most off the aim, 20 
 constexpr float kLungeSpeed = 15.0f;  // metres a second as it starts, a jolt that slows to
 constexpr float kLungeSlowest = 0.5f; // this part of it by its end
 constexpr float kLungeTime = 0.55f;   // seconds at most
+// A computer player with the knife is no machine: it takes a moment to see its chance, lunges from nearer than a player
+// may and only the way it faces, slower and at where the one it wants was as it set off, so a step aside dodges it, and
+// catches its breath after.
+constexpr float kBotNotices = 4.5f;      // metres: its moment starts with someone this near
+constexpr float kBotReach = 3.2f;        // and it lunges from this far
+constexpr float kBotFaces = 0.7f;        // the cosine of the most it turns away from where it faces, 45 degrees
+constexpr float kBotSpeed = 11.0f;
+constexpr float kBotMoment[] = {0.35f, 0.75f};  // seconds, at least and at most
+constexpr float kBotBreath[] = {0.5f, 1.0f};
+constexpr float kBotForgets = 0.5f;      // seconds with nobody near before the moment starts over
 constexpr float kElbowRoom = 0.7f;    // how near another may be to the step before it stops the lunge
 constexpr float kLungeRise = 1.0f;    // the most the one struck is above or below
 constexpr float kLedge = 1.6f;        // how far below the middle a floor is, at most
@@ -150,6 +161,7 @@ struct Lunge {
     float left = 0;
     std::array<uint32_t, 7> args{};  // the strike's round, as it was asked for
     V from{};                        // a computer player's: where its round started, from its middle
+    V goal{};                        // and where its target's middle was then
 };
 std::array<Lunge, 16> g_lunges{};  // the players' and the computer players'
 bool g_lunge_strike = false;       // the round a lunge ends in is being made
@@ -159,6 +171,8 @@ bool g_lunge_strike = false;       // the round a lunge ends in is being made
 struct Rested {
     uint32_t object = 0;
     float ready = 0, struck = -1;  // on game::KnifeClock
+    uint32_t wants = 0;            // a computer player's: who it has seen near, when it may lunge at them, and when they
+    float moment = 0, seen = -1;   // were last near
 };
 std::array<Rested, 16> g_rested{};
 
@@ -169,7 +183,7 @@ Rested* RestOf(uint32_t object, bool make) {
         if (!free && (!r.object || r.ready < game::KnifeClock() - 60)) free = &r;
     }
     if (!make || !free) return nullptr;
-    return &(*free = {object, 0, -1});
+    return &(*free = {.object = object});
 }
 
 bool Ready(uint32_t object) {
@@ -182,6 +196,29 @@ void Rest(uint32_t object, float seconds, bool struck) {
         r->ready = game::KnifeClock() + seconds;
         if (struck) r->struck = game::KnifeClock();
     }
+}
+
+float Between(const float (&range)[2]) {
+    static std::minstd_rand random{std::random_device{}()};
+    return std::uniform_real_distribution<float>(range[0], range[1])(random);
+}
+
+// a computer player has had its moment with this one near; it starts with the first call
+bool HadMoment(uint32_t object, uint32_t target) {
+    Rested* r = RestOf(object, true);
+    if (!r) return false;
+    const float now = game::KnifeClock();
+    if (r->wants != target || r->seen < 0 || now - r->seen > kBotForgets) r->wants = target, r->moment = now + Between(kBotMoment);
+    r->seen = now;
+    return now >= r->moment;
+}
+
+// the way a character's body faces, level
+V Facing(uint32_t object) {
+    constexpr uint32_t kAhead = 0x70 + 0x20;
+    V way = G<V>(object + kAhead);
+    way.y = 0;
+    return Unit(way);
 }
 
 Lunge* LungeOf(uint32_t object) {
@@ -250,15 +287,16 @@ void Strike(X86Context& ctx, uint32_t object, Lunge& l) {
     const Lunge was = l;
     std::array<uint32_t, 7> args = l.args;
     l = {};
-    Rest(object, game::kKnifeCutTime + game::kKnifeResting, false);
+    Rest(object, game::kKnifeCutTime + game::kKnifeResting + (IsPlayer(object) ? 0 : Between(kBotBreath)), false);
     float from[3], way[3];
     if (game::KnifeAim(object, from, way)) {
         G<V>(start) = {from[0], from[1], from[2]};
         G<V>(heading) = {way[0], way[1], way[2]};
-    } else {  // a computer player's, from where its round would have started, at the one it lunged at
+    } else {  // a computer player's, from where its round would have started, at the one it lunged at if still ahead
         const V at = G<V>(object + kPosition) + was.from;
+        const V set = Unit(was.goal - at), there = Unit(Middle(was.target) - at);
         G<V>(start) = at;
-        G<V>(heading) = Unit(Middle(was.target) - at);
+        G<V>(heading) = Dot(set, there) > kBotFaces || Length(was.goal - at) < kElbowRoom ? there : set;
         if (!Finite(G<V>(heading))) return;
     }
     args[4] = start;
@@ -310,19 +348,14 @@ bool game::AimMelee(X86Context& ctx) {
     const float reach = G<float>(record + kRecordRange) + kBodyRadius;
     float knife_from[3], knife_way[3];
     if (knife && !g_lunge_strike && !Ready(shooter)) return true;  // resting: no round
-    if (knife && !IsPlayer(shooter) && !game::LanPuppet(shooter)) {  // a computer player lunges as a player does
+    if (knife && !IsPlayer(shooter) && !game::LanPuppet(shooter)) {  // a computer player: KnifeBot's lunges, or one in reach
+        if (g_lunge_strike) return false;
         const V from = G<V>(origin), way = Unit(G<V>(direction));
-        if (g_lunge_strike || LungeOf(shooter) || !Finite(from) || !Finite(way)) return false;
-        const Aimed a = Nearest(ctx, shooter, from, way, kLungeReach + kBodyRadius, kLungeCone);
-        if (!a.object || a.far <= reach || !MayLunge(ctx, shooter, a.object)) return false;
-        Lunge* l = NewLunge(shooter);
-        if (!l) return false;
-        l->target = a.object;
-        l->left = kLungeTime;
-        l->from = from - G<V>(shooter + kPosition);
-        for (uint32_t k = 0; k < l->args.size(); k++) l->args[k] = R32(ctx.esp + 4 + k * 4);
-        Rest(shooter, kLungeTime + 1, true);  // till its strike
-        return true;
+        if (LungeOf(shooter) || !Finite(from) || !Finite(way)) return true;
+        const Aimed a = Nearest(ctx, shooter, from, way, reach, kCone);
+        if (!a.object || !HadMoment(shooter, a.object)) return true;
+        Rest(shooter, game::kKnifeSlashTime + game::kKnifeResting + Between(kBotBreath), true);
+        return false;
     }
     if (knife && !g_lunge_strike) Rest(shooter, game::kKnifeSlashTime + game::kKnifeResting, true);
     if (!IsPlayer(shooter)) return false;
@@ -371,14 +404,15 @@ void game::KnifeLunged(X86Context& ctx, uint32_t object) {
     Lunge& l = *found;
     if (!Fair(object, 0)) return void(l = {});  // the one lunging is dead (or gone): no lunge, no strike
     const float step = G<float>(kStepTime);
-    const float speed = kLungeSpeed * std::max(kLungeSlowest, l.left / kLungeTime);
+    const bool player = IsPlayer(object);
+    const float speed = (player ? kLungeSpeed : kBotSpeed) * std::max(kLungeSlowest, l.left / kLungeTime);
     l.left -= step;
     const float reach = G<float>(Record(game::kKnifeRecord) + kRecordRange) + kBodyRadius;
     const V at = G<V>(object + kPosition), mid = Middle(object);
-    V to = Middle(l.target) - mid;
-    to.y = 0;
-    const float far = Length(to) - kBodyRadius;
-    const bool player = IsPlayer(object);
+    V to = (player ? Middle(l.target) : l.goal) - mid, off = Middle(l.target) - mid;
+    to.y = off.y = 0;
+    // to where it goes, or the one it is after if that is nearer: one who comes to meet it is struck on the way
+    const float far = std::min(Length(to), player || Dot(to, off) > 0 ? Length(off) : Length(to)) - kBodyRadius;
     if (!Fair(l.target, object) || (player && !OnFoot(object)) || far <= reach * 0.8f || l.left <= 0)
         return Strike(ctx, object, l);
     const V way = Unit(to);
@@ -398,7 +432,7 @@ void game::KnifeLunged(X86Context& ctx, uint32_t object) {
 }
 
 // Computer players never strike with the knife of their own: they would not come close enough. One carrying it lunges at
-// whoever is fair game a few steps away, from any side, no more often than a strike takes.
+// whoever is fair game a few steps ahead, after a moment (HadMoment), no more often than a strike takes.
 void game::KnifeBot(X86Context& ctx, uint32_t object) {
     constexpr uint32_t kHand = 0xB8, kHandWeapon = 0x52;  // the object's weapon in hand, and its number
     constexpr float kChest = 0.5f;                        // its strike starts this far above its middle
@@ -413,7 +447,7 @@ void game::KnifeBot(X86Context& ctx, uint32_t object) {
     if (!standing) return;
     // the nearest it may lunge at, of the other side in a team game
     Aimed a;
-    float nearest = kLungeReach + kBodyRadius;
+    float nearest = kBotNotices + kBodyRadius;
     for (uint32_t other = R32(kObjects); other; other = R32(other + kNextObject)) {
         if (!Fair(other, object)) continue;
         const float far = Length(Middle(other) - from);
@@ -425,13 +459,17 @@ void game::KnifeBot(X86Context& ctx, uint32_t object) {
         nearest = far;
         a = {other, Unit(Middle(other) - from), far};
     }
-    if (!a.object) return;
+    if (!a.object || !HadMoment(object, a.object) || a.far > kBotReach + kBodyRadius) return;
+    V level = a.way;
+    level.y = 0;
+    if (Dot(Facing(object), Unit(level)) < kBotFaces) return;
     Lunge* l = NewLunge(object);
     if (!l) return;
     Rest(object, kLungeTime + 1, true);  // till its strike
     l->target = a.object;
     l->left = kLungeTime;
     l->from = kUp * kChest;
+    l->goal = Middle(a.object);
     // as a player's strike asks, with the knife's record: the round is then the knife's, and kills as the player's does
     l->args = {0, object, object, Record(game::kKnifeRecord), 0, 0, 0xFFFF};
 }

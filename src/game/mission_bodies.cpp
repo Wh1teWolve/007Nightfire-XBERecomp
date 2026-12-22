@@ -614,6 +614,8 @@ void game::DrawingFigure(uint32_t object) {
     }
 }
 
+int game::FirstPersonCharacter() { return g_outfit; }
+
 uint32_t game::MissionBody(X86Context& ctx, uint32_t mesh) {
     Body* b = mesh < kTableSize ? Find(mesh) : nullptr;
     if (!b) return 0;

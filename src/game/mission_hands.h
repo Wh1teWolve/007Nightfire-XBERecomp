@@ -9,6 +9,8 @@ namespace game {
 
 uint32_t FamasHandsGrowth();           // bytes the package of the level to load needs over its own, 0 for most
 void AddFamasHands(uint32_t package);  // to the package that was just read
+// a level that has the parts of a file in xray\ added in their place from now on, 0 for none
+void AddLevelParts(const wchar_t* file, uint32_t level);
 
 struct FamasSound {
     uint32_t id, rate;

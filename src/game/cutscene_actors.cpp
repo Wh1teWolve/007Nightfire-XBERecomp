@@ -5,7 +5,8 @@
 // Characters an in-game cutscene keeps out of its picture. A cutscene makes all its characters on its first frame, and
 // the ones who come in later hold still until then, placed where the console's 4:3 picture does not reach. A wider one
 // does, and shows them standing there (Dominique in the library doorway at The Exchange). These stay hidden until
-// just before they come in; the 4:3 picture never shows any of them earlier.
+// just before they come in; the 4:3 picture never shows any of them earlier. Those who walk out of the shot and then
+// stand still at its side, as Dominique does at the end of the library scene, are hidden again once they are out.
 //
 // Only The Exchange is listed. Other missions have such characters too; they are added as they are noticed.
 namespace {
@@ -16,11 +17,13 @@ using kernel::R32;
 struct Waiting {
     uint32_t cutscene;
     uint32_t track;
-    float until;  // the cutscene's frame
+    float until;     // the cutscene's frame they come in at
+    float gone = 0;  // and the one they have left the shot by; 0 for never
 };
 
 constexpr Waiting kWaiting[] = {
-    {0x06000073, 1, 930},  // The Exchange: the library
+    {0x06000073, 1, 930},      // The Exchange: the library, the woman in red at the door
+    {0x06000073, 2, 0, 3100},  // and Dominique once she has walked off to the right and stands still at its edge
     {0x06000072, 1, 657},  // The Exchange: the party, the two on the balcony
     {0x06000072, 2, 657},
     {0x06000077, 3, 327},  // The Exchange: the castle meeting
@@ -50,7 +53,8 @@ void HideWaiting(uint32_t cutscene) {
         uint32_t object = R32(track + kTrackObject);
         if (!object || G<uint8_t>(track + kTrackKind) != kCharacter) continue;
         uint32_t flags = R32(object + kObjectFlags) & ~kHidden;
-        if (G<float>(cutscene + kFrame) < w.until) flags |= kHidden;
+        float frame = G<float>(cutscene + kFrame);
+        if (frame < w.until || (w.gone && frame >= w.gone)) flags |= kHidden;
         kernel::W32(object + kObjectFlags, flags);
     }
 }

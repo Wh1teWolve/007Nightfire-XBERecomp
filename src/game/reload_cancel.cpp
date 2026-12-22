@@ -12,6 +12,7 @@
 #include <cstdint>
 
 #include "game/auto_switch.h"
+#include "game/weapon_sway.h"
 #include "game/pc_guns.h"
 #include "game/reload_cancel.h"
 #include "kernel/memory.h"
@@ -83,5 +84,6 @@ X86_FUNC(sub_000BCAA0) {
     }
     __imp__sub_000BCAA0(ctx, base);
     game::SlowPcGunReload(player);
+    game::SwayWeapon(player);
     game::RanDryFrame(player);
 }

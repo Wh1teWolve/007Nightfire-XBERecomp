@@ -26,7 +26,10 @@ from PIL import Image
 
 import bc7
 import cabinets
+import keyboards
 import phone
+import racks
+import safety
 import signs
 import textures
 
@@ -51,6 +54,9 @@ TILES = 3.0
 RIM = 3  # texels at such an edge over which the picture becomes the game's own, the same on both faces
 RIM_MARK = b"RIM1"  # in the file, so that skies made before this are made again
 CABINET_MARK = b"CAB1"  # the same, for cabinets made before they were drawn
+KEYS_MARK = b"KEY1"  # and for keyboards
+RACK_MARK = b"RCK1"  # and for the control units in racks
+SIGN_MARK = b"SGN1"  # and for escape signs and fire blankets
 RIM_AT = 32  # where: the first of the header's unused bytes
 
 # blood, flashes, explosions, smoke, sparks and bullet holes: soft shapes seen for a moment, which look wrong sharpened
@@ -162,11 +168,18 @@ def marked(t):
     """What the header of this picture's file says of how it was made."""
     if t.stem in cabinets.DRAW:
         return CABINET_MARK
+    if t.stem in keyboards.DRAWN:
+        return KEYS_MARK
+    if t.stem in racks.DRAWN:
+        return RACK_MARK
+    if t.stem in safety.DRAWN:
+        return SIGN_MARK
     return RIM_MARK if any(ends(t, textures.picture(t))) else b""
 
 
 def older(t, path):
-    """Whether a file is from before its edges were kept (a sky, a driving tile) or before it was drawn (a cabinet)."""
+    """Whether a file is from before its edges were kept (a sky, a driving tile) or before it was drawn (a cabinet, a
+    keyboard, a sign)."""
     mark = marked(t)
     if not mark:
         return False
@@ -225,6 +238,9 @@ def enlarged(t, folder):
     out = signs.redraw(t.stem, px, out)
     out = phone.redraw(t.stem, px, out)
     out = cabinets.redraw(t.stem, px, out)
+    out = keyboards.redraw(t.stem, px, out)
+    out = safety.redraw(t.stem, px, out)
+    out = racks.redraw(t.stem, px, out)
     h, w = out.shape[:2]
     if max(w, h) > MAX_SIDE:
         small = MAX_SIDE / max(w, h)
@@ -260,20 +276,45 @@ def finish(job):
     return len(data)
 
 
-SMALL_TILE = 64  # Real-ESRGAN's tile size for a second try: less video memory, where its own choice crashes on some GPUs
+# How Real-ESRGAN is run: as it likes, 2.5 GB of video memory, then for a PC with less of it free, 0.4 GB. The smaller its
+# tiles, the less it sees of a picture at once, so the smallest come last.
+TRIES = ([], ["-t", "64", "-j", "1:1:1"], ["-t", "32", "-j", "1:1:1"])
+OUT_OF_MEMORY = "vkAllocateMemory failed"
+known = 0  # the try that worked last: a PC that needs it needs it for every batch
+
+
+def whole(path):
+    try:
+        with Image.open(path) as im:
+            im.load()
+        return True
+    except (OSError, SyntaxError, ValueError):
+        return False
 
 
 def upscale(esrgan, source, target):
-    """Real-ESRGAN, and once more with small tiles if it fails. If that fails too there is no pack: it says so and stops."""
+    """Real-ESRGAN, by the next of TRIES each time it fails, with what is left to make. If none works there is no pack: it
+    says so and stops."""
+    global known
     exe = os.path.join(esrgan, "realesrgan-ncnn-vulkan.exe")
     command = [exe, "-i", source, "-o", target, "-n", MODEL, "-s", str(SCALE), "-f", "png"]
-    run = subprocess.run(command, cwd=esrgan, capture_output=True, text=True)
-    if run.returncode:
-        print(f"warning: the upscaler failed (exit {run.returncode}), trying again with tiles of {SMALL_TILE}", flush=True)
-        run = subprocess.run(command + ["-t", str(SMALL_TILE)], cwd=esrgan, capture_output=True, text=True)
-    if run.returncode:
-        sys.exit(f"warning: the upscaler failed again (exit {run.returncode}), so the HD textures are skipped. "
-                 "Real-ESRGAN does not run on this PC's graphics card or driver.\n" + run.stderr[-2000:])
+    while True:
+        run = subprocess.run(command + TRIES[known], cwd=esrgan, capture_output=True, text=True)
+        if not run.returncode:
+            return
+        for name in os.listdir(source):
+            if whole(os.path.join(target, name)):
+                os.remove(os.path.join(source, name))
+        if not os.listdir(source):
+            return
+        if known + 1 == len(TRIES):
+            break
+        known += 1
+        print(f"warning: the upscaler failed (exit {run.returncode}), trying again with {' '.join(TRIES[known])}", flush=True)
+    why = ("The graphics card has too little free memory: close other programs and games, give the graphics card more memory "
+           "if this PC has a setting for it (handhelds do), and run setup.bat again. It goes on from where it stopped."
+           if OUT_OF_MEMORY in run.stderr else "Real-ESRGAN does not run on this PC's graphics card or driver.")
+    sys.exit(f"warning: the upscaler failed again (exit {run.returncode}), so the HD textures are skipped. {why}\n" + run.stderr[-2000:])
 
 
 def make(todo, esrgan, path, pool):

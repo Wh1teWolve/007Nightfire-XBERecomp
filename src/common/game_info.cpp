@@ -84,7 +84,7 @@ bool PanelKeyDown(uint32_t msg, uintptr_t key, intptr_t lp, intptr_t* result) {
         RequestLoad();
         return Take(result);
     }
-    if (first_press && !app::MenuOpen() && key == VK_NUMPAD9) game::Opt().xray_presses++;
+    if (first_press && !app::MenuOpen() && key == VK_NUMPAD9) game::Opt().swap_bodies = !game::Opt().swap_bodies;
     if (first_press && !app::MenuOpen() && input::TexturesKey(int(key))) {
         app::ToggleHdTextures();
         return Take(result);
@@ -329,6 +329,7 @@ void Load(const void* table) {
     o.hide_address = t["hide_address"].value_or(o.hide_address);
     o.host_for = std::min(t["host_for"].value_or(o.host_for), 2u);
     o.host_pc_content = t["host_pc_content"].value_or(o.host_pc_content);
+    o.host_retrowars = t["host_retrowars"].value_or(o.host_retrowars);
     if (const toml::table* keys = t["keys"].as_table())
         for (auto&& [id, value] : *keys)
             if (auto v = value.value<std::string>()) o.keys[std::string(id.str())] = *v;
@@ -366,6 +367,7 @@ void Save(void* table) {
     t.insert("hide_address", Opt().hide_address);
     t.insert("host_for", Opt().host_for);
     t.insert("host_pc_content", Opt().host_pc_content);
+    t.insert("host_retrowars", Opt().host_retrowars);
     toml::table keys;
     for (const auto& [id, value] : Opt().keys) keys.insert(id, value);
     t.insert("keys", keys);
@@ -504,13 +506,17 @@ const app::GameInfo app::kGame = {
                 {"explosions", &game::Opt().explosions, nullptr},
                 {"spatial_sound", &game::Opt().spatial_sound, nullptr},
                 {"explosion_shake", &game::Opt().explosion_shake, nullptr},
+                {"volumetric_smoke", &game::Opt().volumetric_smoke, nullptr},
                 {"better_goggles", &game::Opt().better_goggles, nullptr},
                 {"scope_glass", &game::Opt().scope_glass, nullptr},
                 {"gadget_screens", &game::Opt().gadget_screens, nullptr},
                 {"modern_terminals", &game::Opt().modern_terminals, nullptr},
                 {"pc_pistol", &game::Opt().pc_pistol, nullptr},
+                {"retro_looks", &game::Opt().retro_looks, nullptr},
                 {"weapon_auto_switch", &game::Opt().weapon_auto_switch, nullptr},
+                {"weapon_sway", &game::Opt().weapon_sway, nullptr},
                 {"match_music", nullptr, &game::Opt().match_music},
+                {"match_music_volume", nullptr, &game::Opt().match_music_volume},
                 {"laser_blinds", &game::Opt().laser_blinds, nullptr},
                 {"space_sky", &game::Opt().space_sky, nullptr},
                 {"space_flares", &game::Opt().space_flares, nullptr},

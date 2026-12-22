@@ -16,6 +16,8 @@ uint32_t CheckpointsLoaded();  // the same
 bool CanSave();      // a mission is being played
 const char* StateNotice();  // how the last request went, in English, for a moment after it; null otherwise
 // the game's main thread, at the end of a frame
-void StateFrame(X86Context& ctx, bool can_save, bool can_load);
+// place: the mission being played, for a quick save to be told from one of another
+void StateFrame(X86Context& ctx, bool can_save, bool can_load, uint32_t place = 0);
+bool HasQuickSave(uint32_t place);  // the game's main thread, as StateFrame
 
 }  // namespace game

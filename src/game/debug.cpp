@@ -148,6 +148,7 @@ void DebugFrame(X86Context& ctx, uint8_t*) {
     game::PhotoFrame(ctx);
     game::BotRoutesFrame(ctx);
     game::RavineFrame(ctx);
+    game::PcMapFrame();
     if (tour::On()) TourFrame(ctx);
     if (!game::kDebug) return;
     game::Options& o = game::Opt();

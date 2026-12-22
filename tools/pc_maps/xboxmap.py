@@ -290,8 +290,8 @@ def cutout(name, rgba):
     return packed(name, data, w, h, 4, levels)
 
 
-def texture(name, rgb, hole=None):
-    """The texture chunk and its row of the texture table."""
+def texture(name, rgb, hole=None, mark=b""):
+    """The texture chunk and its row of the texture table. mark: what the first bytes of the picture are to be."""
     h, w = rgb.shape[:2]
     data, levels, a, c = b"", 0, rgb.astype(np.float64), None if hole is None else hole.astype(np.float64)
     while True:
@@ -301,7 +301,7 @@ def texture(name, rgb, hole=None):
             break
         half = lambda x: (x[::2, ::2] + x[1::2, ::2] + x[::2, 1::2] + x[1::2, 1::2]) / 4
         a, c = half(a), None if c is None else half(c)
-    return packed(name, data, w, h, int(hole is not None), levels)
+    return packed(name, mark + data[len(mark):], w, h, int(hole is not None), levels)
 
 
 def packed(name, data, w, h, kind, levels):

@@ -95,6 +95,7 @@ struct Options {
     bool hide_address = false;
     uint32_t host_for = 0;  // who can join the games hosted: everyone online, who has the code, or this network (src/game/lan_screen.cpp)
     bool host_pc_content = true;  // the games hosted have the PC version's maps, characters and guns, and who lacks them stays out
+    bool host_retrowars = false;   // and RetroWars's, the same way
     bool check_updates = true;  // a release looks on GitHub for a newer one as it starts (src/app/update.cpp)
     bool ask_to_start = false;  // once the game's code is compiled, wait on Start or Exit instead of starting
     bool pause_on_focus_loss = true;  // the game and its sound stop while the window is in the background
@@ -106,8 +107,7 @@ struct Options {
     bool feet_on_ground = true;  // characters' feet follow slopes and steps (src/game/feet.cpp)
     bool hit_sound = true;  // plays resources\hitmarker.wav, if the player put one there, when player 1's shot hits a character
     bool pc_characters = false;  // the PC version's characters in place of the Xbox's, where xray\ has them (src/game/xray.cpp)
-    bool xray_look = true;  // x-ray's film, skeletons and hidden guns; not saved, Numpad 9 flips it (xray.cpp)
-    uint32_t xray_presses = 0;  // of Numpad 9, counted (game_info.cpp) for xray.cpp to take on the game's thread
+    std::atomic<bool> swap_bodies = false;  // the women's x-ray bodies without the glasses (xray.cpp); not saved, Numpad 9 flips it
     uint32_t language = 0;  // 0 the Windows display language, then English, French, German, Italian, Spanish, Dutch, Swedish
     float mouse_sensitivity = 1.8f;  // horizontal
     float mouse_vertical_sensitivity = 1.8f;
@@ -179,9 +179,11 @@ struct Options {
     bool scope_glass = true;  // a sniper scope's glass reflects (src/d3d/glass_hlsl.h), and the Micro-Camera's new view
     uint32_t health_bar_multiplayer = 1;  // 0 the game's line, 1 the modern one
     bool gadget_screens = true;  // the phone's and the Decryptor's screens move (src/game/gadget_screens.cpp)
+    bool retro_looks = false;  // RetroWars's models for seven of the game's weapons (src/game/pc_guns.cpp)
     bool pc_pistol = true;  // the PC version's P99 in place of the console's (src/game/pc_pistol.cpp)
     bool modern_terminals = true;  // the computers, keypads and the Q-Worm's work (src/game/terminal_screens.cpp)
     bool weapon_auto_switch = false;  // in missions, to a better weapon picked up; a match has its own (src/game/auto_switch.cpp)
+    bool weapon_sway = true;  // the weapon in hand trails a little as the view turns (src/game/weapon_sway.cpp)
     bool laser_blinds = true;  // the laser watch in an enemy's face blinds them a moment (src/game/laser_blind.cpp)
     // the mission in space
     bool space_sky = true;  // sharp stars, a round sun and northern lights (src/d3d/sky.h)
@@ -199,6 +201,7 @@ struct Options {
     // a match's music (src/game/match_music.cpp): 0 the map's own, 1 a song at random, 2 the one chosen, either one of
     // the game's ("track:N", N its music number) or a file in custom_music\ beside the exe ("file:NAME")
     uint32_t match_music = 0;
+    uint32_t match_music_volume = 101;  // percent, in place of the game's music volume in a match; past 100, the same as that
     std::string match_song;
     // explosions throw fire, smoke, sparks and debris that each view draws; the game's fire and smoke stand aside
     // (src/game/explosions.cpp, from 007 Nightfire Remastered)
@@ -208,14 +211,24 @@ struct Options {
     bool spatial_sound = false;
     // the views near an explosion shake a little, on foot and driving (common/explosion_fx.cpp)
     bool explosion_shake = true;
+    // a smoke grenade's cloud is a volume each view steps through, its depth and light, in place of the game's flat
+    // sprites (src/game/smoke_volume.cpp, the particles' kind 12 in d3d/particles_hlsl.h)
+    bool volumetric_smoke = false;
 };
 Options& Opt();
+inline bool g_tiled_ground = false;  // a RetroWars map is on, whose ground is drawn by what its picture is (paint.h)
+inline std::atomic<bool> g_weak_gpu{false};  // the renderer's: it draws with an Intel processor's own graphics
+// on foot; RetroWars's maps always have it, but on weak graphics: their own light leaves things floating over the ground
+inline uint32_t AmbientOcclusion() {
+    uint32_t chosen = Opt().ambient_occlusion;
+    return chosen || !g_tiled_ground || g_weak_gpu ? chosen : 2;
+}
 // the passes over the scene's depth leave characters out, or shade them less (src/game/fov.cpp marks them)
-inline bool MarksCharacters() { return Opt().ambient_occlusion || Opt().contact_shadows || Opt().shot_lights; }
+inline bool MarksCharacters() { return AmbientOcclusion() || Opt().contact_shadows || Opt().shot_lights; }
 // the draws are marked with what their textures are pictures of (src/d3d/surfaces.h), for the pass over them
 inline bool MarksSurfaces() { return Opt().water || Opt().reflections || Opt().snow || Opt().bumps; }
 // what each texture is a picture of is looked up
-inline bool KnowsSurfaces() { return MarksSurfaces() || Opt().gold_shine || Opt().steel_shine || Opt().glass_shine || Opt().scope_glass || Opt().space_sky; }
+inline bool KnowsSurfaces() { return g_tiled_ground || MarksSurfaces() || Opt().gold_shine || Opt().steel_shine || Opt().glass_shine || Opt().scope_glass || Opt().space_sky; }
 // the renderer is told where the scene starts and ends
 inline bool SendsScene() {
     return Opt().taa || Opt().fsr || Opt().smaa || Opt().bloom || Opt().scope_glass;  // the last for its lamp
@@ -228,7 +241,6 @@ uint32_t GameLanguage();  // each image's language.cpp: the language the game ru
 bool PalDisc();  // pal_disc.cpp: the Europe disc, whose films are only those for 50 Hz
 inline std::atomic<float> g_fps{0};  // from the host, for the game's own counter
 inline std::atomic<bool> g_hdr_display{false};  // the renderer's: the window's display has Windows HDR on
-inline std::atomic<bool> g_weak_gpu{false};  // the renderer's: it draws with an Intel processor's own graphics
 // until one is chosen, all of the effects, or on weak graphics the least
 inline uint32_t SurfaceQuality() {
     uint32_t quality = Opt().surface_quality;

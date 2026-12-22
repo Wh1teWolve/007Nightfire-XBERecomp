@@ -43,8 +43,8 @@ struct File {
 };
 
 // "NFH1"; the parts' count, their entries, then their data; the sounds' count and each: id, rate, size, data
-bool Read(File& file) {
-    std::ifstream in(game::Resource("xray") / "famas_hands.bin", std::ios::binary);
+bool Read(File& file, const std::wstring& name) {
+    std::ifstream in(game::Resource("xray") / name, std::ios::binary);
     std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     size_t p = 0;
     auto take = [&](void* to, size_t n) {
@@ -78,11 +78,21 @@ bool Read(File& file) {
 const File& Hands() {
     static const File file = [] {
         File f;
-        if (!Read(f)) f = {};
+        if (!Read(f, L"famas_hands.bin")) f = {};
         LOGR("pc guns: the FAMAS's hands for the missions %s", f.parts.empty() ? "are not here" : "read");
         return f;
     }();
     return file;
+}
+
+// a level's further parts, by AddLevelParts
+uint32_t g_level = 0;
+File g_parts;
+
+const std::vector<Part>& PartsFor(uint32_t level) {
+    static const std::vector<Part> none;
+    if (level && level == g_level) return g_parts.parts;
+    return std::ranges::find(kLevels, level) != std::end(kLevels) && game::FamasHere() ? Hands().parts : none;
 }
 
 uint32_t ListSize(size_t entries) { return uint32_t(entries * sizeof(Entry) + kAlign - 1) / kAlign * kAlign; }
@@ -90,10 +100,15 @@ uint32_t ListSize(size_t entries) { return uint32_t(entries * sizeof(Entry) + kA
 }  // namespace
 
 uint32_t game::FamasHandsGrowth() {
-    if (std::ranges::find(kLevels, R32(kNext)) == std::end(kLevels) || !FamasHere()) return 0;
-    uint32_t size = ListSize(Hands().parts.size()) + kAlign;
-    for (const Part& part : Hands().parts) size += part.entry.size;
-    return Hands().parts.empty() ? 0 : size;
+    const std::vector<Part>& parts = PartsFor(R32(kNext));
+    uint32_t size = ListSize(parts.size()) + kAlign;
+    for (const Part& part : parts) size += part.entry.size;
+    return parts.empty() ? 0 : size;
+}
+
+void game::AddLevelParts(const wchar_t* file, uint32_t level) {
+    g_level = 0;
+    if (level && Read(g_parts = {}, file)) g_level = level;
 }
 
 void game::AddFamasHands(uint32_t package) {
@@ -109,12 +124,12 @@ void game::AddFamasHands(uint32_t package) {
     std::vector<Row> rows;
     uint32_t at = package + kEntries + list;
     for (uint32_t i = 0; i < count; at += own[i++].size) rows.push_back({own[i], at, nullptr});
-    for (const Part& part : Hands().parts) {
+    for (const Part& part : PartsFor(R32(kNext))) {
         if (std::ranges::any_of(rows, [&](const Row& r) { return !std::memcmp(r.entry.id, part.entry.id, sizeof r.entry.id); }))
             continue;
         auto last = std::find_if(rows.rbegin(), rows.rend(), [&](const Row& r) { return r.entry.type == part.entry.type; });
         if (last == rows.rend()) {
-            LOGR("pc guns: the level has no place for the FAMAS's hands");
+            LOGR("pc guns: the level has no place for the parts added");
             return;
         }
         rows.insert(last.base(), {part.entry, 0, &part});
@@ -131,7 +146,7 @@ void game::AddFamasHands(uint32_t package) {
     for (size_t i = 0; i < rows.size(); i++) G<Entry>(package + kEntries + uint32_t(i * sizeof(Entry))) = rows[i].entry;
     W32(package, grown);
     W32(package + 4, uint32_t(rows.size()));
-    LOGR("pc guns: %u parts of the FAMAS's hands added to %08X", uint32_t(rows.size()) - count, R32(kNext));
+    LOGR("pc guns: %u parts added to %08X", uint32_t(rows.size()) - count, R32(kNext));
 }
 
 std::span<const game::FamasSound> game::FamasSounds() { return Hands().sounds; }

@@ -3,7 +3,7 @@
 // The surface pass, after kAoHlsl: waves, reflections, snow and bumps on what the stencil marks (surfaces.h). The
 // water's waves and shading, the snow's sparkle, prints and flakes come from 007 Nightfire Remastered (MIT,
 // third_party/nightfire_remastered).
-// more[0..2]: the view to the world, rows; [3]: seconds, then water (2 for Caviar's pods, 1000 and its level once its level is known, 3 for Phoenix Base's pool and Sub Pen's pens), reflections' strength (0 for none) and bumps on or off; [4]: none
+// more[0..2]: the view to the world, rows; [3]: seconds, then water (1.25 for Missile Silo's, 2 for Caviar's pods, 1000 and its level once its level is known, 3 for Phoenix Base's pool and Sub Pen's pens), reflections' strength (0 for none) and bumps on or off; [4]: none
 // without snow, else 1 and how far off the flakes start, then flakes, wetness, prints; [5]: how far the flakes have come (metres), their brightness; [6] on: kSurfaceLights
 // lights, two each (place in the view and reach, colour). prints: the footprints as occlusion.h has them
 // Each quality (SURFACE QUALITY, kSurfaceEntries) is an entry of its own, so that its loops are as short as they can be.
@@ -212,6 +212,11 @@ float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
     float3 through = exp(-float3(0.45, 0.16, 0.12) * path);
     float3 body = below.rgb * through * float3(0.85, 1, 1) + deep * (1 - through);
     body = lerp(body, max(col, body), 0.45);
+    // Missile Silo (1.25): its bottom floor is all shallow water, which this left half as bright as the game draws it. Its
+    // floor is lit about as the game's water lights it, but from the still floor: the game's picture of ripples steps 17
+    // times a second. And its lamps glint less: close by in the dark, on both sides as one walks, they flashed
+    bool silo = more[3].y > 1.1;
+    if (silo) body = max(body, below.rgb * 1.6);
 
     float3 r = reflect(v, n), hit;
     float met = March(c, r, px, quality, 40, hit);
@@ -219,7 +224,7 @@ float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
                   Around(float2(0.8, 0.15), float2(0.12, 0.06), quality)) * 0.2 + deep * 0.5;
     float fresnel = saturate(0.1 + 0.9 * pow(1 - saturate(dot(-v, n)), 3));
     float3 sum = lerp(body, lerp(sky, hit, met), fresnel * lerp(0.7, 1, met));
-    sum += Glints(c, n, up) * (0.4 + 0.6 * fresnel);
+    sum += Glints(c, n, up) * (0.4 + 0.6 * fresnel) * (silo ? 0.35 : 1);
     sum /= 1 + max(Luma(sum) - 0.85, 0);
 
     float wide = 0.4 * vp.w * 0.5 / (proj.y * c.z), nearest = 1, turn = Dither(px) * 0.785;

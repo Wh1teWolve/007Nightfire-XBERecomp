@@ -49,7 +49,15 @@ enum class Kind : uint8_t {
     SkySun,
     SkyEarth,
     LakeIce,  // of the driving missions: mirrors the scene (ice_hlsl.h)
+    TiledGround,  // of a RetroWars map: its ground beside the fine picture laid all over it (paint.h)
     Glow,     // of a model of ours that shines by itself, whatever the light (glass.cpp): game/data_drive.cpp's strip
+    LensAiAw,  // of RetroWars's scopes (Add), as the Lens ones
+    LensAw50f,
+    LensDragunov,
+    LensAug,
+    LensL85a1,
+    LensTar21,
+    LensRpg7,
 };
 
 // a texture's, kept beside it and emptied with its new bytes
@@ -61,7 +69,7 @@ struct Found {
 
 // a gun's texture that one of our own files brings (game/pc_pistol.cpp), one of a kind, two of Gold: Gold, Steel, SteelHeldFamas,
 // SteelSight, SteelPcP99
-// or LensP90; or Glow. DXT1, the largest level first
+// LensP90 or one of RetroWars's; or Glow. DXT1, the largest level first
 void Add(Kind kind, uint32_t width, uint32_t height, const uint8_t* dxt);
 
 Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette);

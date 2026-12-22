@@ -219,6 +219,14 @@ X86_FUNC(sub_00092C40) {
     uint32_t record = R32(ctx.esp + 4);
     uint32_t message = R32(ctx.esp + 8);
     uint32_t a = R32(ctx.esp + 12);
+    // whatever takes the menus off the weapons' page takes its overlay along, not a moment after
+    struct Leaving {
+        uint32_t record;
+        bool shown = game::ShowsWeaponSets(record);
+        ~Leaving() {
+            if (shown && !game::ShowsWeaponSets(record)) game::LeaveWeaponSetPage();
+        }
+    } leaving{record};
     // SECRET UNLOCKS shows the list of the codes while the keyboard and mouse play, not as the loader makes the pages
     bool opens = message == kShowPage && !R32(ctx.esp + 16);
     if (message == kShowPage) kernel::W32(ctx.esp + 12, game::LanPage(a));

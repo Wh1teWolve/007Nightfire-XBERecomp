@@ -433,7 +433,7 @@ void WarmAll(bool spirv) {
     static const char* const kVertex[] = {"vs", "particle_vs"};
     std::vector<const char*> pixel(std::begin(kAoEntries), std::end(kAoEntries));
     pixel.insert(pixel.end(), std::begin(kSurfaceEntries), std::end(kSurfaceEntries));
-    for (const char* e : {"depths", "occlusion_blur", "occlusion_apply", "beneath", "ice_found"}) pixel.push_back(e);
+    for (const char* e : {"depths", "occlusion_blur", "occlusion_apply", "beneath", "flattened", "ice_found"}) pixel.push_back(e);
     Code code = spirv ? Code::Spirv : Code::Dxbc;
     LARGE_INTEGER start, now, freq;
     QueryPerformanceCounter(&start);
@@ -447,6 +447,8 @@ void WarmAll(bool spirv) {
         for (const char* e : kVertex) jobs.push_back({&AoHlsl(ms), e, true});
         for (const char* e : pixel) jobs.push_back({&AoHlsl(ms), e, false});
     }
+    jobs.push_back({&FlatAoHlsl(), "vs", true});
+    for (const char* e : kSurfaceEntries) jobs.push_back({&FlatAoHlsl(), e, false});
     // and the passes over the whole frame that a level's first picture needs: the motion, TAA, CAS, SMAA, bloom,
     // the blits, the depth's copy and HDR's output, a second's compiling in its first frame otherwise
     static const std::string motion = kMotionHlsl, taa = kTaaHlsl, cas = CasHlsl(), bloom = kBloomHlsl,
@@ -515,7 +517,7 @@ void Warm(bool spirv) {
         if (g_warm_started[spirv] || g_warming) return;
         g_warm_started[spirv] = g_warming = true;
     }
-    AoHlsl(false), AoHlsl(true);  // made here, not on two threads at once
+    AoHlsl(false), AoHlsl(true), FlatAoHlsl();  // made here, not on two threads at once
     StartStarters(spirv ? Code::Spirv : Code::Dxbc);
     std::thread([spirv] {
         WarmAll(spirv);

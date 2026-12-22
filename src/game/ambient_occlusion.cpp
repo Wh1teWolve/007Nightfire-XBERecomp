@@ -14,6 +14,7 @@
 #include "game/explosions.h"
 #include "game/feats.h"
 #include "game/match_stats.h"
+#include "game/explosive_rounds.h"
 #include "game/pc_maps.h"
 #include "game/scene_pass.h"
 #include "game/space_suit.h"
@@ -84,6 +85,8 @@ constexpr uint64_t kExplosionFadeMs = uint64_t(fx::kBlastLightSeconds * 1000);
 constexpr float kExplosionReach = 1.5f;  // times its radius, within these: 2.5 lit far past the blast
 constexpr float kLeastReach = 4;
 constexpr float kMostReach = 15;
+constexpr float kPopReach = 1.7f;  // the AW50F's rounds', metres
+constexpr uint64_t kPopFadeMs = 180;
 constexpr float kExplosionColour[3] = {3.0f, 1.7f, 0.7f};
 constexpr float kExplosionRise = 0.5f;  // off the floor it lies on
 
@@ -120,8 +123,8 @@ void AddExplosion(uint32_t at, float radius, bool drowned) {
     f.drowned = drowned;
     f.light = at;
     f.seen = NowMs();
-    f.fade = kExplosionFadeMs;
-    f.reach = std::clamp(radius * kExplosionReach, kLeastReach, kMostReach);
+    f.fade = game::Popping() ? kPopFadeMs : kExplosionFadeMs;
+    f.reach = game::Popping() ? kPopReach : std::clamp(radius * kExplosionReach, kLeastReach, kMostReach);
     for (uint32_t i = 0; i < 3; i++) {
         f.at[i] = G<float>(at + i * 4);
         f.colour[i] = drowned ? 0 : kExplosionColour[i];
@@ -167,7 +170,7 @@ uint32_t AddLights(Params& p) {
 
 void ApplyOcclusion() {
     Params p = game::BasePassParams();
-    p[9] = game::Opt().ambient_occlusion == 1 ? gpu::kAoSsao : gpu::kAoGtao;
+    p[9] = game::AmbientOcclusion() == 1 ? gpu::kAoSsao : gpu::kAoGtao;
     d3d::Occlusion(p.data(), gpu::kOcclusionRects);
 }
 
@@ -331,6 +334,7 @@ game::PassParams game::BasePassParams() {
 // an explosion, cdecl (what went off, ...)
 X86_EXTERN_FUNC(__imp__sub_000690A0);
 X86_FUNC(sub_000690A0) {
+    if (game::PutOffBurst(ctx.esp + 4)) return kernel::Return(ctx, 0, 0);
     uint32_t at = R32(ctx.esp + kExplosionAt);
     game::SawBurst(R32(ctx.esp + 4), at);
     game::StatsBurst(R32(ctx.esp + 4));
@@ -340,7 +344,7 @@ X86_FUNC(sub_000690A0) {
         game::AddHeat(place, radius);
         game::BlastBodies(ctx, place, radius);
         // one under water lights nothing round it: the water thrown up is all that shows of it
-        AddExplosion(at, radius, game::Explode(ctx, R32(ctx.esp + 4), place, radius));
+        AddExplosion(at, radius, game::Explode(ctx, R32(ctx.esp + 4), place, radius, game::Popping()));
     }
     __imp__sub_000690A0(ctx, base);
     game::HideUnderWaterBlasts();  // what it made for one under water, before it is drawn once
@@ -362,7 +366,7 @@ X86_FUNC(sub_000DA890) {
     if (list == kAdditiveList && game::Opt().heat_haze && Perspective()) ApplyHeat();
     if (list != kOpaqueList || !Perspective()) return;
     game::SeeThroughVisor(game::BasePassParams(), PlayerOfView());
-    if (game::Opt().ambient_occlusion) ApplyOcclusion();
+    if (game::AmbientOcclusion()) ApplyOcclusion();
     if (game::Opt().contact_shadows) ApplyContactShadows();
     if (game::Opt().explosions) game::DrawScorches();
     if (game::Opt().shot_lights) ApplyLights();

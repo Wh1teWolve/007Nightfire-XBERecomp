@@ -1,5 +1,6 @@
 // The SDK's guest memory with a place for the host's own allocations and snapshots (kernel/snapshot.h)
 #include "kernel/memory.h"
+#include "kernel/ram.h"
 
 #include <algorithm>
 #include <cstring>
@@ -22,13 +23,13 @@ uint8_t* Base() { return g_base; }
 
 // physical memory shows at 0x80000000 and again at 0xF0000000 (write combined view)
 static bool InPhysical(uint32_t va) {
-    return (va >= kContiguousBase && va < kContiguousBase + kPhysicalSize) ||
-           (va >= kWriteCombineBase && va < kWriteCombineBase + kPhysicalSize);
+    return (va >= kContiguousBase && va < kContiguousBase + kRam) ||
+           (va >= kWriteCombineBase && va < kWriteCombineBase + kRam);
 }
 
 bool Init() {
     const uint64_t size = 1ull << 32;
-    HANDLE ram = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, kPhysicalSize, nullptr);
+    HANDLE ram = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, kRam, nullptr);
     // a fixed base keeps crash dumps comparable between runs
     for (uint64_t hint : {0x100000000ull, 0x200000000ull, 0x300000000ull, 0ull}) {
         uint8_t* b = static_cast<uint8_t*>(VirtualAlloc(reinterpret_cast<void*>(hint), size, MEM_RESERVE, PAGE_NOACCESS));
@@ -36,13 +37,13 @@ bool Init() {
         VirtualFree(b, 0, MEM_RELEASE);
         // reserve around the two physical windows, then map the same memory into both
         const uint64_t cuts[][2] = {{0, kContiguousBase},
-                                    {kContiguousBase + kPhysicalSize, kWriteCombineBase},
-                                    {kWriteCombineBase + kPhysicalSize, size}};
+                                    {kContiguousBase + kRam, kWriteCombineBase},
+                                    {kWriteCombineBase + kRam, size}};
         bool ok = ram != nullptr;
         for (auto& c : cuts)
             ok = ok && VirtualAlloc(b + c[0], size_t(c[1] - c[0]), MEM_RESERVE, PAGE_NOACCESS) == b + c[0];
-        ok = ok && MapViewOfFileEx(ram, FILE_MAP_ALL_ACCESS, 0, 0, kPhysicalSize, b + kContiguousBase) == b + kContiguousBase;
-        ok = ok && MapViewOfFileEx(ram, FILE_MAP_ALL_ACCESS, 0, 0, kPhysicalSize, b + kWriteCombineBase) == b + kWriteCombineBase;
+        ok = ok && MapViewOfFileEx(ram, FILE_MAP_ALL_ACCESS, 0, 0, kRam, b + kContiguousBase) == b + kContiguousBase;
+        ok = ok && MapViewOfFileEx(ram, FILE_MAP_ALL_ACCESS, 0, 0, kRam, b + kWriteCombineBase) == b + kWriteCombineBase;
         if (ok) {
             g_base = b;
             break;
@@ -191,7 +192,7 @@ private:
 // 512 MB of its own, past the game's heap (0x80000000..0x88000000, src/game/pc_maps.cpp) and below the system range.
 constexpr uint32_t kHostBase = 0x88000000;
 constexpr uint32_t kHostSize = 0x20000000;
-static_assert(kHostBase >= kContiguousBase + kPhysicalSize && kHostBase + kHostSize <= kSystemBase);
+static_assert(kHostBase >= kContiguousBase + kRam && kHostBase + kHostSize <= kSystemBase);
 static bool InHost(uint32_t va) { return va >= kHostBase && va - kHostBase < kHostSize; }
 static std::map<uint32_t, uint32_t> g_unsaved;  // host blocks left out of snapshots, by address: their sizes
 
@@ -210,7 +211,7 @@ static Ranges g_user;
 static void EnsureRanges() {
     if (g_ranges_ready) return;
     g_ranges_ready = true;
-    g_contig.Init(kContiguousBase + kKernelDataSize, kPhysicalSize - kKernelDataSize);
+    g_contig.Init(kContiguousBase + kKernelDataSize, kRam - kKernelDataSize);
     g_system.Init(kSystemBase, kSystemSize / 2);  // as before the host's range moved
     g_host.Init(kHostBase, kHostSize);
     g_stacks.Init(kStackBase, kStackSize);
@@ -334,8 +335,8 @@ uint32_t AllocContiguous(uint32_t size, uint32_t lowest, uint32_t highest, uint3
     size = (size + kPage - 1) & ~(kPage - 1);
     if (!size) size = kPage;
     align = std::max<uint32_t>(align, kPage);
-    uint32_t lo = kContiguousBase | (lowest & (kPhysicalSize - 1));
-    uint32_t hi = highest >= kPhysicalSize - 1 ? kContiguousBase + kPhysicalSize - 1 : kContiguousBase | highest;
+    uint32_t lo = kContiguousBase | (lowest & (kRam - 1));
+    uint32_t hi = highest >= kRam - 1 ? kContiguousBase + kRam - 1 : kContiguousBase | highest;
     // highest fit first: low memory stays free for requests limited to it (D3D report pages, first 16 MB)
     uint32_t a = g_contig.Alloc(size, align, lo, hi, true);
     if (!a) {
@@ -426,19 +427,19 @@ uint32_t AllocationSize(uint32_t va) {
 }
 
 uint32_t PhysicalFromVirtual(uint32_t va) {
-    if (InPhysical(va)) return va & (kPhysicalSize - 1);
+    if (InPhysical(va)) return va & (kRam - 1);
     return va;
 }
 
 uint32_t VirtualFromPhysical(uint32_t pa) {
-    if (pa < kPhysicalSize) return kContiguousBase | pa;
+    if (pa < kRam) return kContiguousBase | pa;
     return pa;
 }
 
 Stats Query() {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     Stats s{};
-    s.total_pages = kPhysicalSize / kPage;
+    s.total_pages = kRam / kPage;
     uint64_t vc = 0;
     for (auto& [a, r] : g_reserved)
         for (uint8_t c : r.commit) vc += c;
@@ -494,7 +495,13 @@ Snapshot::~Snapshot() {
     }
 }
 
-static bool Kept(uint32_t page) { return InPhysical(page << 12) ? page << 12 < kWriteCombineBase : g_committed[page] != 0; }
+// Physical memory once (its write combined view is the same), less the pages no contiguous block holds: with 128 MB
+// (kernel/ram.h) a third of it is free, which a save would copy for nothing.
+static bool Kept(uint32_t page) {
+    uint32_t va = page << 12;
+    if (!InPhysical(va)) return g_committed[page] != 0;
+    return va < kWriteCombineBase && (va < kContiguousBase + kKernelDataSize || !g_contig.IsFree(va, kPage));
+}
 
 void LeaveOutOfSaves(uint32_t va) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);

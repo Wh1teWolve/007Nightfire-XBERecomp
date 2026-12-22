@@ -169,6 +169,7 @@ What can be ticked, all of it made on your PC out of your own games:
 | The FAMAS, sharper muzzle flashes, the dossier's pictures, the weapon wheel's icons and the game's icon on `nightfire.exe` | the Xbox version | 2 to 5 minutes |
 | The PC version's characters, guns, sounds and P99 | the PC version | 1 to 5 minutes |
 | The PC version's twelve multiplayer maps | the PC version | 15 minutes to an hour |
+| RetroWars' twelve maps, three fighters and fifteen weapons | [the RetroWars installer](#optional-retrowars-content), 4 GB of space meanwhile | 15 minutes to an hour |
 | HD textures | a graphics card with Vulkan, 2 GB of space | 20 minutes to 3 hours |
 
 When it is done you can let it delete the compiler files, about 300 MB, which are not needed to play. `setup.bat` asks again, for what you left out or if something went wrong. `logs\setup.log` says what did.
@@ -178,6 +179,27 @@ When it is done you can let it delete the compiler files, about 300 MB, which ar
 - Game Settings can be adjusted in the in-game options menu while the game is running, or through the Settings overlay, which is opened with <kbd>F10</kbd> by default.
 
 ![The options in the pause menu](docs/screenshots/options.jpg)
+
+### Optional RetroWars content
+This repository contains the import scripts. RetroWars assets belong to their respective rights holders. The installer and the maps, models, textures, sounds, and animations generated from it are kept locally.
+
+To use optional RetroWars content, the expected file is:
+
+| | |
+| --- | --- |
+| Listing title | RetroWar Open Beta Installer |
+| File name | `RetroWar_Installer_Beta.exe` |
+| Size | 830,167,678 bytes |
+
+Place it in the `assets` folder beside `nightfire.exe`, run `setup.bat` and tick **RetroWars maps, fighters and weapons**. The first start offers it too when the file is already there. For a [build from source](#building), place it in the repository's `assets` folder and run `build.bat retrowars`, which needs [Python 3](https://www.python.org/downloads/) with `pip install numpy pillow`.
+
+The file is checked, then unpacked without installing RetroWars. It gives you:
+- **Twelve multiplayer maps** with computer players.
+- **Three characters**: Sniper, Medic and Engineer.
+- **Fifteen guns**: AK-47, M4A1, G36C, MP5, MP7, TMP9, Winchester 1300, Colt, M249, AUG, L85A1, TAR-21, Dragunov SVD, AW50F and RPG-7. They come in four weapon sets, and in the lists for custom weapons and loadouts.
+- **WEAPON MODELS** in the settings, which can show seven of the game's own weapons with RetroWars' models. They play as before.
+
+LAN and online matches can use it too: the host picks it in the **Extra content** row, and every PC in the match needs all of it, made by the same version of the game. Without the file the game runs as normal.
 
 ## More
 - **[Features](docs/FEATURES.md)**: every setting and feature, one by one.
@@ -285,6 +307,7 @@ The window and the taskbar show the game's own icon, read from your copy as it s
 - **[game-icons.net](https://game-icons.net)**: the weapon wheel's icons, by **Skoll**, **Delapouite** and **Lorc** (CC BY 3.0).
 - **[M9 Bayonet Knife](https://sketchfab.com/3d-models/m9-bayonet-knife-eb61a59f65e449d2a2eabbaef76a4a43)** by **[Michael Karel](https://sketchfab.com/michaelkarel)** (CC BY 4.0): the knife's model.
 - **[Salamander Grand Piano](https://tonejs.github.io/audio/salamander/)** by **Alexander Holm** (CC BY 3.0): the library piano's notes.
+- **[Pixabay](https://pixabay.com/)**: the Hit Sound and the knife's sounds (Pixabay Content License).
 - **[AMD FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK)**: FSR 3 (MIT).
 - **[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)** enlarges the textures of the optional HD pack. The release download includes it for the setup.
 

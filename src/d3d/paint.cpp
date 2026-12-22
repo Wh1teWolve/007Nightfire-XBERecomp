@@ -3,7 +3,9 @@
 #include <string_view>
 
 #include "common/options.h"
+#include "core/log.h"
 #include "d3d/surfaces.h"
+#include "d3d/wall_light.h"
 
 namespace gpu::paint {
 
@@ -57,6 +59,34 @@ constexpr const char* kIceMirror = R"({
 }
 )";
 
+// The picture's left half is the ground from above, its right half two by two of the fine picture, of which the middle one
+// is read: what is round it keeps the smaller levels from mixing in the left half. Far off, where even those would mix,
+// the fine one is at its mean. As the original has them: one times the other times two.
+constexpr const char* kGroundHlsl = R"(float4 GroundTap(Texture2D t, SamplerState s, float2 uv) {
+    static const float kSquares = 64;
+    float2 dx = ddx(uv), dy = ddy(uv), half_x = float2(0.5, 1);
+    float2 at = clamp(uv, 0.0005, 0.9995) * half_x;
+    float3 ground = t.SampleGrad(s, at, dx * half_x, dy * half_x).rgb;
+    float2 fx = dx * kSquares, fy = dy * kSquares, middle = float2(0.25, 0.5);
+    float3 fine = t.SampleGrad(s, float2(0.625, 0.25) + frac(uv * kSquares) * middle, fx * middle, fy * middle).rgb;
+    float3 mean = t.SampleLevel(s, float2(0.75, 0.5), 6).rgb;
+    fine = lerp(fine, mean, smoothstep(0.25, 0.6, max(length(fx), length(fy))));
+    return float4(saturate(ground * fine * 2), 1);
+}
+)";
+
+std::string GroundHlsl(std::string s) {
+    constexpr std::string_view kTap = "tex0.Sample(smp0, ";
+    size_t at = s.find(kTap), entry = s.find("float4 main(VOut i, bool front");
+    if (at == std::string::npos || entry == std::string::npos || at < entry) {
+        LOGE("renderer: a pixel shader no longer fits GroundHlsl");
+        return s;
+    }
+    s.replace(at, kTap.size(), "GroundTap(tex0, smp0, ");
+    s.insert(entry, kGroundHlsl);
+    return s;
+}
+
 std::string IceHlsl(std::string s, Look look) {
     size_t sky = s.find(kSkyOnIce), end = s.rfind("outc.rgb = saturate(outc.rgb);\n");
     if (sky == std::string::npos || end == std::string::npos || s.find(kMixed) == std::string::npos) return s;
@@ -68,6 +98,8 @@ std::string IceHlsl(std::string s, Look look) {
 }  // namespace
 
 Look Mirrors(const State& s, const StageInfo& stages, bool scene) {
+    if (stages.surface == uint32_t(surfaces::Kind::TiledGround)) return kGround;
+    if (wall_light::On(s)) return kWallLight;
     if (stages.surface == uint32_t(surfaces::Kind::LakeIce) && game::Opt().shiny_cars && s.ps && s.textures[1]) {
         return scene ? kIce : kIceFar;
     }
@@ -79,6 +111,8 @@ Look Mirrors(const State& s, const StageInfo& stages, bool scene) {
 }
 
 std::string PixelHlsl(std::string s, Look look) {
+    if (look == kGround) return GroundHlsl(std::move(s));
+    if (look == kWallLight) return wall_light::PixelHlsl(std::move(s));
     if (look == kIce || look == kIceFar) return IceHlsl(std::move(s), look);
     // only the combiner that adds the sphere map by the vertex's alpha is a car's paint
     size_t entry = s.find("float4 main(VOut i, bool front"), end = s.rfind("outc.rgb = saturate(outc.rgb);\n");

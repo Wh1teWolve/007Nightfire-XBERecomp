@@ -83,7 +83,7 @@ X86_FUNC(sub_0006ACA0) {
     game::UpdateTerminalScreens();
     game::UpdateScreenStatic();
     bool photo = game::PhotoActive();
-    game::StateFrame(ctx, !photo && game::MissionToSave(), !photo);
+    game::StateFrame(ctx, !photo && game::MissionToSave(), !photo, game::MissionPlayed());
 }
 
 // the draws that pick an animated texture's picture; 0xDE3D0 is in hud.cpp

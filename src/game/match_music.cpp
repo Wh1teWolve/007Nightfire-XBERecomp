@@ -77,7 +77,8 @@ constexpr float kOwnGain = 0.6f;  // a song of the player's own against the game
 enum Mode : uint32_t { kMapsOwn, kRandom, kChosen, kModes };
 
 // the game's pieces, by the levels that have them: a multiplayer map's row (0x17C6A0) and a mission's (0x17C580) and
-// its part, for the name; where to start is the multiplayer map's, else the mission's
+// its part, for the name; where to start is the multiplayer map's, else the mission's. 0x18 at 0 is
+// a second of silence, round and round until its mission changes it, so it starts where the other mission with it does
 struct Track {
     uint32_t music, start;
     int map, mission, part;
@@ -85,7 +86,7 @@ struct Track {
 constexpr Track kTracks[] = {
     {0x0F, 0x00, -1, 1, 1},   {0x10, 0x02, 2, 1, 2},   {0x11, 0x00, -1, 1, 3},  {0x12, 0x04, 7, 1, 4},
     {0x13, 0x00, -1, 4, 1},   {0x14, 0x00, -1, 4, 2},  {0x15, 0x00, -1, 4, 3},  {0x16, 0x04, 3, 4, 4},
-    {0x17, 0x00, -1, 5, 1},   {0x18, 0x00, -1, 5, 2},  {0x19, 0x00, 0, -1, 0},  {0x1E, 0x00, 4, 7, 3},
+    {0x17, 0x00, -1, 5, 1},   {0x18, 0x12, -1, 5, 2},  {0x19, 0x00, 0, -1, 0},  {0x1E, 0x00, 4, 7, 3},
     {0x22, 0x0C, 6, 10, 3},   {0x23, 0x00, 5, 11, 0},  {0x24, 0x18, 1, 6, 1},   {kMenuTheme, 0x00, -1, -1, 0},
 };
 constexpr uint32_t kMissions = 0x17C580, kMaps = 0x17C6A0, kRowSize = 0x18, kRowName = 4;
@@ -323,18 +324,24 @@ void StartOwn(int first, bool shuffle) {
     g_own_level = R32(kLevel);
 }
 
+// the player's for a match, which has one of its own once it is set
+uint32_t Volume() {
+    uint32_t own = game::Opt().match_music_volume;
+    bool match = R32(kMultiplayer) && R32(kLevel) != kMenusLevel;
+    return match && own <= 100 ? own : R32(kMusicVolume);
+}
+
 float OwnVolume() {
-    float music = float(std::min(R32(kMusicVolume), 100u)) / 100.0f;
+    float music = float(std::min(Volume(), 100u)) / 100.0f;
     float fade = float(std::min(R32(kMusicFade), kFadeFull)) / float(kFadeFull);
     return music * music * fade * kOwnGain;
 }
 
-// the game's music unheard while ours plays: its level is set from the music volume in these two
+// the game's music at the match's volume, and unheard while ours plays: its level is set from the music volume in these two
 template <void (*Original)(X86Context&, uint8_t*)>
 void Muted(X86Context& ctx, uint8_t* base) {
-    if (!g_player) return Original(ctx, base);
     uint32_t volume = R32(kMusicVolume);
-    W32(kMusicVolume, 0);
+    W32(kMusicVolume, g_player ? 0 : Volume());
     Original(ctx, base);
     W32(kMusicVolume, volume);
 }

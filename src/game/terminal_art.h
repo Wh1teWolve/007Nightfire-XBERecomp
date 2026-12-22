@@ -27,6 +27,8 @@ Image Cameras(const Scene& m);  // the guards'
 Image Console(const Scene& m);  // the last terminal, with the plans of Nightfire
 Image Orbit(const Scene& m);    // the space station's, with the missiles it sends
 Image Target(const Scene& m);   // the same station's, with the three targets
+Image FloorPlan(const Scene& m);   // Phoenix's building seen from above, where the game has its walls
+Image GreenPanel(const Scene& m);  // the small green panel of a machine, a red lamp over it
 Image Keys(const Scene& m);     // a keypad on a wall, 128 by 256, still
 // the computers in the two bases of every match map, which Industrial Espionage's blueprints lie on: Phoenix's red,
 // MI6's blue, with the data drive the blueprint is
@@ -108,6 +110,10 @@ Image Receiver(const Scene& m);
 Image Tuner(const Scene& m);
 Image Recorder(const Scene& m);
 Image Remote(const Scene& m);
+
+// Chain Reaction: the front plate of a power unit (512 by 256) and the plan of the power station on a laptop
+Image PowerPanel(const Scene& m);
+Image SitePlan(const Scene& m);
 
 // The page a lock's code is put in on, drawn kUnit texels for each of the menus' units; a picture's sides are the next
 // powers of two, its part at the top left.

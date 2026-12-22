@@ -19,6 +19,7 @@
 #include <imgui.h>
 
 #include "common/resources.h"
+#include "common/ui_atlas.h"
 #include "common/wheel_icons.h"
 #include "common/knife_icon.h"  // ours: drawn from the knife's model, whichever icons the others have
 #include "common/remote_icon.h"  // ours too: the Phoenix Ronin's remote
@@ -334,6 +335,13 @@ void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour) {
     float across = half * float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
     dl->AddImage(atlas->TexID, {at.x - across, at.y - half}, {at.x + across, at.y + half}, uv0, uv1, colour);
 }
+
+void DrawIcon(ImDrawList* dl, ImVec2 at, float size, const Item& item, ImU32 colour) {
+    const float across = size * float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
+    if (item.pc_gun >= 0 && ui::DrawPicture(dl, GunIcon(item.pc_gun), at.x - across / 2, at.y - size / 2, across, size, colour)) return;
+    DrawIcon(dl, at, size, IconFor(item), colour);
+}
+
 void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool gadget, float h) {
     std::vector<int> ring = Ring(s.items, gadget);
     int slots = Slots(s.items, gadget);
@@ -360,7 +368,7 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
         ImVec2 centre = At(c, (r0 + r1) / 2.0f, mid);
         ImU32 colour = item.usable ? kText : kDim;
         if (icons_only) {
-            DrawIcon(dl, centre, std::min(thick * 0.5f, across / kWide), IconFor(item), colour);
+            DrawIcon(dl, centre, std::min(thick * 0.5f, across / kWide), item, colour);
             continue;
         }
         Label name = FitName(item.name, width, scale);
@@ -371,7 +379,7 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
         float text_height = line * float(name.lines.size()) + (ammo ? ammo_line : 0.0f);
         float total = icon + thick * 0.06f + text_height;
         float top = centre.y - total / 2.0f;
-        DrawIcon(dl, {centre.x, top + icon / 2.0f}, icon, IconFor(item), colour);
+        DrawIcon(dl, {centre.x, top + icon / 2.0f}, icon, item, colour);
         float y = top + icon + thick * 0.06f + line / 2.0f;
         for (const std::string& l : name.lines) {
             CentredText(dl, {centre.x, y}, colour, l, name.scale);
@@ -487,10 +495,12 @@ void FillIcons(ImFontAtlas* atlas) {
     g_icons = true;
 }
 
+std::string GunIcon(int pc_gun) { return "gun:" + std::to_string(pc_gun); }
+
 float IconWidth(float high) { return high * float(wheel_icons::kWidth) / float(wheel_icons::kHeight); }
 
 void DrawItemIcon(ImDrawList* list, float x, float y, float high, const Item& item, uint32_t colour) {
-    DrawIcon(list, {x + IconWidth(high) / 2, y}, high, IconFor(item), colour);
+    DrawIcon(list, {x + IconWidth(high) / 2, y}, high, item, colour);
 }
 
 }  // namespace wheel

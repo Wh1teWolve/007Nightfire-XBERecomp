@@ -15,6 +15,7 @@
 #include "game/mission_bodies.h"
 #include "game/pc_guns.h"
 #include "game/pc_water.h"
+#include "game/xray.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -323,16 +324,28 @@ private:
 
 // a model draw (object, view, ...) from a view's object lists (0xDA890)
 void DrawModel(X86Context& ctx, uint8_t* base, GuestFn original) {
-    int index = ModelView(R32(ctx.esp + 4));
+    uint32_t object = R32(ctx.esp + 4);
+    int index = ModelView(object);
     uint32_t view = R32(ctx.esp + 8);
-    game::GunLook look(ctx, R32(ctx.esp + 4), view);
-    if (index < 0 || view != R32(kViews + uint32_t(index) * 4)) return original(ctx, base);
+    game::GunLook look(ctx, object, view);
+    uint32_t owner = 0;
+    for (uint32_t i = 0; i < kPlayers; i++) {
+        if (object && game::PartOf(g_views[i].model, object) && view == R32(kViews + i * 4))
+            owner = g_views[i].player;
+    }
+    uint32_t previous = owner ? game::SetFirstPersonFighter(owner) : 0;
+    if (index < 0 || view != R32(kViews + uint32_t(index) * 4)) {
+        original(ctx, base);
+        if (owner) game::SetFirstPersonFighter(previous);
+        return;
+    }
     Projection scene = SaveProjection();
     SetProjection(ctx, view, ModelAngle(index));
     g_drawing = true;
     original(ctx, base);
     g_drawing = false;
     RestoreProjection(ctx, scene);
+    if (owner) game::SetFirstPersonFighter(previous);
 }
 
 }  // namespace

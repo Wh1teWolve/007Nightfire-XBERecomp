@@ -198,7 +198,8 @@ X86_FUNC(sub_000DD290) {
     const game::Options& o = game::Opt();
     uint32_t parents = 0;
     bool cold = game::Cold();
-    bool changes = !inner && (o.feet_on_ground || o.snow || o.ragdolls || cold || game::LanCrouch(object)) && object && instance &&
+    const bool fist = !inner && game::HoldsKnife(object);
+    bool changes = !inner && (o.feet_on_ground || o.snow || o.ragdolls || cold || fist || game::LanCrouch(object)) && object && instance &&
                    !(G<uint32_t>(instance + bones::kMade) & bones::kWorldMade) && bones::Human(instance, parents);
     bool arms = !inner && instance && game::PosesHeldArms(object);
     bool knife = !inner && instance && !arms && game::PosesKnifeArms(object);
@@ -236,6 +237,7 @@ X86_FUNC(sub_000DD290) {
             game::FeetOnGround(ctx, object, instance, parents);
             game::LeaveFootprints(ctx, object, instance);
             if (cold) game::NoteFace(object, instance);
+            if (fist) game::CloseFist(object, instance);
         }
         ctx = saved;
     }

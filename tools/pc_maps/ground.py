@@ -11,12 +11,28 @@ KNEE, HEAD = 0.55, 1.6
 FLOOR = 0.7    # least upward part of a floor's normal
 
 
-def samples(tris, spacing):
-    """Points all over the triangles, with the triangle of each, a part at a time."""
-    longest = np.linalg.norm(tris - np.roll(tris, 1, 1), axis=2).max(1)
-    parts = np.maximum(np.ceil(longest / spacing), 1).astype(int)
-    parts = np.where(parts > 8, (np.ceil(parts / 8) * 8).astype(int), parts)
-    for n in np.unique(parts):
+def samples(tris, spacing, thin=False):
+    """Points all over the triangles, with the triangle of each, a part at a time. With thin, a narrow triangle gets rows
+    along its longest side in place of as many points each way: an imported level has little else."""
+    rounded = lambda n: np.where(n > 8, (np.ceil(n / 8) * 8).astype(int), n)
+    sides = np.linalg.norm(tris - np.roll(tris, 1, 1), axis=2)  # each corner's to the one before it
+    longest = sides.max(1)
+    parts = rounded(np.maximum(np.ceil(longest / spacing), 1).astype(int))
+    if thin:
+        area = np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
+        rows = rounded(np.maximum(np.ceil(area / np.maximum(longest, 1e-6) / spacing), 1).astype(int))
+        few = 2 * rows < parts
+        end = sides.argmax(1)
+        turned = tris[np.arange(len(tris))[:, None], np.stack([end, end - 1, end - 2], 1)]  # the longest side's ends first
+        for n, m in np.unique(np.stack([parts, rows], 1)[few], axis=0):
+            u, v = np.meshgrid(np.arange(n + 1) / n, np.arange(m + 1) / m)
+            u, v = u.ravel(), v.ravel()
+            w = np.stack([(1 - u) * (1 - v), u * (1 - v), v], 1)
+            which = np.nonzero(few & (parts == n) & (rows == m))[0]
+            for some in np.array_split(which, max(1, len(which) * len(w) // 2000000)):
+                yield np.einsum("kc,tcd->tkd", w, turned[some]).reshape(-1, 3).astype(np.float32), np.repeat(some, len(w))
+        parts[few] = 0
+    for n in np.unique(parts[parts > 0]):
         u, v = np.meshgrid(np.arange(n + 1), np.arange(n + 1))
         k = u + v <= n
         u, v = u[k] / n, v[k] / n
@@ -26,12 +42,14 @@ def samples(tris, spacing):
 
 
 class Ground:
-    def __init__(self, tris, normals, seeds, everywhere=False):
+    def __init__(self, tris, normals, seeds, everywhere=False, bounds=None):
         """It looks 20 metres round the places it is given, or at the whole level."""
         seeds = np.array(seeds)
         lo, hi = seeds.min(0) - [20, 4, 20], seeds.max(0) + [20, 8, 20]
         if everywhere:
             lo, hi = tris.min((0, 1)) - 1, np.minimum(tris.max((0, 1)), seeds.max(0) + 40) + 1
+        if bounds is not None:
+            lo, hi = np.maximum(lo, bounds[0]), np.minimum(hi, bounds[1])
         keep = ((tris.min(1) <= hi) & (tris.max(1) >= lo)).all(1)
         tris, normals = tris[keep], normals[keep]
         self.lo = np.maximum(tris.reshape(-1, 3).min(0), lo) - [CELL, 1, CELL]
@@ -45,7 +63,7 @@ class Ground:
             first = np.r_[True, (c[1:] != c[:-1]).any(1)]
             return c[first], y[first]
         floors = [(np.empty((0, 3), np.int32), np.empty(0, np.float32))]  # where a floor is, and how high
-        for pts, owner in samples(tris, CELL / 2):
+        for pts, owner in samples(tris, CELL / 2, bounds is not None):
             keep = ((pts <= hi) & (pts >= lo)).all(1)
             pts, owner = pts[keep], owner[keep]
             cell = ((pts - self.lo) / [CELL, HIGH, CELL]).astype(np.int32)
@@ -69,14 +87,15 @@ class Ground:
         c, y = c[free], y[free]
         order = np.lexsort((-y, c[:, 2], c[:, 0]))
         self.floors = collections.defaultdict(list)  # (x, z): heights a player can stand at
+        # In an imported level's stairs, which are loose treads over the floor, the way goes over the tread, not under it
+        apart = 0.3 if bounds is None else KNEE + 0.01
         for i in order:
             x, l, z = c[i]
             have = self.floors[x, z]
-            if have and have[-1] - y[i] < 0.3:
+            if have and have[-1] - y[i] < apart:
                 continue
             have.append(float(y[i]))
-        self.reached = self.fill(seeds)
-        self.costs = {}
+        self.link(seeds, nx, nz)
 
     def at(self, p):
         x, _, z = ((np.asarray(p) - self.lo) / [CELL, HIGH, CELL]).astype(int)
@@ -87,24 +106,75 @@ class Ground:
         best = min(self.floors.get((x, z), ()), key=lambda f: abs(f - y), default=None)
         return best if best is not None and abs(best - y) <= reach else None
 
-    def fill(self, seeds):
-        todo, seen = [], set()
+    def link(self, seeds, nx, nz):
+        """The cells that can be reached from the seeds, and of each the eight round it one can walk to and back from. All
+        cells are gone over at once, as an imported level has close to a million."""
+        cells = [(x, z, y) for (x, z), have in self.floors.items() for y in have]
+        number = {c: i for i, c in enumerate(cells)}
+        x, z = np.array([c[0] for c in cells], int), np.array([c[1] for c in cells], int)
+        y = np.array([c[2] for c in cells] + [np.inf])  # the last is none
+        count, first = np.zeros((nx + 2, nz + 2), np.int32), np.zeros((nx + 2, nz + 2), np.int32)
+        starts = np.nonzero(np.r_[True, (np.diff(x) != 0) | (np.diff(z) != 0)])[0] if len(cells) else np.empty(0, int)
+        count[x[starts], z[starts]] = np.diff(np.r_[starts, len(cells)])
+        first[x[starts], z[starts]] = starts
+        none = len(cells)
+
+        def level(x, z, h):
+            """Of each place the number of the floor that is a step from a height."""
+            many, at = count[x, z], first[x, z]  # what is a cell before the first is in the empty last
+            best, off = np.full(len(x), none, np.int32), np.full(len(x), np.inf)
+            for k in range(int(many.max(initial=0))):
+                have = np.nonzero(many > k)[0]
+                d = np.abs(y[at[have] + k] - h[have])
+                nearer = (d < off[have]) & (d <= STEP)
+                best[have[nearer]], off[have[nearer]] = at[have[nearer]] + k, d[nearer]
+            return best
+
+        sides = ((1, 0), (-1, 0), (0, 1), (0, -1))
+        side = np.stack([level(x + dx, z + dz, y[:-1]) for dx, dz in sides], 1)
+        seen = np.zeros(none + 1, bool)
         for p in seeds:
-            x, z = self.at(p)
-            for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (0, 2), (0, -2)):
-                y = self.level(x + dx, z + dz, p[1], 0.6)
-                if y is not None:
-                    todo.append((x + dx, z + dz, y))
+            i, j = self.at(p)
+            for dx, dz in ((0, 0), *sides, (2, 0), (-2, 0), (0, 2), (0, -2)):
+                f = self.level(i + dx, j + dz, p[1], 0.6)
+                if f is not None:
+                    seen[number[i + dx, j + dz, f]] = True
                     break
-        seen.update(todo)
-        while todo:
-            x, z, y = todo.pop()
-            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                f = self.level(x + dx, z + dz, y)
-                if f is not None and (x + dx, z + dz, f) not in seen:
-                    seen.add((x + dx, z + dz, f))
-                    todo.append((x + dx, z + dz, f))
-        return seen
+        todo = np.nonzero(seen)[0]
+        while len(todo):
+            todo = np.unique(side[todo])
+            todo = todo[(todo != none) & ~seen[todo]]
+            seen[todo] = True
+        some = np.nonzero(seen)[0]
+        near = np.full((none + 1, 8), none, np.int32)
+        for k in range(4):  # also the way back must lead here
+            f = side[some, k]
+            back = np.nonzero(seen[f])[0]
+            back = back[level(x[some[back]], z[some[back]], y[f[back]]) == some[back]]
+            near[some[back], k] = f[back]
+        for k, (a, b) in enumerate(((0, 2), (0, 3), (1, 2), (1, 3)), 4):
+            on = some[(near[some, a] != none) & (near[some, b] != none)]
+            i, j = x[on] + sides[a][0], z[on] + sides[b][1]
+            f = level(i, j, y[near[on, a]])
+            good = (f != none) & (f == level(i, j, y[near[on, b]])) & seen[f] & (np.abs(y[f] - y[on]) <= STEP)
+            near[on[good], k] = f[good]
+        costs = np.ones(none)
+        edge = seen[:-1] & (near[:-1] == none).any(1)
+        done = edge.copy()
+        costs[edge] = BESIDE[0]
+        for cost in BESIDE[1:]:
+            more = np.zeros(none + 1, bool)
+            more[near[:-1][edge]] = True
+            edge = more[:-1] & ~done
+            done |= edge
+            costs[edge] = cost
+        new = np.full(none + 1, -1, np.int32)
+        new[some] = np.arange(len(some))
+        self.cells = [cells[i] for i in some]
+        self.number = {c: i for i, c in enumerate(self.cells)}
+        self.reached = self.number.keys()
+        self.around = new[near[some]]  # -1 is none; the first four are the straight ones
+        self.costs = costs[some].tolist()
 
     def clear(self, a, b):
         """A player can walk straight from a to b."""
@@ -131,69 +201,61 @@ class Ground:
 
     def regions(self):
         """The parts one can walk all over, up and down: {cell: number}, 0 the largest."""
-        found, parts = {}, []
-        for s in self.reached:
-            if s in found:
+        around, found, parts = self.around.tolist(), [-1] * len(self.cells), []
+        for s in range(len(found)):
+            if found[s] >= 0:
                 continue
-            found[s] = len(parts)
-            todo, size = [s], 0
+            found[s], todo, size = len(parts), [s], 0
             while todo:
-                c = todo.pop()
                 size += 1
-                for n, _ in self.next_to(c):
-                    if n not in found:
+                for n in around[todo.pop()]:
+                    if n >= 0 and found[n] < 0:
                         found[n] = len(parts)
                         todo.append(n)
             parts.append(size)
         order = {i: k for k, i in enumerate(sorted(range(len(parts)), key=lambda i: -parts[i]))}
-        return {c: order[i] for c, i in found.items()}
-
-    def next_to(self, c):
-        x, z, y = c
-        side = {}
-        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            f = self.level(x + dx, z + dz, y)
-            if f is not None and (x + dx, z + dz, f) in self.reached and self.level(x, z, f) == y:
-                side[dx, dz] = f
-                yield (x + dx, z + dz, f), 1.0
-        for dx, dz in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
-            if (dx, 0) in side and (0, dz) in side:
-                f = self.level(x + dx, z + dz, side[dx, 0])
-                if f is not None and f == self.level(x + dx, z + dz, side[0, dz]) and abs(f - y) <= STEP and (x + dx, z + dz, f) in self.reached:
-                    yield (x + dx, z + dz, f), 1.414
+        return {c: order[i] for c, i in zip(self.cells, found)}
 
     def tight(self, c):
         """What a cell costs: more near a wall or a ledge, where a computer player catches on the corners."""
-        if not self.costs:
-            around = {c: [n for n, _ in self.next_to(c)] for c in self.reached}
-            edge = [c for c, n in around.items() if len(n) < 8]
-            self.costs = dict.fromkeys(edge, BESIDE[0])
-            for cost in BESIDE[1:]:
-                edge = [n for n in {n for c in edge for n in around[c]} if n not in self.costs]
-                self.costs.update(dict.fromkeys(edge, cost))
-        return self.costs.get(c, 1.0)
+        i = self.number.get(c)
+        return 1.0 if i is None else self.costs[i]
 
     def route(self, a, ends, most):
         """The way from cell a to the nearest of the cells in ends, at most so many metres: cells, or None."""
         most /= CELL
-        best, back, todo = {a: 0.0}, {a: None}, [(0.0, 0.0, a)]
+        cells, costs = self.cells, self.costs
+        ends = {self.number[c] for c in ends}
+        a = self.number[a]
+        goal = cells[next(iter(ends))] if len(ends) == 1 else None
+
+        def distance(i):
+            if goal is None:
+                return 0.0
+            x, z = abs(cells[i][0] - goal[0]), abs(cells[i][1] - goal[1])
+            return max(x, z) + .414 * min(x, z)
+
+        best, back, todo = {a: 0.0}, {a: None}, [(distance(a), 0.0, 0.0, a)]
         while todo:
-            d, far, c = heapq.heappop(todo)
+            _, d, far, c = heapq.heappop(todo)
             if d > best[c]:
                 continue
             if c in ends:
                 way = []
                 while c is not None:
-                    way.append(c)
+                    way.append(cells[c])
                     c = back[c]
                 return way[::-1]
-            if far > most:
+            if far + distance(c) > most:
                 continue
-            for n, w in self.next_to(c):
-                e = d + w * self.tight(n)
+            for k, n in enumerate(self.around[c].tolist()):
+                if n < 0:
+                    continue
+                w = 1.0 if k < 4 else 1.414
+                e = d + w * costs[n]
                 if e < best.get(n, 1e9):
                     best[n], back[n] = e, c
-                    heapq.heappush(todo, (e, far + w, n))
+                    heapq.heappush(todo, (e + distance(n), e, far + w, n))
         return None
 
     def corners(self, way, longest):

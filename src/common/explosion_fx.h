@@ -38,7 +38,7 @@ float Clock();               // seconds of play stepped so far
 // times as big, as many and as fast (the driving missions' cars' and rockets', seen from further off); close: its fire,
 // smoke and chips, which fill the view of an eye near it, that many times as big and as fast, fewer too, while its
 // sparks stay all there
-void Burst(const float (&at)[3], float radius, const Room& room, bool scorch, float grow = 1, float close = 1);
+void Burst(const float (&at)[3], float radius, const Room& room, bool scorch, float grow = 1, float close = 1, float brief = 1);
 // a bullet's hit in snow (normal the surface's): flakes kicked up off it that fall back and settle, and a little powder
 void Spray(const float (&at)[3], const float (&normal)[3]);
 // a shot's or an explosion's splash on water whose surface is at at[1] (size 1 a bullet's, up to 7 a blast's in it): a
@@ -50,6 +50,10 @@ void Puff(const float (&at)[3], float size, bool smoke);
 // put out the fire, smoke and sparks begun this moment within radius of at: the game's fire for an explosion that
 // turned out to be under water, made (Puff) before it went off
 void Douse(const float (&at)[3], float radius);
+
+// VOLUMETRIC SMOKE: a smoke grenade's puff at at (the can), each lasting puff_seconds: they gather into one cloud that
+// grows while the can puffs and thins out once the last puff is done; steps: how finely each view steps through it
+void SmokeCloud(const float (&at)[3], float puff_seconds, int steps);
 
 void Draw(Params base, ToView to_view);          // after a view's additive effects
 void DrawScorches(Params base, ToView to_view);  // after a view's opaque scene

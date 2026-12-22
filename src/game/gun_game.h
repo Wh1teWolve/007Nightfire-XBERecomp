@@ -14,6 +14,11 @@ namespace game {
 
 bool GunGame();  // the mode chosen, or the match's
 void SetGunGame(bool on);
+// it goes through RetroWars's weapons instead, and ends with the knife: chosen on the Weapons and Loadout page, where the
+// match may have them
+bool GunGameRetroOffered();
+bool GunGameRetro();
+void SetGunGameRetro(bool on);
 void ArmGunGame();                 // a match's weapons are picked (0xA8030, weapon_sets.cpp)
 void GunGameFrame(X86Context& ctx);  // gives those who went up or down their weapon
 

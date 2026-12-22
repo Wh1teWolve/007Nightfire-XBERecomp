@@ -32,8 +32,8 @@ constexpr ImU32 kDim = IM_COL32(196, 140, 80, 255);
 constexpr ImU32 kGold = IM_COL32(255, 205, 90, 255);
 constexpr ImU32 kShade = IM_COL32(0, 0, 0, 150);
 
-// the list in a match, as the mockup he approved: blue grey rows, the chosen one light
-constexpr ImU32 kRow = IM_COL32(30, 50, 70, 200), kChosenRow = IM_COL32(210, 225, 240, 100);  // the chosen one 60% clear
+// the list in a match: near black rows, the chosen one light
+constexpr ImU32 kRow = IM_COL32(20, 20, 20, 200), kChosenRow = IM_COL32(225, 225, 225, 100);  // the chosen one 60% clear
 constexpr ImU32 kAccent = IM_COL32(245, 245, 245, 255);
 
 
@@ -169,7 +169,7 @@ void DrawPage(const Page& p) {
     // the set's weapons
     size_t n = p.cards.size();
     if (n) {
-        float gap = 4, wide = (p.right - p.left - gap * float(n - 1)) / float(n);
+        float gap = p.card_gap, wide = p.card_wide;
         for (size_t i = 0; i < n; i++) {
             float l = p.left + float(i) * (wide + gap);
             ImVec2 a{X(l), Y(p.cards_top)}, b{X(l + wide), Y(p.cards_top + p.cards_high)};
@@ -240,7 +240,7 @@ void DrawPage(const Page& p) {
 // one player's view: the line with its key under the middle, and the list at the top left
 void DrawView(ImDrawList* list, const View& v) {
     ImVec2 display = ImGui::GetIO().DisplaySize;
-    float u = ui::Unit() * std::clamp(2.2f * (v.bottom - v.top), 1.0f, 2.0f);  // the mockup's size alone, smaller in a split view
+    float u = ui::Unit() * std::clamp(1.1f * (v.bottom - v.top), 0.7f, 1.0f);  // smaller in a split view
     list->PushClipRect({v.left * display.x, v.top * display.y}, {v.right * display.x, v.bottom * display.y}, true);
     if (v.prompt > 0 && !v.open) {
         // small, low in the view: a hint, not a banner
@@ -255,7 +255,8 @@ void DrawView(ImDrawList* list, const View& v) {
         list->AddRectFilled({bar_l, bar_y}, {bar_l + (bar_r - bar_l) * std::clamp(v.prompt, 0.0f, 1.0f), bar_y + 2 * p}, IM_COL32(255, 255, 255, 220));
     }
     if (v.open && !v.loadouts.empty()) {
-        // smaller still when its rows would run past the view's foot: the title, the rows and the line of keys
+        u *= 1.15f;  // larger than the rest of the overlay, to be read at a glance
+        // smaller again when its rows would run past the view's foot: the title, the rows and the line of keys
         float whole = 28 + float(v.loadouts.size()) * 54 + 34, room = v.bottom * display.y - v.y * display.y - 4;
         if (whole * u > room) u = (std::max)(room / whole, 0.5f * ui::Unit());
         float x = v.x * display.x, y = v.y * display.y, wide = 380 * u, row = 50 * u, gap = 4 * u;  // snug round the guns
@@ -264,7 +265,7 @@ void DrawView(ImDrawList* list, const View& v) {
         float top = y + 28 * u;
         for (size_t i = 0; i < v.loadouts.size(); i++, top += row + gap) {
             bool chosen = int(i) == v.chosen;
-            list->AddRectFilled({x, top}, {x + wide, top + row}, chosen ? kChosenRow : kRow);
+            list->AddRectFilled({x, top}, {x + wide, top + row}, chosen ? kChosenRow : kRow, 5 * u, ImDrawFlags_RoundCornersRight);
             if (chosen) list->AddRectFilled({x, top}, {x + 6 * u, top + row}, kAccent);
             const wheel::Item* both[] = {&v.loadouts[i].first, &v.loadouts[i].second};
             for (int j = 0; j < 2; j++) {

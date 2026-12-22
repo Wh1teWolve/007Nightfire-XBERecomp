@@ -47,7 +47,6 @@ constexpr uint32_t kRect = 0x70;  // a widget's, s16: x, y, width, height
 constexpr uint32_t kRecordMessage = 0x92C40;  // (record, message, a, b)
 constexpr uint32_t kMakePage = 0x43;  // (id): made and shown
 constexpr uint32_t kShowPage = 0x44;  // (id, how)
-constexpr uint32_t kGoBack = 0x5F;   // (0, 0): to the page before, as B
 constexpr uint32_t kQuietly = 0x19;   // not to go back from, and no page told
 // the list's, as options_menu.cpp has them
 constexpr uint32_t kClearRows = 0x17;
@@ -85,12 +84,12 @@ constexpr int kCardX = kListX - 2, kCardW = kListW - 18, kCardH = kRowTall - 2;
 constexpr int kThumbX = kListX + 4;
 constexpr int kSideX = 432, kSideY = 92, kSideW = 176;  // midway between the scrollbar and the pause frame's rim
 constexpr int kBig = 112;
-// under the big icon: the name, the description in up to kLines lines (the longest takes six); the state and points
-// below, over the rewards, in their two columns
-constexpr int kLines = 5, kLineTall = 18, kLineLetters = 21;  // letters a line holds, about
+// under the big icon: the name, the description in up to kLines lines (keep them that short in achievements.cpp), then a gap and,
+// always in the same place, the state with the points; the rewards below, in their two columns
+constexpr int kLines = 4, kLineTall = 18, kLineLetters = 21;  // letters a line holds, about
 // the texts are wider than they show, centred under the icon: the game cuts a centred text well short of its width
 constexpr int kTextW = 240, kTextX = kSideX + kSideW / 2 - kTextW / 2;
-constexpr int kStateY = 349;
+constexpr int kDescriptionY = kSideY + kBig + 32, kStateGap = 10;
 // the scrollbar, between the list's arrows
 constexpr int kBarX = kListX + kListW - 13, kBarY = kListY + 18, kBarW = 10, kBarH = kListH - 36;
 // the grid the list can give way to (Y): the icons alone, over the list's place, the side as it was
@@ -99,7 +98,7 @@ constexpr int kGridX = kListX + 2, kGridY = kListY + kRowsAt - 4;
 constexpr int kGridCard = 56;
 constexpr int kGridMade = kGridRows + 1;  // a row more, coming in or going out as the grid slides
 constexpr int kOff = -400;  // where a card waits while its view is not shown
-constexpr uint32_t kMenuUp = 26, kMenuDown = 27, kMenuLeft = 28, kMenuRight = 29, kMenuY = 32, kMenuX = 33;
+constexpr uint32_t kMenuUp = 26, kMenuDown = 27, kMenuLeft = 28, kMenuRight = 29, kMenuY = 32, kMenuX = 33, kMenuBack = 34;
 constexpr uint32_t kPlaySound = 0x730F0, kSoundLower = 3, kSoundHigher = 4;
 constexpr int kLegendX = 50, kLegendY = 419, kLegendW = 540, kLegendH = 21;
 constexpr uint32_t kReadAction = 0x72E20, kRecordPort = 0x1CC, kPressedOrAgain = 4 | 8;
@@ -127,7 +126,6 @@ enum Slot {
     kDescriptionText,  // one a line
     kLastLine = kDescriptionText + kLines - 1,
     kStateText,
-    kPointsText,
     kCellText,
     kRewardText,  // one a medal
     kSlots = kRewardText + kMedals
@@ -140,7 +138,6 @@ struct Screen {
     uint32_t name = 0;
     uint32_t description[kLines] = {};
     uint32_t state = 0;
-    uint32_t points = 0;
     uint32_t big = 0;
     uint32_t thumbs[kRows + 1] = {};  // one more for the row coming in as the list slides
     uint32_t thumb_alpha[kRows + 1] = {};
@@ -155,7 +152,7 @@ struct Screen {
     int cell_y[kGridCols * kGridMade] = {};
     bool cell_shown[kGridCols * kGridMade] = {};
     uint32_t grid_card = 0;
-    bool grid = false;
+    bool grid = true;  // as the page opens first
     int grid_top = -1;  // the first row of icons shown
     int grid_want = -1;  // the first row the wheel or the scrollbar would have shown next
     int grid_at = -1;    // the grid's choice, which the list is held to
@@ -285,9 +282,8 @@ bool Build(X86Context& ctx, uint32_t record) {
     s.name = MakeText(ctx, record, kPlainId, {kTextX, y, kTextW, 17, 26}, Slot(kNameText), true);
     Colour(ctx, s.name, kOrange);
     for (int i = 0; i < kLines; i++)
-        s.description[i] = MakeText(ctx, record, kPlainId, {kTextX, y + 26 + i * kLineTall, kTextW, 17, 26}, Slot(kDescriptionText + i), true);
-    s.state = MakeText(ctx, record, kPlainId, {kRewardX[0], kStateY, kRewardX[1] + kRewardW - kRewardX[0], 17, 26}, Slot(kStateText), true);
-    s.points = MakeText(ctx, record, kPlainId, {kRewardX[1], kOff, kRewardW, 17, 26}, Slot(kPointsText), false);  // on the state's line
+        s.description[i] = MakeText(ctx, record, kPlainId, {kTextX, kDescriptionY + i * kLineTall, kTextW, 17, 26}, Slot(kDescriptionText + i), true);
+    s.state = MakeText(ctx, record, kPlainId, {kTextX, kDescriptionY + kLines * kLineTall + kStateGap, kTextW, 17, 26}, Slot(kStateText), true);
     for (int i = 0; i < kMedals; i++) {
         int x = kRewardX[i % 2], y = kRewardsY + i / 2 * kRewardTall;
         // the medal's own picture, its coloured 007, twice as wide as tall
@@ -296,7 +292,7 @@ bool Build(X86Context& ctx, uint32_t record) {
     }
     s.outlined = movie;
     if (!movie) {  // as the pause menu's own texts, which stand on its dark glass without
-        for (uint32_t text : {title, s.count, s.legend, s.list, s.state, s.points, s.name}) Post(ctx, text, kOutline, 0);
+        for (uint32_t text : {title, s.count, s.legend, s.list, s.state, s.name}) Post(ctx, text, kOutline, 0);
         for (uint32_t text : s.description) Post(ctx, text, kOutline, 0);
         for (uint32_t text : s.rewards) Post(ctx, text, kOutline, 0);
     }
@@ -404,7 +400,7 @@ void Describe(X86Context& ctx, const game::Achievement& a) {
     std::vector<std::string> lines = WrapLines(a.description);
     for (int i = 0; i < kLines; i++)
         Post(ctx, s.description[i], kSetLabel, PutText(kDescriptionText + i, i < int(lines.size()) ? lines[i] : ""));
-    // one line in the middle: LOCKED (10 points)
+    // LOCKED (10 points)
     std::string state = (a.unlocked ? a.when : a.state) + " (" + std::to_string(a.points) + " points)";
     Post(ctx, s.state, kSetLabel, PutText(kStateText, state));
     ShowRewards(ctx, a.mission);
@@ -620,6 +616,7 @@ void ShowList(X86Context& ctx, int count, int selected, float dt) {
             } else {
                 ShowPicture(ctx, s.thumbs[i], nullptr);
             }
+            s.thumb_shown[i] = !shown;  // a picture set shows the widget, whatever it was
             s.thumb_alpha[i] = 0x100;  // to be set again
         }
         if (shown != s.thumb_shown[i]) Post(ctx, s.thumbs[i], kSetFlags, (s.thumb_shown[i] = shown) ? kStill : kAway);
@@ -738,13 +735,14 @@ char LegendAt(X86Context& ctx, int x) {
 bool game::PointAtAchievements(X86Context& ctx, uint32_t page, int x, int y, bool down, bool click) {
     Screen& s = g_screen;
     if (!page || page != s.page || R32(page + kId) != kPageId) return false;
-    if (click && y >= kLegendY && y < kLegendY + kLegendH) {  // its buttons do what their keys do
+    // its buttons are pressed as their keys are: going back from here would close the page in the middle of its update
+    if (click && y >= kLegendY && y < kLegendY + kLegendH) {
         char part = LegendAt(ctx, x);
-        uint32_t record = RecordOf(page);
-        if (part == 'Y') ShowView(ctx, !s.grid);
-        if (part == 'X' && s.dossier && record) OpenDossier(ctx, record);
-        if (part == 'B' && record) kernel::CallGuest(ctx, kRecordMessage, {record, kGoBack, 0, 0});
-        if (part == 'Y' || part == 'B' || part == 'X') return true;
+        uint32_t action = part == 'Y' ? kMenuY : part == 'X' ? kMenuX : part == 'B' ? kMenuBack : 0;
+        if (action) {
+            input::PressMenuAction(action);
+            return true;
+        }
     }
     if (!s.grid) return s.bar.Point(ctx, s.list, x, y, down, click);
     int count = int(s.achievements.size());
@@ -780,6 +778,15 @@ struct Slide {
 };
 const Slide* g_slide = nullptr;
 
+// The list's cells by row drawn, five a row; the byte at +0x38 of one is 0xFF while it is not shown. The list puts away
+// the row after its last one only where the list goes on, and as it closes only as many as it last drew: at the end of
+// the list the row that slid in stayed, under the last one, and then on the menu the page went back to.
+void PutExtraRowAway(uint32_t list) {
+    constexpr uint32_t kRowCells = 0x280, kCellsInRow = 5, kItemShown = 0x38;
+    for (uint32_t i = 0; i < kCellsInRow; i++)
+        if (uint32_t item = R32(list + kRowCells + (uint32_t(kRows) * kCellsInRow + i) * 4)) G<uint8_t>(item + kItemShown) = 0xFF;
+}
+
 constexpr uint32_t kItemColour = 0x10, kItemY = 0x26;  // RGBA; s16, page units
 
 }  // namespace
@@ -807,8 +814,11 @@ X86_EXTERN_FUNC(__imp__sub_00090FC0);
 X86_FUNC(sub_00090FC0) {
     Screen& s = g_screen;
     uint32_t list = R32(ctx.esp + 12);
-    if (!list || list != s.list || s.grid || s.list_shown < -0.5f || !game::AchievementsList(list))
+    if (!list || list != s.list || !game::AchievementsList(list)) return __imp__sub_00090FC0(ctx, base);
+    if (s.grid || s.list_shown < -0.5f) {
+        PutExtraRowAway(list);
         return __imp__sub_00090FC0(ctx, base);
+    }
     int count = int(s.achievements.size());
     // where the list itself would go to keep its choice in sight, now, so the shift is from the rows it draws
     int top = int(R32(list + kListTop));
@@ -835,6 +845,7 @@ X86_FUNC(sub_00090FC0) {
     slide.dy = int(std::lround((float(top) - shown) * kRowTall));
     slide.rows = float(kListY + kRowsAt);
     g_slide = &slide;
+    PutExtraRowAway(list);  // shown again below where one comes in
     __imp__sub_00090FC0(ctx, base);
     g_slide = nullptr;
     rect_y = was_y;

@@ -67,6 +67,7 @@ struct State {
     std::vector<save::Copy> kept;
 };
 std::optional<State> g_quick;
+uint32_t g_quick_place = 0;  // StateFrame's as it was taken
 std::optional<State> g_checkpoint;
 
 enum class Ask { None, Save, Load, Checkpoint, LastCheckpoint };
@@ -226,13 +227,14 @@ void game::DropCheckpoint() {
 uint32_t game::CheckpointsTaken() { return g_checkpoints_taken; }
 uint32_t game::CheckpointsLoaded() { return g_checkpoints_loaded; }
 bool game::CanSave() { return g_can_save; }
+bool game::HasQuickSave(uint32_t place) { return g_quick && g_quick_place == place; }
 
 const char* game::StateNotice() {
     const char* notice = g_notice;
     return notice && GetTickCount64() - g_notice_at < kNoticeMs ? notice : nullptr;
 }
 
-void game::StateFrame(X86Context& ctx, bool can_save, bool can_load) {
+void game::StateFrame(X86Context& ctx, bool can_save, bool can_load, uint32_t place) {
     g_can_save = can_save;
     Ask ask = g_ask;
     if (ask == Ask::None) return;
@@ -240,8 +242,9 @@ void game::StateFrame(X86Context& ctx, bool can_save, bool can_load) {
     HostStack stack = CallsHere(2);
     if (ask == Ask::Save) {
         if (!can_save || late) return Done("CAN'T SAVE NOW");
-        if (Save(ctx, stack, g_quick)) Done("GAME SAVED");
-        return;
+        if (!Save(ctx, stack, g_quick)) return;
+        g_quick_place = place;
+        return Done("GAME SAVED");
     }
     if (ask == Ask::Checkpoint) {  // nobody asked for it, so nobody is told it failed
         if (!can_save || late) return Done(nullptr);

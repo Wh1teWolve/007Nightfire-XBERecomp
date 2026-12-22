@@ -9,7 +9,7 @@
 namespace game {
 
 // an explosion (0x690A0): what went off, its place in the world, its radius (metres); true if it went off under water
-bool Explode(X86Context& ctx, uint32_t owner, const float (&at)[3], float radius);
+bool Explode(X86Context& ctx, uint32_t owner, const float (&at)[3], float radius, bool pop = false);
 // once a frame, before the scene is drawn: the game's own show of an explosion under water a moment ago, its fire,
 // smoke, flash and bits, kept hidden while it lasts; the water thrown up stands for it
 void HideUnderWaterBlasts();
@@ -18,7 +18,13 @@ bool UnderWaterBlastLight(const float (&at)[3]);
 // a sprite about to be made (0xCD140's arguments off esp): true when it is the game's fire or smoke, which it then
 // stands for with its own; HideSprite makes the sprite made invisible
 bool TakeSprite(X86Context& ctx);
+// each frame (keyboard.cpp): the smoke grenades' clouds go on four times as long
+void SmokeFrame(X86Context& ctx);
 void HideSprite(uint32_t sprite);
+// while a hit's flash is made, which has the fireball's picture: it stays the spark the game draws
+void HitFlash(bool making);
+// the smoke a rocket has left between two places (0xCD140's sprites without IMPROVED EXPLOSIONS); room: its object's
+void RocketSmoke(X86Context& ctx, uint32_t room, const float (&from)[3], const float (&to)[3]);
 // a view's, in its camera: the particles after its additive list, the scorch marks after its opaque list
 void DrawExplosions();
 void DrawScorches();

@@ -183,15 +183,31 @@ def write(path, image):
         f.write(struct.pack("<4s3I", b"XRP2", image.width, image.height, len(data)) + data)
 
 
+def write_retro(assets, xray, handguns):
+    """The pictures of RetroWars's guns, from their .pcg files in xray (tools/retrowars), those of handguns drawn smaller."""
+    dial = empty_dial(menu_pictures(assets).values())
+    for name in sorted(f[3:-4] for f in os.listdir(xray) if f.startswith("rw_") and f.endswith(".pcg")):
+        model = game_guns.pc_model(os.path.join(xray, f"rw_{name}.pcg"), -1)
+        image = on_dial(dial, *drawn(model, name in handguns))
+        write(os.path.join(xray, f"dossier_rw_{name}.xrp"), image)
+        yield name, image
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--assets", default=os.path.join(REPO, "assets"), help="the game's extracted files")
     ap.add_argument("--xray", default=os.path.join(REPO, "resources", "xray"))
     ap.add_argument("--preview", help="a picture of them all, the game's before ours")
+    ap.add_argument("--cache", default=os.path.join(REPO, ".local", "dossier"), help="where the game's files are unpacked")
+    ap.add_argument("--retro", metavar="HANDGUNS", help="only RetroWars's guns; which of them are small, by commas")
     args = ap.parse_args()
-    game_icons.CACHE = os.path.join(REPO, ".local", "dossier")
+    game_icons.CACHE = args.cache
     os.makedirs(game_icons.CACHE, exist_ok=True)
     game_icons.make_blob(os.path.join(args.assets, "default.xbe"))
+    if args.retro is not None:
+        for _ in write_retro(args.assets, args.xray, args.retro.split(",")):
+            pass
+        return
     own = menu_pictures(args.assets)
     dial = empty_dial(own.values())
     found = game_guns.unpacked(args.assets, game_icons.CACHE)

@@ -2,6 +2,7 @@
 #include <iterator>
 
 #include "core/log.h"
+#include "game/level_additions.h"
 #include "game/pc_guns.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
@@ -111,7 +112,12 @@ void Lay(X86Context& ctx, const Place& place) {
 // the second pass over a level's things, cdecl (the list's size, the list, the level is loaded)
 X86_EXTERN_FUNC(__imp__sub_000A66F0);
 X86_FUNC(sub_000A66F0) {
-    uint32_t size = R32(R32(ctx.esp + 4)), list = R32(ctx.esp + 8), loaded = R32(ctx.esp + 12);
+    static const uint32_t our_size_at = mem::AllocSystem(4);
+    const uint32_t args = ctx.esp + 4, own_size_at = R32(args), own_list = R32(args + 4);
+    uint32_t list = own_list, size = R32(own_size_at);
+    game::AddLevelThings(list, size);  // the pass goes over ours too, as the first one did
+    if (list != own_list) W32(our_size_at, size), W32(args, our_size_at), W32(args + 4, list);
+    const uint32_t loaded = R32(ctx.esp + 12);
     const X86Context before = ctx;
     if (loaded && !R32(kMultiplayer)) game::LendMissionGuns(ctx);
     if (loaded) LikeTheirLenders();
@@ -129,4 +135,5 @@ X86_FUNC(sub_000A66F0) {
     for (const Place& place : kPlaces)
         if (here(place) && place.rounds) Lay(ctx, place);
     ctx = after;
+    W32(args, own_size_at), W32(args + 4, own_list);
 }

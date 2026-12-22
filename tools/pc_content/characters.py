@@ -325,8 +325,8 @@ def sort_slots(box):
     return stay, bare if len(bare) > 1 else clothes
 
 
-def neck_opening(places, tris):
-    """The open edge round the neck: the widest one on the middle line, as vertices in order."""
+def open_edges(places, tris):
+    """The loops of edges with a triangle on one side alone, each as vertices in order."""
     where = models.welded(places, 1000)
     vertex = dict(reversed([(w, i) for i, w in enumerate(where)]))
     count = {}
@@ -340,7 +340,7 @@ def neck_opening(places, tris):
         if n == 1 and a != b:
             beside.setdefault(a, []).append(b)
             beside.setdefault(b, []).append(a)
-    best, seen = (0, None), set()
+    seen = set()
     for start in beside:
         if start in seen:
             continue
@@ -348,7 +348,13 @@ def neck_opening(places, tris):
         while loop[-1] not in seen:
             seen.add(loop[-1])
             loop += [w for w in beside[loop[-1]] if w not in seen][:1]
-        loop = [vertex[w] for w in loop]
+        yield [vertex[w] for w in loop]
+
+
+def neck_opening(places, tris):
+    """The open edge round the neck: the widest one on the middle line, as vertices in order."""
+    best = 0, None
+    for loop in open_edges(places, tris):
         p = places[loop]
         if (len(loop) > 6 and abs(p[:, 0].mean()) < 0.03 and p[:, 1].mean() > 0.44 and np.ptp(p[:, 2]) > 0.05
                 and np.ptp(p[:, 0]) > best[0]):
@@ -414,9 +420,141 @@ def put_body(box, pc, stay, slot_of):
     return np.vstack(vertices), groups, textures
 
 
-def undressed(disc, box, pc, names, head_texture):
+def join_wrists(box, v, groups, textures):
+    """The body's arms onto the console's hands, whose edges lie a little off their ends and move with other bones: each
+    arm's end goes to its hand's edge with the hand's bones and normals, the forearm following, and a band of the arm's
+    picture closes what is left between the two."""
+    turn = 2 * np.pi
+    palettes, palette = [], 0
+    for entry, _ in groups:
+        palette = entry[11] or palette
+        palettes.append(palette)
+    tris = [models.triangles(s) for _, s in groups]
+
+    def edge(p, side, of_body):
+        """The open edge at one wrist, in order round the arm: its vertices, their angles and their group."""
+        own = [g for g, t in enumerate(textures) if (t >= 0) == of_body and tris[g]]
+        corners = np.unique(np.concatenate([np.array(tris[g]).ravel() for g in own]))
+        found = [e for e in open_edges(p, [t for g in own for t in tris[g]])
+                 if len(e) > 4 and (p[e][:, 0] * side).min() > 0.7 * np.abs(p[:, 0]).max()]
+        if len(found) != 1:
+            return None
+        # another part's vertex can stand for a place
+        loop = np.array([corners[np.linalg.norm(p[corners] - p[i], axis=1).argmin()] for i in found[0]])
+        middle = p[loop].mean(0)
+        angles = np.arctan2(p[loop][:, 1] - middle[1], p[loop][:, 2] - middle[2])
+        order = np.argsort(angles, kind="stable")
+        return loop[order], angles[order], next(g for g in own if (np.array(tris[g]) == loop[0]).any())
+
+    def closest(angles, at):
+        return np.abs(np.angle(np.exp(1j * (angles[None] - at[:, None])))).argmin(1)
+
+    for side in (1, -1):
+        p = floats(v[:, :3])
+        arm, hand = edge(p, side, True), edge(p, side, False)
+        if arm is None or hand is None or palettes[arm[2]] != palettes[hand[2]]:
+            continue
+        (arm, arm_at, group), (hand, hand_at, _) = arm, hand
+        end = p[arm].copy()
+        around = np.r_[hand_at - turn, hand_at, hand_at + turn]
+        move = np.stack([np.interp(arm_at, around, np.tile(p[hand][:, k], 3)) for k in range(3)], 1) - end
+        # the forearm follows, less and less up to the elbow
+        mine = np.arange(len(box.places), len(v))
+        apart = np.linalg.norm(p[mine][:, None] - end[None], axis=2)
+        share = 1 / (apart + 1e-3) ** 2
+        pull = np.clip(1 - apart.min(1) / 0.16, 0, 1)
+        p[mine] += share / share.sum(1, keepdims=True) @ move * (pull * pull * (3 - 2 * pull))[:, None]
+        for k, h in enumerate(hand[closest(hand_at, arm_at)]):
+            same = mine[apart[:, k] < 1e-4]
+            p[same] = end[k] + move[k]
+            v[same, 3], v[same, 7] = v[h, 3], v[h, 7]
+        v[mine, :3] = words(p[mine])
+        # the band, on the arm's end and the hand's edge again with the arm's picture
+        again = v[hand].copy()
+        again[:, 4:7] = v[arm[closest(arm_at, hand_at)], 4:7]
+        first, tops, lows = len(v), len(hand), len(arm)
+        v = np.vstack([v, again])
+        p, normals = floats(v[:, :3]), models.unpack_normals(v[:, 3])
+        i = j = 0
+        while i < tops or j < lows:
+            top, low = first + i % tops, int(arm[j % lows])
+            next_top = hand_at[(i + 1) % tops] + turn * ((i + 1) // tops)
+            next_low = arm_at[(j + 1) % lows] + turn * ((j + 1) // lows)
+            if j >= lows or (i < tops and next_top <= next_low):
+                i += 1
+                t = top, first + i % tops, low
+            else:
+                j += 1
+                t = top, int(arm[j % lows]), low
+            face = np.cross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]])
+            if np.linalg.norm(face) > 1e-9:
+                tris[group].append(t if face @ normals[list(t)].sum(0) > 0 else (t[0], t[2], t[1]))
+        strip = models.strip_of(tris[group])
+        groups[group] = models.with_count(groups[group][0], strip), strip
+    return v
+
+
+def match_arms(v, groups, textures, pictures, hand_texture):
+    """The arms' pictures take the colours of the console's hands at the wrist, and lose them towards the elbow."""
+    p, uv = floats(v[:, :3]), floats(v[:, 5:7])
+    reach = np.abs(p[:, 0]).max()
+    tris = [np.array(models.triangles(s), int).reshape(-1, 3) for _, s in groups]
+
+    def soft(pixels, at):  # the mean of a few texels
+        h, w = pixels.shape[:2]
+        return np.mean([texels_at(pixels, at + [i / w, j / h]) for i in (-1, 0, 1) for j in (-1, 0, 1)], axis=0)
+
+    hands = np.unique(np.concatenate([t.ravel() for t, k in zip(tris, textures) if k < 0]))
+    hands = hands[np.abs(p[hands, 0]) > 0.6 * reach]
+    for k in sorted({k for k in textures if k >= 0}):
+        own = np.concatenate([t for t, at in zip(tris, textures) if at == k])
+        used = np.unique(own)
+        used = used[np.abs(p[used, 0]) > 0.6 * reach]
+        if not len(used):
+            continue
+        apart = np.linalg.norm(p[used][:, None] - p[hands][None], axis=2)
+        joined = apart.min(1) < 1e-4
+        if not joined.any():
+            continue
+        wrist, beside = used[joined], hands[apart.argmin(1)[joined]]
+        pixels = np.asarray(pictures[k].convert("RGB")).astype(float)
+        h, w = pixels.shape[:2]
+        gain = np.clip(soft(hand_texture.astype(float), uv[beside]) / np.maximum(soft(pixels, uv[wrist]), 1), 0.65, 1.35)
+        elbow, end = 0.5 * reach, np.abs(p[wrist, 0]).mean()
+        total, count, elsewhere = np.zeros((h, w, 3)), np.zeros((h, w)), np.zeros((h, w), bool)
+        for t in own:
+            corners = uv[t] * [w, h] - 0.5
+            low, high = np.floor(corners.min(0) - 1).astype(int), np.ceil(corners.max(0) + 1).astype(int)
+            x, y = np.meshgrid(np.arange(low[0], high[0] + 1), np.arange(low[1], high[1] + 1))
+            m = np.vstack([corners.T, np.ones(3)])
+            size = abs(np.linalg.det(m))
+            if size < 1e-9:
+                continue
+            share = np.einsum("ij,jkl->ikl", np.linalg.inv(m), np.stack([x, y, np.ones_like(x)]).astype(float))
+            longest = np.linalg.norm(corners - np.roll(corners, 1, 0), axis=1).max()
+            inside = share.min(0) > -1.5 / max(size / longest, 1.5)  # and a texel round it
+            if not inside.any():
+                continue
+            share = np.clip(share[:, inside], 0, 1)
+            at = (share / share.sum(0)).T @ p[t]
+            rows, columns = y[inside] % h, x[inside] % w
+            if np.abs(at[:, 0]).max() < elbow:
+                elsewhere[rows, columns] = True
+                continue
+            near = np.clip((np.abs(at[:, 0]) - elbow) / (end - elbow), 0, 1)
+            near = near * near * (3 - 2 * near)
+            weight = 1 / (((at[:, None, 1:] - p[wrist][None, :, 1:]) ** 2).sum(-1) + 2e-5)
+            np.add.at(total, (rows, columns), 1 + (weight @ gain / weight.sum(1, keepdims=True) - 1) * near[:, None])
+            np.add.at(count, (rows, columns), 1)
+        mine = (count > 0) & ~elsewhere
+        pixels[mine] *= total[mine] / count[mine][:, None]
+        pictures[k] = Image.fromarray(np.clip(pixels, 0, 255).round().astype(np.uint8))
+    return pictures
+
+
+def undressed(disc, box, pc, names, head_texture, hand_texture):
     """The console's head and hands on the PC's body: the collar drawn up to the head's edge, a band of skin between
-    them, and the body's skin in the head's tone."""
+    them, the arms joined to the hands, and the body's skin in the head's tone."""
     stay, clothes = sort_slots(box)
     v, groups, textures = put_body(box, pc, stay, dict(zip(names, clothes)))
     p, uv = floats(v[:, :3]), floats(v[:, 5:7])
@@ -488,8 +626,10 @@ def undressed(disc, box, pc, names, head_texture):
         band.append(t if outward else (t[0], t[2], t[1]))
     strip = models.strip_of(tris[skin] + band)
     groups[skin] = models.with_count(groups[skin][0], strip), strip
+    v = join_wrists(box, v, groups, textures)
     gain = np.clip(np.median(texels_at(head_texture.astype(float), uv[head]), axis=0) / body_tone, 0.6, 1.5)
-    return v, groups, textures, [toned(picture(disc, n), gain) for n in names]
+    pictures = [toned(picture(disc, n), gain) for n in names]
+    return v, groups, textures, match_arms(v, groups, textures, pictures, hand_texture)
 
 
 # --- who is who -------------------------------------------------------------------------------------------------------
@@ -546,13 +686,13 @@ BY_COUNT = ("security", "blackops", "snowguard", "yakuza", "phoenix", "hazmat") 
 GOWNS = ("kiko_party", "kiko_party_b", "dominique", "dominique_b")
 TROUSERS = (3000, 6413)  # Kiko's combat suit
 
-# the girls whose console heads go on the PC's bodies: a level with them, their head's texture there, the underwear's
+# the girls whose console heads go on the PC's bodies: a level with them, their head's and hands' textures there, the underwear's
 GIRLS = {
-    "partygirl01": ("01000097", 242, ("underwear_girl_01_skin", "underwear_girl_01_bra")),
-    "partygirl02": ("01000097", 259, ("underwear_girl_02_skin", "underwear_girl_02_bra")),
-    "partygirl03": ("01000097", 269, ("underwear_girl_03_skin", "underwear_girl_03_bra")),
-    "partygirl04": ("01000097", 202, ("underwear_girl_01_skin", "underwear_girl_01_bra")),
-    "servant": ("01000093", 293, ("servant_skin_underwear", "servant_dress_underwear")),
+    "partygirl01": ("01000097", 242, 210, ("underwear_girl_01_skin", "underwear_girl_01_bra")),
+    "partygirl02": ("01000097", 259, 210, ("underwear_girl_02_skin", "underwear_girl_02_bra")),
+    "partygirl03": ("01000097", 269, 210, ("underwear_girl_03_skin", "underwear_girl_03_bra")),
+    "partygirl04": ("01000097", 202, 210, ("underwear_girl_01_skin", "underwear_girl_01_bra")),
+    "servant": ("01000093", 293, 296, ("servant_skin_underwear", "servant_dress_underwear")),
 }
 
 # the PC's multiplayer Q and Zoe, each on the console fighter nearest in build
@@ -582,11 +722,12 @@ def make(disc, xbox, out):
                 base = c.name + (str(key[0]) if c.name in BY_COUNT else "") + (f"_{n}" if n else "")
                 print("character", base, flush=True)
                 make_one(disc, box, pcs[c.model], c, os.path.join(out, base), bare)
-    for name, (level, texture, names) in GIRLS.items():
+    for name, (level, head, hands, names) in GIRLS.items():
         package, c = xbox.level(level), next(c for c in CHARACTERS if c.name == name)
         print("x-ray view of", name, flush=True)
         box = models.BoxMesh(package.data, package.mesh(*c.meshes[0]))
-        v, groups, textures, pictures = undressed(disc, box, pcs[c.model], names, box_texture(package, texture))
+        v, groups, textures, pictures = undressed(disc, box, pcs[c.model], names, box_texture(package, head),
+                                             box_texture(package, hands))
         write(os.path.join(out, name + ".xray.xrm"), XBOX_XRAY, box, v, groups, pictures, textures)
 
 

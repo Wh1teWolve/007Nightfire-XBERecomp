@@ -33,6 +33,7 @@
 #include "game/pause_dancer.h"
 #include "game/pc_guns.h"
 #include "game/pc_water.h"
+#include "game/radar_arrows.h"
 #include "game/photo_mode.h"
 #include "game/flight_view.h"
 #include "game/results_screen.h"
@@ -313,6 +314,22 @@ X86_FUNC(sub_000DB230) {
 constexpr uint32_t kControllerPlayer = 0x8DE;
 constexpr uint32_t kItemX = 0x24;  // short, view pixels
 constexpr uint32_t kItemY = 0x26;
+constexpr uint32_t kItemLook = 0x38;  // char, kNotDrawn for none
+constexpr uint8_t kNotDrawn = 0xFF;
+
+// The crosshair goes away on Double Cross's civilians and The Exchange's guests. With a gun it is the game's sign not to
+// shoot that is left out (sharp_hud.cpp), but with bare hands, the stunner and the like it puts up none (0xB9580).
+bool OnCivilian(uint32_t controller) {
+    constexpr uint32_t kLevel = 0x1F658C, kMultiplayer = 0x260018, kDoubleCross = 0x07000001, kExchangeEnd = 0x07000008;
+    constexpr uint32_t kAimedAt = 0x810, kKind = 0xDB, kData = 0xBC, kSide = 0x44;
+    constexpr uint8_t kPerson = 2, kEnemy = 1;
+    uint32_t level = kernel::R32(kLevel);
+    if (kernel::R32(kMultiplayer) || level < kDoubleCross || level > kExchangeEnd) return false;
+    uint32_t aimed = kernel::R32(controller + kAimedAt);
+    if (!aimed || kernel::G<uint8_t>(aimed + kKind) != kPerson) return false;
+    uint32_t data = kernel::R32(aimed + kData);
+    return data && kernel::G<uint8_t>(data + kSide) != kEnemy;
+}
 
 X86_EXTERN_FUNC(__imp__sub_000B4B60);
 X86_FUNC(sub_000B4B60) {
@@ -325,6 +342,7 @@ X86_FUNC(sub_000B4B60) {
     if (item) {
         game::MarkSharp(item, game::Sharp::Crosshair);
         game::OwnCrosshair(item, uint32_t(kernel::G<int8_t>(controller + kControllerPlayer)));
+        if (controller && OnCivilian(controller)) kernel::G<uint8_t>(item + kItemLook) = kNotDrawn;
     }
     if (!item || !game::Wide()) return;
     int16_t& item_x = kernel::G<int16_t>(item + kItemX);
@@ -714,7 +732,7 @@ void SizeRadar(uint32_t slot, uint32_t view) {
 
 // The radar is the slot's own item. The first half of the added ones are the others on it, by kind from 0x1819A0: the
 // objectives keep their icons, 8 texels wide, and the players' 4 wide squares become dots.
-void MarkRadar(uint32_t slot, uint32_t added, uint32_t count, uint32_t seen_by) {
+void MarkRadar(uint32_t slot, uint32_t added, uint32_t count, uint32_t view, uint32_t seen_by) {
     constexpr uint32_t kItemUw = 0x34;
     constexpr uint32_t kItemVh = 0x36;
     constexpr int16_t kPlayerSquare = 4;
@@ -736,7 +754,11 @@ void MarkRadar(uint32_t slot, uint32_t added, uint32_t count, uint32_t seen_by) 
             kernel::G<int16_t>(item + kItemW + side) = int16_t(texels * RadarPercent() / 100);
         }
         bool someone = kernel::G<int16_t>(item + kItemUw) == kPlayerSquare;
+        // the pips follow the radar's list, entry by entry
+        int height = someone ? game::RadarHeight(view, seen_by, match_slots::kRadarList + i * match_slots::kRadarEntry) : 0;
+        game::MarkRadarArrow(item, height);
         mark(item, modern && someone, game::Sharp::RadarDot);
+        mark(item, !modern && height, game::Sharp::RadarSquare);
         if (someone) game::ColourBlip(seen_by, item);
     }
 }
@@ -773,7 +795,7 @@ X86_FUNC(sub_000B54D0) {
     const int watched = watching ? game::SpectatedSlot(uint32_t(g_names_view)) : -1;
     const int seen_by = watched >= 0 ? watched : g_names_view;
     game::ColourNames(uint32_t(seen_by), added, count);
-    MarkRadar(slot, added, count, uint32_t(seen_by));
+    MarkRadar(slot, added, count, uint32_t(g_names_view), uint32_t(seen_by));
 }
 
 // edi: its player's slot, as the arrays' offset
@@ -821,6 +843,7 @@ X86_FUNC(sub_000B6AA0) {
     uint32_t hud = kind == 0x02 || kind == 0x11 ? 0 : kernel::R32(player + kPlayerHud);
     if (!hud) return;
     game::PlaceHealthBar(hud);
+    if (uint32_t index = uint32_t(kernel::G<int8_t>(player + kControllerPlayer)); index < kPlayerViews) game::ForgetRadarHeights(index);
     // the panels draw on the whole frame: the right side of a view on its left half is the frame's middle
     constexpr uint32_t kMultiplayer = 0x260018;
     uint32_t index = uint32_t(kernel::G<int8_t>(player + kControllerPlayer));
@@ -942,7 +965,13 @@ X86_FUNC(sub_000D9410) {
         g_anchor = anchor;
         g_marker = marker;
         __imp__sub_000D9410(ctx, base);
-        if (g_sharp_drawn) game::EndSharp();
+        if (g_sharp_drawn) {
+            game::EndSharp();
+        } else if (g_sharp != game::Sharp::No) {
+            g_placed = true;  // placed already
+            game::AfterSharp(ctx);
+            g_placed = false;
+        }
         i = next;
     }
     g_view = 0;
