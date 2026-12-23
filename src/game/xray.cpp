@@ -777,16 +777,25 @@ namespace {
 // meters: at a body that was taken away, or where a player was before coming back. Out with them; once a frame.
 // A character taken away (a guard gone to a ragdoll) can leave its glows' record freed with its first words still
 // there and the heap's own words after them (0x110 once: a write to 0x1F2 that crashed the game), so the record must
-// hold the very glows it held when they were last lit, each in the game's memory.
+// hold the very glows it held when they were last lit, each still among the game's objects. All of them can be freed
+// with their words as they were: a byte cleared in one then fell into whatever had taken its place, once a pointer (a
+// crash in a match), once a block's size (a crash in Chain Reaction).
 void ColdGlows() {
     static uint32_t swept = 0;
     uint32_t frame = R32(kGameFrame);
     if (frame == swept) return;
     swept = frame;
-    auto there = [](uint32_t at) { return at - mem::kContiguousBase < mem::kRam - mem::kPage; };
+    // in the game's list of objects: the one before it leads to it (0x2D080 clears a freed one's word for that)
+    auto there = [](uint32_t at) {
+        constexpr uint32_t kNext = 0x14, kBefore = 0x18, kListHead = 0x1DF338;
+        auto in_memory = [](uint32_t a) { return a - mem::kContiguousBase < mem::kRam - mem::kPage; };
+        if (!in_memory(at)) return false;
+        uint32_t before = R32(at + kBefore);
+        return (before == kListHead || in_memory(before)) && R32(before + kNext) == at;
+    };
     for (Warm& w : g_warm) {
         if (!w.glows || frame - w.frame < 2) continue;
-        bool same = there(w.glows) && there(w.data) && R32(w.glows + kHolds) == w.data && R32(w.data) == w.object;
+        bool same = there(w.glows) && R32(w.glows + kHolds) == w.data && R32(w.data) == w.object;
         for (uint32_t i = 1; same && i < kGlows; i++) {
             uint32_t glow = R32(w.data + i * 4);
             same = glow == w.bones[i] && (!glow || there(glow));
@@ -947,6 +956,7 @@ uint32_t game::PictureFromFile(X86Context& ctx, const char* name, uint32_t like)
     if (fresh) {
         XrayPicture read;
         if (std::string_view(name) == kGunGamePictureName) read = GunGamePicture();
+        else if (std::string_view(name) == kSharpshooterPictureName) read = SharpshooterPicture();
         else if (!RoundModePicture(name, read)) read = ReadXrayPicture(name);
         t.width = read.width;
         t.height = read.height;

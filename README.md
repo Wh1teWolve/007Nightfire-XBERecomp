@@ -118,6 +118,7 @@ Both are yours to set up, along with the health bars and name colours, under HUD
 
 ### Multiplayer
 - **Gun Game**: a new mode. Every kill gets you the next weapon, from the P99 to the Golden Gun.
+- **Sharpshooter**: a new mode. Everyone has the same random weapon, which changes for all at once every 10 to 120 seconds.
 - **Randomize**: random weapons for the whole map, single slots of a weapon set or your loadouts, new ones every time.
 - **Infection and One in the Chamber**: two more modes. In Infection the infected, with only a knife, turn whoever they kill; in One in the Chamber everyone has a Golden Gun with one bullet, and a kill gives it back. Players who are out watch the others.
 - **A knife** for multiplayer that kills with one cut, lunges at an enemy a few steps ahead and throws blood from the cut.

@@ -2,6 +2,25 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.7.9
+
+**Everyone in an online or LAN match needs this version. It can't join matches with 1.7.8 or older.**
+
+### New
+- **Sharpshooter**, a new multiplayer mode: everyone has the same random weapon, and it changes for everyone at the same time. Set how often in Weapons and Loadout, from 10 to 120 seconds (90 by default). If you've imported RetroWars, you can also play it with RetroWars weapons or a mix of both games' weapons.
+
+### Changed
+- A small loading circle turns at the bottom right of the black screen while the game starts.
+- The copyright notice on the title screen is smaller and takes up about half the space it did.
+
+### Fixed
+- **Crashes in missions and matches**: the game could crash at random some time after a character died. This fixes a crash reported in a Deathmatch and most likely one reported in Chain Reaction.
+- Restarting a mission while a smoke grenade's cloud was still in the air could also crash the game.
+- RPG-7 rockets no longer explode as soon as they're fired in Gun Game and in matches with random weapons.
+- The MP5 now has its own firing sound for everyone, and the MP5, MP7 and TMP9 use 9 mm ammo instead of 5.56 mm.
+- Blue Storm: you can no longer jump over the two road barriers and leave the map. If you've imported RetroWars, the game remakes this one map on its first start, which takes about five minutes. Keep `RetroWar_Installer_Beta.exe` in your `assets` folder for it.
+- The Agent Under Fire skin is now called Bond AUF.
+
 ## 1.7.8
 
 **You can play online with people on 1.7.7, but RetroWars maps, fighters and weapons only work in a match when everyone has 1.7.8 and has let it remake its RetroWars files.**

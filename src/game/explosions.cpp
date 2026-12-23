@@ -18,6 +18,7 @@
 #include "game/bones.h"
 #include "game/fpsfixes/step.h"
 #include "game/impacts.h"
+#include "game/level_start.h"
 #include "game/scene_pass.h"
 #include "kernel/memory.h"
 
@@ -230,7 +231,7 @@ struct Puff {
     std::array<uint32_t, 8> rest{};   // the rest of what it was made with: size, texture, colours, life...
 };
 struct SmokeCloud {
-    uint32_t level = 0, room = 0;
+    uint32_t starts = 0, room = 0;  // LevelStarts() when made
     V at{};
     std::vector<Puff> puffs;
     uint32_t first = 0, last = 0;  // frames of the game's first and last puff
@@ -249,8 +250,8 @@ void RememberPuff(X86Context& ctx) {
     // across the floor only: the can sinks through it as it puffs (some 3.5 s after it lands it falls away, at any
     // frame rate), which split its cloud in two
     for (SmokeCloud& c : g_smoke)
-        if (frame - c.last < kSmokeGone && std::hypot(c.at.x - at.x, c.at.z - at.z) < 3) cloud = &c;
-    if (!cloud) cloud = &g_smoke.emplace_back(SmokeCloud{R32(kLevel), R32(ctx.esp + 4), at, {}, frame, frame});
+        if (c.starts == game::LevelStarts() && frame - c.last < kSmokeGone && std::hypot(c.at.x - at.x, c.at.z - at.z) < 3) cloud = &c;
+    if (!cloud) cloud = &g_smoke.emplace_back(SmokeCloud{game::LevelStarts(), R32(ctx.esp + 4), at, {}, frame, frame});
     Puff p{G<V>(way), G<V>(pull)};
     for (uint32_t i = 0; i < p.rest.size(); i++) p.rest[i] = R32(ctx.esp + 0x14 + i * 4);
     cloud->puffs.push_back(p);
@@ -278,7 +279,8 @@ void game::SmokeFrame(X86Context& ctx) {
     const uint32_t frame = Ticks();
     static const uint32_t place = mem::AllocSystem(3 * sizeof(V));
     std::erase_if(g_smoke, [&](SmokeCloud& c) {
-        if (c.level != R32(kLevel) || frame < c.last || c.puffs.empty()) return true;  // another level, or begun again
+        // another level, or the same begun again: its room is gone, and a puff put in it wrote to freed memory
+        if (c.starts != game::LevelStarts() || frame < c.last || c.puffs.empty()) return true;
         if (frame - c.last < kSmokeGone) return false;
         const uint32_t took = c.last - c.first, every = std::max<uint32_t>(took / std::max<uint32_t>(uint32_t(c.puffs.size()) - 1, 1), 1);
         if (!c.next) c.next = c.last + every;

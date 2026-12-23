@@ -14,6 +14,7 @@ constexpr uint32_t kRandomize = 0x1FF;  // among Custom's numbers, past the PC g
 // a LAN or online match's, from the host: everyone has to have the same guns in the same records. 0 for one of our own.
 void SeedRandomWeapons(uint32_t seed);
 uint32_t NewRandomSeed();
+uint32_t RandomWeaponsSeed();  // that one, or a new one each time
 
 // a match's weapons are picked (0xA8030, weapon_sets.cpp), the set's and the loadouts' PC guns lent their records: those
 // that Randomize gives come from the choices, and more of the PC guns are lent records, as many as there are. Fixed are

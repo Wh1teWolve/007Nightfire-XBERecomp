@@ -1218,7 +1218,8 @@ lan::Rules game::LanRules() {
     rules.weapon_set = MatchWeaponSet();
     rules.radar = MatchRadar();
     rules.auto_switch = OwnMatchAutoSwitch();
-    rules.gun_game = GunGame() ? 1 + uint32_t(GunGameGuns()) : 0;
+    rules.gun_game = GunGame() ? 1 + uint32_t(GunGameGuns()) : Sharpshooter() ? 4 + uint32_t(GunGameGuns()) : 0;
+    rules.turn = SharpshooterTurn();
     rules.round_mode = uint32_t(RoundModeOn() ? ChosenRoundMode() : RoundMode::None);
     rules.pc_content = PcContent();
     LoadoutRules loadouts = OwnLoadoutRules();
@@ -1246,8 +1247,11 @@ bool game::TakeLanRules(const lan::Rules& rules) {
     SetMatchWeaponSet(rules.weapon_set);
     SetMatchRadar(rules.radar != 0);
     SetMatchAutoSwitch(rules.auto_switch != 0);
-    SetGunGame(rules.gun_game != 0);
-    if (!lan::Hosting()) SetGunGameGuns(rules.gun_game == 2 ? GunGameSet::RetroWars : rules.gun_game == 3 ? GunGameSet::Mixed : GunGameSet::Nightfire);
+    if (rules.gun_game > 6) return false;
+    if (!lan::Hosting()) SetSharpshooterTurn(rules.turn);
+    SetGunGame(rules.gun_game >= 1 && rules.gun_game <= 3);
+    SetSharpshooter(rules.gun_game >= 4);
+    if (!lan::Hosting()) SetGunGameGuns(rules.gun_game ? GunGameSet((rules.gun_game - 1) % 3) : GunGameSet::Nightfire);
     SetRoundMode(rules.round_mode <= uint32_t(RoundMode::Chamber) ? RoundMode(rules.round_mode) : RoundMode::None);
     LoadoutRules loadouts{rules.loadouts_on != 0, rules.map_weapons != 0, {}};
     for (size_t i = 0; i < rules.loadout_count; i++) loadouts.loadouts.push_back({rules.loadouts[i * 2], rules.loadouts[i * 2 + 1]});

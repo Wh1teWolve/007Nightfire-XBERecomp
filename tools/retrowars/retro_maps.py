@@ -77,6 +77,10 @@ FENCES = {"ob_metal_floor", "cm_m_01", "aoto_floor06", "metal_wire_00_fm106", "m
           "win01", "win02", "escalator02", "mainship_window_fm106", "aoto_wall11"}
 # and what nobody sees: the walls round the places to play in
 BOUNDS = {"b_alpha", "ship_alpha_fm106"}
+# Unseen walls of ours that stop who walks: lines on the ground in metres, with their lowest and highest. Blue Storm's two
+# road blocks can be jumped, and past them (stairs to a terrace, a passage) its players get out of the map.
+SHUT = {"BlueStorm": [([(94.4, 185.9), (94.4, 188.7), (93.3, 189.3), (93.3, 201)], 11, 21),
+                      ([(188.8, 164.3), (188.8, 169.7)], 4.8, 9.6)]}
 DRAWN, SOLID, FENCE, BOUND = range(4)
 # Meshes called ladders are climbed from the side their own y points away from. This one is a flight of steps on wheels
 STEPS = "ob_ladder"
@@ -302,6 +306,16 @@ def add_geometry(level, xyz, indices, uv, texture, size, normals=None, masked=Fa
             level.lights[face] = np.c_[across, light_uv[i][0] - across @ p[0]]
 
 
+def shut(level, name):
+    for line, low, high in SHUT.get(name, ()):
+        for a, b in zip(np.array(line[:-1], float), np.array(line[1:], float)):
+            along = np.append((b - a) / np.linalg.norm(b - a), 0)
+            across, up = np.array([-along[1], along[0], 0]), np.array([0, 0, 1.0])
+            sides = [(along, along[:2] @ b), (-along, -along[:2] @ a), (across, across[:2] @ a + .05),
+                     (-across, -across[:2] @ a + .05), (up, high), (-up, -low)]
+            level.brush(pcwrite.PLAYER_WALL, [(n, d * PC_UNIT / METRES) for n, d in sides])
+
+
 def sea_level(ini):
     if ini.get("Water.Enable", "").lower() != "true":
         return -np.inf
@@ -469,6 +483,7 @@ def bsp_from_map(assets, folder, bsp, pictures):
         elif len(level.faces) != first:
             kind = {FENCE: "func_imported_fence", BOUND: "func_imported_bound", DRAWN: "func_illusionary"}[part]
             level.entities.append({"classname": kind, "model": f"*{level.model(first)}"})
+    shut(level, folder.name)
     environment(level, assets, folder, ini, pictures)
     level.write(bsp)
     return level.lights, light

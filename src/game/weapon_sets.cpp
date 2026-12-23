@@ -373,8 +373,14 @@ void SmallRows(X86Context& ctx, uint32_t page) {
 // a mode with its own weapons (spawn_weapons.cpp): the page shows only that, nothing to choose
 bool Locked() { return game::ModeSpawnWeapons(); }
 
-// but which weapons Gun Game goes through, where the match may have RetroWars's: the row the map's weapons have otherwise
-bool PicksGunGame() { return game::GunGame() && game::GunGameRetroOffered(); }
+// but which weapons Gun Game and Sharpshooter go through, where the match may have RetroWars's: the row the map's weapons have otherwise
+bool PicksGunGame() { return (game::GunGame() || game::Sharpshooter()) && game::GunGameRetroOffered(); }
+
+// and below it how long Sharpshooter has each for, in the loadouts' switch's row
+bool PicksTurn() { return game::Sharpshooter(); }
+bool PicksOfMode() { return PicksGunGame() || PicksTurn(); }
+constexpr int kModeRowsPitch = kSetY - kSpawnsY;
+int LockedY() { return kLockedY + (PicksGunGame() && PicksTurn() ? kModeRowsPitch : 0); }
 
 // With loadouts on, everyone starts with a loadout's first weapon (loadouts.cpp), the first loadout's unless chosen
 // otherwise: the set's START card shows that one and is changed only through the loadout, not among the set's.
@@ -407,11 +413,11 @@ void LayModRows(X86Context& ctx, uint32_t page, bool picking) {
     size_t count = Locked() ? 0 : LoadoutCount();
     bool rows = !picking && !Locked();
     ShowOwnRow(ctx, page, kSpawnsWidget, rows || (!picking && PicksGunGame()));
-    ShowOwnRow(ctx, page, kLoadoutsWidget, rows);
+    ShowOwnRow(ctx, page, kLoadoutsWidget, rows || (!picking && PicksTurn()));
     PlaceRow(page, kSpawnsWidget, kSpawnsY);
-    PlaceRow(page, kLoadoutsWidget, kLoadoutsY - Up());
+    PlaceRow(page, kLoadoutsWidget, !Locked() ? kLoadoutsY - Up() : PicksGunGame() ? kSpawnsY + kModeRowsPitch : kSpawnsY);
     // the cards' blank, or under a locked page's notice the one thing to have the focus
-    if (Locked()) ShowBlank(ctx, page, kCardsWidget, !picking && !PicksGunGame(), kLockedY, kPartLeft + 70, kPartRight - kPartLeft - 140, kLockedHigh);
+    if (Locked()) ShowBlank(ctx, page, kCardsWidget, !picking && !PicksOfMode(), kLockedY, kPartLeft + 70, kPartRight - kPartLeft - 140, kLockedHigh);
     else ShowBlank(ctx, page, kCardsWidget, !picking && CardsShown(), CardsY(), kPartLeft, CardsWide(), kCardsHigh);
     for (uint32_t i = 0; i < game::kMostLoadouts; i++)
         ShowBlank(ctx, page, kBarWidgets + i, !picking && i < count, kBarsY - Up() + int(i) * kBarPitch, kPartLeft - 4, kBarsRight - kPartLeft + 4, kBarHigh);
@@ -420,12 +426,24 @@ void LayModRows(X86Context& ctx, uint32_t page, bool picking) {
 
 void ShowGunGameRow(X86Context& ctx, uint32_t player, uint32_t page) {
     ShowOwnRow(ctx, page, kSpawnsWidget, true);
-    kernel::CallGuest(ctx, kTell, {Child(page, kSpawnsWidget, kLabel), kSetText, Text("Gun Game Weapons"), 0});
+    kernel::CallGuest(ctx, kTell, {Child(page, kSpawnsWidget, kLabel), kSetText, Text(game::Sharpshooter() ? "Sharpshooter Weapons" : "Gun Game Weapons"), 0});
     kernel::CallGuest(ctx, kTellWidget, {player, kSpawnsWidget, kClearRows, 0, 0});
     constexpr const char* kSets[] = {"Nightfire", "RetroWars", "Mixed"};  // GunGameSet's
     for (uint32_t set = 0; set < std::size(kSets); set++)
         kernel::CallGuest(ctx, kTellWidget, {player, kSpawnsWidget, kAddRow, Text(kSets[set]), set});
     kernel::CallGuest(ctx, kTellWidget, {player, kSpawnsWidget, kSelect, uint32_t(game::GunGameGuns()), 0});
+}
+
+void ShowTurnRow(X86Context& ctx, uint32_t player, uint32_t page) {
+    ShowOwnRow(ctx, page, kLoadoutsWidget, true);
+    kernel::CallGuest(ctx, kTell, {Child(page, kLoadoutsWidget, kLabel), kSetText, Text("Change Weapon Every"), 0});
+    kernel::CallGuest(ctx, kTellWidget, {player, kLoadoutsWidget, kClearRows, 0, 0});
+    for (uint32_t seconds = game::kLeastTurn; seconds <= game::kMostTurn; seconds += 10) {
+        char line[64];
+        std::snprintf(line, sizeof line, game::GameText("%d seconds").c_str(), int(seconds));
+        kernel::CallGuest(ctx, kTellWidget, {player, kLoadoutsWidget, kAddRow, Text(line), seconds});
+    }
+    kernel::CallGuest(ctx, kTellWidget, {player, kLoadoutsWidget, kSelect, game::SharpshooterTurn(), 0});
 }
 
 void ShowModRows(X86Context& ctx, uint32_t player, uint32_t page) {
@@ -439,6 +457,7 @@ void ShowModRows(X86Context& ctx, uint32_t player, uint32_t page) {
         ShowOwnRow(ctx, page, kSpawnsWidget, false);
         ShowOwnRow(ctx, page, kLoadoutsWidget, false);
         if (PicksGunGame()) ShowGunGameRow(ctx, player, page);
+        if (PicksTurn()) ShowTurnRow(ctx, player, page);
     }
 }
 
@@ -976,9 +995,12 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
     uint32_t text = 0;
     if (g_picking && g_loadout) {
         text = Text(id == kRows[0].widget ? "The weapon this loadout starts with in hand." : "A second weapon to start with, or none.");
+    } else if (PicksTurn() && id == kLoadoutsWidget) {
+        text = Text("How long everyone has a weapon before the next one.");
     } else if (PicksGunGame()) {
         text = Text(game::GunGameGuns() == game::GunGameSet::Mixed ? "The best of Nightfire, its PC version and RetroWars."
-                    : game::GunGameGuns() == game::GunGameSet::RetroWars ? "From the Colt to the AW50F. Win with the knife."
+                    : game::GunGameGuns() == game::GunGameSet::RetroWars ? game::Sharpshooter() ? "RetroWars's guns, one after another at random." : "From the Colt to the AW50F. Win with the knife."
+                    : game::Sharpshooter() ? "Nightfire's guns, one after another at random."
                                          : "Nightfire's weapons from the P99 to the Golden Gun.");
     } else if (Locked()) {
         text = Text(std::string(game::ModeWithWeapons()->name) + " has its own weapons.");
@@ -1104,7 +1126,13 @@ struct Holds {
 
 // the stops Up and Down go through, top to bottom
 std::vector<uint32_t> Stops() {
-    if (Locked()) return {PicksGunGame() ? kSpawnsWidget : kCardsWidget};
+    if (Locked()) {
+        std::vector<uint32_t> rows;
+        if (PicksGunGame()) rows.push_back(kSpawnsWidget);
+        if (PicksTurn()) rows.push_back(kLoadoutsWidget);
+        if (rows.empty()) rows.push_back(kCardsWidget);
+        return rows;
+    }
     std::vector<uint32_t> stops = {kSpawnsWidget, kSetWidget, kCardsWidget, kLoadoutsWidget, kProWidget};
     if (!SetShownOnPage()) {
         stops = {kSpawnsWidget, kLoadoutsWidget, kProWidget};
@@ -1267,8 +1295,10 @@ void ShowOverlay(X86Context& ctx, uint32_t page, uint32_t set, uint32_t focus_id
         p.locked = true;
         p.locked_heading = game::GameText("WEAPONS");
         p.locked_title = game::GameText("Controlled by the game mode");
-        p.locked_text = game::GameText(game::ModeWithWeapons()->how);
-        p.locked_top = float(kLockedY);
+        char how[256];
+        std::snprintf(how, sizeof how, game::GameText(game::ModeWithWeapons()->how).c_str(), int(game::SharpshooterTurn()));
+        p.locked_text = how;
+        p.locked_top = float(LockedY());
         p.locked_high = float(kLockedHigh);
         return loadouts_ui::ShowPage(std::move(p));
     }
@@ -1494,7 +1524,9 @@ void game::UpdateWeaponSetKeys(X86Context& ctx, uint32_t record, uint32_t page, 
         const uint32_t value = kernel::CallGuest(ctx, kTell, {Chosen(page, id), kSelected, 0, 0});
         const bool on = value != 0;
         ctx = before;
-        if (Locked()) {
+        if (Locked() && id == kLoadoutsWidget) {
+            game::SetSharpshooterTurn(value);
+        } else if (Locked()) {
             game::SetGunGameGuns(game::GunGameSet((std::min)(value, uint32_t(game::GunGameSet::Mixed))));
         } else if (id == kSpawnsWidget) {
             if (on != game::OwnMapWeapons()) {
@@ -1586,7 +1618,7 @@ X86_FUNC(sub_0008A3F0) {
         g_last_row = 0;
         // the game chooses Friendly Fire, now hidden: the set's row instead, now and once drawn (ExplainWeaponSet)
         if (!g_focus_on || g_focus_on == kRows[0].widget) g_focus_on = kSpawnsWidget;
-        if (Locked()) g_focus_on = PicksGunGame() ? kSpawnsWidget : kCardsWidget;
+        if (Locked()) g_focus_on = Stops().front();
         const X86Context after = ctx;
         kernel::CallGuest(ctx, kTellMenus, {menus, kFocus, 0, Chosen(page, g_focus_on)});
         g_last_row = g_focus_on;
@@ -1696,7 +1728,7 @@ void FillMatchWeapons(X86Context& ctx, uint8_t* base) {
     G<uint16_t>(kRandomWeapons + kGamePlaces * 2) = 0;
     if (!R32(kMultiplayer) && game::MissionGuns()) return;
     game::TakeBackPcGuns();
-    if (R32(kMultiplayer) && game::GunGame()) return game::ArmGunGame();
+    if (R32(kMultiplayer) && (game::GunGame() || game::Sharpshooter())) return game::ArmGunGame();
     if (R32(kMultiplayer) && game::RoundModeOn()) return game::ArmRoundMode();
     if (!R32(kMultiplayer) || R32(kWeaponSet) != kRandomSet) return;
     if (g_set == kRandom && !IsEdited(g_set) && !g_given) return MixInPcGuns();

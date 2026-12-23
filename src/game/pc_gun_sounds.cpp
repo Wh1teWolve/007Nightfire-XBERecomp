@@ -450,8 +450,8 @@ uint32_t MissionSound(uint32_t id, uint32_t place) {
 
 // a sound of a first-person figure's animation, asked for by the player's object: while that player holds one of ours, the
 // lender's shot is ours, but for those of ConsoleShot, and its reload silent. True if taken.
-// The MP5K's and the SG 552's shots are one event, which the game makes the SG 552's by the weapon's number in hand
-// (0x17FC6): the MP5 lent that record has the MP5K's all the same.
+// The MP5's figure is the SG 552's, whose shot is 0x004, or 0x604 by the weapon's number in hand (0x17FC6): it gets the
+// MP5K's, the one without its silencer.
 bool HandSound(uint32_t object, uint32_t& id) {
     const game::HeldGun held = game::PcGunHeldBy(object);
     if (held.gun < 0 || held.gun == int(game::kFamas) || id == kRaise || id == kLower) return false;
@@ -472,8 +472,8 @@ bool HandSound(uint32_t object, uint32_t& id) {
     } else if (held.state == game::kHandFiring) {
         shooter = object, shot = now;
         if (ConsoleShot(gun)) {  // the lender's animation has it
-            constexpr uint32_t kMp5kShot = 0x004, kSg552Shot = 0x604;
-            if (id == kSg552Shot) id = kMp5kShot;
+            constexpr uint32_t kSg552Shots[] = {0x004, 0x604}, kMp5kShot = 0x0FA;
+            if (std::ranges::find(kSg552Shots, id) != std::end(kSg552Shots)) id = kMp5kShot;
             return false;
         }
         Read();

@@ -37,7 +37,7 @@ namespace {
 
 using namespace lan;
 
-constexpr uint32_t kMagic = 0x494C464E;  // NFLI: NFL and the version: copies of another do not meet
+constexpr uint32_t kMagic = 0x4A4C464E;  // NFLJ: NFL and the version: copies of another do not meet
 constexpr uint16_t kPort = 27788;
 constexpr int64_t kThingsEvery = 50, kTouchKept = 250;  // ms
 constexpr int64_t kBodiesEvery = 33, kListsEvery = 400, kPingEvery = 500, kHelloEvery = 500, kQueryEvery = 1000;  // ms
@@ -578,7 +578,7 @@ About AboutMatch(const Session& s) {
     About about;
     std::memcpy(&about.level, rules.options + kMapAt, sizeof about.level);
     std::memcpy(&about.mode, rules.options + kModeAt, sizeof about.mode);
-    if (rules.gun_game) about.mode = kGunGame;
+    if (rules.gun_game) about.mode = rules.gun_game > 3 ? kSharpshooter : kGunGame;
     if (rules.round_mode == 1 || rules.round_mode == 2) about.mode = kGunGame + rules.round_mode;
     about.pc_map = rules.pc_map;
     about.pc_content = rules.pc_content;

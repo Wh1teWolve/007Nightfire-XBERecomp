@@ -29,6 +29,7 @@
 #include "game/knife.h"
 #include "game/lan_match.h"
 #include "game/level_start.h"
+#include "game/match_banner.h"
 #include "game/pc_guns.h"
 #include "game/scoreboard.h"
 #include "game/stains.h"
@@ -338,44 +339,6 @@ void OneMore(X86Context& ctx, uint32_t who, uint32_t slot) {
 
 // ---- what is said ----
 
-constexpr uint32_t kMessage = 0x17E580, kDescriptorSize = 0x2C, kDescriptorY = 0x0E;
-constexpr int16_t kBannerY = 140;
-constexpr uint32_t kNewItem = 0xCEDF0, kFreeItem = 0xCECF0, kSetText = 0xCEBB0, kItemText = 0x18;
-constexpr size_t kTextSize = 0x168;
-
-struct Banner {
-    uint32_t item = 0, level = 0;
-    float left = 0;
-} g_banner;
-
-void HideBanner(X86Context& ctx) {
-    if (g_banner.item && g_banner.level == game::LevelStarts()) {
-        const X86Context before = ctx;
-        kernel::CallGuest(ctx, kFreeItem, {g_banner.item});
-        ctx = before;
-    }
-    g_banner.item = 0;
-}
-
-void Say(X86Context& ctx, const std::string& line, float seconds) {
-    static const uint32_t descriptor = mem::AllocSystem(kDescriptorSize);
-    HideBanner(ctx);
-    LOGR("rounds: %s", line.c_str());
-    if (!descriptor) return;
-    std::memcpy(kernel::HostPtr(descriptor), kernel::HostPtr(kMessage), kDescriptorSize);
-    G<int16_t>(descriptor + kDescriptorY) = kBannerY;
-    const X86Context before = ctx;
-    g_banner = {kernel::CallGuest(ctx, kNewItem, {descriptor}), game::LevelStarts(), seconds};
-    uint32_t text = g_banner.item ? R32(g_banner.item + kItemText) : 0;
-    if (text) {
-        size_t length = std::min(line.size(), kTextSize - 1);
-        std::memcpy(kernel::HostPtr(text), line.data(), length);
-        G<char>(text + uint32_t(length)) = 0;
-        kernel::CallGuest(ctx, kSetText, {g_banner.item, text, 0});
-    }
-    ctx = before;
-}
-
 std::string Words(std::string_view english) { return game::GameText(english); }
 
 std::string RoundLine() {
@@ -450,7 +413,7 @@ void StartRound(X86Context& ctx, int round) {
         BringEveryoneBack(ctx);
     }
     for (uint32_t slot : InTheMatch()) g.deaths[slot] = R32(ScoreOf(slot) + kDeaths);
-    Say(ctx, RoundLine(), kBetween);
+    game::ShowMatchBanner(ctx, RoundLine(), kBetween);
 }
 
 std::string NameOf(X86Context& ctx, uint32_t slot);
@@ -472,12 +435,12 @@ void EndRound(X86Context& ctx, uint8_t why, int8_t slot = -1) {
     g.left = kBetween;
     g.why = why;
     g.why_slot = slot;
-    Say(ctx, WhyText(ctx, why, slot), kBetween);
+    game::ShowMatchBanner(ctx, WhyText(ctx, why, slot), kBetween);
 }
 
 void Finish(X86Context& ctx) {
     g.phase = Phase::Off;
-    HideBanner(ctx);
+    game::HideMatchBanner(ctx);
     G<float>(kTeamScores) = G<float>(kTeamScores + 4) = 0;  // the teams were never the same: no team wins
     W32(kMatchStep, kWon);
     LOGR("rounds: the match is over after %d rounds", g.round);
@@ -630,22 +593,22 @@ void game::RoundModeFrame(X86Context& ctx) {
             g_friendly_fire.reset();
         }
         g.phase = Phase::Off;
-        g_banner.item = 0;
+        if (RoundModeOn()) ForgetMatchBanner();  // another mode may show its own
         return;
     }
     if (g.level != LevelStarts()) {  // a match of its own, a restart too
         g = {};
         g.level = LevelStarts();
-        g_banner.item = 0;
+        ForgetMatchBanner();
         g_infected_at = {};
         if (!LanMatchOn()) g_host_heard = false;
     }
     g_friendly_fire_played = true;
     if (R32(kMatchStep) != kPlaying) {
-        HideBanner(ctx);
+        game::HideMatchBanner(ctx);
         return;
     }
-    if (g_banner.item && (g_banner.left -= G<float>(kStepTime)) <= 0) HideBanner(ctx);
+    MatchBannerFrame(ctx);
     const bool guest = Guest();
     if (guest) {  // the host's rounds
         if (!g_host_heard || !g_host.round) return;

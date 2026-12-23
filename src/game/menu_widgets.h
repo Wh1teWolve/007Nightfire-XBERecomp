@@ -45,6 +45,9 @@ float TextWidth(X86Context& ctx, uint32_t text);
 // a text drawn smaller than the menus' font, at that part of its size, wherever it is drawn from (its address); 1 or 0
 // for its own size. Its glyphs shrink toward the first's foot, so it keeps its left and its line.
 void SetTextScale(uint32_t text, float scale);
+// the one text of several lines drawn smaller toward a point of the page, which keeps its place. The lines are known by
+// their words, printed at that address: the widget has a copy, cut into its lines.
+void SetBlockScale(uint32_t text, float scale, float x, float y);
 
 }  // namespace game::widgets
 

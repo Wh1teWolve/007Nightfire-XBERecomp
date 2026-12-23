@@ -50,6 +50,8 @@ uint32_t game::NewRandomSeed() {
     return device() | 1;
 }
 
+uint32_t game::RandomWeaponsSeed() { return g_seed ? g_seed : NewRandomSeed(); }
+
 void game::NoRandomWeapons() {
     g_pool.clear();
     g_pickups.clear();
@@ -57,7 +59,7 @@ void game::NoRandomWeapons() {
 
 void game::PrepareRandomWeapons(std::span<const uint32_t> choices, std::span<const uint32_t> fixed) {
     NoRandomWeapons();
-    g_random.seed(g_seed ? g_seed : NewRandomSeed());
+    g_random.seed(RandomWeaponsSeed());
     auto is_fixed = [&](uint32_t w) { return std::ranges::find(fixed, w) != fixed.end(); };
     std::vector<uint32_t> console, guns;
     for (uint32_t w : choices) {

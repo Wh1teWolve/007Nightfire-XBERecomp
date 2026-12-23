@@ -20,7 +20,7 @@ constexpr uint32_t kTellWidget = 0x72820;  // (player, id, message, a, b)
 constexpr uint32_t kSelect = 0x1E;         // value
 constexpr uint32_t kConfirmed = 0x4B, kOpened = 0x4C;
 
-bool NoVehicles() { return game::GunGame() || game::RoundModeOn(); }
+bool NoVehicles() { return game::GunGame() || game::Sharpshooter() || game::RoundModeOn(); }
 
 }  // namespace
 

@@ -17,6 +17,7 @@
 #include "app/app.h"
 #include "app/game_icon.h"
 #include "common/chat.h"
+#include "common/loading_circle.h"
 #include "common/match_slots.h"
 #include "common/menu.h"
 #include "common/monitor.h"
@@ -129,6 +130,7 @@ bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* resu
     switch (msg) {
         case WM_CREATE:
             UpdateSplashMonitor();
+            StartLoadingCircle(hwnd);
             // relaunched, it opens where the previous instance's window was
             if (!app::HandingOver()) UpdateWindowMonitor(hwnd);
             return false;

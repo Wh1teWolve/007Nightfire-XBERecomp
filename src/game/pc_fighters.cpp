@@ -62,7 +62,7 @@ constexpr Fighter kFighters[] = {
     {"Yakuza Coat", "Yakuza in a black trench coat.", "", "ms_yakuza_coat", "ms_yakuza_coat_round", 0x08, FighterLook::Mission, 2},
     {"Yakuza Red Coat", "Yakuza in a red trench coat.", "", "ms_yakuza_red_coat", "ms_yakuza_red_coat_round", 0x08, FighterLook::Mission, 3},
     {"Kiko Suit", "Kiko in her grey suit.", "", "ms_kiko_suit", "ms_kiko_suit_round", 0x03, FighterLook::Mission, 4},
-    {"AUF Bond", "Bond from Agent Under Fire.", "", "ms_aof_bond", "ms_aof_bond_round", 0x0C, FighterLook::Mission, 5},
+    {"Bond AUF", "Bond from Agent Under Fire.", "", "ms_aof_bond", "ms_aof_bond_round", 0x0C, FighterLook::Mission, 5},
 };
 constexpr uint32_t kCount = uint32_t(std::size(kFighters));
 constexpr uint32_t kLast = kFirst + kCount - 1;
@@ -413,6 +413,7 @@ OwnPicture PictureOf(uint32_t id) {
     if (id == game::kGunGamePicture) return {game::kGunGamePictureName, game::GunGameHostPicture()};
     if (id == game::kInfectionPicture) return {game::kInfectionPictureName, game::GunGameHostPicture()};
     if (id == game::kChamberPicture) return {game::kChamberPictureName, game::GunGameHostPicture()};
+    if (id == game::kSharpshooterPicture) return {game::kSharpshooterPictureName, game::GunGameHostPicture()};
     if (const char* weapon = game::DossierPicture(id)) return {weapon, game::DossierHostPicture(id)};
     return {game::PcMapPicture(id), game::PcMapHostPicture()};
 }

@@ -41,7 +41,8 @@ struct Rules {
     std::array<uint32_t, 6> weapons;  // for the sets the game keeps as Random, the last 0 but for Custom
     uint32_t radar;
     uint32_t auto_switch;
-    uint32_t gun_game;    // the mode, which the options have as Arena: 1, 2 with RetroWars's weapons, 3 with all
+    uint32_t gun_game;    // the mode, which the options have as Arena: 1, 2 with RetroWars's weapons, 3 with all; 4 to 6 the same of Sharpshooter
+    uint32_t turn;        // Sharpshooter's seconds a weapon
     uint32_t round_mode;  // Infection 1, One in the Chamber 2 (game::RoundMode), on Team Arena and Arena
     uint32_t pc_content;  // what everyone must have of it, by game::PcContent's bits
     uint32_t map_weapons;    // weapons lie about the map
@@ -104,7 +105,7 @@ struct Event {
 };
 
 constexpr uint32_t kGunGame = 1000;  // for a mode, which the game itself has as Arena
-constexpr uint32_t kInfection = 1001, kOneInTheChamber = 1002;  // Team Arena and Arena to the game
+constexpr uint32_t kInfection = 1001, kOneInTheChamber = 1002, kSharpshooter = 1003;  // Team Arena and Arena to the game
 
 struct About {  // a match, for who may want to join it
     uint32_t players = 0;     // people

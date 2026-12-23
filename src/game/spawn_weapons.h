@@ -8,7 +8,7 @@ namespace game {
 // a mode that gives everyone its own weapons: its name and how, for the Weapons and Loadout page, which it locks
 struct WeaponsMode {
     const char* name;  // "Gun Game"
-    const char* how;   // a line under "Controlled by the game mode"
+    const char* how;   // a line under "Controlled by the game mode"; its %d is Sharpshooter's seconds
 };
 const WeaponsMode* ModeWithWeapons();  // the mode chosen, or the match's; null for none
 

@@ -480,6 +480,7 @@ void Describe(X86Context& ctx) {
         const char* ours = g->about.mode == lan::kGunGame          ? "Gun Game"
                            : g->about.mode == lan::kInfection        ? "Infection"
                            : g->about.mode == lan::kOneInTheChamber ? "One in the Chamber"
+                           : g->about.mode == lan::kSharpshooter    ? "Sharpshooter"
                                                                      : nullptr;
         side(MapOf(ctx, *g), ours ? game::GameText(ours) : mode ? GuestText(ctx, R32(mode + 4)) : " ",
              game::GameText(IsFull(*g) ? "Full" : g->about.playing ? "Match under way" : "In the lobby"));

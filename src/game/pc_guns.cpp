@@ -166,6 +166,7 @@ struct Traits {
     float flash = 1;
     float blast = 0;         // metres around where a round hits
     float rocket = 0;        // metres it flies in a 60th of a second
+    bool pistol_rounds = false;  // 9 mm, though it is like a rifle otherwise
     bool thrown = false;     // a grenade: its shot is the arm going back, its reload the throw
     std::array<float, 3> sight = {};  // the back of its scope from the eyes, left, up and ahead: raised to the eye before one looks through it
 };
@@ -221,6 +222,7 @@ struct Extra {
     bool shells = false;
     float flash = 0.4f;  // of the rifles' own flash, which is too large on guns held closer
     std::array<float, 3> sight = {};
+    bool pistol_rounds = false;
 };
 // one that is not automatic has the text of the weapon it is like, a pistol's its own
 Gun Retro(const wchar_t* file, uint32_t lender, uint32_t like, const char* name, float damage, float spread, uint32_t pause,
@@ -228,7 +230,7 @@ Gun Retro(const wchar_t* file, uint32_t lender, uint32_t like, const char* name,
     const bool automatic = like == 0x19;
     const uint32_t mode = automatic ? kAuto : like == 0x0E || name == std::string_view("Dragunov SVD") ? kSemi : 0;
     Traits t{like, name, name, mode, damage, spread, automatic ? kUntilReleased : 1, clip, 0x430, pause, false, extra.reload};
-    t.zoom = extra.zoom, t.scope = extra.scope, t.shells = extra.shells, t.blast = extra.blast, t.rocket = extra.rocket, t.flash = extra.flash, t.sight = extra.sight;
+    t.zoom = extra.zoom, t.scope = extra.scope, t.shells = extra.shells, t.blast = extra.blast, t.rocket = extra.rocket, t.flash = extra.flash, t.sight = extra.sight, t.pistol_rounds = extra.pistol_rounds;
     return {file, lender, t};
 }
 Gun Look(const wchar_t* file, const char* name, bool thrown = false, bool in_parts = false) {
@@ -253,9 +255,9 @@ Gun g_guns[] = {
     Retro(L"rw_ak47.pcg", 0x16, 0x19, "AK-47", 4.5f, 12, 6, 30),
     Retro(L"rw_m4a1.pcg", 0x16, 0x19, "M4A1", 3.75f, 9, 5, 30),
     Retro(L"rw_g36c.pcg", 0x16, 0x19, "G36C", 3.5f, 11, 5, 30),
-    Retro(L"rw_mp5.pcg", 0x12, 0x19, "MP5", 3.0f, 9, 5, 30, {.flash = kSmallFlash}),
-    Retro(L"rw_mp7.pcg", 0x12, 0x19, "MP7", 2.75f, 10, 4, 40, {.flash = kSmallFlash}),
-    Retro(L"rw_tmp9.pcg", 0x12, 0x19, "TMP9", 2.25f, 13, 4, 30, {.flash = kSmallFlash}),
+    Retro(L"rw_mp5.pcg", 0x12, 0x19, "MP5", 3.0f, 9, 5, 30, {.flash = kSmallFlash, .pistol_rounds = true}),
+    Retro(L"rw_mp7.pcg", 0x12, 0x19, "MP7", 2.75f, 10, 4, 40, {.flash = kSmallFlash, .pistol_rounds = true}),
+    Retro(L"rw_tmp9.pcg", 0x12, 0x19, "TMP9", 2.25f, 13, 4, 30, {.flash = kSmallFlash, .pistol_rounds = true}),
     Retro(L"rw_winchester.pcg", 0x1C, 0x1C, "Winchester 1300", 3.5f, 32, 50, 8, {.reload = 0.5f, .shells = true}),
     Retro(L"rw_colt.pcg", 0x0E, 0x0E, "Colt", 3.5f, 12, 12, 7),
     Retro(L"rw_m249.pcg", 0x16, 0x19, "M249", 3.0f, 20, 4, 100, {.reload = 3.333f}),
@@ -292,6 +294,13 @@ constexpr uint32_t kSpareRecords[] = {0x19, 0x22, 0x20, 0x28, 0x26, 0x0C, 0x08, 
 constexpr uint32_t kSecondModes[] = {0x0F, 0x23, 0x21, 0x29, 0x27, 0x25, 0x09, 0x05};
 bool IsSecondMode(uint32_t record) { return std::ranges::find(kSecondModes, record) != std::end(kSecondModes); }
 constexpr uint32_t kTwoModeSpares[] = {0x22, 0x20, 0x28, 0x26, 0x0A, 0x08, 0x04, 0x02};
+// A rocket flies only from a launcher's record: the game tells one by its number, 0x2C to 0x31, as it is fired (0x23E63),
+// and gives any other round a girth, with which the rocket met its own shooter or the ground at once. The last launcher is a
+// mission's alone.
+constexpr uint32_t kRocketSpares[] = {0x30};
+bool IsSpare(uint32_t record) {
+    return std::ranges::find(kSpareRecords, record) != std::end(kSpareRecords) || std::ranges::find(kRocketSpares, record) != std::end(kRocketSpares);
+}
 constexpr uint32_t kSpareMesh = 0x02000F80;  // the first gun's resource, and the others' after it
 constexpr uint32_t kSpareSlot = 0x7C0;       // and their slots of the mesh table, far past a level's
 
@@ -309,6 +318,7 @@ constexpr Lender kFamasLenders[] = {{0x19, 0x19}};  // held as the AIMS-20 (miss
 constexpr uint32_t kDoubleCross[] = {0x07000001, 0x07000002, 0x07000003, 0x07000004};
 constexpr uint32_t kCountdown[] = {0x07000016};
 constexpr uint32_t kPhoenixFire[] = {0x07000012, 0x0700004A, 0x07000013};
+
 constexpr uint8_t k9mm = 2, kRifle = 5;  // kinds of ammunition
 struct Mission {
     uint32_t record;
@@ -1189,11 +1199,12 @@ void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
     W32(r + 0x60, gun.in_parts ? t.sound : game::kMissionShot + uint32_t(&gun - g_guns));
     W32(r + 0x68, R32(r + 0x68) & ~game::kAimsThroughScope);  // the SG552's, which only RetroWars's may have
     if (game::IsRetroGun(int(&gun - g_guns))) {
-        constexpr uint32_t kBlast = 0x08, kFlies = 0x20, kDoes = 0x70, kBursts = 4, kZoom = 0x88, kToScope = 0xB8, kSniper = 0x1E;
+        constexpr uint32_t kBlast = 0x08, kFlies = 0x20, kDoes = 0x70, kBursts = 4, kZoom = 0x88, kAmmo = 0x90, kToScope = 0xB8, kSniper = 0x1E;
         G<float>(r + kZoom) = t.zoom;
         if (t.scope) W32(r + 0x68, R32(r + 0x68) | game::kAimsThroughScope);
         if (t.blast > 0) G<float>(r + kBlast) = t.blast, W32(r + kDoes, R32(r + kDoes) | kBursts);
         if (t.rocket > 0) G<float>(r + kFlies) = t.rocket;
+        if (t.pistol_rounds) G<uint8_t>(r + kAmmo) = k9mm;
         // up to the eye in the time the sniper rifles take, or at once as the guns the console has no animation for
         W32(r + kToScope, t.sight[2] > 0 ? OwnWord(kSniper, kToScope) : 0);
     }
@@ -1946,7 +1957,7 @@ void game::LendPcGuns(std::span<uint32_t> weapons) {
     const std::vector<uint32_t> loadouts = LoadoutConsoleWeapons();
     auto taken = [&](uint32_t record) {
         uint32_t mesh = R32(Record(record) + kRecordWorldMesh);
-        if (std::ranges::find(kSpareRecords, record) != std::end(kSpareRecords)) mesh = 0;  // it gets one of ours
+        if (IsSpare(record)) mesh = 0;  // it gets one of ours
         for (std::span<const uint32_t> of : {std::span<const uint32_t>(weapons), std::span<const uint32_t>(loadouts)})
             for (uint32_t w : of)
                 if (w == record || (IsSecondMode(record) && w == record - 1 && PcGunAt(w) < 0) || (w < kPcGun && mesh && R32(Record(w) + kRecordWorldMesh) == mesh)) return true;
@@ -1959,11 +1970,12 @@ void game::LendPcGuns(std::span<uint32_t> weapons) {
         Gun& gun = g_guns[g];
         if (!PcGunOffered(g) || std::ranges::find(weapons, kPcGun + uint32_t(g)) == weapons.end()) continue;
         uint32_t record = gun.lender;
-        for (uint32_t other : gun.in_parts ? std::span<const uint32_t>(kTwoModeLenders) : kOtherLenders)
+        const bool rocket = gun.traits.rocket > 0;
+        for (uint32_t other : rocket ? std::span<const uint32_t>() : gun.in_parts ? std::span<const uint32_t>(kTwoModeLenders) : kOtherLenders)
             if (taken(record)) record = other;
         const bool spare = taken(record);
         if (spare)
-            for (uint32_t other : gun.in_parts ? std::span<const uint32_t>(kTwoModeSpares) : kSpareRecords)
+            for (uint32_t other : rocket ? std::span<const uint32_t>(kRocketSpares) : gun.in_parts ? std::span<const uint32_t>(kTwoModeSpares) : kSpareRecords)
                 if (taken(record)) record = other;
         if (taken(record)) {  // never over another weapon
             LOGR("pc guns: no record left for %s", gun.traits.name);

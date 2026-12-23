@@ -5,6 +5,7 @@
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "core/log.h"
+#include "game/fpsfixes/step.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -22,7 +23,7 @@ constexpr uint32_t kHeapSize = 0x223A88;
 constexpr uint32_t kTagNames = 0x17C298;  // a name per tag
 constexpr uint32_t kTags = 0x50;
 constexpr uint32_t kXboxTag = 18;
-// block header, 12 bytes: +4 size with header, +9 tag, +0xB free
+// block header, 12 bytes: +0 the block before, +4 size with header, +9 tag, +0xB free
 constexpr uint32_t kBlockHeader = 0xC;
 constexpr uint32_t kBlockSize = 0x4;
 constexpr uint32_t kBlockTag = 0x9;
@@ -66,6 +67,85 @@ HeapUse ReadHeapUse() {
         use.free_blocks++;
     }
     return use;
+}
+
+// Something writes to memory it gave back: a tester's game stopped in Chain Reaction as a free block's size had become
+// 11.28, a height. The allocator walks the blocks by their sizes, so it went off the heap. Each block also has the one
+// before it (+0), so a header written over can be made again from its neighbours; what was there goes to the log with
+// who last gave that memory back, which says what the writer takes it for.
+struct Freed {
+    uint32_t at = 0;
+    uint32_t size = 0;
+    uint32_t caller = 0;
+    uint8_t tag = 0;
+};
+std::array<Freed, 2048> g_freed;
+size_t g_freed_next = 0;
+
+bool Fits(uint32_t block, uint32_t end) {
+    uint32_t size = kernel::R32(block + kBlockSize);
+    return size >= kBlockHeader && size % 4 == 0 && size <= end + kBlockHeader - block;
+}
+
+// the first header after this one that says it follows it, or the heap's end
+uint32_t NextOf(uint32_t block, uint32_t end) {
+    for (uint32_t at = block + kBlockHeader; at < end; at += 4)
+        if (kernel::R32(at) == block && Fits(at, end)) {
+            uint32_t next = at + kernel::R32(at + kBlockSize);
+            if (next >= end || kernel::R32(next) == at) return at;
+        }
+    return 0;
+}
+
+void LogWrittenOver(uint32_t block, uint32_t before) {
+    LOGE("heap: block %08X written over: %08X %08X %08X %08X, after one of %u bytes tag %u", block, kernel::R32(block),
+         kernel::R32(block + 4), kernel::R32(block + 8), kernel::R32(block + 12), kernel::R32(before + kBlockSize),
+         kernel::G<uint8_t>(before + kBlockTag));
+    int told = 0;
+    for (size_t i = 0; i < g_freed.size() && told < 6; i++) {
+        const Freed& f = g_freed[(g_freed_next + g_freed.size() - 1 - i) % g_freed.size()];
+        if (!f.at || block + kBlockHeader <= f.at || block >= f.at + f.size) continue;
+        LOGE("heap:   +%X of a block of %u bytes tag %u given back at %08X, %zu before", block - f.at, f.size, f.tag,
+             f.caller, i);
+        told++;
+    }
+}
+
+// false when it is past mending
+bool MendHeap() {
+    uint32_t base = kernel::R32(kHeapBase), end = base + kernel::R32(kHeapSize) - kBlockHeader;
+    if (!base) return true;
+    for (uint32_t before = base, b = base; b < end;) {
+        bool follows = b == base || kernel::R32(b) == before;
+        bool state = kernel::G<uint8_t>(b + kBlockFree) <= 1;
+        uint32_t next = Fits(b, end) ? b + kernel::R32(b + kBlockSize) : 0;
+        // the next header may be the one written over: then the one after it still knows it
+        bool sized = next && (next >= end || kernel::R32(next) == b || NextOf(next, end));
+        if (!follows || !state || !sized) {
+            LogWrittenOver(b, before);
+            if (!sized) {
+                next = NextOf(b, end);
+                if (!next) return false;
+                kernel::W32(b + kBlockSize, next - b);
+            }
+            if (b != base) kernel::W32(b, before);
+            // free or not is lost with the rest: never given out again rather than twice
+            if (!state) kernel::G<uint8_t>(b + kBlockFree) = 0;
+        }
+        before = b;
+        b = next;
+    }
+    return true;
+}
+
+// some a frame: a level's load takes thousands
+void CheckHeap() {
+    constexpr uint32_t kMostAFrame = 8;
+    static uint32_t frame = 0, checks = 0;
+    static bool lost = false;
+    if (lost) return;
+    if (uint32_t now = kernel::R32(game::kFrameCount); now != frame) frame = now, checks = 0;
+    if (checks++ < kMostAFrame) lost = !MendHeap();
 }
 
 struct BatchList {
@@ -129,7 +209,22 @@ X86_FUNC(sub_00070AE0) {
         kernel::Return(ctx, AllocBatchList(kernel::R32(ctx.esp + kArgSize)), 0);
         return;
     }
+    CheckHeap();
     __imp__sub_00070AE0(ctx, base);
+}
+
+// gives a block back, cdecl (where its address is, which becomes 0)
+X86_EXTERN_FUNC(__imp__sub_000705F0);
+X86_FUNC(sub_000705F0) {
+    uint32_t from = kernel::R32(ctx.esp + 4), at = from ? kernel::R32(from) : 0;
+    uint32_t first = kernel::R32(kHeapBase) + kBlockHeader;
+    if (at >= first && at - first < kernel::R32(kHeapSize)) {
+        CheckHeap();
+        uint32_t block = at - kBlockHeader;
+        g_freed[g_freed_next++ % g_freed.size()] = {block, kernel::R32(block + kBlockSize), kernel::R32(ctx.esp),
+                                                    kernel::G<uint8_t>(block + kBlockTag)};
+    }
+    __imp__sub_000705F0(ctx, base);
 }
 
 X86_EXTERN_FUNC(__imp__sub_000709C0);

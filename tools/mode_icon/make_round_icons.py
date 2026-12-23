@@ -1,9 +1,10 @@
-"""Draws the pictures of Infection and One in the Chamber for the mode menu, on dials like Gun Game's.
+"""Draws the pictures of Infection, One in the Chamber and Sharpshooter for the mode menu, on dials like Gun Game's.
 
     python tools/mode_icon/make_round_icons.py [--preview FOLDER]
 
 Writes src/game/infection_picture.h (a knife over a biohazard sign, on a green dial) and src/game/chamber_picture.h (the
-golden gun with one round, on a gold dial). Every shape is drawn here.
+golden gun with one round, on a gold dial) and src/game/sharpshooter_picture.h (a scope's cross, on a blue one).
+Every shape is drawn here. make_sharpshooter.py puts two guns over that cross for your own build.
 """
 import argparse
 import math
@@ -128,15 +129,28 @@ def chamber():
     return im.convert("RGB")
 
 
-def write(im, name):
+def sharpshooter():
+    im = dial((4, 14, 30), (6, 26, 58), (22, 78, 140), (80, 180, 255), (215, 240, 255), (170, 215, 255))
+    big = Image.new("RGBA", im.size)
+    d = ImageDraw.Draw(big)
+    white, r = (235, 246, 255, 255), 262
+    d.ellipse((MIDDLE - r, MIDDLE - r, MIDDLE + r, MIDDLE + r), outline=white, width=24)
+    for a in range(4):
+        x, y = round(math.cos(a * math.pi / 2)), round(math.sin(a * math.pi / 2))
+        d.line((MIDDLE + x * 110, MIDDLE + y * 110, MIDDLE + x * 345, MIDDLE + y * 345), fill=white, width=24)
+    gg.put(im, big, MIDDLE, MIDDLE, (90, 190, 255), 10, 0.8)
+    return im
+
+
+def write(im, name, file=None, by="make_round_icons.py"):
     px = np.asarray(im.resize((SIDE, SIDE), Image.LANCZOS)).astype(int).reshape(-1, 3)
     words = px[:, 0] << 16 | px[:, 1] << 8 | px[:, 2]
-    lines = ["// Made by tools/mode_icon/make_round_icons.py: do not edit", "#pragma once", "#include <cstdint>", "",
+    lines = [f"// Made by tools/mode_icon/{by}: do not edit", "#pragma once", "#include <cstdint>", "",
              f"namespace {name}_picture {{", "", f"constexpr uint32_t kSide = {SIDE};",
              "inline constexpr uint32_t kColours[] = {  // red, green, blue, rows top down"]
     lines += ["    " + " ".join(f"0x{w:06X}," for w in words[k:k + 12]) for k in range(0, len(words), 12)]
     lines += ["};", "", f"}}  // namespace {name}_picture", ""]
-    with open(os.path.join(gg.REPO, "src", "game", f"{name}_picture.h"), "w", newline="\n", encoding="utf-8") as f:
+    with open(os.path.join(gg.REPO, "src", "game", f"{file or name + '_picture'}.h"), "w", newline="\n", encoding="utf-8") as f:
         f.write("\n".join(lines))
 
 
@@ -144,8 +158,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--preview", help="a folder for pictures of what was made, as the menu enlarges them")
     args = ap.parse_args()
-    for name, draw in (("infection", infection), ("chamber", chamber)):
-        picture = draw()
+    for name, draw in (("infection", infection), ("chamber", chamber), ("sharpshooter", sharpshooter)):
+        picture = draw().convert("RGB")
         write(picture, name)
         if args.preview:
             small = picture.resize((SIDE, SIDE), Image.LANCZOS)

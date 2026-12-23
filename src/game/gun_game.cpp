@@ -10,6 +10,7 @@
 #include <cstring>
 #include <iterator>
 #include <map>
+#include <random>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -22,6 +23,14 @@
 #include "core/log.h"
 #include "game/drawn_texture.h"
 #include "game/gun_game_picture.h"
+#include "game/level_start.h"
+#include "game/match_banner.h"
+#include "game/random_weapons.h"
+#if __has_include("game/sharpshooter_picture_game.h")  // with the guns' own models: tools/mode_icon/make_sharpshooter.py
+#include "game/sharpshooter_picture_game.h"
+#else
+#include "game/sharpshooter_picture.h"
+#endif
 #include "game/knife.h"
 #include "game/lan_match.h"
 #include "game/pc_guns.h"
@@ -40,6 +49,7 @@ constexpr uint32_t kMultiplayer = 0x260018, kMode = 0x26003C, kArena = 1;
 constexpr uint32_t kScoreLimit = 0x260034, kWeaponSet = 0x26004C, kRandomSet = 10;
 constexpr uint32_t kRandomWeapons = 0x17E63C;  // words, the starting weapon first
 constexpr uint32_t kMatchStep = 0x262920;      // 0 while it is played
+constexpr uint32_t kPlayed = 0x262928;         // float, seconds
 constexpr uint32_t kLevel = 0x1F658C, kMenusLevel = 0x07000048;
 
 constexpr uint32_t kUnarmed = 0x01;
@@ -94,7 +104,7 @@ constexpr uint32_t kRetroOrder[] = {
 };
 
 // both orders in one, every weapon of either once, from the weakest to the strongest. It takes every record there is to
-// lend (kSpareRecords, pc_guns.cpp): one more gun of ours has no room.
+// lend but one (kSpareRecords, pc_guns.cpp).
 constexpr uint32_t kMixedOrder[] = {
     0x02,                         // Walther PPK
     0x06,                         // Walther P99
@@ -134,7 +144,7 @@ constexpr uint32_t kMixedOrder[] = {
     0x42,                         // Golden Gun
 };
 
-bool g_on = false;
+bool g_on = false, g_sharpshooter = false;
 game::GunGameSet g_set = game::GunGameSet::Nightfire;
 std::vector<uint32_t> g_picked;   // the PC guns by their own numbers
 std::vector<uint32_t> g_weapons;  // and by the records lent to them, none until a match is set up
@@ -170,7 +180,9 @@ constexpr uint32_t kBrain = 0x974;  // a computer player's, in its own
 uint32_t Record(uint32_t weapon) { return kRecords + weapon * kRecordSize; }
 uint32_t BaseOf(uint32_t weapon) { return G<uint16_t>(Record(weapon) + kRecordBase); }
 
-bool InMatch() { return game::GunGame() && R32(kMultiplayer) && R32(kLevel) != kMenusLevel && !g_weapons.empty(); }
+// the match gives everyone the weapon to hold; Gun Game's points and steps besides
+bool Arming() { return (game::GunGame() || game::Sharpshooter()) && R32(kMultiplayer) && R32(kLevel) != kMenusLevel && !g_weapons.empty(); }
+bool InMatch() { return game::GunGame() && Arming(); }
 
 uint32_t Steps() { return uint32_t(InMatch() ? g_weapons.size() : Order().size()); }
 
@@ -186,7 +198,40 @@ uint32_t StepOf(uint32_t slot) {
 bool KeepsLast(uint32_t slot, uint32_t step) {
     return step && g_picked[step] == kUnarmed && slot >= match_slots::kPeople && !game::LanPerson(int(slot));
 }
+// ---- Sharpshooter's weapon ----
+
+uint32_t g_turn_chosen = 90;    // seconds a weapon, as the page has it
+float g_each = 90;              // and in this match
+constexpr int kCounted = 5;     // the last seconds, told one by one
+constexpr float kNamed = 3;     // seconds its name is shown
+struct Turn {
+    uint32_t level = 0;
+    uint32_t number = 0;  // from 0; never back, though a guest's clock is put right by the host's
+    bool named = false;
+    int counted = 0;
+} g_turn;
+
+uint32_t TurnWeapon() { return g_turn.number % uint32_t(g_weapons.size()); }
+
+void KeepTurn() {
+    if (g_turn.level != game::LevelStarts()) g_turn = {game::LevelStarts()};
+    const float played = G<float>(kPlayed);
+    const uint32_t number = played > 0 && played < 1e6f ? uint32_t(played / g_each) : 0;
+    if (number > g_turn.number) g_turn.number = number, g_turn.named = false, g_turn.counted = 0;
+}
+
+// those of Gun Game's that are aimed and fired: no fists, knife or grenades, nor the missile one steers, which would lose
+// its launcher on the way. Drawn again with the same seed they come out the same, on every copy.
+std::vector<uint32_t> Shuffled(std::vector<uint32_t> weapons) {
+    constexpr uint32_t kNot[] = {kUnarmed, game::kKnife, 0x34, 0x2C};
+    std::erase_if(weapons, [&](uint32_t w) { return std::ranges::find(kNot, w) != std::end(kNot); });
+    std::mt19937 random{game::RandomWeaponsSeed()};
+    for (size_t i = weapons.size(); i > 1; i--) std::swap(weapons[i - 1], weapons[random() % i]);
+    return weapons;
+}
+
 uint32_t ToHold(uint32_t slot) {
+    if (game::Sharpshooter()) return TurnWeapon();
     uint32_t step = StepOf(slot);
     return step - KeepsLast(slot, step);
 }
@@ -253,14 +298,18 @@ void Arm(X86Context& ctx, uint32_t who, uint32_t weapon) {
     }
     pack.Fill(weapon);
     if (had && !others) {
-        // a computer player in the middle of a burst does not change its weapon when told to: again until it has
+        // a person in the middle of a reload may miss it too, as Sharpshooter changes it whatever they do; a computer player in the middle of a burst does not change its weapon when told to: again until it has
         using Clock = std::chrono::steady_clock;
         constexpr std::chrono::milliseconds kWait{700};  // longer than the change takes
         static std::map<uint32_t, Clock::time_point> told;
         const auto now = Clock::now();
         auto& last = told[who];
-        if (player || Holds(who, weapon)) last = now;
-        else if (now - last > kWait) last = now, kernel::CallGuest(ctx, kDraw, {own, weapon});
+        if ((player && !game::Sharpshooter()) || Holds(who, weapon)) last = now;
+        else if (now - last > kWait) {
+            last = now;
+            if (player) G<uint8_t>(R32(who + kHandWeapon) + kWanted) = uint8_t(weapon);
+            else kernel::CallGuest(ctx, kDraw, {own, weapon});
+        }
         return;
     }
     if (player) G<uint8_t>(R32(who + kHandWeapon) + kWanted) = uint8_t(weapon);
@@ -273,9 +322,10 @@ template <class F>
 void Spawn(uint32_t who, bool player, F make) {
     uint32_t slot = 0;
     while (slot < match_slots::kAll && ObjectIn(slot) != who) slot++;
-    bool gun_game = who && game::GunGame() && R32(kMultiplayer) && !g_weapons.empty();
+    bool arming = who && (game::GunGame() || game::Sharpshooter()) && R32(kMultiplayer) && !g_weapons.empty();
+    if (arming) KeepTurn();
     // otherwise a loadout's first weapon (spawn_weapons.h), 0 for the set's starting weapon
-    uint32_t weapon = gun_game ? g_weapons[slot < match_slots::kAll ? ToHold(slot) : 0] : 0;
+    uint32_t weapon = arming ? g_weapons[slot < match_slots::kAll ? ToHold(slot) : 0] : 0;
     if (!weapon && who) weapon = game::RoundModeSpawnWeapon(slot);
     if (!weapon && who) weapon = game::SpawnFirstWeapon(slot);
     if (!weapon) return make();
@@ -291,14 +341,16 @@ void Spawn(uint32_t who, bool player, F make) {
 
 // ---- the menus ----
 
-// ours after Arena and Team Arena: Gun Game, Infection, One in the Chamber (round_modes.cpp)
-constexpr uint32_t kOurCount = 3;
+// ours after Arena and Team Arena: Gun Game, Infection, One in the Chamber (round_modes.cpp), Sharpshooter
+constexpr uint32_t kOurCount = 4;
 constexpr uint32_t kModeRows = 0x17C7A8, kRowSize = 24, kGameModes = 13, kModes = kGameModes + kOurCount;
-constexpr uint32_t kArenaRow = 1, kTeamArenaRow = 2, kOurRow = 3, kInfectionRow = 4, kChamberRow = 5;
+constexpr uint32_t kArenaRow = 1, kTeamArenaRow = 2, kOurRow = 3, kInfectionRow = 4, kChamberRow = 5, kSharpshooterRow = 6;
 constexpr uint32_t kTeamArena = 0x20000002;
 constexpr uint32_t kRowName = 4, kRowAbout = 8, kRowMode = 12, kRowUnlocked = 16;
 constexpr uint32_t kFirstText = 0x1000A00;  // past the game's texts and our others: its name, then what it is
-constexpr const char* kTexts[] = {"Gun Game", "Every kill gets you the next weapon. Win with the Golden Gun."};
+constexpr const char* kTexts[] = {"Gun Game", "Every kill gets you the next weapon. Win with the Golden Gun.",
+                                   "Sharpshooter", "Everyone has the same weapon. It changes to another every %d seconds."};
+constexpr uint32_t kSharpshooterText = kFirstText + 2;
 constexpr const char* kRetroAbout = "Every kill gets you the next weapon. Win with the knife.";
 constexpr uint32_t kTell = 0x72630, kGetRow = 0x40, kSetRange = 0x27;  // (list, message, a, b)
 constexpr uint32_t kRowPicked = 0x4B, kListMade = 0x51;
@@ -334,6 +386,7 @@ uint32_t Rows() {
         game::RoundModeAboutText(RoundMode::Infection), true);
     row(kChamberRow, kArenaRow, game::kChamberPicture, game::RoundModeNameText(RoundMode::Chamber),
         game::RoundModeAboutText(RoundMode::Chamber), true);
+    row(kSharpshooterRow, kArenaRow, game::kSharpshooterPicture, kSharpshooterText, kSharpshooterText + 1, true);
     return at;
 }
 
@@ -342,6 +395,7 @@ uint32_t OurChosenRow() {
     if (game::GunGame()) return kOurRow;
     if (game::Infection()) return kInfectionRow;
     if (game::OneInTheChamber()) return kChamberRow;
+    if (game::Sharpshooter()) return kSharpshooterRow;
     return 0;
 }
 
@@ -349,19 +403,55 @@ uint32_t OurChosenRow() {
 
 bool game::GunGame() { return g_on && R32(kMode) == kArena; }
 void game::SetGunGame(bool on) { g_on = on; }
+bool game::Sharpshooter() { return g_sharpshooter && R32(kMode) == kArena; }
+void game::SetSharpshooter(bool on) { g_sharpshooter = on; }
+uint32_t game::SharpshooterTurn() { return g_turn_chosen; }
+void game::SetSharpshooterTurn(uint32_t seconds) { g_turn_chosen = std::clamp(seconds / 10 * 10, kLeastTurn, kMostTurn); }
 bool game::GunGameRetroOffered() { return RetroGunsOffered(); }
 game::GunGameSet game::GunGameGuns() { return GunGameRetroOffered() ? g_set : GunGameSet::Nightfire; }
 void game::SetGunGameGuns(GunGameSet set) { g_set = set; }
 
 void game::ArmGunGame() {
-    g_picked = Order();
+    g_each = float(SharpshooterTurn());
+    g_picked = Sharpshooter() ? Shuffled(Order()) : Order();
     g_weapons = g_picked;
     LendPcGuns(g_weapons);
     g_lost = {};
 }
 
+namespace {
+
+// the weapon's name as it changes, and the seconds before the next
+void TellTurn(X86Context& ctx) {
+    game::MatchBannerFrame(ctx);
+    if (!g_turn.named) {
+        g_turn.named = true;
+        const X86Context before = ctx;
+        const uint32_t name = game::MatchWeaponName(ctx, g_picked[TurnWeapon()]);
+        ctx = before;
+        if (name) game::ShowMatchBanner(ctx, &G<char>(name), kNamed);
+    }
+    const int left = int(std::ceil(float(g_turn.number + 1) * g_each - G<float>(kPlayed)));
+    if (left < 1 || left > kCounted || left == g_turn.counted) return;
+    g_turn.counted = left;
+    char line[64];
+    std::snprintf(line, sizeof line, game::GameText("Next weapon in %d").c_str(), left);
+    game::ShowMatchBanner(ctx, line, 1.2f);
+}
+
+}  // namespace
+
 void game::GunGameFrame(X86Context& ctx) {
-    if (!InMatch() || R32(kMatchStep)) return;
+    if (!Arming()) return;
+    if (R32(kMatchStep)) {
+        if (Sharpshooter()) HideMatchBanner(ctx);
+        return;
+    }
+    if (Sharpshooter()) {
+        if (g_turn.level != LevelStarts()) ForgetMatchBanner();
+        KeepTurn();
+        TellTurn(ctx);
+    }
     const X86Context before = ctx;
     for (uint32_t slot = 0; slot < match_slots::kAll; slot++) {
         uint32_t who = ObjectIn(slot);
@@ -404,19 +494,25 @@ std::string game::GunGameWeapon(X86Context& ctx, uint32_t slot) {
     return name ? ui::Utf8({&G<char>(name), strnlen(&G<char>(name), 64)}) : std::string();
 }
 
-game::XrayPicture game::GunGamePicture() {
-    using namespace gun_game_picture;
-    paint::Image image{kSide, kSide, {std::begin(kColours), std::end(kColours)}};
+static game::XrayPicture Dial(std::span<const uint32_t> colours, uint32_t side) {
+    game::paint::Image image{side, side, {colours.begin(), colours.end()}};
     for (uint32_t& colour : image.px) colour |= 0xFF000000;
-    std::vector<uint32_t> texels = Texels(std::move(image));
+    std::vector<uint32_t> texels = game::Texels(std::move(image));
     auto* from = reinterpret_cast<const uint8_t*>(texels.data());
-    return {kSide, kSide, {from, from + texels.size() * 4}, true};
+    return {side, side, {from, from + texels.size() * 4}, true};
 }
+game::XrayPicture game::GunGamePicture() { return Dial(gun_game_picture::kColours, gun_game_picture::kSide); }
+game::XrayPicture game::SharpshooterPicture() { return Dial(sharpshooter_picture::kColours, sharpshooter_picture::kSide); }
 
 uint32_t game::GunGameHostPicture() { return R32(kModeRows + kArenaRow * kRowSize); }
 
 uint32_t game::GunGameText(uint32_t id) {
     if (id == kFirstText + 1 && GunGameGuns() == GunGameSet::RetroWars) return Text(kRetroAbout);
+    if (id == kSharpshooterText + 1) {
+        char line[256];
+        std::snprintf(line, sizeof line, GameText(kTexts[3]).c_str(), int(SharpshooterTurn()));
+        return Text(line);
+    }
     return id - kFirstText < std::size(kTexts) ? Text(kTexts[id - kFirstText]) : 0;
 }
 
@@ -462,7 +558,7 @@ X86_FUNC(sub_0001EF90) {
 // a weapon is dropped by the dead, cdecl (matrix, weapon, rounds, 0): the pickup, 0 for none
 X86_EXTERN_FUNC(__imp__sub_000A7F10);
 X86_FUNC(sub_000A7F10) {
-    if (InMatch() || (game::RoundModeOn() && R32(kMultiplayer))) return kernel::Return(ctx, 0, 0);
+    if (Arming() || (game::RoundModeOn() && R32(kMultiplayer))) return kernel::Return(ctx, 0, 0);
     __imp__sub_000A7F10(ctx, base);
 }
 
@@ -509,6 +605,7 @@ void game::ModeList(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, ui
     if (message == kRowPicked) {
         uint32_t row = kernel::CallGuest(ctx, kTell, {list, kGetRow, 0, 0}) & 0xFF;
         g_on = row == kOurRow;
+        g_sharpshooter = row == kSharpshooterRow;
         const bool infection_before = RoundModeChosen() == RoundMode::Infection;
         SetRoundMode(row == kInfectionRow ? RoundMode::Infection : row == kChamberRow ? RoundMode::Chamber : RoundMode::None);
         // Infection's rounds are 5 minutes unless the host chooses: the menus keep the time limit in minutes, the game's

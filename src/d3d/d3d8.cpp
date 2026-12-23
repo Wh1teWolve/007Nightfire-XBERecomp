@@ -21,6 +21,7 @@
 
 #include "app/app.h"
 #include "common/aspect.h"
+#include "common/loading_circle.h"
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "core/diag.h"
@@ -718,6 +719,7 @@ std::atomic<uint32_t> g_presents{0};
 HLE_STDCALL(D3DDevice_Swap, 1) {
     game::WaitWhileUnfocused();
     app::SplashFirstFrame();
+    game::LoadingCircleSwap();
     // handed over from the previous instance: the window opens on the second frame, the first picture with
     // anything drawn over it right after
     if (app::HandingOver() && g_presents >= 2) {

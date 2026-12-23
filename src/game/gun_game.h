@@ -14,7 +14,15 @@ namespace game {
 
 bool GunGame();  // the mode chosen, or the match's
 void SetGunGame(bool on);
-// it goes through RetroWars's weapons instead, and ends with the knife, or through the best of all of them: chosen on the
+// Sharpshooter, another: Arena, where everyone has the same weapon, and all change to another together every so many seconds. Which
+// ones and in what order is drawn for each match, from the weapons Gun Game would go through but those without a trigger to
+// pull. The time the match has been played tells the weapon, on every copy of a LAN match alike.
+bool Sharpshooter();
+void SetSharpshooter(bool on);
+constexpr uint32_t kLeastTurn = 10, kMostTurn = 120;  // seconds a weapon, by tens
+uint32_t SharpshooterTurn();  // 90 unless chosen otherwise on the Weapons and Loadout page
+void SetSharpshooterTurn(uint32_t seconds);
+// Gun Game goes through RetroWars's weapons instead, and ends with the knife, or through the best of all of them: chosen on the
 // Weapons and Loadout page, where the match may have them
 enum class GunGameSet : uint32_t { Nightfire, RetroWars, Mixed };
 bool GunGameRetroOffered();
@@ -57,6 +65,9 @@ std::string GunGameWeapon(X86Context& ctx, uint32_t slot);  // the name of the o
 uint32_t GunGameText(uint32_t id);
 constexpr uint32_t kGunGamePicture = 0x3000E00;  // past the game's pictures and our others
 constexpr const char* kGunGamePictureName = "gun_game";
+constexpr uint32_t kSharpshooterPicture = 0x3000E03;  // after the round modes'
+constexpr const char* kSharpshooterPictureName = "sharpshooter";
+XrayPicture SharpshooterPicture();
 XrayPicture GunGamePicture();
 uint32_t GunGameHostPicture();  // the game's own that it goes by, and without it
 uint32_t GunGameRow(uint32_t rows, uint32_t mode);

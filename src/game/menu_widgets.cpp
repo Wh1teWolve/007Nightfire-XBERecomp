@@ -1,8 +1,10 @@
 #include "game/menu_widgets.h"
 
 #include <cstring>
+#include <string_view>
 #include <unordered_map>
 
+#include "common/loading_circle.h"
 #include "core/log.h"
 #include "game/prompts.h"
 #include "kernel/memory.h"
@@ -122,6 +124,22 @@ namespace {
 std::unordered_map<uint32_t, float> g_scales;  // by the text's address
 game::TextScaling g_now;
 
+struct Block {
+    uint32_t text = 0;
+    float scale = 0, x = 0, y = 0;
+};
+Block g_block;
+constexpr size_t kShortestLine = 8;  // a shorter one could be another text's
+constexpr size_t kLongestBlock = 0x180;
+
+bool OfBlock(uint32_t text) {
+    if (!g_block.text || !text) return false;
+    auto read = [](uint32_t at) { return std::string_view(&G<char>(at), strnlen(&G<char>(at), kLongestBlock)); };
+    std::string_view line = read(text);
+    line = line.substr(0, line.find('\n'));
+    return line.size() >= kShortestLine && read(g_block.text).find(line) != std::string_view::npos;
+}
+
 }  // namespace
 
 void game::widgets::SetTextScale(uint32_t text, float scale) {
@@ -129,8 +147,15 @@ void game::widgets::SetTextScale(uint32_t text, float scale) {
     else g_scales.erase(text);
 }
 
+void game::widgets::SetBlockScale(uint32_t text, float scale, float x, float y) { g_block = {text, scale, x, y}; }
+
 game::TextScaling game::BeginText(uint32_t text) {
     TextScaling before = g_now;
+    if (OfBlock(text)) {
+        FirstPictureDrawn();
+        g_now = {g_block.scale, true, g_block.x, g_block.y};
+        return before;
+    }
     auto it = g_scales.find(text);
     g_now = {it == g_scales.end() ? 0 : it->second};
     return before;

@@ -1,6 +1,8 @@
+#include "common/loading_circle.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "game/intros.h"
+#include "game/menu_widgets.h"
 #include "xdk/hle.h"
 
 // The boot logos (EA GAMES, film 0x7370048, then MGM INTERACTIVE, 0x7380048) are the steps of screen 0x40000032, which
@@ -27,6 +29,9 @@ constexpr uint32_t kTitleShown = 0x25DDE1;  // byte: opened before, so it takes 
 constexpr uint32_t kTitleSets = 0x17D581;   // byte, which the first opening alone sets to 1
 constexpr uint32_t kTitleId = 0x40000009;
 constexpr uint32_t kPageId = 0x18;
+constexpr uint32_t kNotice = 0x25DDE8;  // the title screen's copyright text, printed there alone
+constexpr float kNoticeScale = 0.68f;
+constexpr float kNoticeX = 320, kNoticeY = 399;  // toward a point below its middle, for more space under the Press line
 
 // the screen's next update finds the film over and goes on as after its last picture
 void SkipFilm(X86Context& ctx) {
@@ -49,8 +54,10 @@ X86_FUNC(sub_00085240) {
     if (message == kOpened) {
         kernel::G<uint8_t>(kTitleShown) = 1;
         kernel::G<uint8_t>(kTitleSets) = 1;
+        game::widgets::SetBlockScale(kNotice, kNoticeScale, kNoticeX, kNoticeY);
         if (game::Opt().skip_intros) kernel::W32(kLogoStep, kLogosDone);
     }
+    if (message == kUpdate && kernel::R32(kFilm)) game::FirstPictureDrawn();
     if (message == kUpdate && input::NewPress()) SkipFilm(ctx);
 }
 
