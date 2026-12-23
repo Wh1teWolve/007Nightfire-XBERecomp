@@ -9,6 +9,7 @@
 #include "core/log.h"
 #include "game/archive.h"
 #include "game/blood_texture.h"
+#include "game/xray.h"
 
 namespace {
 
@@ -195,9 +196,16 @@ std::optional<game::MenuPixels> game::MenuImagePixels(uint32_t hash) {
     return MenuPixels{it->second.w, it->second.h, it->second.bgra};
 }
 
-std::vector<uint32_t> game::RoundPixels(const std::vector<uint8_t>& dxt, uint32_t side) {
-    if (!side || side % 4 || side > kMostSide || dxt.size() < size_t(side) * side / 2) return {};
-    std::vector<uint32_t> bgra = Unpack(dxt.data(), side, side);
+std::vector<uint32_t> game::RoundPixels(const char* name, uint32_t& side) {
+    uint32_t height = 0;
+    std::vector<uint32_t> bgra = ReadXrayPixels(name, side, height);
+    if (bgra.empty()) {
+        XrayPicture read = ReadXrayPicture(name);
+        side = read.width, height = read.height;
+        if (read.plain || !side || side % 4 || side > kMostSide || side != height || read.dxt.size() < size_t(side) * side / 2) return {};
+        bgra = Unpack(read.dxt.data(), side, side);
+    }
+    if (side != height || side > kMostSide) return {};
     CutRound(bgra, side);
     return bgra;
 }

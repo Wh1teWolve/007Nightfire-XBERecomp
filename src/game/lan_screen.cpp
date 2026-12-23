@@ -248,9 +248,9 @@ const game::KeyPicture* OurMapPicture(uint32_t number) {
     static std::map<uint32_t, game::KeyPicture> made;
     auto [it, fresh] = made.try_emplace(number);
     if (fresh) {
-        game::XrayPicture file = game::ReadXrayPicture(game::PcMapPicture(game::PcMapOf(number).picture).c_str());
-        std::vector<uint32_t> pixels = file.plain || file.width != file.height ? std::vector<uint32_t>() : game::RoundPixels(file.dxt, file.width);
-        if (!pixels.empty()) it->second = game::MakePicture(int(file.width), int(file.height), std::move(pixels));
+        uint32_t side = 0;
+        std::vector<uint32_t> pixels = game::RoundPixels(game::PcMapPicture(game::PcMapOf(number).picture).c_str(), side);
+        if (!pixels.empty()) it->second = game::MakePicture(int(side), int(side), std::move(pixels));
     }
     return it->second.texture ? &it->second : nullptr;
 }

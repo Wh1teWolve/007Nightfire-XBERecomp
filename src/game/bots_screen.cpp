@@ -249,10 +249,9 @@ const game::KeyPicture* FaceOf(X86Context& ctx, uint32_t character) {
     static std::map<uint32_t, game::KeyPicture> made;
     auto [it, fresh] = made.try_emplace(character);
     if (fresh) {
-        game::XrayPicture read = game::ReadXrayPicture(file);
-        std::vector<uint32_t> pixels;
-        if (read.width == read.height) pixels = game::RoundPixels(read.dxt, read.width);
-        if (!pixels.empty()) it->second = game::MakePicture(int(read.width), int(read.width), std::move(pixels));
+        uint32_t side = 0;
+        std::vector<uint32_t> pixels = game::RoundPixels(file, side);
+        if (!pixels.empty()) it->second = game::MakePicture(int(side), int(side), std::move(pixels));
     }
     return it->second.texture ? &it->second : nullptr;
 }

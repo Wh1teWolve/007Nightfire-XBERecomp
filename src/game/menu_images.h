@@ -27,7 +27,8 @@ const KeyPicture* RingedMenuImage(uint32_t hash, float part, bool dark = false);
 constexpr uint32_t kMedalImages[4] = {0x0300013D, 0x03000140, 0x0300013E, 0x0300013F};
 std::optional<std::vector<uint32_t>> MedalBadgePixels(int medal, int side, bool dark = false);
 const KeyPicture* MedalBadge(int medal, bool dark = false);  // 128 texels a side
-// the pixels of a round picture in DXT1, its corners cut off as the menus' are
-std::vector<uint32_t> RoundPixels(const std::vector<uint8_t>& dxt, uint32_t side);
+// the pixels of the square picture xray\<name>.xrp, in DXT1 or plain colours, its corners cut off as the menus' are; empty
+// without it
+std::vector<uint32_t> RoundPixels(const char* name, uint32_t& side);
 
 }  // namespace game

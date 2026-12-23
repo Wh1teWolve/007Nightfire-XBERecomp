@@ -2,6 +2,13 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.7.11
+
+**You can play online and LAN matches with people on 1.7.9 and 1.7.10, RetroWars content included.**
+
+### Fixed
+- The round portraits of the added characters (Q, Zoe, the mission characters and RetroWars' fighters) showed as coloured noise in the bot menus, on the scoreboard and in lobbies since 1.7.10. Nothing needs to be made again: the pictures on your PC were fine.
+
 ## 1.7.10
 
 **You can play online and LAN matches with people on 1.7.9, RetroWars content included.**

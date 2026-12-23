@@ -278,8 +278,8 @@ void game::LoadFaces(X86Context& ctx) {
     }
     for (uint32_t i = kFaces; PcFighterName(i); i++) {
         if (const char* name = PcFighterFace(i)) {
-            XrayPicture picture = ReadXrayPicture(name);
-            if (picture.width == picture.height) faces.push_back({i, picture.width, RoundPixels(picture.dxt, picture.width)});
+            uint32_t side = 0;
+            if (std::vector<uint32_t> pixels = RoundPixels(name, side); !pixels.empty()) faces.push_back({i, side, std::move(pixels)});
             continue;
         }
         uint32_t host = PcFighterFaceOf(i);  // a mission character: the console's character it is made as
