@@ -56,6 +56,17 @@ def retrowars_made_as():
     return made_as(tool("retrowars", "import_retrowars.py"), "1")
 
 
+def retrowars_version():
+    """And after a dot the number of the pictures of its fighters and weapons, which are made again without its maps."""
+    source = open(tool("retrowars", "import_retrowars.py"), encoding="utf-8").read()
+    return retrowars_made_as() + "." + re.search(r"^LOOKS_AS = (\d+)", source, re.M)[1]
+
+
+def looks_alone(done):
+    """Whether RetroWars' pictures are all that is to be made again."""
+    return done.get("retrowars", "").split(".")[0] == retrowars_made_as()
+
+
 def steps(args, assets):
     """In the order they need each other: the PC's guns before the pictures of them, the maps before their textures."""
     pc, maps, xray = args.pc or "", os.path.join(RESOURCES, "maps"), os.path.join(RESOURCES, "xray")
@@ -75,11 +86,13 @@ def steps(args, assets):
         Step("famas_hands", "extras", "The FAMAS in the missions", 0.2, "1", [tool("famas", "make_hands.py"), "--assets", assets]),
         Step("pc", "pc", "The PC version's characters, guns and sounds", 3, "1",
              content + ["--only", "characters", "guns"] + (["--esrgan", ESRGAN] if os.path.isdir(ESRGAN) else [])),
+        # apart from the characters, so that new ones don't make those again
+        Step("pc_portraits", "pc", "Q's and Zoe's portraits", 0.3, "2", content + ["--only", "portraits"]),
         # the menu pictures of the mission characters that are fighters in a match (src/game/pc_fighters.cpp)
         Step("mission_skins", "extras", "Pictures of the mission characters", 0.5, made_as(tool("mission_skins", "mission_pictures.py"), "1"),
              [tool("mission_skins", "mission_pictures.py"), "--assets", assets, "--out", xray]),
         Step("dossier", "extras", "Pictures for the dossier", 0.5, "3" + guns, [tool("dossier", "make_pictures.py"), "--assets", assets]),
-        Step("wheel", "extras", "Icons for the weapon wheel", 2, "2" + guns, [tool("wheel_icons", "game", "game_icons.py"), "--assets", assets]),
+        Step("wheel", "extras", "Icons for the weapon wheel", 2, "3" + guns, [tool("wheel_icons", "game", "game_icons.py"), "--assets", assets]),
         Step("custom", "pc", "What your own maps are made with", 1, "2", [tool("pc_maps", "custom.py"), "--setup", pc, "--assets", assets]),
         # convert.py's MADE_AS (2 was 1.6's first: props block, Caviar's water, armour and windows). Made before (done names an
         # older number), every map is made again; a first run cut short carries on with those still missing. The HD textures
@@ -87,10 +100,13 @@ def steps(args, assets):
         Step("maps", "maps", "The PC version's maps", 20, made_as(tool("pc_maps", "convert.py"), "2"),
              content + ["--only", "maps"] + ([] if done.get("maps") else ["--missing"]), r"^map \w+", 12),
         # its maps are in retrowars_maps beside the game, the rest in resources/xray; the import knows what of an older number stays
-        Step("retrowars", "retrowars", "RetroWars maps, fighters and weapons", 18, retrowars_made_as(),
+        Step("retrowars", "retrowars", "RetroWars maps, fighters and weapons", 4 if looks_alone(done) else 18, retrowars_version(),
              [tool("retrowars", "import_retrowars.py"), "--assets", assets] + (["--out", REPO] if os.path.exists(exe) else []) + ["--work", os.path.join(LOCAL, "retrowars_work")] +
              (["--installer", args.retrowars] if args.retrowars else []) + ([] if args.again else ["--missing"]),
              r"^(\d+) of (\d+) parts done", why=r"^RetroWars import failed: (.+)"),
+        # with RetroWars' AK-47 where it is there, so after it, else the FAMAS
+        Step("sharpshooter", "extras", "Sharpshooter's picture", 0.3, "1" + ("+retrowars" if has["retrowars"] else ""),
+             [tool("mode_icon", "make_sharpshooter.py"), "--xray", xray, "--assets", assets]),
         Step("hd", "hd", "HD textures", 25, "5" + ("+maps2" if has["maps"] else ""),
              [tool("hd_textures", "make_pack.py"), "--assets", assets, "--esrgan", ESRGAN] + (["--maps", maps] if has["maps"] else []),
              r"^(\d+) of (\d+) done"),
@@ -263,9 +279,11 @@ def main():
     write_done(done)
     assets = os.path.join(REPO, "assets")
     copied = not os.path.exists(os.path.join(assets, "default.xbe"))
-    if no_retrowars and done.get("retrowars") != retrowars_made_as():  # what was made from it before stays
+    if no_retrowars and not looks_alone(done):  # what was made from it before stays
         print(f"@failed\tRetroWars maps, fighters and weapons: {no_retrowars}", flush=True)
     todo = [s for s in steps(args, GAME if copied else assets) if s.part in args.parts and done.get(s.key) != s.version]
+    if done.get("pc") and not os.path.exists(args.pc or ""):  # the disc is away: its portraits another time, without a word
+        todo = [s for s in todo if s.key != "pc_portraits"]
     if todo:
         need = max(FREE[s.part] for s in todo) + (DISC if copied else 0)
         free = shutil.disk_usage(REPO).free / 2 ** 30

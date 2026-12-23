@@ -25,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "retrowars"), str(HERE.parent / "pc_maps")]
 import retro_pictures as rp  # noqa: E402
 
-MADE_AS = 1  # goes up when the pictures are drawn otherwise, so the setup makes them again
+MADE_AS = 2  # goes up when the pictures are drawn otherwise, so the setup makes them again
 
 # the colours behind the console's portraits, the red team's and the blue's (Bond's), for each pixel's brightness in the
 # red ones: their pictures' own shares
@@ -39,7 +39,8 @@ SKINS = (
     ("ms_kiko_suit", "07000001", "010000c9", RED, True),
     ("ms_aof_bond", "07000007", "0100010e", BLUE, False),
 )
-CARD_WIDE = {"ms_aof_bond": .64}  # metres across the card at least, for a head that fills it too much
+CARD_WIDE = {"ms_aof_bond": .64, "ms_kiko_suit": .50}  # metres across the card at least, for a head that fills it too much
+SCOPE_WIDE = {"ms_kiko_suit": .47}  # and across the bot page's, for a small face
 SHINE = re.compile("refmap|reflect|spec|sunny_rim|glass", re.I)  # layers of shine over a part, not the part
 
 KXT, KXE, SHARED, SHARED_HEAD = 0x0654584B, 0x0645584B, 0x4454, 0x1800005C
@@ -157,26 +158,25 @@ def person(places, mesh, load, size, head_top, wide):
     return rp.person([(part, places)], load, size, head_top, wide)
 
 
-def arms_down(places, angle=1.3):
-    """The rest pose's arms, held out level, turned down about the shoulders, and less so nearer the neck, so a
-    portrait shows shoulders rather than arms. Fitted to Kiko, whose arms show in hers."""
+def arms_down(places, angle=1.2):
+    """The rest pose's arms, held out level, hanging at the sides: turned about the shoulders, the coat over them bending
+    with them. Fitted to Kiko, whose arms show in hers."""
+    pivot_x, pivot_y = .125, -.31  # from her middle and the top of her head
     top = places[:, 1].max()
-    middle = places[(places[:, 1] > top - .6) & (places[:, 1] < top - .3)]
-    shoulder_y = top - .33
+    x, y, side = np.abs(places[:, 0]), places[:, 1] - top, np.sign(places[:, 0])
+    share = np.clip((x - .07) / .13, 0, 1)
+    share = share * share * (3 - 2 * share) * np.clip((y + .42) / .10, 0, 1)
+    share = np.where(x > .2, 1, share) * (y > -.6) * (y < -.215)  # not the hips, nor the hair
+    turn = -angle * share
+    dx, dy = x - pivot_x, y - pivot_y
     out = places.copy()
-    for side in (-1, 1):
-        reach = np.abs(middle[:, 0]).max()
-        pivot = np.array((side * .14, shoulder_y))
-        x, y = places[:, 0] * side, places[:, 1]
-        share = np.clip((x - .11) / .08, 0, 1) * (y > shoulder_y - .25) * (reach > .5)
-        turn = -angle * share * side
-        dx, dy = places[:, 0] - pivot[0], places[:, 1] - pivot[1]
-        out[:, 0] = np.where(share > 0, pivot[0] + dx * np.cos(turn) - dy * np.sin(turn), out[:, 0])
-        out[:, 1] = np.where(share > 0, pivot[1] + dx * np.sin(turn) + dy * np.cos(turn), out[:, 1])
+    moved = share > 0
+    out[:, 0] = np.where(moved, (pivot_x + dx * np.cos(turn) - dy * np.sin(turn)) * side, out[:, 0])
+    out[:, 1] = np.where(moved, pivot_y + dx * np.sin(turn) + dy * np.cos(turn) + top, out[:, 1])
     return out
 
 
-def portraits(places, mesh, load, card_behind, scope_behind, colour, least=rp.WIDE):
+def portraits(places, mesh, load, card_behind, scope_behind, colour, least=rp.WIDE, scope_wide=rp.WIDE):
     """As retro_pictures.Portraits.make: the character list's picture and the bot page's."""
     top = places[:, 1].max()
     head = places[(places[:, 1] > top - .2) & (np.abs(places[:, 0]) < .16)]  # not the arms held out level
@@ -185,7 +185,7 @@ def portraits(places, mesh, load, card_behind, scope_behind, colour, least=rp.WI
     edge = np.zeros((64, 128))
     edge[2:62, 2:126] = 1
     card = (colours * share[..., None] + card_behind * (1 - share[..., None])) * edge[..., None]
-    colours, share = person(places, mesh, load, (128, 128), .10, rp.WIDE)
+    colours, share = person(places, mesh, load, (128, 128), .10, scope_wide)
     away = rp.from_middle()
     low = np.clip((np.mgrid[:128, :128][0] - 52) / 8, 0, 1)
     share = share * (1 - low * (1 - np.clip(rp.RADIUS + 1.5 - away, 0, 1)))
@@ -233,9 +233,10 @@ def main():
         if arms:
             places = arms_down(places)
         grey = Image.new("RGBA", (4, 4), (128, 128, 128, 255))
-        card, scope = portraits(places, mesh, lambda n: pictures.get(n, grey), card_behind * colour,
+        black = Image.new("RGBA", (4, 4), (8, 8, 8, 255))  # what the level has no texture for: the crown of Kiko's head
+        card, scope = portraits(places, mesh, lambda n: pictures.get(n, black if "black" in n.lower() else grey), card_behind * colour,
                                  scope_behind * colour, colour,
-                                 CARD_WIDE.get(name, rp.WIDE))
+                                 CARD_WIDE.get(name, rp.WIDE), SCOPE_WIDE.get(name, rp.WIDE))
         rp.save(card, out / f"{name}.xrp")
         rp.save(scope, out / f"{name}_round.xrp")
         if args.png:

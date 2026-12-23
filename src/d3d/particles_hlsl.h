@@ -257,7 +257,20 @@ float SmokeDensity(float3 l, float radius, float secs, float seed, float rise, f
 // of the eye and where something nearer hides it, gently, and none counts for much: so as the view moves the light
 // changes smoothly, never all at once (from eight spots that counted fully or not at all it flickered). Each spot a
 // few pixels' average, a lamp in it at most a little past white; with none, a dim grey
+// (Each spot was four pixels at a fixed distance, so whatever bright and small slid behind one lit the whole cloud up for
+// a moment: now an area of the place's, its lamps held back before the average, and a lighter spot counts for less more than a dark one)
 // In tilt, which way the place is lighter about it, in the cloud's frame (x side, y ahead), to light that side of it more
+// the scene's colour over a round area about px, count places spread evenly in it
+float3 SmokeSpot(float2 px, float reach, int count) {
+    float3 sum = 0;
+    for (int j = 0; j < count; j++) {
+        float a = (j + 0.5) * 2.39996;
+        float3 c = SceneAt(clamp(px + float2(cos(a), sin(a)) * sqrt((j + 0.5) / count) * reach, vp.xy, vp.xy + vp.zw - 1));
+        sum += c / (1 + 0.35 * dot(c, float3(0.3, 0.59, 0.11)));
+    }
+    sum /= count;
+    return sum / max(1 - 0.35 * dot(sum, float3(0.3, 0.59, 0.11)), 0.2);
+}
 float3 SmokeLight(float3 mid, float radius, float3 side, float3 ahead, float3 up, out float2 tilt) {
     float3 sum = float3(0.3, 0.3, 0.3);
     float k = 1;
@@ -273,12 +286,12 @@ float3 SmokeLight(float3 mid, float radius, float3 side, float3 ahead, float3 up
         float w = near * saturate(min(edge.x, edge.y) / (0.25 * vp.w));
         if (w <= 0) continue;
         w *= saturate(1.5 - (at.z - View(px).z) / (0.3 + 0.1 * at.z));  // something in front of it
-        float3 c = 0;
-        for (int j = 0; j < 4; j++) c += min(SceneAt(clamp(px + float2(j & 1 ? 6 : -6, j & 2 ? 6 : -6), vp.xy, vp.xy + vp.zw - 1)), 1.2);
-        float lum = dot(c * 0.25, float3(0.3, 0.59, 0.11));
+        // an area as wide as a part of the cloud is there
+        float3 c = SmokeSpot(px, clamp(length(ToPixel(at + float3(radius * 0.16, 0, 0)) - px), 8, 0.12 * vp.w), 6);
+        float lum = dot(c, float3(0.3, 0.59, 0.11));
         // lighter spots counting for more: smoke takes the light of the lamps about it, not the dark walls'
-        sum += c * 0.25 * w * (0.3 + lum * 2);
-        k += w * (0.3 + lum * 2);
+        sum += c * w * (0.5 + lum);
+        k += w * (0.5 + lum);
         lean += float2(cos(a), sin(a)) * lum * w;
         seen += float2(cos(a), sin(a)) * w;
         lums += lum * w;
@@ -327,14 +340,12 @@ float4 SmokeCloud(PartV o, float zs) {
         float2 px = ToPixel(at);
         float2 d = (o.pos.xy - px) / spread;
         float w = exp(-dot(d, d) * 1.2);
-        float3 c = 0;
-        for (int j = 0; j < 4; j++) c += min(SceneAt(clamp(px + float2(j & 1 ? 12 : -12, j & 2 ? 12 : -12), vp.xy, vp.xy + vp.zw - 1)), 1.5);
-        float lum = dot(c * 0.25, float3(0.3, 0.59, 0.11));
-        w *= 0.3 + lum * 2;
-        local += c * 0.25 * w;
+        float3 c = SmokeSpot(px, spread * 0.4, 8);
+        w *= 0.5 + dot(c, float3(0.3, 0.59, 0.11));
+        local += c * w;
         lk += w;
     }
-    if (lk > 0) lit = lerp(lit, local / lk * 0.9 + 0.02, 0.5 * saturate(mid.z - 1));
+    if (lk > 0) lit = lerp(lit, local / lk * 0.9 + 0.02, 0.4 * saturate(mid.z - 1));
     // as many steps as its whole width takes for the part of it this ray crosses, so a ray grazing it or stopped by a
     // wall in it takes fewer
     float across = (t1 - t0) * sqrt(a);
@@ -361,7 +372,7 @@ float4 SmokeCloud(PartV o, float zs) {
         if (fine) above += max(SmokeShape(l + float3(0, 0.3, 0), rise, puffs) - 0.35, 0);
         else above *= 1.6;
         float light = (0.25 + 0.95 * exp(-above * 1.8)) * (0.55 + 0.8 * n);
-        light *= clamp(1 + dot(l.xz, tilt) * 2.5, 0.4, 2.0);  // lighter on the side the place is lighter
+        light *= clamp(1 + dot(l.xz, tilt) * 2.0, 0.5, 1.7);  // lighter on the side the place is lighter
         float take = 1 - exp(-rho * 4.0 * metres);  // as much of what is behind hidden as by the game's own
         sum += through * take * lit * light;
         through *= 1 - take;

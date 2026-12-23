@@ -258,7 +258,7 @@ Gun g_guns[] = {
     Retro(L"rw_mp5.pcg", 0x12, 0x19, "MP5", 3.0f, 9, 5, 30, {.flash = kSmallFlash, .pistol_rounds = true}),
     Retro(L"rw_mp7.pcg", 0x12, 0x19, "MP7", 2.75f, 10, 4, 40, {.flash = kSmallFlash, .pistol_rounds = true}),
     Retro(L"rw_tmp9.pcg", 0x12, 0x19, "TMP9", 2.25f, 13, 4, 30, {.flash = kSmallFlash, .pistol_rounds = true}),
-    Retro(L"rw_winchester.pcg", 0x1C, 0x1C, "Winchester 1300", 3.5f, 32, 50, 8, {.reload = 0.5f, .shells = true}),
+    Retro(L"rw_winchester.pcg", 0x1C, 0x1C, "Winchester 1300", 3.5f, 58, 50, 8, {.reload = 0.5f, .shells = true}),
     Retro(L"rw_colt.pcg", 0x0E, 0x0E, "Colt", 3.5f, 12, 12, 7),
     Retro(L"rw_m249.pcg", 0x16, 0x19, "M249", 3.0f, 20, 4, 100, {.reload = 3.333f}),
     Retro(L"rw_aug.pcg", 0x16, 0x19, "AUG", 4.0f, 9, 5, 30, {.zoom = 3, .scope = Scope::Aug}),

@@ -2,6 +2,27 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.7.10
+
+**You can play online and LAN matches with people on 1.7.9, RetroWars content included.**
+
+### Changed
+- The Winchester 1300's pellets spread wider, so it's weaker at a distance.
+- Sharpshooter goes to 20 points by default, with the usual 10-minute limit. Its picture has two crossed rifles over the scope, made from your own game files.
+- Footprints in snow fade after 2.5 minutes instead of 10.
+- The Micro-Camera's target and side marks are drawn sharp, in their original shapes.
+- New weapon wheel icons for smoke grenades, stun grenades and satchel charges, made from the game's own models. RetroWars' smoke and flash grenades now stand upright there too.
+- Kiko in a suit has a better portrait.
+
+### Fixed
+- Scopes open at their proper zoom the first time you use them, instead of with no zoom.
+- Volumetric Smoke flickers much less.
+- The portraits of the added characters, Q and Zoe among them, are no longer blocky.
+- The action icons keep the game's original look.
+
+### If you're updating
+The game remakes these pictures and icons on its first start. That takes a few minutes, and a little longer with RetroWars. Keep `RetroWar_Installer_Beta.exe` in your `assets` folder for its icons, and your PC version's disc or folder where it was for Q's and Zoe's portraits. No maps are remade.
+
 ## 1.7.9
 
 **Everyone in an online or LAN match needs this version. It can't join matches with 1.7.8 or older.**

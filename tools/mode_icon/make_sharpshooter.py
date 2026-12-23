@@ -1,10 +1,10 @@
-"""Draws Sharpshooter's picture with an AK-47 and an SG 552 crossed over the scope's cross, from the guns' own models.
+"""Draws Sharpshooter's picture with two rifles crossed over the scope's cross, from the guns' own models.
 
-    python tools/mode_icon/make_sharpshooter.py --ak rw_ak47.pcg [--assets DIR] [--cache DIR] [--preview FILE]
+    python tools/mode_icon/make_sharpshooter.py --xray DIR [--assets DIR] [--cache DIR] [--preview FILE]
 
-It reads your copy of the game and the AK-47 the RetroWars importer made (xray/rw_ak47.pcg), and writes
-src/game/sharpshooter_picture_game.h, which the game uses in place of sharpshooter_picture.h. That is the games' art: it
-is kept out of git, and only your own build has it.
+It reads your copy of the game for the SG 552, and the xray folder for the other: RetroWars' AK-47 (rw_ak47.pcg) where it
+was imported, else the FAMAS (famas.pcg). It writes sharpshooter.xrp there, which the game shows in place of its plain
+picture. That is the games' art: it stays out of git, and only your own copy has it.
 """
 import argparse
 import os
@@ -24,7 +24,11 @@ import make_round_icons as icons  # noqa: E402
 
 MIDDLE = int(gg.MIDDLE)
 UP, LONG = 38, 600  # degrees the muzzles rise, and the longer side of a gun
-GAP = 17  # kept clear round a gun, where it is over the other and over the cross
+GAP = 9  # kept clear round a gun, where it is over the other and over the cross
+
+
+# which model of each is the one in others' hands: the FAMAS's moving part comes after its own
+OTHERS = {"rw_ak47.pcg": -1, "famas.pcg": 2}
 
 
 def gun(model, mirrored):
@@ -48,18 +52,22 @@ def lay(im, g):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ak", required=True)
+    ap.add_argument("--xray", required=True, help="the folder of the .pcg files, where the picture goes too")
     ap.add_argument("--assets", default=os.path.join(gg.REPO, "assets"))
     ap.add_argument("--cache", default=os.path.join(gg.REPO, ".local", "game_icons"))
     ap.add_argument("--preview")
     args = ap.parse_args()
     sg552, _ = game_guns.model(game_guns.unpacked(args.assets, args.cache), "Rifle_3rd_LOD0")
     im = icons.sharpshooter()
-    lay(im, gun(game_guns.pc_model(args.ak, -1), True))
+    others = [p for p in (os.path.join(args.xray, n) for n in ("rw_ak47.pcg", "famas.pcg")) if os.path.exists(p)]
+    if not others:
+        sys.exit(f"neither rw_ak47.pcg nor famas.pcg is in {args.xray}")
+    lay(im, gun(game_guns.pc_model(others[0], OTHERS[os.path.basename(others[0])]), True))
     lay(im, gun(sg552, False))
-    icons.write(im.convert("RGB"), "sharpshooter", "sharpshooter_picture_game", "make_sharpshooter.py from the games' models, kept out of git")
+    small = im.convert("RGB").resize((gg.SIDE,) * 2, Image.LANCZOS)
+    make_pictures.write(os.path.join(args.xray, "sharpshooter.xrp"), small)
     if args.preview:
-        im.convert("RGB").resize((gg.SIDE,) * 2, Image.LANCZOS).resize((gg.SHOWN,) * 2, Image.BILINEAR).save(args.preview)
+        small.resize((gg.SHOWN,) * 2, Image.BILINEAR).save(args.preview)
 
 
 if __name__ == "__main__":

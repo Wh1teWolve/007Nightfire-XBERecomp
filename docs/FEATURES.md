@@ -33,7 +33,7 @@ Every setting and feature of this fork, by the group it has in the game's settin
 - **Surface Effects** - One setting for all of these. On by default. On a slow graphics card set Surface Quality lower first, then turn this off, then the three above it.
   - **Water Effects** - Waves, reflections, depth, glints and foam on water, on foot: the missions' water, the pool of Phoenix Base and the water round Sub Pen's submarines.
   - **Floor Reflections** - Marble, polished floors and metal walls and fittings mirror the room, and so does wet ground in the rain, on foot. Metal floors, steps and gratings stay dull.
-  - **Snow Effects** - More flakes where it snows, footprints that stay for ten minutes (`footprint_seconds` in settings.toml), and snow that sparkles, on foot.
+  - **Snow Effects** - More flakes where it snows, footprints that stay for two and a half minutes (`footprint_seconds` in settings.toml), and snow that sparkles, on foot.
   - **Bumpy Surfaces** - Stone, metal, ground and snow are lit as if their textures were raised, on foot.
   - **Surface Quality** - High by default. Medium and Low draw all four with less work: coarser reflections, fewer and nearer snowflakes, and simpler waves, foam and grain. Low is for graphics built into the processor, and what a PC with Intel's starts with.
 - **Reflections** - One setting for all of these. On by default.

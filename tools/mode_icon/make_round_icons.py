@@ -4,7 +4,7 @@
 
 Writes src/game/infection_picture.h (a knife over a biohazard sign, on a green dial) and src/game/chamber_picture.h (the
 golden gun with one round, on a gold dial) and src/game/sharpshooter_picture.h (a scope's cross, on a blue one).
-Every shape is drawn here. make_sharpshooter.py puts two guns over that cross for your own build.
+Every shape is drawn here. make_sharpshooter.py puts two guns over that cross from your own game files.
 """
 import argparse
 import math

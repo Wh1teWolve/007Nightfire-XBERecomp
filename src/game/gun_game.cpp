@@ -26,11 +26,7 @@
 #include "game/level_start.h"
 #include "game/match_banner.h"
 #include "game/random_weapons.h"
-#if __has_include("game/sharpshooter_picture_game.h")  // with the guns' own models: tools/mode_icon/make_sharpshooter.py
-#include "game/sharpshooter_picture_game.h"
-#else
 #include "game/sharpshooter_picture.h"
-#endif
 #include "game/knife.h"
 #include "game/lan_match.h"
 #include "game/pc_guns.h"
@@ -502,7 +498,11 @@ static game::XrayPicture Dial(std::span<const uint32_t> colours, uint32_t side) 
     return {side, side, {from, from + texels.size() * 4}, true};
 }
 game::XrayPicture game::GunGamePicture() { return Dial(gun_game_picture::kColours, gun_game_picture::kSide); }
-game::XrayPicture game::SharpshooterPicture() { return Dial(sharpshooter_picture::kColours, sharpshooter_picture::kSide); }
+// with two of the games' guns over it where tools/mode_icon/make_sharpshooter.py has made that from the player's own files
+game::XrayPicture game::SharpshooterPicture() {
+    if (XrayPicture own = ReadXrayPicture(kSharpshooterPictureName); !own.dxt.empty()) return own;
+    return Dial(sharpshooter_picture::kColours, sharpshooter_picture::kSide);
+}
 
 uint32_t game::GunGameHostPicture() { return R32(kModeRows + kArenaRow * kRowSize); }
 
@@ -605,6 +605,7 @@ void game::ModeList(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, ui
     if (message == kRowPicked) {
         uint32_t row = kernel::CallGuest(ctx, kTell, {list, kGetRow, 0, 0}) & 0xFF;
         g_on = row == kOurRow;
+        const bool sharpshooter_before = g_sharpshooter;
         g_sharpshooter = row == kSharpshooterRow;
         const bool infection_before = RoundModeChosen() == RoundMode::Infection;
         SetRoundMode(row == kInfectionRow ? RoundMode::Infection : row == kChamberRow ? RoundMode::Chamber : RoundMode::None);
@@ -613,6 +614,10 @@ void game::ModeList(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, ui
         constexpr uint32_t kTimeLimit = 0x260038, kGameDefault = 10, kInfectionMinutes = 5;
         if (row == kInfectionRow && !infection_before && R32(kTimeLimit) == kGameDefault) W32(kTimeLimit, kInfectionMinutes);
         if (row != kInfectionRow && infection_before && R32(kTimeLimit) == kInfectionMinutes) W32(kTimeLimit, kGameDefault);
+        // and Sharpshooter is to 20 points, where the game's own is 10 as well
+        constexpr uint32_t kPointLimit = 0x260034, kSharpshooterPoints = 20;
+        if (g_sharpshooter && !sharpshooter_before && R32(kPointLimit) == kGameDefault) W32(kPointLimit, kSharpshooterPoints);
+        if (!g_sharpshooter && sharpshooter_before && R32(kPointLimit) == kSharpshooterPoints) W32(kPointLimit, kGameDefault);
         ctx = before;
     }
     uint32_t rows = Rows();

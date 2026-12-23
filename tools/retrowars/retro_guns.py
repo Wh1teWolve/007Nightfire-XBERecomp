@@ -700,9 +700,33 @@ def world_parts(parts, poses, gun, grip):
     return out, (high - low) * size
 
 
-def icon_of(parts):
+def stood_up(points):
+    """A can as it stands, its lever to the right: the hand holds it leaning. Its axis is the way its round side never
+    faces."""
+    corners = points.reshape(-1, 3, 3)
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    area = np.linalg.norm(normals, axis=1)
+    ways = normals / np.maximum(area, 1e-12)[:, None]
+    up = np.array([0., 1., 0.])
+    for _ in range(12):
+        side = area * (np.abs(ways @ up) < .4)
+        up = np.linalg.eigh((ways * side[:, None]).T @ ways)[1][:, 0]
+        up *= np.sign(up[1])
+    # the lever is what goes furthest from the axis
+    high = points @ up
+    body = points[high < high.min() + .02 * np.ptp(high)].mean(0)  # the middle of its underside
+    away = points - body
+    away -= np.outer(away @ up, up)
+    lever = away[np.linalg.norm(away, axis=1).argmax()]
+    lever /= np.linalg.norm(lever)
+    return points @ np.array([np.cross(up, lever), up, lever]).T  # icon_of has z to the right
+
+
+def icon_of(parts, can=False):
     """The gun for the weapon wheel and the lists, side on, its muzzle to the right: 128 x 64, 4 bits of cover a pixel."""
     points = np.concatenate([p.points.reshape(-1, 3) for p in parts])
+    if can:
+        points = stood_up(points)
     cover, shade = game_icons.draw(points, np.arange(len(points)).reshape(-1, 3), np.array([[0., 0., 1.], [0., 1., 0.], [-1., 0., 0.]]), 1024)
     low, high = shade[cover].min(), shade[cover].max()
     image = np.where(cover, .5 + .5 * (shade - low) / max(high - low, 1e-6), 0)
@@ -964,7 +988,7 @@ def make_gun(name, gun, root, folder, first, clips, donor, rig, output):
     out += record(others, root)[0]
     out += b"ARMS" + struct.pack("<II", groups, len(arms))
     out += b"".join(struct.pack("<I12f", number[b], *fit.ravel()) for b, fit in arms)
-    out += b"ICON" + icon_of(others)
+    out += b"ICON" + icon_of(others, name in ("smoke", "flash"))
     (output / f"rw_{name}.pcg").write_bytes(out)
     print(f"   {name}: {len(table)} vertices, muzzle at {posed[front].mean(0).round(3)}, others' {size.round(2)} m", flush=True)
 

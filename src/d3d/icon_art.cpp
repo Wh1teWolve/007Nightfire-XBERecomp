@@ -1,11 +1,14 @@
 // The multiplayer scores' icons, 16 texels wide and too small to enlarge well: the skull of the deaths, the pistol of
 // the kills and the star, drawn anew to the originals' outlines in their own grey. Each is known by its bytes, as the
 // button pictures are (button_art.cpp), so the game's memory stays as it is. Industrial Espionage's disc (MP_icon_disc,
-// green, DXT5) is drawn anew as a data drive in the original's greens, to match the pickup game/data_drive.cpp draws.
+// green, DXT5) is drawn anew as a data drive in the original's greens, to match the pickup game/data_drive.cpp draws. And
+// the arcs the Micro-Camera puts round what it has found and the marks at its view's sides.
 #include "d3d/icon_art.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <span>
 
 #include "d3d/strokes.h"
 
@@ -14,7 +17,7 @@ namespace {
 
 using namespace strokes;
 
-constexpr uint32_t kBc1 = 0x0C;
+constexpr uint32_t kBc1 = 0x0C, kA8R8G8B8 = 0x06;
 constexpr uint32_t kSide = 16;  // texels
 constexpr size_t kBytes = kSide * kSide / 2;
 
@@ -126,10 +129,114 @@ std::vector<uint32_t> Cut(float (*distance)(float x, float y), uint32_t side) {
     return picture;
 }
 
+uint64_t Fnv(std::span<const uint8_t> guest) {
+    uint64_t bytes = 0xCBF29CE484222325ull;
+    for (uint8_t b : guest) bytes = (bytes ^ b) * 0x100000001B3ull;
+    return bytes;
+}
+
+// The arc in each corner of what the Micro-Camera has found (Camera_corner_high), green or red: a bright line with a glow
+// round it on black, which the game adds to the view. Its middle, radius and glow as the original's, in texels
+struct Arc {
+    uint64_t bytes;
+    size_t size;
+    Pt middle;
+    float radius;
+    float colour[3];         // red, green, blue
+    float glow, whole, gone;  // of the line's light, whole to so far off it and gone by so far
+    size_t probe_at;          // a few of its bytes, to know another picture by at once
+    uint64_t probe;
+};
+constexpr uint32_t kArcSide = 64;
+constexpr Arc kArcs[] = {{0x2988974959271AAC, kArcSide * kArcSide * 4, {44.2f, 45.2f}, 24.1f, {0, 178, 59}, 0.36f, 0.5f, 6, 3544, 0xFF000F05FF000903ull},
+                         {0x1738EC27BDDB9C19, kArcSide * kArcSide / 2, {43.4f, 44.5f}, 23.2f, {255, 16, 0}, 0.36f, 3, 9.5f, 448, 0x02BDD55500001000ull}};
+
+bool DrawArc(const TextureDesc& d, const std::vector<uint8_t>& guest, uint32_t scale, std::vector<uint32_t>& picture) {
+    if (d.width != kArcSide || d.height != kArcSide) return false;
+    const Arc* arc = nullptr;
+    for (const Arc& a : kArcs) {
+        if (guest.size() != a.size) continue;
+        if (Fnv(guest) == a.bytes) arc = &a;
+    }
+    if (!arc) return false;
+    constexpr float kHalf = 1.1f;  // of the line's width: as wide as the original's, its edges crisp
+    size_t side = size_t(kArcSide) * scale;
+    for (size_t y = 0; y < side; y++) {
+        for (size_t x = 0; x < side; x++) {
+            // left and up of the middle, a quarter of a circle with round ends
+            float dx = arc->middle.x - (float(x) + 0.5f) / float(scale), dy = arc->middle.y - (float(y) + 0.5f) / float(scale);
+            float off = dx >= 0 && dy >= 0 ? std::abs(std::hypot(dx, dy) - arc->radius)
+                                           : std::min(std::hypot(dx - arc->radius, dy), std::hypot(dx, dy - arc->radius));
+            float t = std::clamp((arc->gone - off) / (arc->gone - arc->whole), 0.0f, 1.0f);
+            float light = std::max(Cover(off - kHalf, float(scale)), arc->glow * t * t * (3 - 2 * t));
+            uint32_t colour = 0xFF;
+            for (float c : arc->colour) colour = colour << 8 | uint32_t(c * light + 0.5f);
+            picture[y * side + x] = colour;
+        }
+    }
+    return true;
+}
+
+// The marks at the sides of the Micro-Camera's view, grey on black, which the game adds to it: a column of five short
+// lines, and the level lines with the curve under them (the right side's are the same turned over). Their places and
+// widths are the original's, in texels
+struct Box {
+    float left, top, right, bottom;
+};
+constexpr Box kScale[] = {{11, 7, 21, 10}, {11, 18, 21, 21}, {11, 30, 21, 33}, {11, 41, 21, 44}, {11, 53, 21, 56}};
+constexpr Box kLevel[] = {{2, 21, 126, 24}, {2, 31, 40, 34}, {37, 51.35f, 40, 58}};  // the last from the curve's upper edge
+
+float BoxesDistance(float x, float y, std::span<const Box> boxes) {
+    constexpr float kRound = 0.85f;  // of the corners, tiny
+    float out = 1000;
+    for (const Box& b : boxes) {
+        float dx = std::max(b.left - x, x - b.right) + kRound, dy = std::max(b.top - y, y - b.bottom) + kRound;
+        out = std::min(out, std::hypot(std::max(dx, 0.0f), std::max(dy, 0.0f)) + std::min(std::max(dx, dy), 0.0f) - kRound);
+    }
+    return out;
+}
+
+float LevelDistance(float x, float y) {
+    float out = BoxesDistance(x, y, kLevel);
+    constexpr Pt kMiddle{40, 32.5f};  // of the quarter of an ellipse the curve is
+    constexpr float kWide = 36.7f, kHigh = 20.15f, kHalf = 1.3f;
+    float dx = kMiddle.x - x, dy = y - kMiddle.y;
+    if (dx < 1 || dy < 0) return out;  // it ends in the last box, whose corner is round
+    float u = dx / kWide, v = dy / kHigh, r = std::hypot(u, v), steep = std::hypot(u / kWide, v / kHigh);
+    return steep > 0 ? std::min(out, std::abs(r - 1) * r / steep - kHalf) : out;
+}
+
+bool DrawCameraMarks(const TextureDesc& d, const std::vector<uint8_t>& guest, uint32_t scale, std::vector<uint32_t>& picture) {
+    constexpr uint32_t kHigh = 64, kScaleWide = 32, kLevelWide = 128;
+    constexpr uint64_t kScaleBytes = 0x66DBABC158E0C7C5ull, kLevelBytes = 0xF9809424834AC3B9ull;
+    if (d.height != kHigh || (d.width != kScaleWide && d.width != kLevelWide)) return false;
+    if (guest.size() != size_t(d.width) * kHigh * 4) return false;
+    bool level = d.width == kLevelWide;
+    if (Fnv(guest) != (level ? kLevelBytes : kScaleBytes)) return false;
+    float grey = level ? 105.0f : 88.0f;
+    size_t wide = size_t(d.width) * scale;
+    for (size_t i = 0; i < picture.size(); i++) {
+        float x = (float(i % wide) + 0.5f) / float(scale), y = (float(i / wide) + 0.5f) / float(scale);
+        float out = level ? LevelDistance(x, y) : BoxesDistance(x, y, kScale);
+        picture[i] = 0xFF000000 | uint32_t(grey * Cover(out, float(scale)) + 0.5f) * 0x010101;
+    }
+    return true;
+}
+
 }  // namespace
+
+bool CameraArc(const TextureDesc& d, const uint8_t* guest) {
+    if (d.width != kArcSide || d.height != kArcSide || (d.format != kA8R8G8B8 && d.format != kBc1)) return false;
+    // most pictures differ in these bytes already: it is asked at every draw
+    const Arc& arc = kArcs[d.format == kA8R8G8B8 ? 0 : 1];
+    uint64_t some;
+    std::memcpy(&some, guest + arc.probe_at, sizeof(some));
+    return some == arc.probe && Fnv({guest, arc.size}) == arc.bytes;
+}
 
 bool DrawIcon(const TextureDesc& d, const std::vector<uint8_t>& guest, const std::vector<uint32_t>& texels,
               uint32_t scale, std::vector<uint32_t>& picture) {
+    if (DrawArc(d, guest, scale, picture) || DrawCameraMarks(d, guest, scale, picture)) return true;
     if (d.width == kSide && d.height == kSide && guest.size() == kDriveSize) {
         uint64_t bytes = 0xCBF29CE484222325ull;
         for (uint8_t b : guest) bytes = (bytes ^ b) * 0x100000001B3ull;

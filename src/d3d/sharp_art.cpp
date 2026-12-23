@@ -27,6 +27,7 @@
 #include "d3d/menu_font.h"
 #include "d3d/menu_frame.h"
 #include "gpu/shaders.h"
+#include "kernel/kernel.h"
 
 namespace gpu::sharp {
 
@@ -402,6 +403,17 @@ bool WheelSheet(const Job& job) {
     return job.d.format == kA8R8G8B8 && job.d.width == kSide && job.d.height == kSide && Fnv1a(job.bytes) == kBytes;
 }
 
+// The missions' cards of what can be done there (the grapple, hand over hand, back to a wall, crouch, stand), the marks
+// of the sight for the same, and the grip's hand and gauge: they stay the game's own too, never enlarged (his word).
+bool ActionPicture(const Job& job) {
+    constexpr uint64_t kPictures[] = {
+        0x081CBA4AE4F3715F, 0xA65ACEA129ACC6DE, 0x46D67501FED9DCA0, 0x681AB004C3F4FD49, 0x650E2946401E5D84,
+        0x61F25BCA8778E2F2, 0x6627E92B83562556, 0x8252CCBC255FCF4D, 0xF138D6B815E03E30,
+    };
+    constexpr size_t kMost = 128 * 128;  // bytes, the marks'
+    return job.bytes.size() <= kMost && std::ranges::find(kPictures, Fnv1a(job.bytes)) != std::end(kPictures);
+}
+
 // The multiplayer's line of health, its frame, its health and its armour, each a picture of their own of this one shape
 // (game/bar_art.h): they stay the game's own, never enlarged (his word), in a match and when single player shows it.
 bool BarPicture(const Job& job) {
@@ -629,7 +641,7 @@ Image Make(const Job& job) {
     bool join = job.enlarge && JoinBox(job);
     if (!frame && !join && MenuPicture(job.d, job.menus) && !ButtonAtlas(job.d, job.bytes)) return out;
     if (SoftPicture(job)) return out;
-    if (AmmoSheet(job) || WheelSheet(job) || BarPicture(job) || !Decode(job, texels)) return out;
+    if (AmmoSheet(job) || WheelSheet(job) || ActionPicture(job) || BarPicture(job) || !Decode(job, texels)) return out;
     bool titles = Letters(job.d) && TitleLetters(texels.px);
     uint32_t scale = titles ? kFontScale : frame || join ? kPictureScale : Scale(job.d);
     Picture p;
@@ -731,7 +743,7 @@ bool Wanted(const State& s, const TextureDesc& d, const FormatInfo& fi, const Co
     if (fi.host != Host::BGRA8 && fi.host != Host::BC1 && fi.host != Host::BC2 && fi.host != Host::BC3) return false;
     // 2D is drawn over what is there, whatever its depth
     bool over = !s.rs[kRsZEnable] || SimpleState(s, kMZFunc) == kZAlways;
-    return over && SimpleState(s, kMBlendEnable);
+    return SimpleState(s, kMBlendEnable) && (over || CameraArc(d, static_cast<const uint8_t*>(kernel::HostPtr(d.data))));
 }
 
 uint64_t Key(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette) {

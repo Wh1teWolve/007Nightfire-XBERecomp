@@ -26,7 +26,7 @@ PROGRAMS = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
 
 GAME_ENDINGS = (".xbe", ".iso", ".007", ".bin", ".nav", ".vis", ".otf", ".ttf", ".wav", ".snd", ".xmv", ".bik", ".xry", ".xrm",
                 ".xrp", ".pcg", ".mdl", ".bsp", ".wpt", ".dds", ".ico", ".pdb", ".obj", ".cpp")
-GAME_STARTS = (b"XBEH", b"KXC\x04", b"KXE\x06", b"KXT\x06", b"XRM2", b"XRY1", b"XRP1", b"PCG3", b"PCS1", b"NFPM", b"NFRV", b"RIFF",
+GAME_STARTS = (b"XBEH", b"KXC\x04", b"KXE\x06", b"KXT\x06", b"XRM2", b"XRY1", b"XRP1", b"XRP2", b"PCG3", b"PCS1", b"NFPM", b"NFRV", b"RIFF",
                b"DDS ", b"OTTO", b"\0\1\0\0\0")
 # RetroWars' installer and patches, and what tools/retrowars makes of them: only the scripts go in
 RETROWARS = re.compile(r"(^|/)(retrowars_maps/|(dossier_)?rw_[^/]*$|ma(de_as|king)\.txt$|retrowar_?installer|([^/]*-)?patch[-_]\d+[^/]*\.zip$)|\.(light|chf|msi)$", re.I)
@@ -34,7 +34,7 @@ RETROWARS_SIZE = 830167678  # of the installer, whatever it is called
 GAME_CODE = ("nightfire.dll", "driving.dll")
 BUNDLED = REPO / ".local/bundled"
 NOT_FOR_PLAYERS = ("tools/make_release.py", "tools/get_bundled.py", "tools/check_repo.py", "tools/build_info.cmake", "tools/patch_code/",
-                   "tools/exe_icon/make_placeholder.py", "tools/mode_icon/", "tools/surfaces/", "tools/shader_seed.py",
+                   "tools/exe_icon/make_placeholder.py", "tools/surfaces/", "tools/shader_seed.py",
                    "tools/seed_tour.txt")
 OURS = {"tools/dossier/glock.cpp", "tools/subpen_screens/art_dump.cpp", "tools/realesrgan/models/realesrgan-x4plus.bin"}  # end as the game's files do, and are not
 PIANO = REPO / "third_party/salamander_piano"  # the library piano's notes (src/game/piano.cpp), CC BY 3.0: WAVs that are not the game's

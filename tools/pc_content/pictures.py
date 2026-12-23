@@ -1,5 +1,6 @@
 """The menus' pictures from the PC version's own: the maps' for the dial, and Q's and Zoe's portraits, which go on the
-console portraits' background. As .xrp: "XRP1", width, height, size, then DXT1 levels down to 4 pixels."""
+console portraits' background. As .xrp: "XRP1", width, height, size, then DXT1 levels down to 4 pixels;
+the portraits "XRP2", their colours as they are, as DXT1 leaves faces of this size blocky."""
 import collections
 import os
 import struct
@@ -22,6 +23,13 @@ def write(path, picture):
         picture = picture.resize((picture.width // 2, picture.height // 2), Image.BOX)
     with open(path, "wb") as f:
         f.write(b"XRP1" + struct.pack("<III", *size, len(data)) + data)
+
+
+def write_plain(path, picture):
+    rgb = np.asarray(picture.convert("RGB")).astype("<u4")
+    data = (0xFF000000 | rgb[..., 0] << 16 | rgb[..., 1] << 8 | rgb[..., 2]).astype("<u4").tobytes()
+    with open(path, "wb") as f:
+        f.write(b"XRP2" + struct.pack("<III", *picture.size, len(data)) + data)
 
 
 def on(picture, colour):
@@ -92,5 +100,5 @@ def make_portraits(disc, xbox, out):
         if fade:
             share = share * np.clip((fade - left - np.arange(128) / scale) / 5, 0, 1)
         mixed = (colours * share[..., None] + behind * (1 - share[..., None])) * ~border[..., None]
-        write(os.path.join(out, f"mp_{name}.xrp"), Image.fromarray(mixed.clip(0, 255).astype(np.uint8)))
-        write(os.path.join(out, f"mp_{name}_round.xrp"), on(picture, (8, 24, 40)))
+        write_plain(os.path.join(out, f"mp_{name}.xrp"), Image.fromarray(mixed.clip(0, 255).astype(np.uint8)))
+        write_plain(os.path.join(out, f"mp_{name}_round.xrp"), on(picture, (8, 24, 40)))

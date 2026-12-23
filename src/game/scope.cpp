@@ -188,10 +188,16 @@ private:
     uint16_t first_ = 0;
 };
 
-// the scope comes up (player), cdecl: its zoom as it was left
+// the scope comes up (player), cdecl: its zoom as it was left. The game asks an option of the player's for that, and without
+// it brings every scope up at 1; no menu shows the option and no profile keeps it, so it is off but for what a checkpoint
+// put back. Here it is always on.
 X86_EXTERN_FUNC(__imp__sub_000B7100);
 X86_FUNC(sub_000B7100) {
-    OwnZoom own(R32(ctx.esp + 4));
+    constexpr uint32_t kZoomAsLeft = 0x1FE6D6, kPlayerOptions = 0x158, kIndex = 0x8DE;  // byte, a player's; signed byte
+    const uint32_t player = R32(ctx.esp + 4), controller = player ? R32(player + kController) : 0;
+    const int index = controller ? G<int8_t>(controller + kIndex) : 0;
+    if (index >= 0 && index < int(kOwnViews)) G<uint8_t>(kZoomAsLeft + uint32_t(index) * kPlayerOptions) = 1;
+    OwnZoom own(player);
     __imp__sub_000B7100(ctx, base);
 }
 

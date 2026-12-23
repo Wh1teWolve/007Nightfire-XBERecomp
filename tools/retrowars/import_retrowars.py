@@ -21,6 +21,9 @@ INSTALLER_SHA256 = "ca79abd9a5a612a80c8d014375f65c5df0ff1ffdebf8fedc4d19ef332438
 # with any change to what a match goes by: the maps' shape, their things and bot routes, the fighters or the weapons.
 # Pictures and sounds alone do not count. The setup (tools/setup/setup.py) makes again what CHANGED has for it when it goes up.
 MADE_AS = 6
+# Raised when only pictures of the fighters or the weapons change: the setup makes those two again, and matches go on between
+# copies with either. Kept in looks_as.txt, a line for each of the two
+LOOKS_AS = 2
 CHANGED = {5: {"Ravello_2nd_st"}, 6: {"BlueStorm"}}  # the parts a number makes otherwise than the one before; all of them for one left out
 FIGHTERS, WEAPONS = "fighters", "weapons"  # the parts that are no maps
 FOLDER = "retrowars_maps"  # of the maps, beside the game
@@ -148,6 +151,8 @@ class Parts:
         self.was_whole, self.old = self.current(made)
         listed, old = self.current(lines[0])
         self.listed = set(lines[1:]) - old if listed else set()
+        self.looks_file = folder / "looks_as.txt"
+        self.looks = dict(line.split() for line in self.looks_file.read_text().split("\n") if line.count(" ") == 1) if self.looks_file.is_file() else {}
 
     @staticmethod
     def current(number):
@@ -162,6 +167,10 @@ class Parts:
         files = {FIGHTERS: [xray / "rw_engineer.fighter.xrm"], WEAPONS: [xray / "rw_guns.snd"]}.get(
             part, [stem.with_suffix(end) for end in (".bin", ".light", ".txt")])
         return (self.was_whole and part not in self.old or part in self.listed) and all(f.is_file() for f in files)
+
+    def looks_new(self, part):
+        """Whether its pictures are as they are made now; a map has none."""
+        return part not in (FIGHTERS, WEAPONS) or self.looks.get(part) == str(LOOKS_AS)
 
     def begin(self, todo, needed):
         """todo: what is made now; needed: what made_as.txt stands for."""
@@ -179,6 +188,9 @@ class Parts:
         if part:
             self.there.add(part)
             self.write()
+            if part in (FIGHTERS, WEAPONS):
+                self.looks[part] = str(LOOKS_AS)
+                self.looks_file.write_text("".join(f"{k} {v}\n" for k, v in sorted(self.looks.items())))
         self.count += 1
         print(f"{self.count} of {self.all} parts done", flush=True)  # for the setup's bar
 
@@ -304,7 +316,7 @@ def main():
         else:
             todo = list(dict.fromkeys(args.map)) if args.map else [WEAPONS, FIGHTERS, *there]
         if args.missing:
-            todo = [part for part in todo if not parts.has(part)]
+            todo = [part for part in todo if not (parts.has(part) and parts.looks_new(part))]
         # matches between PCs do without the maps of the player's own patches
         parts.begin(todo, [WEAPONS, FIGHTERS, *(name for name in MAPS if name not in absent)])
         xbox = work / "xbox"

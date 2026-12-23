@@ -80,7 +80,7 @@ Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner o
 
 ### Visuals
 - **A sharp UI**: menus, text, HUD, crosshair and sniper scopes are drawn at your screen's resolution instead of being stretched from the Xbox's 640x480.
-- **Snow**: more flakes, footprints that stay behind you, and snow that sparkles.
+- **Snow**: more flakes, footprints that stay behind you for a while, and snow that sparkles.
 - **Reflections**: the castle's marble floors, polished wood, metal and wet ground mirror the room.
 - **Guns that reflect**: the gold PPK, the gold P99 and the Golden Gun are polished metal that mirrors what is around them, with their ridges and engraving, and the steel of the other guns does so faintly.
 - **Windows, cars and scopes** mirror their surroundings too.
@@ -172,7 +172,7 @@ What can be ticked, all of it made on your PC out of your own games:
 
 | | Needs | Takes about |
 | --- | --- | --- |
-| The FAMAS, sharper muzzle flashes, the dossier's pictures, the weapon wheel's icons and the game's icon on `nightfire.exe` | the Xbox version | 2 to 5 minutes |
+| The FAMAS, sharper muzzle flashes, the dossier's pictures, the weapon wheel's icons, Sharpshooter's picture and the game's icon on `nightfire.exe` | the Xbox version | 2 to 5 minutes |
 | The PC version's characters, guns, sounds and P99 | the PC version | 1 to 5 minutes |
 | The PC version's twelve multiplayer maps | the PC version | 15 minutes to an hour |
 | RetroWars' twelve maps, three fighters and fifteen weapons | [the RetroWars installer](#optional-retrowars-content), 4 GB of space meanwhile | 15 minutes to an hour |

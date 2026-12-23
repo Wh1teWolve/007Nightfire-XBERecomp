@@ -75,7 +75,7 @@ struct Options {
     bool water = true;  // waves, reflections and depth on the level's water (src/game/surfaces.cpp, as the next three)
     bool reflections = true;  // ice, polished floors, and wet ground in the rain mirror the scene
     bool snow = true;  // more flakes where it snows, footprints, and snow that sparkles
-    uint32_t footprint_seconds = 600;  // how long a footprint stays, only in the settings file
+    uint32_t footprint_seconds = 150;  // how long a footprint stays, only in the settings file
     bool bumps = true;  // ground and walls lit as if their textures were raised
     bool surfaces_chosen = false;  // the SURFACE EFFECTS row was changed in the menu: until then the four stay on
     uint32_t surface_quality = kSurfaceNotChosen;  // of these four: kSurfaceLow and on

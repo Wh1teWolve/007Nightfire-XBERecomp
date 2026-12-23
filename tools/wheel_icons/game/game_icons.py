@@ -54,7 +54,7 @@ MODELS = {
     "Torpedo": ("Launcher1", 1343, 3, (), 0),
     "Grenade": ("Frag", 1883, 4, (), 90),
     "Flash": ("Grenade", 349, 4, (), 90),
-    "Explosive": ("Explosive", 636, 2, (), 0),
+    "Explosive": ("OBJECT_SatchelCharge", 1507, 1, (), 0),
     "Tripbomb": ("Tripbomb_3rd", 1794, 1, (), 0),
     "Hat": ("Hat", 479, 1, (), 0),
     "Lighter": ("Lighter_Case", 1030, 5, (), 0),
@@ -65,6 +65,8 @@ MODELS = {
 PLACES = {"Flash": {"Handle": (0, 0.138, 0.037), "Pin": (0, 0.1225, -0.0265), "Ringpull": (0.03, 0.1225, -0.0265)}}
 BOLD = {"Crossbow"}  # its bow is too thin to see at the wheel's size
 THIN_UP = {"Hat"}  # seen with the thinnest side up, not toward the viewer
+OTHER_SIDE = {"Explosive"}  # its keypad's side
+UPRIGHT = {"Flash"}  # the file has it leaning a little: stood straight, or its underside shows
 # the PC version's guns, from the build's xray folder where it has them: the file, and the parts of the first-person
 # model that are the gun (the rest are its sight's glass, the sleeves and the hands), or None for all of the model in
 # others' hands; tools/famas makes the FAMAS's
@@ -290,6 +292,21 @@ def level(v, r):
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ r
 
 
+def upright(v, t):
+    """The turn that stands a can up: the flat of its underside, square to the ground."""
+    a, b, c = v[t[:, 0]], v[t[:, 1]], v[t[:, 2]]
+    n = np.cross(b - a, c - a)
+    area = np.linalg.norm(n, axis=1)
+    n[n[:, 1] > 0] *= -1
+    low = (a[:, 1] + b[:, 1] + c[:, 1]) / 3 < v[:, 1].min() + 0.01
+    flat = low & (area > 0) & (n[:, 1] < -0.98 * area)
+    up = -n[flat].sum(0)
+    up /= np.linalg.norm(up)
+    x = np.cross(up, [0, 0, 1])
+    x /= np.linalg.norm(x)
+    return np.array([x, up, np.cross(x, up)])
+
+
 def side_on(v, turn, thin_up=False):
     """Longest extent across, next longest up, the thinnest toward the viewer; a gun laid level, the rest turned."""
     order = np.argsort(-(v.max(0) - v.min(0)))
@@ -382,7 +399,9 @@ def main():
             continue
         path, offset = found[name][:2]
         v, t = model(path, offset, count, skip, PLACES.get(name, {}))
-        im = icon(v, t, turn, name in THIN_UP)
+        if name in UPRIGHT:
+            v = v @ upright(v, t).T
+        im = icon(v, t, turn, name in THIN_UP, other_side=name in OTHER_SIDE)
         if name in BOLD:
             im.putalpha(im.getchannel("A").filter(ImageFilter.MaxFilter(5)))
         im.save(os.path.join(drawn, name + ".png"))

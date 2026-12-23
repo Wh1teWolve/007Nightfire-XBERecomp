@@ -7,8 +7,6 @@ import struct
 import numpy as np
 from PIL import Image
 
-import xboxmap
-
 
 MENUS = "07000048.bin"  # the archive entry with Nightfire's menu pictures
 # its portraits of the red team, which has the most: 128x64 for the list, 128x128 for the bot page
@@ -152,14 +150,11 @@ def from_middle(size=(128, 128)):
 
 
 def save(picture, path):
-    """As the menu reads it: its sizes from the whole down to 4 high, packed."""
-    data, size = b"", picture.size
-    while True:
-        data += xboxmap.dxt1(np.asarray(picture))
-        if picture.height <= 4:
-            break
-        picture = picture.resize((picture.width // 2, picture.height // 2), Image.BOX)
-    path.write_bytes(struct.pack("<4s3I", b"XRP1", *size, len(data)) + data)
+    """As the menu reads it: plain colours, as the console's own portraits have. (Packed as DXT1, four colours to a block of
+    4x4 left faces this small in squares.)"""
+    rgb = np.asarray(picture.convert("RGB")).astype("<u4")
+    data = (0xFF000000 | rgb[..., 0] << 16 | rgb[..., 1] << 8 | rgb[..., 2]).astype("<u4").tobytes()
+    path.write_bytes(struct.pack("<4s3I", b"XRP2", *picture.size, len(data)) + data)
 
 
 def picture(colours):

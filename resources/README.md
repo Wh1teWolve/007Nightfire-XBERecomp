@@ -12,6 +12,7 @@ The game looks for a folder named `resources` beside `nightfire.exe`, or in any 
 | `xray\rw_*` and `xray\dossier_rw_*` | RetroWars' three fighters and fifteen weapons, with their sounds and pictures. Its maps go in a `retrowars_maps` folder beside `nightfire.exe`. | The setup, or `build.bat retrowars`, makes them from your own copy of its installer ([how](../README.md#optional-retrowars-content)). |
 | `xray\famas.pcg` | The FAMAS one can carry. | `python tools/famas/make_famas.py` makes it from your own game files. `make_hands.py` beside it makes `famas_hands.bin`, for the one in Phoenix Fire. |
 | `xray\dossier_*.xrp` | The dossier's pictures of the added weapons. | `python tools/dossier/make_pictures.py` makes them from your own game files and the guns in `xray`. |
+| `xray\sharpshooter.xrp` | The picture of the Sharpshooter mode, with two rifles. Without it the picture is a plain scope. | `python tools/mode_icon/make_sharpshooter.py --xray resources/xray` makes it from your own game files and the guns in `xray`. |
 | `wheel_icons.bin` | The weapon wheel's icons, drawn from the game's own models. Without it they are plain drawings. | `python tools/wheel_icons/game/game_icons.py` makes it from your own game files and the guns in `xray`. |
 | `textures\hd\` | Sharper textures, with HD Textures on. | `python tools/hd_textures/make_pack.py --esrgan FOLDER` makes them from your own game files. |
 | `textures\flashes\` | Sharper muzzle flashes, with Sharp Muzzle Flashes on. | `python tools/hd_textures/flashes.py` makes them from your own game files. |

@@ -499,7 +499,7 @@ const app::GameInfo app::kGame = {
                 {"water", &game::Opt().water, nullptr},
                 {"reflections", &game::Opt().reflections, nullptr},
                 {"snow", &game::Opt().snow, nullptr},
-                {"footprint_seconds", nullptr, &game::Opt().footprint_seconds},
+                {"footprints_last", nullptr, &game::Opt().footprint_seconds},
                 {"bumps", &game::Opt().bumps, nullptr},
                 {"surfaces_chosen", &game::Opt().surfaces_chosen, nullptr},
                 {"surface_quality", nullptr, &game::Opt().surface_quality},
