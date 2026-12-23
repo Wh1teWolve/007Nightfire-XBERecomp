@@ -58,10 +58,10 @@ constexpr uint32_t kPlayerObjects = 0x1F6654;  // the players' objects, 4
 constexpr uint32_t kPlayerCharacter = 0xB8;
 constexpr uint32_t kPlayerController = 0xBC;
 constexpr uint32_t kWeaponInHand = 0x52;     // signed byte, in the character
+constexpr uint32_t kSpeed = 0x20;            // in the controller: metres on foot a 60th of a second
 constexpr uint32_t kControllerHand = 0x778;  // the first-person figure
 constexpr uint32_t kRounds = 0x15C;          // in the controller, by weapon: the clip's rounds a word
 constexpr uint32_t kRoundsSize = 12;
-constexpr uint32_t kSpeed = 0x20;            // in the controller: metres on foot a 60th of a second
 constexpr uint32_t kObjectMatrix = 0x70;     // left, up, forward, position, 16 bytes apart
 constexpr uint32_t kMatrixSize = 0x40;
 
@@ -115,7 +115,7 @@ using pcmodel::kVertexSize;
 constexpr uint32_t kCopies = 24;      // of the vertices: four players' draws over the frames the renderer may be behind
 
 enum Role {
-    kIdle, kIdle2, kIdle3, kFire,  // the second idle of RetroWars's is its walk
+    kIdle, kIdle2, kIdle3, kFire,  // the second idle of RetroWars's is its walk, which is not played
     kReload, kReloadEmpty, kDraw, kHolster,
     kSpinUp, kSpinDown, kSpin,  // the minigun's barrels
     kRoles
@@ -338,7 +338,7 @@ struct Hands {
     const Gun* gun = nullptr;
     Role role = kIdle;
     std::vector<Bone> pose, from;
-    float stride = 0;            // how far into the walk, 1 a whole one
+    float walks = 0;  // 1 on the way, 0 standing
     float since = 0;  // seconds in this animation
     float part = 0;   // of the figure's done
     float raised = 0;  // to the eye, 1 as its scope is looked through
@@ -696,7 +696,7 @@ void TurnBarrels(const Hands& hands, const Gun& gun, std::vector<Bone>& pose) {
 
 // the hands as the figure's animation has them now
 void Follow(Hands& hands, const Gun& gun, uint32_t record, uint32_t figure, int rounds, float speed) {
-    constexpr float kWalks = 0.015f, kRun = 0.062f;  // metres a 60th of a second
+    constexpr float kWalks = 0.015f;  // metres a 60th of a second
     const bool retro = size_t(&gun - g_guns) >= game::kPcGuns;
     uint32_t body = R32(figure + kFigure), animation = body ? R32(body + kFigureAnimation) : 0;
     Role role = animation ? RoleOf(record, R32(animation + kAnimationId)) : kIdle;
@@ -722,6 +722,8 @@ void Follow(Hands& hands, const Gun& gun, uint32_t record, uint32_t figure, int 
     uint32_t state = R32(kGameState);
     const bool paused = state && G<uint8_t>(state + kPaused);
     if (!paused) hands.since += step;
+    constexpr float kStill = 0.3f;  // seconds to fade the breath out and in
+    if (!paused) hands.walks = std::clamp(hands.walks + (speed > kWalks ? step : -step) / kStill, 0.0f, 1.0f);
     hands.rounds = rounds;
     if (gun.spins) {
         bool running = !state || !G<uint8_t>(state + kPaused);
@@ -732,14 +734,10 @@ void Follow(Hands& hands, const Gun& gun, uint32_t record, uint32_t figure, int 
         if (running) hands.turned = std::fmod(hands.turned + step * kFastest * hands.spin, 2 * std::numbers::pi_v<float>);
         if (role <= kFire && hands.spin > 0) role = hands.spin == 1 ? kFire : turns ? kSpinUp : kSpinDown;
     }
-    // The console's other idles are nothing to RetroWars's, whose second one is its run, at the pace of the player's. The
+    // The console's other idles are nothing to RetroWars's. Its own walk is not played: the figure is moved with the steps
+    // as every gun of the console's is, and the two together were never in step, less so after each shot and reload. The
     // sniper rifles' second idle is their reload's animation, which is one only while they are loaded.
     if (retro && (role == kIdle2 || role == kIdle3 || (role == kReload && !G<int16_t>(figure + kHandState)))) role = kIdle;
-    if (retro && role == kIdle && speed > kWalks) {
-        role = kIdle2;
-        const Sequence& walk = gun.sequences[kIdle2];
-        if (!paused) hands.stride = std::fmod(hands.stride + step * walk.rate / float(walk.frames - 1) * std::min(speed / kRun, 1.5f), 1.0f);
-    }
     // RetroWars's FAMAS has no animation for its other mode: the hand goes to the handle over it and back
     constexpr int16_t kChanging = 8;  // the figure's state
     const bool changes = retro && role == kIdle && G<int16_t>(figure + kHandState) == kChanging;
@@ -781,7 +779,6 @@ void Follow(Hands& hands, const Gun& gun, uint32_t record, uint32_t figure, int 
         const Sequence& idle = gun.sequences[kIdle];
         part = std::fmod(hands.since * idle.rate / float(idle.frames - 1), 1.0f);
     }
-    if (role == kIdle2 && retro) part = hands.stride;
     Role shown = role;
     if (knife) {
         // the fists it is held as have no draw: it has its own once taken out, and a slash goes fast, then slows, and back
@@ -818,7 +815,7 @@ void Follow(Hands& hands, const Gun& gun, uint32_t record, uint32_t figure, int 
         hands.shown = shown;
         if (!paused) hands.mixing += step;
         Pose(gun, gun.sequences[shown], part, hands.pose);
-        const float takes = shown == kIdle || shown == kIdle2 ? kBack : kInto;
+        const float takes = shown == kIdle ? kBack : kInto;
         if (hands.mixed.size() != hands.pose.size() || hands.mixing >= takes) return;
         float w = hands.mixing / takes;
         w = w * w * (3 - 2 * w);
@@ -831,6 +828,12 @@ void Follow(Hands& hands, const Gun& gun, uint32_t record, uint32_t figure, int 
         Pose(gun, gun.sequences[kReload], 1 - (1 - kAtHandle) * way, hands.pose);
     } else {
         Pose(gun, gun.sequences[shown], part, hands.pose);
+        if (retro && shown == kIdle && hands.walks > 0) {  // no breath on the way, only the steps, as the console's guns
+            std::vector<Bone> still;
+            Pose(gun, gun.sequences[kIdle], 0, still);
+            const std::vector<Bone> breath = hands.pose;
+            MixAll(gun, breath.data(), still.data(), hands.walks, hands.pose.data());
+        }
     }
     if (hands.from.size() != hands.pose.size() || hands.since >= kBlend) return;
     float w = hands.since / kBlend;
@@ -1250,13 +1253,6 @@ uint32_t PlayerOf(uint32_t figure) {
     return 4;
 }
 
-// how fast its player walks, for the gun's own walk: the console's guns are held still by one who goes crouched
-float Pace(uint32_t player, uint32_t controller) {
-    constexpr uint32_t kPosture = 0xD2;  // word
-    constexpr int16_t kCrouched = 4;
-    return G<int16_t>(player + kPosture) == kCrouched ? 0 : G<float>(controller + kSpeed);
-}
-
 // The eyes' matrix with the figure's sway: the figure's own, moved by where it stands. These guns are made smaller than
 // the console's and are held as much closer, which looks the same until the figure moves: its walk, its turn about a point
 // behind the eyes as one aims and the way it stays lower as one crouches are made as much smaller.
@@ -1426,7 +1422,7 @@ void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
         const uint32_t record = Record(uint32_t(weapon));
         for (uint32_t k = 0; k < 3; k++) gun.stand[k] = G<float>(record + kRecordStand + k * 4);
         Role before = g_hands[i].gun == &gun ? g_hands[i].role : kIdle;
-        Follow(g_hands[i], gun, record, object, G<int16_t>(controller + kRounds + uint32_t(weapon) * kRoundsSize), Pace(player, controller));
+        Follow(g_hands[i], gun, record, object, G<int16_t>(controller + kRounds + uint32_t(weapon) * kRoundsSize), G<float>(controller + kSpeed));
         // the P90's and the FAMAS's sounds are ours as well, the others' the game's
         if (int own = PcGunAt(uint32_t(weapon)); own >= 0) Sound(ctx, i, size_t(own), before, g_hands[i].role, object + kObjectMatrix + 48);
         g_drawing = {&gun, object, i, false, false, !gun.arms.empty() && HasArms(object)};
@@ -1446,7 +1442,7 @@ void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
         if (const uint32_t raise = Record(gun.record) + kToScope; g_hands[i].gun != &gun && R32(raise) && !kernel::CallGuest(ctx, kFindResource, {R32(raise)}))
             W32(raise, 0);
         Follow(g_hands[i], gun, Record(gun.record), object,
-               G<int16_t>(controller + kRounds + gun.record * kRoundsSize), Pace(player, controller));
+               G<int16_t>(controller + kRounds + gun.record * kRoundsSize), G<float>(controller + kSpeed));
         if (gun.spins) TurnBarrels(g_hands[i], gun, g_hands[i].pose);
         Sound(ctx, i, size_t(&gun - g_guns), before, g_hands[i].role, object + kObjectMatrix + 48);
         g_drawing = {&gun, object, i, false, false, !gun.arms.empty() && HasArms(object)};

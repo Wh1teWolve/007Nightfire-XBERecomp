@@ -2,6 +2,15 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.7.8
+
+**You can play online with people on 1.7.7, but RetroWars maps, fighters and weapons only work in a match when everyone has 1.7.8 and has let it remake its RetroWars files.**
+
+### Fixed
+- RetroWars weapons now sway like Nightfire's as you walk. They no longer shake too much or change pace after you fire or reload.
+- Ravello 2nd Street no longer has a white, untextured building blocking some of its paths. If you've imported RetroWars, the game remakes this one map on its first start, which takes about five minutes. Keep `RetroWar_Installer_Beta.exe` in your `assets` folder for it.
+- Clicking **Options** (F10) on the main menu opens the options again, instead of the highlighted menu item.
+
 ## 1.7.7
 
 **Everyone in an online or LAN match needs this version. It can't join matches with 1.7.6 or older.**

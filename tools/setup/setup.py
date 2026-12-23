@@ -86,10 +86,10 @@ def steps(args, assets):
         # stay: what changes in a map is not its pictures, and one it has new goes without
         Step("maps", "maps", "The PC version's maps", 20, made_as(tool("pc_maps", "convert.py"), "2"),
              content + ["--only", "maps"] + ([] if done.get("maps") else ["--missing"]), r"^map \w+", 12),
-        # its maps are in retrowars_maps beside the game, the rest in resources/xray; made before, as for the PC's maps
+        # its maps are in retrowars_maps beside the game, the rest in resources/xray; the import knows what of an older number stays
         Step("retrowars", "retrowars", "RetroWars maps, fighters and weapons", 18, retrowars_made_as(),
              [tool("retrowars", "import_retrowars.py"), "--assets", assets] + (["--out", REPO] if os.path.exists(exe) else []) + ["--work", os.path.join(LOCAL, "retrowars_work")] +
-             (["--installer", args.retrowars] if args.retrowars else []) + ([] if done.get("retrowars") else ["--missing"]),
+             (["--installer", args.retrowars] if args.retrowars else []) + ([] if args.again else ["--missing"]),
              r"^(\d+) of (\d+) parts done", why=r"^RetroWars import failed: (.+)"),
         Step("hd", "hd", "HD textures", 25, "5" + ("+maps2" if has["maps"] else ""),
              [tool("hd_textures", "make_pack.py"), "--assets", assets, "--esrgan", ESRGAN] + (["--maps", maps] if has["maps"] else []),

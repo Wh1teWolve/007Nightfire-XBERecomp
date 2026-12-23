@@ -324,6 +324,7 @@ char game::LegendButtonAt(X86Context& ctx, uint32_t widget, int x) {
     uint32_t id = kernel::R32(widget + kStringId);
     uint32_t at = id != kNoStringId ? kernel::CallGuest(ctx, kStringText, {id, 0, 0}) : kernel::R32(widget + kGiven);
     std::string_view label = GuestText(at);
+    if (game::IsOptionsLabel(label)) return 0;  // its ~S is the panel's key, and a click on it opens the panel
     int count = -1;
     std::string shown(label);
     if (std::string quit = QuitLegend(shown, count); !quit.empty()) shown = quit;

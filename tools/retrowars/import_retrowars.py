@@ -19,8 +19,9 @@ INSTALLER_SIZE = 830167678
 INSTALLER_SHA256 = "ca79abd9a5a612a80c8d014375f65c5df0ff1ffdebf8fedc4d19ef3324386dd1"
 # What the files are made as, for matches between PCs, which need the same (src/game/pc_content.h). Raise it, up to 4095,
 # with any change to what a match goes by: the maps' shape, their things and bot routes, the fighters or the weapons.
-# Pictures and sounds alone do not count. The setup (tools/setup/setup.py) makes everything again when it goes up.
-MADE_AS = 4
+# Pictures and sounds alone do not count. The setup (tools/setup/setup.py) makes again what CHANGED has for it when it goes up.
+MADE_AS = 5
+CHANGED = {5: {"Ravello_2nd_st"}}  # the parts a number makes otherwise than the one before; all of them for one left out
 FIGHTERS, WEAPONS = "fighters", "weapons"  # the parts that are no maps
 FOLDER = "retrowars_maps"  # of the maps, beside the game
 PATCHES = REPO / ".local" / "retrowars" / "patches"  # the player's own patch zips, if any, for maps the installer is without
@@ -143,15 +144,24 @@ class Parts:
         self.runtime, folder = runtime, runtime / FOLDER
         self.whole, self.making = folder / "made_as.txt", folder / "making.txt"
         lines = self.making.read_text().split("\n") if self.making.is_file() else [""]
-        self.was_whole = self.whole.is_file() and self.whole.read_text().strip() == str(MADE_AS)
-        self.listed = set(lines[1:]) if lines[0] == str(MADE_AS) else set()
+        made = self.whole.read_text().strip() if self.whole.is_file() else ""
+        self.was_whole, self.old = self.current(made)
+        listed, old = self.current(lines[0])
+        self.listed = set(lines[1:]) - old if listed else set()
+
+    @staticmethod
+    def current(number):
+        """Whether files made as this number can stay but for some, and which."""
+        if not number.isdigit() or not all(n in CHANGED for n in range(int(number) + 1, MADE_AS + 1)):
+            return False, set()
+        return int(number) <= MADE_AS, set().union(*(CHANGED[n] for n in range(int(number) + 1, MADE_AS + 1)))
 
     def has(self, part):
         """Whether it is there, made as now."""
         xray, stem = xray_folder(self.runtime), self.runtime / FOLDER / f"rw_{part.lower()}"
         files = {FIGHTERS: [xray / "rw_engineer.fighter.xrm"], WEAPONS: [xray / "rw_guns.snd"]}.get(
             part, [stem.with_suffix(end) for end in (".bin", ".light", ".txt")])
-        return (self.was_whole or part in self.listed) and all(f.is_file() for f in files)
+        return (self.was_whole and part not in self.old or part in self.listed) and all(f.is_file() for f in files)
 
     def begin(self, todo, needed):
         """todo: what is made now; needed: what made_as.txt stands for."""

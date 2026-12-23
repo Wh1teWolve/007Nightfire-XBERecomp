@@ -190,7 +190,11 @@ class MapAssets:
             mesh = Mesh(data, start, end, self.textures)
             if re.match(r"^LOD[1-9]", mesh.name, re.I) or mesh.name.lower().startswith("objbottom_"):
                 continue
-            meshes.append((mesh, self.materials(data, start, end)))
+            slots = self.materials(data, start, end)
+            # an old copy of the building left in its file, bare and beside its place (Ravello 2nd Street's sm_b_c_a_bw)
+            if len(offsets) > 1 and mesh.light_uv is None and not any(path for path, *_ in slots):
+                continue
+            meshes.append((mesh, slots))
         return meshes
 
 
