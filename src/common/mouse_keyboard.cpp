@@ -323,6 +323,8 @@ bool Down(int vk) {
     if (tour::Held(vk)) return true;
     return GetAsyncKeyState(LiveVk(vk)) < 0;
 }
+// Windows' own first and second button, for the menus: GetAsyncKeyState has the ones pressed, whichever way they are set
+bool ButtonDown(bool second) { return Down(second != (GetSystemMetrics(SM_SWAPBUTTON) != 0) ? VK_RBUTTON : VK_LBUTTON); }
 bool Mouse(int vk) {
     bool button = vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2;
     return button || Wheel(vk);
@@ -513,7 +515,7 @@ Use Press(float* values, bool menu) {
     if (g_menu) {
         values[kMenuUp] += float(Down(kWheelUp));
         values[kMenuUp + 1] += float(Down(kWheelDown));
-        if (Down(VK_RBUTTON) && !scoreboard::LobbyUp()) {  // there it opens a player's options
+        if (ButtonDown(true) && !scoreboard::LobbyUp()) {  // there it opens a player's options
             values[kBack] += 1.0f;
             values[kAny] += 1.0f;
         }
@@ -570,12 +572,14 @@ void OnRawInput(void* handle) {
     // the lobby's rows open what can be done to them on the right button, which the left does; the menu then sees no
     // press until the button is up
     bool left = m.usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN, right = m.usButtonFlags & RI_MOUSE_RIGHT_BUTTON_DOWN;
+    const bool swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;  // raw input has the buttons as they are on the mouse
+    if (swapped) std::swap(left, right);
     if ((left || right) && Foreground() && !app::MenuOpen()) {
         POINT p;
         bool taken = GetCursorPos(&p) && ScreenToClient(g_hwnd, &p) && scoreboard::Click(float(p.x), float(p.y), !left);
         if (taken && left) g_click_taken = true;
     }
-    if (m.usButtonFlags & RI_MOUSE_LEFT_BUTTON_UP) g_click_taken = false;
+    if (m.usButtonFlags & (swapped ? RI_MOUSE_RIGHT_BUTTON_UP : RI_MOUSE_LEFT_BUTTON_UP)) g_click_taken = false;
     if ((m.lLastX || m.lLastY || (m.usFlags & MOUSE_MOVE_ABSOLUTE)) && Foreground() && !app::MenuOpen()) {
         POINT p;
         if (GetCursorPos(&p) && ScreenToClient(g_hwnd, &p)) scoreboard::Hover(float(p.x), float(p.y));
@@ -704,7 +708,7 @@ bool Cursor(float& x, float& y) {
     return true;
 }
 
-bool LeftButton() { return Active() && !g_settle && !g_from_menu && !g_click_taken && Down(VK_LBUTTON); }
+bool LeftButton() { return Active() && !g_settle && !g_from_menu && !g_click_taken && ButtonDown(false); }
 
 int TakeMenuWheel() {
     g_wheel_claimed_ms = NowMs();

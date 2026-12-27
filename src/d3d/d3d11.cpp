@@ -190,12 +190,12 @@ D3D11_DEPTH_STENCIL_DESC NoDepthDesc() {
 // bytes of a 4x4 block for the compressed formats, else of a texel
 UINT FormatBytes(DXGI_FORMAT f) {
     if (f == DXGI_FORMAT_BC1_UNORM) return 8;
-    if (f == DXGI_FORMAT_BC2_UNORM || f == DXGI_FORMAT_BC3_UNORM) return 16;
+    if (f == DXGI_FORMAT_BC2_UNORM || f == DXGI_FORMAT_BC3_UNORM || f == DXGI_FORMAT_BC7_UNORM) return 16;
     return 4;
 }
 
 bool Compressed(DXGI_FORMAT f) {
-    return f == DXGI_FORMAT_BC1_UNORM || f == DXGI_FORMAT_BC2_UNORM || f == DXGI_FORMAT_BC3_UNORM;
+    return f == DXGI_FORMAT_BC1_UNORM || f == DXGI_FORMAT_BC2_UNORM || f == DXGI_FORMAT_BC3_UNORM || f == DXGI_FORMAT_BC7_UNORM;
 }
 
 struct Target : TargetBase {
@@ -2069,6 +2069,14 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
     ID3D11Buffer* raw[16];
     UINT strides[16];
     UINT offsets[16];
+    // The ring starts over before the draw, never within it: that gives the ring new memory, and the pieces already
+    // written would be in the old.
+    constexpr uint64_t kMostAlign = 16;
+    uint64_t all = 0;
+    auto add = [&](uint64_t bytes) { all += bytes <= kRingBytes ? bytes + kMostAlign : 0; };
+    for (uint32_t i = 0; i < a.buffer_count; i++) add(a.buffers[i].bytes);
+    if (a.index_count) add(uint64_t(a.index_count) * (a.index16 ? 2 : 4));
+    if (ring_pos_ + all > kRingBytes) ring_pos_ = kRingBytes;
     for (uint32_t i = 0; i < a.buffer_count; i++) {
         const VertexBuffer& b = a.buffers[i];
         offsets[i] = Stream(b.src, b.bytes, 16, bufs[i]);
@@ -3272,7 +3280,10 @@ void D3D11Backend::Present(const Surface& front) {
 }
 
 void D3D11Backend::ApplySettings() {
-    if (texturedumper::Update()) pack_textures_.clear();
+    if (texturedumper::Update()) {
+        ForgetPackImages(textures_);
+        pack_textures_.clear();
+    }
     float want = app::RenderScale(guest_h_);
     float stretch = game::WideStretch();
     uint32_t msaa = msaa_;

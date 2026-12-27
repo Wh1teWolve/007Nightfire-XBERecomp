@@ -24,6 +24,8 @@ constexpr size_t kMostText = 400;
 
 X86_EXTERN_FUNC(__imp__sub_000D1D70);
 X86_FUNC(sub_000D1D70) {
+    constexpr uint32_t kOfKeypad = 0xD1B6A;  // a lock's code, which its page shows (code_page.cpp)
+    if (R32(ctx.esp) == kOfKeypad) return kernel::Return(ctx, 0, 0);
     uint32_t text = R32(ctx.esp + kText);
     if (game::TakeMissionEnd(ctx, R32(ctx.esp + kKind), text)) return kernel::Return(ctx, 0, 0);
     // in split screen each has their own view to tell it in

@@ -230,6 +230,7 @@ struct Room {
     bool listed = false;
     std::string announced;  // and when
     int64_t announced_at = 0;
+    int64_t gone_since = 0;  // a guest's: the server has no host for the room since then
     bool direct = false;  // whether the others may know this PC's address, and it theirs
     std::string code, key, version;
     State state = State::Connecting;
@@ -239,6 +240,7 @@ struct Room {
     std::deque<Packet> packets;
     std::deque<Passed> in;
     std::vector<Link> links;
+    uint8_t last_id = 0;                 // given to a link
     std::vector<sockaddr_in> here;       // where this PC can be reached
     std::vector<sockaddr_in> questioned;  // who can tell this PC's address on the internet
     size_t questions = 0;                 // put before there was an answer
@@ -339,8 +341,10 @@ Link* Newcomer(Room& r, uint64_t token, const Key& key) {
         if (gone == r.links.end()) return nullptr;
         r.links.erase(gone);
     }
-    uint8_t id = 1;
-    while (r.At(MadeUp(id))) id++;
+    // not one lately given out: the host may have sent away the copy that had it
+    uint8_t id = std::max<uint8_t>(++r.last_id, 1);
+    while (r.At(MadeUp(id))) id = std::max<uint8_t>(uint8_t(id + 1), 1);
+    r.last_id = id;
     r.links.push_back({});
     Link* l = &r.links.back();
     l->id = id;
@@ -616,8 +620,14 @@ bool TryAgain(Room& r, USHORT why) {
         r.code.clear();
         return true;
     }
-    if (was_ready && why != kGone) return true;
-    if (was_ready) return false;  // the others may still be reached directly
+    if (was_ready) {
+        // The host's own connection may have dropped too: the server keeps its room a minute, so the guest asks as long.
+        // The others may still be reached directly.
+        constexpr int64_t kHostAwayFor = 60'000;  // ms
+        if (why != kGone) r.gone_since = 0;
+        else if (!r.gone_since) r.gone_since = Clock();
+        return why != kGone || Clock() - r.gone_since < kHostAwayFor;
+    }
     if (why == kGone || why == kFull || why == kVersion) {
         r.state = State::Failed;
         r.problem = why == kGone ? Problem::NoGame : why == kFull ? Problem::Full : Problem::OtherVersion;
@@ -666,7 +676,8 @@ void Run(std::shared_ptr<Room> room) {
             r.problem = Problem::Unreachable;
             return;
         }
-        wait = failed ? std::min(wait * 2, kLongestWait) : 1;
+        constexpr int kHostWait = 3;  // s
+        wait = failed ? std::min(wait * 2, kLongestWait) : r.gone_since ? kHostWait : 1;
         if (r.wake.wait_for(lock, std::chrono::seconds(wait), [&] { return r.quit; })) return;
     }
 }

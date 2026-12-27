@@ -37,7 +37,7 @@ namespace {
 
 using namespace lan;
 
-constexpr uint32_t kMagic = 0x4C4C464E;  // NFLL: NFL and the version: copies of another do not meet
+constexpr uint32_t kMagic = 0x4D4C464E;  // NFLM: NFL and the version: copies of another do not meet
 constexpr uint16_t kPort = 27788;
 constexpr int64_t kThingsEvery = 50, kTouchKept = 250;  // ms
 constexpr int64_t kBodiesEvery = 33, kListsEvery = 400, kPingEvery = 500, kHelloEvery = 500, kQueryEvery = 1000;  // ms
@@ -179,6 +179,7 @@ struct Session {
     std::map<uint16_t, Track> tracks;
     Match match;
     float played = 0, limit = 0;
+    uint32_t back = 0;  // the match the host has come back from
     int64_t match_heard = -kGone;
     std::vector<Event> arrived;
     std::set<uint32_t> seen;
@@ -548,7 +549,10 @@ void Drop(Session& s, uint8_t number) {
 }
 
 void Welcome(Session& s, const sockaddr_in& from) {
-    if (std::ranges::any_of(s.removed, [&](const sockaddr_in& r) { return Same(r, from); })) {
+    if (std::ranges::any_of(s.removed, [&](const sockaddr_in& r) {
+            // on a LAN by the PC alone, as a new try comes from another port; online the address is its link's
+            return g_online ? Same(r, from) : r.sin_addr.s_addr == from.sin_addr.s_addr;
+        })) {
         Packet(Type::Kick, Now()).SendTo(s.socket, from);
         return;
     }
@@ -600,8 +604,12 @@ About AboutMatch(const Session& s) {
 void TellHostInfo(Session& s, const sockaddr_in& to) {
     Answer answer{};
     char name[MAX_COMPUTERNAME_LENGTH + 1] = "NightFire";
-    DWORD size = sizeof name;
-    GetComputerNameA(name, &size);
+    wchar_t wide[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD size = MAX_COMPUTERNAME_LENGTH + 1;
+    if (GetComputerNameW(wide, &size)) {  // a byte a letter, as the players' names, whatever the program's code page
+        for (DWORD i = 0; i < size; i++) name[i] = wide[i] < 0x100 ? char(wide[i]) : '?';
+        name[size] = 0;
+    }
     strncpy_s(answer.host, name, _TRUNCATE);
     strncpy_s(answer.map, s.map.c_str(), _TRUNCATE);
     answer.about = AboutMatch(s);
@@ -689,6 +697,8 @@ void GuestTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from
             if (in.Good()) trips[number] = trip == 0xFFFF ? -1 : int(trip);
         }
         if (in.Good()) s.trips = std::move(trips);
+        const uint32_t back = in.Take<uint32_t>();  // a host from before does not tell it
+        s.back = in.Good() ? back : 0;
     } else if (h.type == Type::Match) {
         MatchHead head = in.Take<MatchHead>();
         std::vector<Player> players = TakePlayers(in, h.count, kLocals);
@@ -798,6 +808,7 @@ Packet LobbyPacket(const Session& s) {
         packet.Add(number);
         packet.Add(uint16_t(std::clamp(peer.trip, -1, 0xFFFE) & 0xFFFF));
     }
+    packet.Add(s.back);
     return packet;
 }
 
@@ -911,6 +922,8 @@ void Open(bool host, uint32_t ip, uint16_t port, bool over_internet = false) {
         g_session.host.sin_port = htons(port);
         g_session.host_heard = Now();
         g_session.chat_series = std::random_device{}();
+        // from anywhere: the others may still know the events of the copy that had this one's number before
+        g_session.next_event = g_session.chat_series & 0x7FFFFF;
         g_session.chat.allowed = Allowance(kPassedEachSecond, kPassedAtOnce);
     }
     g_hosting = host;
@@ -1024,6 +1037,21 @@ void lan::Join(uint32_t ip, uint16_t port) {
 }
 
 bool lan::Kicked() { return g_kicked; }
+
+bool lan::LeftOut() {
+    constexpr int64_t kLongEnough = 4000;  // ms; the first lists come before our players are known there
+    static int64_t since = 0;
+    bool out = false;
+    if (Guest() && Connected()) {
+        std::lock_guard hold(g_lock);
+        auto person = [](const Player& p) { return p.local < kFirstComputer; };
+        out = !g_session.everyone.empty() && std::ranges::any_of(g_session.mine, person) &&
+              std::ranges::none_of(g_session.everyone, [](const Player& p) { return p.peer == g_me; });
+    }
+    if (!out) since = 0;
+    else if (!since) since = Now();
+    return since && Now() - since > kLongEnough;
+}
 
 int lan::Trip(uint8_t peer) {
     std::lock_guard lock(g_lock);
@@ -1168,6 +1196,18 @@ bool lan::HostRules(Rules& rules) {
 Match lan::LastMatch() {
     std::lock_guard lock(g_lock);
     return g_session.match;
+}
+
+void lan::SetBack() {
+    std::lock_guard lock(g_lock);
+    if (g_session.back == g_session.match.number) return;
+    g_session.back = g_session.match.number;
+    g_session.tell_now = true;
+}
+
+uint32_t lan::HostBack() {
+    std::lock_guard lock(g_lock);
+    return g_session.back;
 }
 
 bool lan::MatchTime(float& played, float& limit) {

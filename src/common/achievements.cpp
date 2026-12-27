@@ -222,6 +222,7 @@ void Load() {
         }
     } catch (const std::exception& e) {
         LOGE("achievements: the file could not be read: %s", e.what());
+        std::filesystem::copy_file(File(), app::ExeDir() / "achievements.toml.bad", std::filesystem::copy_options::overwrite_existing, ec);
     }
 }
 
@@ -249,7 +250,14 @@ void Save() {
     }
     toml::table all{{"unlocked", unlocked}, {"progress", progress}, {"counted", counted}, {"missions", missions}};
     if (!g_codename.empty()) all.insert("last_codename", g_codename);
-    std::ofstream(File()) << all << "\n";
+    // beside it first: a crash or a full drive leaves the one there was
+    const std::filesystem::path part = app::ExeDir() / "achievements.toml.part";
+    std::ofstream out(part);
+    out << all << "\n";
+    out.close();
+    std::error_code ec;
+    if (out) std::filesystem::rename(part, File(), ec);
+    if (!out || ec) LOGE("achievements: the file could not be written");
 }
 
 std::string Today() {

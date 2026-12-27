@@ -2798,6 +2798,22 @@ Image Digit(char digit, State state) {
     return Cut(s, [&](float x, float y) { return Edge(BoxDistance(x, y, a, 8) - 1); });
 }
 
+Image Note(const char* code) {
+    constexpr float kAcrossPx = kPadWide * kU, kDownPx = kNoteTall * kU;
+    Screen s(512, 256);
+    Area a{4, 4, kAcrossPx - 4, kDownPx - 4};
+    Fill(s, [&](float x, float y) {
+        if (BoxDistance(x, y, a, 20) > -7) return Mix({0.62f, 0.65f, 0.70f}, {0.17f, 0.18f, 0.20f}, y / kDownPx * 1.3f) * 0.8f;  // the keypad's rim
+        return Light{0.030f, 0.024f, 0.010f};
+    });
+    Padlock(s, 44, kDownPx / 2 - 3, 34, 1, kAmber);
+    for (int i = 0; i < 4 && code[i]; i++) {
+        const char digit[2] = {code[i], 0};
+        Text(s, digit, 96 + (kAcrossPx - 126) * (float(i) + 0.5f) / 4, kDownPx / 2, 50, 3.8f, kAmber);
+    }
+    return Cut(s, [&](float x, float y) { return 0.97f * Edge(BoxDistance(x, y, a, 20)); });
+}
+
 Image Lock(State state) {
     constexpr float kSize = kKeyWide * kU;
     Screen s(256, 256);

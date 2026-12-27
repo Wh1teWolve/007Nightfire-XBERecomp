@@ -248,6 +248,7 @@ void Relaunch(const char* exe) {
 void Shutdown(int code) {
     LOGR("Exit (%d)", code);
     logx::Flush();
+    std::fflush(nullptr);  // what the game has written of a save
     std::_Exit(code);
 }
 

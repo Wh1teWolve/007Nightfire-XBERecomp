@@ -50,7 +50,7 @@ constexpr uint32_t kSmallScale = 8;  // of pictures up to kSmallSide
 constexpr uint32_t kSmallSide = 128;
 constexpr uint32_t kLargeScale = 2;  // of pictures past kLargeSide
 constexpr uint32_t kLargeSide = 256;
-constexpr size_t kBudget = size_t(512) << 20;  // the copies' bytes, each kept for the run
+constexpr size_t kBudget = size_t(512) << 20;  // bytes of the copies made and not yet taken by the renderer
 constexpr uint64_t kSalt = 0x5A4155A7C0B1E57ull;  // apart from the texture pack's keys
 constexpr float kFirmness = 2.2f;  // a font's edge: its slope around half covered, times this
 
@@ -777,6 +777,7 @@ Lookup Take(uint64_t key, const TextureDesc& d, const uint8_t* guest, const uint
     }
     if (!it->second) return Lookup::Loading;
     if (it->second->levels.empty()) return Lookup::None;
+    for (const texturedumper::Level& level : it->second->levels) g.used -= level.px.size();  // the renderer's to count now
     out = std::move(*it->second);
     g.made.erase(it);
     return Lookup::Ready;

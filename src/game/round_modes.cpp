@@ -155,7 +155,7 @@ bool Alive(X86Context& ctx, uint32_t who) {
 std::vector<uint32_t> InTheMatch() {
     std::vector<uint32_t> all;
     for (uint32_t slot = 0; slot < slots::kAll; slot++)
-        if (ObjectIn(slot)) all.push_back(slot);
+        if (ObjectIn(slot) && !game::LanGone(int(slot))) all.push_back(slot);  // the figure of one who left stays
     return all;
 }
 
@@ -611,6 +611,7 @@ void game::RoundModeFrame(X86Context& ctx) {
     MatchBannerFrame(ctx);
     const bool guest = Guest();
     if (guest) {  // the host's rounds
+        if (LanWithoutHost()) return g.phase != Phase::Off ? Finish(ctx) : void();
         if (!g_host_heard || !g_host.round) return;
         if (g_host.round != g.round) StartRound(ctx, g_host.round);
         for (uint32_t slot : InTheMatch()) {

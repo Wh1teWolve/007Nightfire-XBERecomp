@@ -94,11 +94,11 @@ def steps(args, assets):
         Step("dossier", "extras", "Pictures for the dossier", 0.5, "3" + guns, [tool("dossier", "make_pictures.py"), "--assets", assets]),
         Step("wheel", "extras", "Icons for the weapon wheel", 2, "4" + guns, [tool("wheel_icons", "game", "game_icons.py"), "--assets", assets]),
         Step("custom", "pc", "What your own maps are made with", 1, "2", [tool("pc_maps", "custom.py"), "--setup", pc, "--assets", assets]),
-        # convert.py's MADE_AS (2 was 1.6's first: props block, Caviar's water, armour and windows). Made before (done names an
-        # older number), every map is made again; a first run cut short carries on with those still missing. The HD textures
+        # convert.py's MADE_AS (2 was 1.6's first: props block, Caviar's water, armour and windows). make.py keeps the number
+        # beside each map: those of an older one are made again, and a run cut short carries on where it was. The HD textures
         # stay: what changes in a map is not its pictures, and one it has new goes without
         Step("maps", "maps", "The PC version's maps", 20, made_as(tool("pc_maps", "convert.py"), "2"),
-             content + ["--only", "maps"] + ([] if done.get("maps") else ["--missing"]), r"^map \w+", 12),
+             content + ["--only", "maps"] + ([] if args.again else ["--missing"]), r"^map \w+", 12),
         # its maps are in retrowars_maps beside the game, the rest in resources/xray; the import knows what of an older number stays
         Step("retrowars", "retrowars", "RetroWars maps, fighters and weapons", 4 if looks_alone(done) else 18, retrowars_version(),
              [tool("retrowars", "import_retrowars.py"), "--assets", assets] + (["--out", REPO] if os.path.exists(exe) else []) + ["--work", os.path.join(LOCAL, "retrowars_work")] +
@@ -214,7 +214,7 @@ def game_files(parts, teller):
             disc = XboxDisc(path)
         except (ValueError, OSError):
             continue
-        if "default.xbe" not in disc.files:
+        if "default.xbe" not in disc.files or "eurocom/filesys.d00" not in disc.files:  # another game's
             continue
         want = [k for k in disc.files if k == "default.xbe" or k.startswith("eurocom/") or ("hd" in parts and k.startswith("driving/"))]
         size, copied = sum(disc.files[k][2] for k in want), 0
@@ -284,6 +284,9 @@ def main():
     todo = [s for s in steps(args, GAME if copied else assets) if s.part in args.parts and done.get(s.key) != s.version]
     if done.get("pc") and not os.path.exists(args.pc or ""):  # the disc is away: its portraits another time, without a word
         todo = [s for s in todo if s.key != "pc_portraits"]
+        if done.get("maps") and any(s.key == "maps" for s in todo):  # those from before stay
+            todo = [s for s in todo if s.key != "maps"]
+            print("@failed\tThe PC version's maps, which are out of date: the PC version was not found. Put its disc back, then run setup.bat", flush=True)
     if todo:
         need = max(FREE[s.part] for s in todo) + (DISC if copied else 0)
         free = shutil.disk_usage(REPO).free / 2 ** 30

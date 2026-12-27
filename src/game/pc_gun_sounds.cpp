@@ -58,6 +58,7 @@ constexpr uint32_t kRaise = 0x282, kLower = 0x283;  // any gun's
 constexpr uint32_t kPlayers = 4;
 constexpr size_t kGuns = 3;  // the FAMAS has the console's
 static_assert(kGuns == game::kFamas);
+constexpr uint32_t kSniperShot = 0x41F;  // the sniper rifle's, heard from 200 m where the others' end at 50
 constexpr uint32_t kRetroShot = 0x430, kRetroReload = 0x058;  // RetroWars's play as these, in every match
 
 // the console sounds the PC's stand in for
@@ -104,6 +105,7 @@ struct KnifeSamples {
     Sample swish{};             // one that hits no one, with the game's own swing
 };
 KnifeSamples g_knife;
+Sample g_none{};  // silence
 
 struct Asked {
     uint32_t request = 0, id = 0;
@@ -119,7 +121,7 @@ constexpr ULONGLONG kLongestWait = 100;  // ms, for a shot: the game drops some
 std::vector<Waiting> g_waiting;
 bool g_read = false;  // the file
 bool g_ours = false;  // a sound we ask for ourselves
-save::Keep g_keep{g_samples, g_good, g_famas, g_knife, g_waiting, g_read};
+save::Keep g_keep{g_samples, g_good, g_famas, g_knife, g_none, g_waiting, g_read};
 
 uint32_t Keep(const uint8_t* from, uint32_t size) {
     uint32_t to = mem::AllocContiguous(size, 0, 0xFFFFFFFF, 4);
@@ -249,11 +251,9 @@ uint32_t ConsoleShot(size_t gun) {
 }
 
 const Sample* Silence() {
-    static const Sample none = [] {
-        const uint8_t quiet[36 * 4] = {};
-        return Sample{Keep(quiet, sizeof quiet), sizeof quiet, 32000};
-    }();
-    return none.data ? &none : nullptr;
+    const uint8_t quiet[36 * 4] = {};
+    if (!g_none.data) g_none = {Keep(quiet, sizeof quiet), sizeof quiet, 32000};
+    return g_none.data ? &g_none : nullptr;
 }
 
 // what plays in place of a console sound, null for itself
@@ -380,6 +380,19 @@ void game::MoveGunSound(uint32_t player, uint32_t place) {
     for (uint32_t i = 0; request && i < 12; i += 4) W32(request + kAskedPlace + i, R32(place + i));
 }
 
+void game::PlayOthersGunSound(X86Context& ctx, size_t gun, GunSound kind, uint32_t place) {
+    Read();
+    const Sample* sample = g_good ? Pick(gun, kind) : nullptr;
+    if (!sample) return;
+    const uint32_t id = gun >= kGuns ? kRetroReload : kIds[gun].reload[0];
+    g_waiting.push_back({kOthers, id, sample, GetTickCount64()});
+    const X86Context before = ctx;
+    g_ours = true;
+    kernel::CallGuest(ctx, kPlayAt, {id, place, kLevel, kLevel, 0, 0, 0, 0});
+    g_ours = false;
+    ctx = before;
+}
+
 void game::StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound kind, uint32_t place) {
     StopGunSound(player);
     Read();
@@ -494,7 +507,8 @@ uint32_t MatchSound(uint32_t id) {
     if (gun >= game::kAllGuns || !game::PcGunInPlay(gun)) return id;
     if (gun == game::kFamas) return FamasShot();
     if (const uint32_t own = ConsoleShot(gun)) return own;
-    const uint32_t like = game::IsRetroGun(int(gun)) ? kRetroShot : kIds[gun].shot;
+    constexpr size_t kDragunov = game::kPcGuns + 12, kAw50f = game::kPcGuns + 13;
+    const uint32_t like = gun == kDragunov || gun == kAw50f ? kSniperShot : game::IsRetroGun(int(gun)) ? kRetroShot : kIds[gun].shot;
     Read();
     if (const Sample* sample = g_good ? Pick(gun, game::GunSound::kShot) : nullptr)
         g_waiting.push_back({kOthers, like, sample, GetTickCount64()});

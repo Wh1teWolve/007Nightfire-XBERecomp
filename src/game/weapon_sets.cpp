@@ -1696,7 +1696,7 @@ uint32_t game::LoadoutText(uint32_t id) {
 
 // Random with the PC guns: the game draws its five from the console's weapons alone. While the PC guns are offered the
 // starting weapon stays the game's and the other four are drawn again, each as likely as any other, from all that
-// Custom offers but the pistols, the PC guns among them.
+// Custom offers but the small pistols, the PC guns among them.
 constexpr uint32_t kPistols = 8;  // the first of the choices, after Randomize
 
 void MixInPcGuns() {
@@ -1707,8 +1707,8 @@ void MixInPcGuns() {
     static std::mt19937 random{std::random_device{}()};
     for (uint32_t place = 1; place < kGamePlaces; place++) {
         std::vector<uint32_t> pool;
-        for (uint32_t weapon : std::span(kChoices).subspan(kPistols))
-            if (IsOffered(weapon, place) && std::ranges::find(weapons.begin(), weapons.begin() + place, weapon) == weapons.begin() + place)
+        for (uint32_t weapon : std::span(kChoices).subspan(1))
+            if ((std::ranges::find(kChoices, weapon) >= kChoices + kPistols || weapon == 0x0E || weapon == 0x10) && IsOffered(weapon, place) && std::ranges::find(weapons.begin(), weapons.begin() + place, weapon) == weapons.begin() + place)
                 pool.push_back(weapon);
         if (!pool.empty()) weapons[place] = pool[std::uniform_int_distribution<size_t>(0, pool.size() - 1)(random)];
     }

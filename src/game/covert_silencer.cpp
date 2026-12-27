@@ -68,7 +68,10 @@ struct Bolt {
     uint32_t mesh = 0, item = 0;  // waiting, 0 for none
     bones::M at{};
 } g_bolt;
-save::Keep g_keep{g_level};
+save::Keep g_keep{g_level,
+                  g_scope.vertex_buffer, g_scope.index_buffer, g_scope.tried,
+                  g_bolt_parts[0].vertex_buffer, g_bolt_parts[0].index_buffer, g_bolt_parts[0].tried,
+                  g_bolt_parts[1].vertex_buffer, g_bolt_parts[1].index_buffer, g_bolt_parts[1].tried};
 
 struct Vertex {
     float x, y, z;

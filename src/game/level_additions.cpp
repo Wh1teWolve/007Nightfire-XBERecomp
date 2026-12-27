@@ -11,6 +11,7 @@
 #include <map>
 #include <vector>
 
+#include "common/save_keep.h"
 #include "core/log.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -93,6 +94,8 @@ struct Built {
     uint32_t level = 0;
 };
 Built g_built;
+uint32_t g_built_in = 0;  // the memory they are in
+save::Keep g_keep{g_built, g_built_in};
 uint32_t g_models[kModels] = {};  // the models they fill
 
 bool Named(uint32_t at, const char* name) {
@@ -280,7 +283,8 @@ void Build(uint32_t mesh) {
 
     // in the console's own memory: the drawing reads a mesh's vertices and indices by their physical address
     constexpr uint32_t kRoomFor = 0x40000;
-    static const uint32_t memory = mem::AllocContiguous(kRoomFor, 0, 0xFFFFFFFF, 16);
+    if (!g_built_in) g_built_in = mem::AllocContiguous(kRoomFor, 0, 0xFFFFFFFF, 16);
+    const uint32_t memory = g_built_in;
     if (!memory || out.size() > kRoomFor) return;
     std::memcpy(&G<uint8_t>(memory), out.data(), out.size());
     for (int model = 0; model < kModels; model++)

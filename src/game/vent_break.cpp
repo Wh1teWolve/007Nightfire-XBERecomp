@@ -4,6 +4,7 @@
 // or twice, come to lie flat and fade; its sounds are the game's own, of metal on metal and of a grenade that bounces.
 // The pieces are the game's shards (list at 0x1DC564, one triangle each): those of one piece turn about the same point
 // with the same speed, so they stay together.
+#include "common/save_keep.h"
 #include "game/vent_break.h"
 
 #include <algorithm>
@@ -103,6 +104,7 @@ struct Climb {
 };
 constexpr uint32_t kClimbers = 8;
 std::array<Climb, kClimbers> g_climbs;
+save::Keep g_keep{g_openings, g_openings_of, g_climbs};
 
 void Break(X86Context& ctx, uint32_t object, uint32_t hit) {
     const uint32_t cut = kernel::CallGuest(ctx, kTriangles, {object});

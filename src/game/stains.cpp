@@ -78,6 +78,7 @@ struct Stain {
 std::list<Stain> g_stains;  // the last wounded first
 std::vector<Texture> g_free;  // textures without a stain
 size_t g_made = 0;
+std::vector<Texture> g_all;  // the host's own, which stay whatever state is put back
 
 constexpr int kMostFills = 2;  // textures redrawn a frame: a wound's are there a few frames on, behind its spray
 int g_fills = 0;
@@ -90,6 +91,7 @@ Texture TakeTexture() {
         Texture made{game::MakeBloodTexture(kSize, kSize), mem::AllocSystem(kMostTriangles * kStripStep * 2)};
         if (made.header && made.indices) {
             g_made++;
+            g_all.push_back(made);
             return made;
         }
         static bool logged = false;
@@ -410,7 +412,17 @@ struct Painting {
 };
 std::deque<Painting> g_paintings;
 uint32_t g_level = 0;  // the level start these belong to
-save::Keep g_keep{g_stains, g_free, g_made, g_meshes, g_to_learn, g_learned, g_paintings, g_level};
+save::Keep g_keep{g_stains, g_meshes, g_to_learn, g_learned, g_paintings, g_level};
+// after them: every texture that the stains put back do not use is free, those made since the save too
+const bool g_keep_textures = [] {
+    save::Register([]() -> save::Copy { return std::make_shared<int>(0); },
+                   [](const void*) {
+                       g_free.clear();
+                       for (const Texture& t : g_all)
+                           if (std::ranges::none_of(g_stains, [&](const Stain& s) { return s.texture.header == t.header; })) g_free.push_back(t);
+                   });
+    return true;
+}();
 
 void PaintSome() {
     using Clock = std::chrono::steady_clock;

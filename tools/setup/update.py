@@ -29,7 +29,7 @@ ZIP_NAME = "007Nightfire-XBERecomp.zip"
 MOST = 4 << 30  # bytes unpacked
 # beside the exe: what the player made, has or the game made on this PC. Folders end in "/"; compared without case
 PLAYERS = ("hdd/", "settings.toml", "achievements.toml", "custom_maps/", "retrowars_maps/", "custom_music/", "fonts/", "piano.txt", "resources/",
-           "assets/", "logs/", "update/", "shadercache/", "screenshots/", ".local/", "compiler/work/", "nightfire.dll", "driving.dll",
+           "assets/", "logs/", "update/", "shadercache/", "screenshots/", ".local/", "compiler/work/", "nightfire.dll", "driving.dll", "nightfire.dll.built.txt", "driving.dll.built.txt",
            "nightfire.exe.old")
 RELEASES = ("resources/readme.md",)  # in a players' folder, and the release's own
 MUST = ("nightfire.exe", "nightfireRuntime.dll", "tools/setup/update.py")
@@ -178,6 +178,13 @@ def read_lines(path):
         return [line.rstrip("\n") for line in f if line.strip()]
 
 
+def aside(inst, name):
+    """Clears a file's place. One that the game or this Python runs on cannot be replaced or deleted, but can be moved."""
+    here = os.path.join(inst.game, *name.split("/"))
+    if os.path.lexists(here):
+        move(here, os.path.join(inst.root, "aside", str(time.time_ns()), os.path.basename(here)), 4)
+
+
 def undo(inst):
     """Puts back each move of the journal, newest first; the paths that could not be."""
     stuck = []
@@ -185,13 +192,15 @@ def undo(inst):
         kind, name = line.split("\t", 1)
         here, old = os.path.join(inst.game, *name.split("/")), os.path.join(inst.backup, *name.split("/"))
         try:
-            if kind == "new" and os.path.exists(here):  # a file the old release did not have
-                os.remove(here)
+            if kind == "new":  # a file the old release did not have
+                aside(inst, name)
             elif kind == "old" and os.path.exists(old):
+                aside(inst, name)
                 move(old, here)
         except OSError as e:
             inst.note(f"could not put back {name}: {e}")
             stuck.append(name)
+    shutil.rmtree(os.path.join(inst.root, "aside"), ignore_errors=True)  # those still in use go at the next start
     if not stuck:
         os.remove(inst.journal)
     return stuck

@@ -140,11 +140,13 @@ void HostOnline(bool listed);  // where everyone finds it, and then no PC is tol
 void JoinOnline(const std::string& code);
 bool Online();
 void Leave();
-// the host's say over who plays: a copy sent away, and not let back in while it hosts; a player put on the other team,
+// the host's say over who plays: a copy sent away, and not let back in while it hosts (online it can still come back
+// with the code, as another address); a player put on the other team,
 // which its copy takes on (src/game/lan_lobby.cpp)
 void Kick(uint8_t peer);
 void MoveTeam(uint16_t key, uint8_t team);  // team as Player has it
 bool Kicked();  // a guest's: sent away, until it joins again
+bool LeftOut();  // a guest's: for a while now the host has had no room for the people here
 int Trip(uint8_t peer);  // ms from that copy to the host and back, -1 unknown or the host's own
 
 void Search(bool on);
@@ -159,6 +161,7 @@ void SetBodies(const std::vector<std::pair<uint8_t, Body>>& bodies);  // by thei
 void SetRules(const Rules& rules, const std::string& map);
 void StartMatch(const Rules& rules);
 void SetMatchTime(float played, float limit);
+void SetBack();  // the host is past the last match's results, back on the pages a match is set up on
 void SetScores(const Scores& scores);
 void SetObjectives(const Objectives& objectives);  // the host's
 void SetTouches(const std::vector<Touch>& touches);  // a guest's, those of this frame
@@ -167,6 +170,7 @@ void SetTouches(const std::vector<Touch>& touches);  // a guest's, those of this
 std::vector<Player> Players();  // everyone's, in the host's order
 bool HostRules(Rules& rules);   // a guest's, false until they came
 Match LastMatch();
+uint32_t HostBack();  // a guest's: the number of the match the host has come back from, 0 none
 bool MatchTime(float& played, float& limit);
 bool HostScores(Scores& scores);  // false unless they came lately
 bool HostObjectives(Objectives& objectives);  // a guest's, the same

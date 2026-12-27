@@ -39,6 +39,7 @@ void GiveSkillsToAll(X86Context& ctx, int bot);  // not the personality, nor to 
 bool TeamGame();
 bool OnMi6(int bot);
 void ChangeSide(X86Context& ctx, int bot);
+void PutOnSide(int bot, bool mi6);  // chosen by hand from then on
 Sides SidesNow();
 void SetSides(X86Context& ctx, Sides sides);
 int PeopleOn(bool mi6);

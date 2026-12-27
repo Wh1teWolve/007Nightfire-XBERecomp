@@ -2,6 +2,56 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.8.1
+
+### Changed
+- The window is called 007: Nightfire Enhanced.
+- After an online or LAN match, everyone goes back to the lobby when the host leaves the results.
+- Everyone in an online or LAN match needs 1.8.1, as Gun Game's order has changed.
+- Bots with a sniper rifle need a moment to aim before they shoot, and miss now and then.
+- Bots with the minigun have to spin it up first, as players do.
+- The Desert Eagle .357 is in Gun Game and in the random weapons.
+- AW50F and Dragunov shots are heard from as far away as the other sniper rifles'.
+- A keypad whose code you know shows the code above its keys.
+
+### Fixed
+- Bots fire each gun at its own rate; at high frame rates they shot the PC version's and RetroWars' rifles much too fast.
+- The grapple can be used in Sharpshooter.
+- An XM29 picked up in a match has its grenades loaded, so its launcher can be used right away.
+- Muzzle flashes of the FAMAS and of the RetroWars rifles are smaller.
+- Enemies blinded with the laser watch can be punched.
+- The code of the keypad at the start of Phoenix Fire no longer comes up only after the keypad is closed.
+- When the host of an online or LAN match disappears, the match ends for everyone else instead of running on without scores.
+- After an online match, your own Gun Game, Sharpshooter, round mode and map settings come back.
+- The FAMAS is only handed out in online matches when every player has it.
+- Someone who left a match no longer counts as a player still alive in the round modes.
+- Match music pauses when the game's window is not in front.
+- Menus follow Windows' setting for swapped mouse buttons.
+- Setup carries on where it was if it is stopped while it remakes the PC version's maps, and says so if the PC disc is missing.
+- Sound comes back by itself when headphones or speakers are unplugged and another device is there.
+- The game starts from a folder with any letters in its name, such as Cyrillic or Japanese ones.
+- Joining a match that is full says so instead of waiting for ever.
+- An update that is interrupted puts the old version back.
+- FIRE, NEXT WEAPON, PREVIOUS WEAPON and PAUSE MENU can be rebound for driving in the F10 panel.
+- Removing a bot in the lobby no longer moves other bots to the other team, and online the host's team moves for bots stay.
+- In an online or LAN match, QUIT no longer acts as RESTART after you have looked at your achievements.
+- The Rewards page no longer flashes misplaced text as it opens.
+- Restore defaults also turns HD Textures back on.
+- If `settings.toml` can't be read, it is kept as `settings.toml.bad` instead of being overwritten.
+- In split screen, the weapon wheel stays inside the view of the player who opened it.
+- Loading a quick save no longer uses up more memory each time, and keeps the silencer, grenades and vents as they were.
+- Loading a quick save or the last checkpoint keeps volumes, subtitles and other options you changed since.
+- Someone still on the results of an online or LAN match keeps its scores when the host starts the next one.
+- Hits on a player on a ladder in an online or LAN match no longer all land when they step off.
+- A PC that loads the map more slowly no longer hears all the shots it missed at once.
+- Online, a guest finds its way back to the room when the host's connection drops at the same moment.
+- With MSAA and Direct3D 12, fire and explosions fade softly where they meet walls and floors.
+- The HUD and text stay sharp in long sessions, and after switching HD Textures many times.
+- With Direct3D 11, objects no longer flash into wrong shapes for a frame, and far HD textures have the right colours.
+- Starting the game again while its extras are being made no longer spoils them.
+- Setup asks again when copying the game was cancelled, and refuses the disc image of another game.
+- The step that gives the game its icon can no longer leave the folder without `nightfire.exe`.
+
 ## 1.8
 
 **Everyone in an online or LAN match needs this version: it can't join matches with 1.7.11 or older.** If you use RetroWars, keep `RetroWar_Installer_Beta.exe` in the `assets` folder when you update, or your RetroWars files stay old and matches with them won't connect.

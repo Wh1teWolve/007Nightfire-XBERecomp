@@ -477,6 +477,7 @@ struct Made {
 };
 using Key = std::tuple<int, int, int, int, bool>;
 std::map<Key, Made> g_made;
+std::vector<Made> g_all_made;  // the host's own, which stay whatever state is put back
 uint64_t g_uses = 0;
 
 template <class Draw>
@@ -505,7 +506,18 @@ Made* Find(const Key& key, Draw draw) {
             g_made.erase(oldest);
             game::FillGreyTexture(made.texture, std::move(picture));
         } else {
-            made.texture = game::MakeGreyTexture(std::move(picture));
+            // one made since a save that was then loaded shows nothing any more
+            auto spare = std::ranges::find_if(g_all_made, [&](const Made& m) {
+                return m.side == made.side && m.Down() == made.Down() &&
+                       std::ranges::none_of(g_made, [&](const auto& used) { return used.second.texture == m.texture; });
+            });
+            if (spare != g_all_made.end()) {
+                made.texture = spare->texture;
+                game::FillGreyTexture(made.texture, std::move(picture));
+            } else {
+                made.texture = game::MakeGreyTexture(std::move(picture));
+                if (made.texture) g_all_made.push_back(made);
+            }
         }
         // no room: none kept, so it is tried again a moment later rather than never
         if (!made.texture) {
@@ -526,7 +538,31 @@ struct ScopeToCome {
     std::shared_future<uint32_t> texture;
 };
 std::vector<ScopeToCome> g_scopes;  // by size: two players' are half as high
-save::Keep g_keep{g_items, g_bars, g_crosshairs, g_scope_items, g_sights, g_left_sides, g_right_sides, g_glass, g_black, g_surrounds, g_made, g_uses, g_scopes};
+save::Keep g_keep{g_items, g_bars, g_crosshairs, g_scope_items, g_sights, g_left_sides, g_right_sides, g_made, g_uses};
+
+void FreeScope(const ScopeToCome& s) {
+    uint32_t texture = s.texture.get();
+    if (!texture) return;
+    gpu::MarkDirty(texture);  // a picture made later in the same place is sent to the GPU again
+    mem::FreeSystem(mem::VirtualFromPhysical(R32(texture + 4)));
+    mem::FreeSystem(texture);
+}
+
+// A load gives back the pictures there were at the save, which a level's start since may have let go. Those made since
+// stay too, or each load would make them again beside the ones before; but not a second one of the same scope.
+const bool g_keep_scopes = [] {
+    using Scopes = std::vector<ScopeToCome>;
+    save::Register([]() -> save::Copy { return std::make_shared<Scopes>(g_scopes); },
+                   [](const void* kept) {
+                       Scopes since = std::exchange(g_scopes, *static_cast<const Scopes*>(kept));
+                       for (const ScopeToCome& s : since) {
+                           auto same = std::ranges::find_if(g_scopes, [&](const ScopeToCome& o) { return o.side == s.side && o.style == s.style; });
+                           if (same == g_scopes.end()) g_scopes.push_back(s);
+                           else if (same->texture.get() != s.texture.get()) FreeScope(s);
+                       }
+                   });
+    return true;
+}();
 
 const std::shared_future<uint32_t>& ScopeTexture(uint32_t side, game::ScopeStyle style) {
     for (const ScopeToCome& s : g_scopes) {
@@ -1345,13 +1381,7 @@ void game::PrepareScope() {
     static uint32_t level = 0;
     if (LevelStarts() == level) return;
     level = LevelStarts();
-    for (ScopeToCome& s : g_scopes) {
-        uint32_t texture = s.texture.get();
-        if (!texture) continue;
-        gpu::MarkDirty(texture);  // a picture made later in the same place is sent to the GPU again
-        mem::FreeSystem(mem::VirtualFromPhysical(R32(texture + 4)));
-        mem::FreeSystem(texture);
-    }
+    for (const ScopeToCome& s : g_scopes) FreeScope(s);
     g_scopes.clear();
 }
 

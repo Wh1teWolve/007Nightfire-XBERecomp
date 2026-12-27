@@ -68,6 +68,7 @@ constexpr uint32_t kOrder[] = {
     0x1E,                           // winter sniper rifle
     0x11,                           // crossbow
     0x34,                           // fragmentation grenades
+    0x0E,                           // Desert Eagle .357
     0x10,                           // Desert Eagle .50
     0x02,                           // Walther PPK
     0x42,                           // Golden Gun
@@ -106,6 +107,7 @@ constexpr uint32_t kMixedOrder[] = {
     0x06,                         // Walther P99
     kRetroGun + 7,                // Colt
     0x0A,                         // Glock 17
+    0x0E,                         // Desert Eagle .357
     0x10,                         // Desert Eagle .50
     kRetroGun + 5,                // TMP9
     0x12,                         // Ruger MP9
@@ -267,6 +269,14 @@ bool Holds(uint32_t who, uint32_t weapon) {
     return hand && G<int8_t>(hand + kInHand) > 0 && BaseOf(G<uint8_t>(hand + kInHand)) == BaseOf(weapon);
 }
 
+// a person with the grapple out keeps it till they put it away or the weapon to hold changes
+bool Grapples(uint32_t who) {
+    constexpr uint32_t kGrapple = 0x50;
+    const uint32_t hand = who ? R32(who + kHandWeapon) : 0;
+    auto grapple = [&](uint32_t at) { return G<int8_t>(hand + at) > 0 && BaseOf(G<uint8_t>(hand + at)) == kGrapple; };
+    return hand && (grapple(kInHand) || grapple(kWanted));
+}
+
 bool Alive(X86Context& ctx, uint32_t who) {
     constexpr uint32_t kIsDown = 0x1A190;  // (a computer player)
     uint8_t type = G<uint8_t>(who + kType);
@@ -300,7 +310,7 @@ void Arm(X86Context& ctx, uint32_t who, uint32_t weapon) {
         static std::map<uint32_t, Clock::time_point> told;
         const auto now = Clock::now();
         auto& last = told[who];
-        if ((player && !game::Sharpshooter()) || Holds(who, weapon)) last = now;
+        if ((player && !game::Sharpshooter()) || Holds(who, weapon) || (player && Grapples(who))) last = now;
         else if (now - last > kWait) {
             last = now;
             if (player) G<uint8_t>(R32(who + kHandWeapon) + kWanted) = uint8_t(weapon);

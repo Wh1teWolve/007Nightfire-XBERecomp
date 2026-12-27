@@ -28,6 +28,7 @@
 #include <thread>
 #include <vector>
 
+#include "common/game_options.h"
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "common/save_state.h"
@@ -174,6 +175,29 @@ bool SamePlace(const State& s, const X86Context& ctx, const HostStack& stack) {
     return s.stack == stack && s.ctx.esp == ctx.esp;
 }
 
+// The game's own options are the player's, not the state's: what was changed since it was taken stays.
+std::vector<uint32_t> OwnOptions() {
+    size_t count;
+    const game::GameOption* options = game::GameOptions(&count);
+    std::vector<uint32_t> values;
+    for (size_t i = 0; i < count; i++)
+        values.push_back(options[i].kind == game::OptionKind::Volume ? kernel::R32(options[i].address)
+                                                                     : kernel::G<uint8_t>(options[i].address));
+    return values;
+}
+
+void KeepOptions(const std::vector<uint32_t>& values) {
+    const std::vector<uint32_t> old = OwnOptions();
+    size_t count;
+    const game::GameOption* options = game::GameOptions(&count);
+    for (size_t i = 0; i < count; i++) {
+        if (values[i] == old[i]) continue;
+        if (options[i].kind == game::OptionKind::Volume) kernel::W32(options[i].address, values[i]);
+        else kernel::G<uint8_t>(options[i].address) = uint8_t(values[i]);
+        game::g_options_changed = true;
+    }
+}
+
 // false when the other threads are not where they were yet
 bool Load(X86Context& ctx, const State& s) {
     auto start = Clock::now();
@@ -181,7 +205,9 @@ bool Load(X86Context& ctx, const State& s) {
     Held held;
     if (!held || !kernel::ThreadsMatch(*s.threads)) return false;
     std::vector<uint8_t> changed;
+    const std::vector<uint32_t> options = OwnOptions();
     mem::Put(*s.memory, changed);
+    KeepOptions(options);
     kernel::PutObjects(*s.objects);
     kernel::PutThreads(*s.threads);
     ctx = s.ctx;

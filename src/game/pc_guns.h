@@ -47,6 +47,7 @@ uint32_t PcGunText(uint32_t id);  // the text by one of our ids, 0 for the game'
 
 // in a match's weapon set (weapon_sets.cpp) a gun is kPcGun and its number, until a console weapon's record is lent to it
 constexpr size_t kPcGuns = 4;  // the P90, the silenced MP9, the minigun; and the FAMAS, which is the console's own
+constexpr size_t kMinigun = 2;
 constexpr size_t kFamas = 3;
 // RetroWars's guns come after them (tools/retrowars), in matches only: they are there once someone imported them. Their
 // numbers are the same on every PC: a new one goes after the last.
@@ -86,6 +87,7 @@ bool RetroGrenades();         // the grenades are RetroWars's
 enum class GunSound { kShot, kReload, kReloadEmpty, kDraw, kHolster, kSpinUp, kSpinDown, kCount };
 void StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound kind,
                    uint32_t place);  // in place of that player's last
+void PlayOthersGunSound(X86Context& ctx, size_t gun, GunSound kind, uint32_t place);  // once, from someone else's
 void MoveGunSound(uint32_t player, uint32_t place);
 void StopGunSound(uint32_t player);
 void PlayClang(X86Context& ctx, uint32_t place);  // metal struck hard, from a sound of the game's own

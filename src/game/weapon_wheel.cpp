@@ -71,6 +71,21 @@ constexpr int kUnarmed = 1;
 constexpr uint32_t kMultiplayer = 0x260018;  // nonzero in a multiplayer game
 constexpr uint32_t kAgentsGrapple = 0x260068;  // its setup's grapple, the one gadget agents start with (0x9D635)
 
+// views: one per player, their rectangle on the 640 by 480 frame
+constexpr uint32_t kViews = 0x1F661C, kViewLeft = 0xDC, kViewRight = 0xE0, kViewTop = 0xE4, kViewBottom = 0xE8;
+constexpr uint32_t kPlayerView = 0x8DE;  // signed byte of the controller: which is its
+constexpr float kFrameWidth = 640, kFrameHeight = 480;
+
+wheel::View ViewOf(uint32_t controller) {
+    wheel::View v;
+    int index = G<int8_t>(controller + kPlayerView);
+    uint32_t view = R32(kMultiplayer) && index >= 0 && index < 4 ? R32(kViews + uint32_t(index) * 4) : 0;
+    if (!view) return v;
+    wheel::View own{G<float>(view + kViewLeft) / kFrameWidth, G<float>(view + kViewTop) / kFrameHeight,
+                    G<float>(view + kViewRight) / kFrameWidth, G<float>(view + kViewBottom) / kFrameHeight};
+    return own.right > own.left && own.bottom > own.top ? own : v;
+}
+
 uint32_t Record(int r) { return kRecords + uint32_t(r) * kRecordSize; }
 uint32_t Slot(uint32_t controller, int r) { return controller + kControllerSlots + uint32_t(r) * kSlotSize; }
 
@@ -203,7 +218,7 @@ bool game::WeaponWheel(X86Context& ctx, uint32_t player, uint32_t controller) {
         input::TakeMouse(dx, dy);
     }
     bool gadgets = ShowGadgets(items);
-    wheel::Update(held, std::move(items), gadgets, dx, dy);
+    wheel::Update(held, std::move(items), gadgets, dx, dy, ViewOf(controller));
     int pick = wheel::TakePick();
     if (pick >= 0 && CanSwitch(player, controller)) Switch(player, controller, pick);
     return held;

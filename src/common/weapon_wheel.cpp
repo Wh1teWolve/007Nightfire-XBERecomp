@@ -56,6 +56,7 @@ struct Slot {
 struct State {
     bool open = false;
     std::vector<Item> items;
+    View view;
     bool gadgets = true;  // the gadget ring is there, else the hub fills its place
     float x = 0.0f;  // the pointer, counts right and down
     float y = 0.0f;
@@ -108,7 +109,7 @@ Slot Hovered(const State& s) {
 
 }  // namespace
 
-void Update(bool held, std::vector<Item> items, bool gadgets, float dx, float dy) {
+void Update(bool held, std::vector<Item> items, bool gadgets, float dx, float dy, const View& view) {
     std::lock_guard lock(g_lock);
     State& s = g_state;
     if (held && !s.open) {
@@ -116,7 +117,10 @@ void Update(bool held, std::vector<Item> items, bool gadgets, float dx, float dy
         s.y = 0.0f;
     }
     if (!held) {
-        int item = s.open ? ItemAt(s.items, s.hovered) : -1;
+        // let go of in a menu or as the level ended: nothing is picked, in this level or the next
+        constexpr std::chrono::milliseconds kStale(400);
+        bool now = std::chrono::steady_clock::now() - s.updated < kStale;
+        int item = s.open && now ? ItemAt(s.items, s.hovered) : -1;
         if (item >= 0 && s.items[size_t(item)].usable) s.pick = s.items[size_t(item)].record;
         s.open = false;
         s.hovered = {};
@@ -125,6 +129,7 @@ void Update(bool held, std::vector<Item> items, bool gadgets, float dx, float dy
     s.open = true;
     s.items = std::move(items);
     s.gadgets = gadgets;
+    s.view = view;
     s.x += dx;
     s.y += dy;
     float distance = std::hypot(s.x, s.y);
@@ -147,6 +152,9 @@ int TakePick() {
 }
 
 namespace {
+
+float g_letters = 1.0f;  // the text's size in the view drawn, smaller in split screen
+float LetterSize() { return ImGui::GetFontSize() * g_letters; }
 
 ImVec2 At(ImVec2 c, float r, float a) { return {c.x + r * std::sin(a), c.y - r * std::cos(a)}; }
 
@@ -181,13 +189,13 @@ void OuterEdge(ImDrawList* dl, ImVec2 c, float r1, float a0, float a1, float gap
 
 void CentredText(ImDrawList* dl, ImVec2 at, ImU32 colour, const std::string& text, float scale = 1.0f) {
     ImFont* font = ImGui::GetFont();
-    float size = ImGui::GetFontSize() * scale;
+    float size = LetterSize() * scale;
     ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text.c_str());
     dl->AddText(font, size, {at.x - extent.x / 2.0f, at.y - extent.y / 2.0f}, colour, text.c_str());
 }
 
 float TextWidth(const std::string& text, float scale) {
-    return ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize() * scale, FLT_MAX, 0.0f, text.c_str()).x;
+    return ImGui::GetFont()->CalcTextSizeA(LetterSize() * scale, FLT_MAX, 0.0f, text.c_str()).x;
 }
 
 // the text cut to a width, ending in dots
@@ -400,9 +408,9 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
             continue;
         }
         Label name = FitName(item.name, width, scale);
-        float line = ImGui::GetFontSize() * name.scale;
+        float line = LetterSize() * name.scale;
         bool ammo = !item.ammo.empty();
-        float ammo_line = ImGui::GetFontSize() * scale * 0.78f;
+        float ammo_line = LetterSize() * scale * 0.78f;
         float icon = std::min(thick * 0.4f, width * 0.55f);
         float text_height = line * float(name.lines.size()) + (ammo ? ammo_line : 0.0f);
         float total = icon + thick * 0.06f + text_height;
@@ -431,8 +439,19 @@ void Draw(const std::string& key) {
     if (std::chrono::steady_clock::now() - s.updated > std::chrono::duration<double>(kShownSeconds)) return;
     ImGuiIO& io = ImGui::GetIO();
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    ImVec2 c{io.DisplaySize.x / 2.0f, io.DisplaySize.y / 2.0f};
+    const ImVec2 from{s.view.left * io.DisplaySize.x, s.view.top * io.DisplaySize.y};
+    const ImVec2 to{s.view.right * io.DisplaySize.x, s.view.bottom * io.DisplaySize.y};
+    ImVec2 c{(from.x + to.x) / 2.0f, (from.y + to.y) / 2.0f};
+    // The height the wheel is measured by. In split screen it fills more of the player's view than of a whole screen, up
+    // to the hint under it, and stays inside it.
     float h = io.DisplaySize.y;
+    if (to.x - from.x < io.DisplaySize.x * 0.99f || to.y - from.y < h * 0.99f) {
+        constexpr float kFill = 1.2f, kAcross = 2.0f * kRim + 0.04f;
+        h = std::min({h, (to.y - from.y) * kFill, (to.x - from.x) / kAcross});
+    }
+    constexpr float kSmallestLetters = 0.88f;
+    g_letters = std::max(h / io.DisplaySize.y, kSmallestLetters);
+    dl->PushClipRect(from, to, true);
     dl->AddCircleFilled(c, h * kRim, kBack, 128);
     dl->AddCircle(c, h * kRim, kEdge, 128, 1.5f);
     DrawRing(dl, c, h * kOuterIn, h * kOuterOut, s, false, h);
@@ -440,7 +459,7 @@ void Draw(const std::string& key) {
     float hole = h * (s.gadgets ? kHole : kInnerOut);
     dl->AddCircleFilled(c, hole, kHub, 96);
     dl->AddCircle(c, hole, kEdge, 96, 1.5f);
-    float line = ImGui::GetFontSize();
+    float line = LetterSize();
     int item = ItemAt(s.items, s.hovered);
     float hub = hole * 1.6f;  // the text's width in the hub
     if (item >= 0) {
@@ -463,6 +482,7 @@ void Draw(const std::string& key) {
     dl->AddCircleFilled(pointer, h * 0.006f, kMark);
     std::string hint = "Release " + (key.empty() ? std::string("the key") : key) + " to choose";
     CentredText(dl, {c.x, c.y + h * kRim + line * 1.1f}, kSoft, hint, 0.8f);
+    dl->PopClipRect();
 }
 
 void ReserveIcons(ImFontAtlas* atlas) {

@@ -3,6 +3,7 @@
 #include "common/lan.h"
 #include "common/match_slots.h"
 #include "common/options.h"
+#include "game/lan_match.h"
 #include "game/pc_fighters.h"
 #include "game/pc_guns.h"
 #include "game/pc_maps.h"
@@ -19,7 +20,10 @@ uint32_t game::PcContentHere() {
 uint32_t game::PcContent() {
     if (lan::Hosting()) {
         uint32_t retro = kRetroParts | kRetroMadeMask | (PcMapNumber() == kRetroOwnMapNumber ? kRetroOwnMap : 0);
-        return PcContentHere() & (kFamasToo | (Opt().host_pc_content ? kAllOfPc : 0) | (Opt().host_retrowars && RetroWarsWhole() ? retro : 0));
+        // the FAMAS only when every guest has it: without it a guest's weapons would be other ones. Not changed in a match
+        static bool famas = true;
+        if (!LanMatchOn()) famas = lan::GuestsHave(kFamasToo);
+        return PcContentHere() & ((famas ? kFamasToo : 0) | (Opt().host_pc_content ? kAllOfPc : 0) | (Opt().host_retrowars && RetroWarsWhole() ? retro : 0));
     }
     lan::Rules rules;
     return lan::Guest() && lan::HostRules(rules) ? PcContentHere() & rules.pc_content : PcContentHere();

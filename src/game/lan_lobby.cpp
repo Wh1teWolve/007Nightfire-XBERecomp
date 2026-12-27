@@ -178,6 +178,7 @@ bool StartAsHost(X86Context& ctx) {
 // the host has started a match with us in it
 bool StartAsGuest() {
     lan::Match match = lan::LastMatch();
+    if (match.number < g_played) g_played = 0;  // the host left and hosts anew, counting from the start
     bool with_us = false;
     for (const lan::Player& p : match.players) with_us |= p.peer == lan::Me();
     if (match.number == g_played || !with_us) return false;
@@ -238,6 +239,41 @@ bool Away() {
     }
     if (!away) g_there = GetTickCount();
     return GetTickCount() - g_there > kAwayFor;
+}
+
+// the host is past the results: a guest still on them goes along to the lobby (FollowHost)
+void TellBack() {
+    constexpr DWORD kSettled = 500;  // ms: the pages are made anew after a match
+    static DWORD since = 0;
+    const uint32_t id = ShownPage(kRecords + g_player * kRecordSize);
+    if (id != kModePage && id != kOptionsPage && id != kCharacterPage && id != kLobbyPage) since = 0;
+    else if (!since) since = GetTickCount() | 1;
+    else if (GetTickCount() - since > kSettled) lan::SetBack();
+}
+
+void ResultsToLobby(X86Context& ctx, uint32_t record) {
+    constexpr uint32_t kLeaveResults = 0x7EB30, kForgetBack = 1;
+    kernel::CallGuest(ctx, kLeaveResults, {});
+    kernel::CallGuest(ctx, kTellRecord, {record, kShowPage, kLobbyPage, kForgetBack});
+}
+
+void FollowHost(X86Context& ctx) {
+    constexpr uint32_t kResultsPage = 0x40000033;
+    constexpr DWORD kSeen = 700;  // ms the page is up before
+    static DWORD since = 0;
+    uint32_t record = kRecords;
+    while (record < kRecords + kRecordCount * kRecordSize && ShownPage(record) != kResultsPage) record += kRecordSize;
+    if (record == kRecords + kRecordCount * kRecordSize) {
+        since = 0;
+    } else if (!since) {
+        since = GetTickCount() | 1;
+    } else if (GetTickCount() - since > kSeen && game::LanHostBack()) {
+        LOGR("lan: to the lobby with the host");
+        since = 0;
+        const X86Context before = ctx;
+        ResultsToLobby(ctx, record);
+        ctx = before;
+    }
 }
 
 }  // namespace
@@ -508,12 +544,14 @@ void game::LanLobbyFrame(X86Context& ctx) {
     }
     if (Away()) return lan::Leave();
     PutAwayOthers();
+    if (lan::Hosting()) TellBack();
+    else FollowHost(ctx);
     g_closing = false;
     if (!InLobby()) g_pick = {};
-    if (lan::Kicked()) {  // told on the lobby, and gone once that is answered
+    if (bool full = !lan::Kicked() && lan::LeftOut(); full || lan::Kicked()) {  // told on the lobby, and gone once that is answered
         if (!g_kick_told && InLobby() && !g_told) {
             const X86Context before = ctx;
-            Tell(ctx, "The host removed you from the game.");
+            Tell(ctx, full ? "That game is full." : "The host removed you from the game.");
             ctx = before;
             g_kick_told = true;
         }
@@ -549,15 +587,13 @@ uint32_t game::LanPage(uint32_t id) {
 // with the host's options page over it (its rows and legend drawn on the agents): a guest goes back to the lobby too.
 X86_EXTERN_FUNC(__imp__sub_0008BDD0);
 X86_FUNC(sub_0008BDD0) {
-    constexpr uint32_t kAgain = 0x5D, kForgetBack = 1;
-    constexpr uint32_t kLeaveResults = 0x7EB30;
+    constexpr uint32_t kAgain = 0x5D;
     uint32_t message = R32(ctx.esp + 0x10);
     bool to_lobby = message == kAgain || (message == kPressed && lan::Guest());
     if (!lan::On() || !to_lobby) return __imp__sub_0008BDD0(ctx, base);
     uint32_t record = kRecords + (R32(ctx.esp + 4) & 0xFF) * kRecordSize;
     const X86Context before = ctx;
-    kernel::CallGuest(ctx, kLeaveResults, {});
-    kernel::CallGuest(ctx, kTellRecord, {record, kShowPage, kLobbyPage, kForgetBack});
+    ResultsToLobby(ctx, record);
     ctx = before;
     kernel::Return(ctx, 1, 0);
 }

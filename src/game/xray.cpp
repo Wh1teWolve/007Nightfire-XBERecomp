@@ -221,7 +221,9 @@ std::set<uint32_t> g_drawn_as_pc;  // those of the level who were given a body o
 std::vector<Applied> g_applied;
 bool g_swapped = false;  // since x-ray came on: once, as a level with nothing to swap would scan memory each frame
 bool g_loaded = false;
-save::Keep g_keep{g_swaps, g_models, g_meshes, g_pictures, g_gun_matrix, g_on, g_goggles, g_look, g_applied, g_swapped, g_loaded};
+bool g_pc_built = false;   // the bodies g_meshes were built for: the PC version's
+bool g_pc_known = false;
+save::Keep g_keep{g_pc_built, g_pc_known, g_swaps, g_models, g_meshes, g_pictures, g_gun_matrix, g_on, g_goggles, g_look, g_applied, g_swapped, g_loaded};
 
 std::wstring Folder() {
     static const std::wstring folder = game::Resource("xray").wstring() + L"\\";
@@ -595,9 +597,9 @@ X86_FUNC(sub_000B4EC0) {
     float& left = G<float>(player + kBattery);
     if (float taken = charge - left; taken > 0 && mode)
         left = mode == kXray ? std::min(charge + kRefill * taken, kFull) : left + taken * (1 - kConsoleSeconds / kSeconds);
-    static bool pc = game::Opt().pc_characters;
-    if (pc != game::Opt().pc_characters) {
-        pc = !pc;
+    if (!std::exchange(g_pc_known, true)) g_pc_built = game::Opt().pc_characters;
+    if (g_pc_built != game::Opt().pc_characters) {
+        g_pc_built = !g_pc_built;
         for (Loaded& l : g_meshes) BuildWanted(ctx, l);
     }
     g_goggles = mode == kXray && !R32(kMatch);

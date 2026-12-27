@@ -5,6 +5,7 @@
 #include <cmath>
 #include <future>
 #include <map>
+#include <string>
 #include <utility>
 
 #include "common/options.h"
@@ -31,17 +32,20 @@ constexpr uint32_t kKeyId = 0x100000BA;   // the ten buttons, their digit their 
 constexpr uint32_t kCodeText = 0x10000075;
 constexpr int16_t kPanelRect[] = {267, 163, 107, 165};  // the game's box behind them
 
+constexpr uint32_t kCode = 0x1F6570, kKnown = 0x1F6574;  // the lock's four digits, u8: the player has found them out
 constexpr uint32_t kShown = 0x1F6575;   // the digits put in so far
 constexpr uint32_t kCount = 0x1F657B;   // u8: how many
 constexpr int kDigits = 4;
 
-constexpr uint32_t kPadId = 0x10000C40, kLitId = 0x10000C41, kLockId = 0x10000C42, kDigitId = 0x10000C43;  // ours
+constexpr uint32_t kPadId = 0x10000C40, kLitId = 0x10000C41, kLockId = 0x10000C42, kDigitId = 0x10000C43, kNoteId = 0x10000C47;  // ours
 
 struct Page {
     uint32_t page = 0, pad = 0, lit = 0, lock = 0;
     uint32_t digits[kDigits] = {};
     const KeyPicture* shown[kDigits + 2] = {};  // in the digits, the lit key and the lock
     int count = 0;
+    uint32_t note_page = 0, note = 0;
+    char noted[kDigits + 1] = {};
     bool away = false;  // the setting went off with the page up
 };
 Page g_page;
@@ -113,8 +117,7 @@ void MakeOurs(X86Context& ctx, uint32_t record, uint32_t page) {
     constexpr int kBehind = 40, kFront = 36;
     constexpr int kFirstDigit = kPadLeft + 15, kEachDigit = 24, kDigitTop = kPadTop + 12;
     Page& p = g_page;
-    p = {};
-    p.page = page;
+    p = {page, 0, 0, 0, {}, {}, 0, p.note_page, p.note, {p.noted[0], p.noted[1], p.noted[2], p.noted[3]}};
     ShowGames(ctx, page, false);
     p.pad = MakeImage(ctx, record, kPadId, {kPadLeft, kPadTop, kPadWide, kPadTall, kBehind}, PadPicture());
     auto small = [&](uint32_t id, int x, int y, int w, int h) { return MakeImage(ctx, record, id, {x, y, w, h, kFront}, nullptr); };
@@ -122,6 +125,22 @@ void MakeOurs(X86Context& ctx, uint32_t record, uint32_t page) {
     p.lock = small(kLockId, kPadLeft + PlaceOfKey(1).x, kPadTop + PlaceOfKey(0).y, kKeyWide, kKeyWide);
     for (int i = 0; i < kDigits; i++) p.digits[i] = small(kDigitId + uint32_t(i), kFirstDigit + kEachDigit * i, kDigitTop, kDigitWide, kDigitTall);
     p.count = G<uint8_t>(kCount);
+}
+
+// The code, once the player knows it, over the keypad: the game's own message with it waits until the page has closed
+// (captions.cpp leaves it out).
+void ShowNote(X86Context& ctx, uint32_t record, uint32_t page) {
+    Page& p = g_page;
+    if (!G<uint8_t>(kKnown) || !G<uint8_t>(kCode)) return;
+    const bool there = p.note_page == page && p.note && Holds(page, p.note, kNoteId);
+    if (there && std::equal(p.noted, p.noted + kDigits, &G<char>(kCode))) return;
+    std::copy_n(&G<char>(kCode), kDigits, p.noted);
+    static std::map<std::string, KeyPicture> made;
+    auto it = made.find(p.noted);
+    if (it == made.end()) it = made.emplace(p.noted, Picture(Note(p.noted), kPadWide, kNoteTall)).first;
+    if (there) return ShowPicture(ctx, p.note, &it->second);
+    p.note_page = page;
+    p.note = MakeImage(ctx, record, kNoteId, {kPadLeft, kPadTop - kNoteTall - 4, kPadWide, kNoteTall, 38}, &it->second);
 }
 
 }  // namespace
@@ -140,6 +159,7 @@ void game::UpdateCodePage(X86Context& ctx, uint32_t record) {
     Page& p = g_page;
     uint32_t page = R32(record + kRecordPage);
     if (!page || R32(page + kId) != kPage) return;
+    if (const uint32_t on = R32(page + kPageFocus); on && R32(on + kId) == kKeyId) ShowNote(ctx, record, page);  // the page is made
     bool made = p.page == page && p.pad && Holds(page, p.pad, kPadId);
     if (!Opt().modern_terminals) {
         if (!made || p.away) return;

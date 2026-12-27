@@ -1339,16 +1339,24 @@ void SetValue(X86Context& ctx, const Row& r, const std::string& text, uint32_t c
     MoveTo(r.value, end - wide, r.y, wide + 2);
 }
 
+// A widget is first drawn where it was made, before it is measured and put in its place, so ours are made out of sight:
+// a page's first frame had texts over each other and the new card already open.
+constexpr int kUnseen = 4000;
+uint32_t InSight(uint32_t widget) {
+    if (widget) G<int16_t>(widget + kRect) += int16_t(kUnseen);
+    return widget;
+}
+
 uint32_t Text(X86Context& ctx, uint32_t record, int slot, int x, int y, int w, const std::string& text, uint32_t colour,
               const char* font = kSmallFont) {
-    uint32_t widget = MakeText(ctx, record, kOurId, {x, y, w, kTextTall, 24}, PutText(slot, text), false);
+    uint32_t widget = InSight(MakeText(ctx, record, kOurId, {x - kUnseen, y, w, kTextTall, 24}, PutText(slot, text), false));
     Post(ctx, widget, kSetStyle, Style(font));
     Colour(ctx, widget, colour);
     return widget;
 }
 
 uint32_t Image(X86Context& ctx, uint32_t record, int x, int y, int w, int h, const game::KeyPicture* picture, int z = 25) {
-    return MakeImage(ctx, record, kOurId, {x, y, w, h, z}, picture);
+    return InSight(MakeImage(ctx, record, kOurId, {x - kUnseen, y, w, h, z}, picture));
 }
 
 // the game's own below the mission row, out of sight
@@ -1647,6 +1655,9 @@ void NameBar(X86Context& ctx, uint32_t record, int slot, int x, int y, int w, in
 // the Rewards page after a mission, laid over the game's: the box, the card big at its left, the rewards unlocked in
 // rows at its right under YOU'VE UNLOCKED: and the mission's name
 void BuildWon(X86Context& ctx, uint32_t record, uint32_t page) {
+    int seen = 0;  // come back to from another page: those made before out of sight, or both lie over each other
+    for (uint32_t old = FirstWidget(page); old && seen < kMostWidgets; old = R32(old), seen++)
+        if (R32(old + kId) == kOurId) G<int16_t>(old + kRect) = int16_t(-4000);
     WonPage w;
     auto Text = [&](X86Context& c, uint32_t rec, int slot, int x, int y, int wd, const std::string& t, uint32_t colour,
                     const char* font = kSmallFont) {
@@ -2046,8 +2057,9 @@ void game::UpdateDossierPages(X86Context& ctx, uint32_t record, uint32_t page) {
     bool again = page != last;
     last = page;
     uint32_t id = page ? R32(page + kId) : 0;
-    if (id != kWonPage) g_wonpage = {};
-    if (id != kStatsPage) g_stats = {};
+    // the Rewards card comes in again, and the Stats total counts up again, each time the player comes back to them
+    if (again && id == kWonPage) g_wonpage.age = 0, g_wonpage.last = std::chrono::steady_clock::now();
+    if (again && id == kStatsPage) g_stats.age = 0, g_stats.last = std::chrono::steady_clock::now();
     constexpr uint32_t kResultsPage = 0x40000036;
     if (again && page) {
         const bool dossier = id >= kRecordsPage && id <= kLastOwnPage || id == kDossierPage, results = id >= kResultsPage && id <= kWonPage;

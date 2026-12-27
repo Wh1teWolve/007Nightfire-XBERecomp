@@ -433,6 +433,30 @@ fs::path Browse(bool folder, const wchar_t* title, COMDLG_FILTERSPEC kind = {L"D
     return out;
 }
 
+// held by the copy of the game that asks or makes the extras in this folder; false for another one meanwhile
+class OneAtATime {
+public:
+    OneAtATime() {
+        size_t folder = std::hash<std::wstring>{}(fs::weakly_canonical(app::ExeDir()).wstring());
+        mutex_ = CreateMutexW(nullptr, FALSE, (std::wstring(app::kGame.name) + L"-Setup-" + std::to_wstring(folder)).c_str());
+        DWORD got = mutex_ ? WaitForSingleObject(mutex_, 0) : WAIT_FAILED;
+        held_ = got != WAIT_TIMEOUT;  // one that could not be made holds nobody back
+        owned_ = got == WAIT_OBJECT_0 || got == WAIT_ABANDONED;
+    }
+    ~OneAtATime() {
+        if (owned_) ReleaseMutex(mutex_);
+        if (mutex_) CloseHandle(mutex_);
+    }
+    OneAtATime(const OneAtATime&) = delete;
+    OneAtATime& operator=(const OneAtATime&) = delete;
+    explicit operator bool() const { return held_; }
+
+private:
+    HANDLE mutex_ = nullptr;
+    bool held_ = false;
+    bool owned_ = false;
+};
+
 // with Windows' progress window
 bool Copy(const std::wstring& from, const fs::path& to) {
     std::wstring source = from + L'\0', target = to.wstring() + L'\0';
@@ -590,19 +614,42 @@ std::wstring Helper(const fs::path& python, const fs::path& script, const std::w
     return Quote(python) + L" -E -s -X utf8 " + Quote(script) + L" " + arguments;
 }
 
-// an earlier update's end: what it says, and what it leaves behind
-void Finish() {
+// the command line without the exe, for the restart
+std::wstring Arguments() {
+    std::wstring_view line = GetCommandLineW();
+    size_t end = line.starts_with(L'"') ? line.find(L'"', 1) : line.find(L' ');
+    line = end == std::wstring_view::npos ? std::wstring_view() : line.substr(end + 1);
+    while (!line.empty() && line.front() == L' ') line.remove_prefix(1);
+    return std::wstring(line);
+}
+
+// the old release is back on the disk, and this process may run on a mix of the two
+bool StartAgain() {
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    std::wstring line = Quote(self) + L" " + Arguments();
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, app::ExeDir().c_str(), &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+// an earlier update's end: what it says, and what it leaves behind; false when the game has been started again
+bool Finish() {
     std::error_code ec;
     const fs::path dir = UpdateDir(), result = dir / "result.txt", journal = dir / "journal.txt";
-    if (!fs::exists(dir, ec)) return;
+    if (!fs::exists(dir, ec)) return true;
     // an install cut short: its moves are put back, unless it is still at them (they take seconds)
     if (fs::exists(journal, ec) && !fs::exists(result, ec)) {
-        if (fs::file_time_type::clock::now() - fs::last_write_time(journal, ec) < std::chrono::minutes(2)) return;
+        if (fs::file_time_type::clock::now() - fs::last_write_time(journal, ec) < std::chrono::minutes(2)) return true;
         bool copy = fs::exists(Runner() / "python.exe", ec) && fs::exists(Runner() / "update.py", ec);
         Tool tool;
         if (tool.Start(copy ? Helper(Runner() / "python.exe", Runner() / "update.py", L"rollback")
                             : Helper(Python(), Tools() / "setup" / "update.py", L"rollback")))
             tool.Read([](const std::string&) {});
+        if (fs::exists(result, ec) && StartAgain()) return false;  // which tells of it
     }
     std::string stuck;
     if (fs::exists(result, ec)) {
@@ -612,7 +659,7 @@ void Finish() {
         else {
             std::string why = Value(result, "why");
             LOGE("Update: %s was not installed: %s", version.c_str(), why.c_str());
-            std::wstring text = L"Enhanced " + Wide(version) + L" could not be installed: " + Wide(why) + L"\n\n";
+            std::wstring text = (version.empty() || version == "?" ? L"The update" : L"Enhanced " + Wide(version)) + L" could not be installed: " + Wide(why) + L"\n\n";
             text += stuck.empty() ? L"You still have " + Wide(kEnhancedVersion) + L", as it was. Nothing of yours was changed."
                                   : L"Some of the old files could not be put back. They are in the update\\backup folder; extract the "
                                     L"release's zip over the game's folder to mend it.";
@@ -621,18 +668,10 @@ void Finish() {
         }
         fs::remove(result, ec);
     }
-    for (const char* name : {"new", "runner", "new.txt", "restart.txt", update::kZipName, "007Nightfire-XBERecomp.zip.part"})
+    for (const char* name : {"new", "runner", "aside", "new.txt", "restart.txt", update::kZipName, "007Nightfire-XBERecomp.zip.part"})
         fs::remove_all(dir / name, ec);
     if (stuck.empty() && !fs::exists(journal, ec)) fs::remove_all(dir / "backup", ec);
-}
-
-// the command line without the exe, for the restart
-std::wstring Arguments() {
-    std::wstring_view line = GetCommandLineW();
-    size_t end = line.starts_with(L'"') ? line.find(L'"', 1) : line.find(L' ');
-    line = end == std::wstring_view::npos ? std::wstring_view() : line.substr(end + 1);
-    while (!line.empty() && line.front() == L' ') line.remove_prefix(1);
-    return std::wstring(line);
+    return true;
 }
 
 // runs work on a thread behind the page, which shows its progress; false when the player stopped it
@@ -771,7 +810,7 @@ bool Install(const update::Release& r) {
 
 bool OfferUpdate() {
     if (!Here()) return true;
-    Finish();
+    if (!Finish()) return false;
     if (!game::Opt().check_updates) return true;
     const fs::path skipped = app::ExeDir() / "resources" / "update_skipped.txt";
     std::optional<update::Release> newer = update::Newer();
@@ -833,6 +872,7 @@ bool AskForGame() {
                 continue;
             }
             if (Copy((path / "*").wstring(), assets)) break;
+            fs::remove(assets / "default.xbe", ec);  // cut short: the rest is not there, so this is asked again
             continue;
         }
         std::vector<uint8_t> xbe;
@@ -840,10 +880,10 @@ bool AskForGame() {
         bool good = false;
         {
             kernel::Disc disc;
-            good = disc.Open(path, error) && disc.Load("default.xbe", xbe);
+            good = disc.Open(path, error) && disc.Load("default.xbe", xbe) && disc.Find("eurocom\\filesys.d00");
         }
         if (!good) {
-            Tell(L"That is not a disc image of an Xbox game.");
+            Tell(L"That is not a disc image of the Xbox version of Nightfire.");
             continue;
         }
         // on the same drive it takes no more space: a second name for the same file
@@ -857,6 +897,8 @@ bool AskForGame() {
 void Ask() {
     std::error_code ec;
     if (!Here()) return;
+    OneAtATime one;
+    if (!one) return;  // the other copy asks, or makes them now
     fs::remove(app::ExeDir() / "nightfire.exe.old", ec);  // the one that ran while the setup gave it the game's icon
     if ((fs::exists(Answers(), ec) && !OnCommandLine(L"--setup"))) {
         // a player set up before RetroWars could be made, or who has not been asked yet: asked once, and made if they have it
@@ -949,6 +991,12 @@ bool Make(bool compiled, uint64_t compiler_bytes, const std::function<void()>& d
         return end(!compiled || Ready(L"Its code is compiled.", tick));
     std::wstring arguments = L"--parts" + Wide(parts);
     if (!pc.empty()) arguments += L" --pc " + Quote(Wide(pc));
+    // a second copy started meanwhile only plays: two setups in a folder would delete each other's work
+    OneAtATime one;
+    if (!one) {
+        LOGR("Setup: another copy is making the extras");
+        return end(true);
+    }
     Tool tool;
     if (!tool.Start(Command(arguments))) return true;
 

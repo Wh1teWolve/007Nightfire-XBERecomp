@@ -1158,6 +1158,8 @@ VulkanBackend::~VulkanBackend() {
         for (Image& i : ao_) DestroyImage(i);
         DestroyImage(beneath_);
         DestroyImage(flat_);
+        for (Image& i : bloom_) DestroyImage(i);
+        for (SoftDepth& s : soft_) DestroyImage(s.img);
         for (Image& i : taa_.img) DestroyImage(i);
         DestroyImage(fsr_in_);
         DestroyImage(upscaled_);
@@ -2656,6 +2658,7 @@ void VulkanBackend::CreatePackTexture(Tex& r, const texturedumper::Image& img) {
 // go of its old copy before it draws
 void VulkanBackend::ReleasePackTextures() {
     for (auto& [key, tx] : pack_textures_) Retire(tx.img);
+    ForgetPackImages(textures_);
     pack_textures_.clear();
 }
 

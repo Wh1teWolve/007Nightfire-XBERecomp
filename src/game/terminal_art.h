@@ -120,6 +120,7 @@ Image SitePlan(const Scene& m);
 constexpr int kUnit = 4;
 constexpr int kPadWide = 123, kPadTall = 191, kKeyWide = 34, kDigitWide = 22, kDigitTall = 25;
 constexpr int kPadLeft = 259, kPadTop = 145;  // on the page
+constexpr int kNoteTall = 30;  // the plate over it with a code that is known
 struct KeyPlace {
     int x, y;  // in the panel
 };
@@ -133,5 +134,6 @@ Image Pad();                          // its panel with all of the keys
 Image Key(int digit, bool down);      // one lit
 Image Digit(char digit, State state);  // one of the code's; '*' for none yet, '_' for the next
 Image Lock(State state);              // a padlock, as large as a key
+Image Note(const char* code);         // that plate: four digits
 
 }  // namespace game::terminal_art

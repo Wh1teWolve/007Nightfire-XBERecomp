@@ -129,7 +129,7 @@ Up to eight people and eight computer players in one match, over LAN or online, 
 | ![The Dossier's Rewards page on four missions: the reward card in a gold frame beside the other rewards and their medals](docs/screenshots/dossier-rewards.jpg) |
 
 ### Hacking the Phoenix building
-The computers, keypads and gadgets have sharp, moving screens in the original's colours. The Q-Worm takes a computer over before your eyes, the Decryptor works through a door's code, and codes are put in on a new keypad.
+The computers, keypads and gadgets have sharp, moving screens in the original's colours. The Q-Worm takes a computer over before your eyes, the Decryptor works through a door's code, and codes are put in on a new keypad, which shows the code once you know it.
 
 | The Q-Worm at work | The Decryptor on a door |
 |---|---|

@@ -318,6 +318,7 @@ private:
     void Restarted() {
         if (!ramp_.empty()) inner_->SetGamma(ramp_.data());
         written_.clear();
+        presents_ = 0;  // it counts its own from 0
     }
 
     Batch* NewBatch() {

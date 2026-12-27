@@ -224,7 +224,7 @@ struct Extra {
     std::optional<Scope> scope = {};
     float blast = 0, rocket = 0;
     bool shells = false;
-    float flash = 0.4f;  // of the rifles' own flash, which is too large on guns held closer
+    float flash = 0.3f;  // of the rifles' own flash, which is too large on guns held closer
     std::array<float, 3> sight = {};
     bool pistol_rounds = false;
 };
@@ -294,8 +294,8 @@ constexpr uint32_t kTwoModeLenders[] = {0x16, 0x0E, 0x1C, 0x12, 0x14, 0x1E};
 // and for those that these are not enough for, which RetroWars's Gun Game and full loadouts have: records of weapons
 // no match has beside them, enough with the others for every gun a match can ask for. They come without a mesh of their own to tell them by, so a gun in one has a resource and a slot of ours.
 constexpr uint32_t kSpareRecords[] = {0x19, 0x22, 0x20, 0x28, 0x26, 0x0C, 0x08, 0x04, 0x02, 0x0A,
-                                      0x0F, 0x23, 0x21, 0x29, 0x27, 0x25, 0x09, 0x05};
-// the last of them: second modes, each free while no weapon in the match has it, as a lent record has no other mode. Every
+                                      0x0F, 0x23, 0x21, 0x29, 0x27, 0x25, 0x09, 0x05, 0x0D};
+// before the last, a pistol no match has: second modes, each free while no weapon in the match has it, as a lent record has no other mode. Every
 // gun there is beside the console's own takes them (the mixed Gun Game).
 constexpr uint32_t kSecondModes[] = {0x0F, 0x23, 0x21, 0x29, 0x27, 0x25, 0x09, 0x05};
 bool IsSecondMode(uint32_t record) { return std::ranges::find(kSecondModes, record) != std::end(kSecondModes); }
@@ -2341,12 +2341,12 @@ const Gun* ComputerGun(uint32_t thinking) {
     return gun >= 0 && g_guns[gun].traits.burst == kUntilReleased ? &g_guns[gun] : nullptr;
 }
 
-// the frames until its next shot
+// the frames until its next shot, of the rate the game runs at
 X86_EXTERN_FUNC(__imp__sub_00066E90);
 X86_FUNC(sub_00066E90) {
     const Gun* gun = ComputerGun(R32(ctx.esp + 4));
     __imp__sub_00066E90(ctx, base);
-    if (gun && gun->traits.pause) ctx.eax = gun->traits.pause;
+    if (gun && gun->traits.pause) ctx.eax = std::max(uint32_t(float(gun->traits.pause) * G<float>(game::kRateOver60) + 0.5f), 1u);
 }
 
 // and how many shots its burst has
@@ -2369,8 +2369,19 @@ X86_FUNC(sub_000BA5E0) {
         uint32_t rounds = ctx.esp + 12, carried = R32(ctx.esp + 4) + kRounds + g_guns[gun].record * 12;
         if (!G<uint8_t>(carried + 2)) W32(rounds, std::max(R32(rounds) & 0xFFFF, g_guns[gun].traits.clip * kMagazines));
     }
-    game::AutoSwitchRule rule(R32(ctx.esp + 4));
-    __imp__sub_000BA5E0(ctx, base);
+    // the XM29's launcher comes loaded: its mode cannot be chosen without a grenade, and those lie about as a pickup of
+    // their own. A player who starts with it gets them from the game right after.
+    constexpr uint32_t kAims = 0x1A, kAimsGrenade = 0x1B, kOfSpawn = 0x9D617, kGiveRounds = 0xBA790;  // cdecl (its own, weapon, rounds)
+    const uint32_t own = R32(ctx.esp + 4), has = own + kRounds + kAims * 12 + 2;
+    const bool first = R32(kMultiplayer) && (R32(ctx.esp + 8) & 0xFFFF) == kAims && R32(ctx.esp) != kOfSpawn && !G<uint8_t>(has);
+    {
+        game::AutoSwitchRule rule(own);
+        __imp__sub_000BA5E0(ctx, base);
+    }
+    if (!first || !G<uint8_t>(has)) return;
+    const X86Context after = ctx;
+    kernel::CallGuest(ctx, kGiveRounds, {own, kAimsGrenade, G<uint16_t>(Record(kAimsGrenade) + 0x92)});
+    ctx = after;
 }
 
 namespace {

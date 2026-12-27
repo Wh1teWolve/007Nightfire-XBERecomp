@@ -230,6 +230,7 @@ void Remove(X86Context& ctx, int bot) {
     std::memcpy(gone, &G<uint8_t>(Record(bot)), sizeof gone);
     for (int i = bot; i + 1 < count; i++) std::memcpy(&G<uint8_t>(Record(i)), &G<uint8_t>(Record(i + 1)), sizeof gone);
     std::memcpy(&G<uint8_t>(Record(count - 1)), gone, sizeof gone);
+    std::rotate(g_mi6.begin() + bot, g_mi6.begin() + bot + 1, g_mi6.begin() + count);  // and their sides
     SetCount(ctx, count - 1);
     for (int i = bot; i < count - 1; i++) Name(ctx, i);
 }
@@ -332,6 +333,13 @@ void ChangeSide(X86Context& ctx, int bot) {
     g_sides = Sides::Other;
     g_mi6[size_t(bot)] = !g_mi6[size_t(bot)];
     Settle(ctx);
+}
+
+void PutOnSide(int bot, bool mi6) {
+    if (bot < 0 || bot >= Count() || g_mi6[size_t(bot)] == mi6) return;
+    g_sides = Sides::Other;
+    g_mi6[size_t(bot)] = mi6;
+    G<uint8_t>(Record(bot) + kTeam) = TeamGame() && mi6;
 }
 
 void SetSides(X86Context& ctx, Sides sides) {

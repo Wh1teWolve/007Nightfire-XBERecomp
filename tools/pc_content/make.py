@@ -13,6 +13,7 @@ most of an hour, the rest a few minutes.
 import argparse
 import concurrent.futures
 import os
+import re
 import subprocess
 import sys
 
@@ -38,6 +39,14 @@ def run(*arguments):
         sys.exit(f"{' '.join(arguments)}\n{out.stdout}{out.stderr}")
 
 
+def number_of(path):
+    """The MADE_AS of convert.py that a map was made with, empty for one from before it was kept."""
+    if not os.path.exists(path):
+        return ""
+    with open(path, encoding="utf-8") as f:
+        return f.read().strip()
+
+
 def make_maps(disc, xbox, out, missing):
     tools = os.path.join(REPO, "tools", "pc_maps")
     print("unpacking the PC's maps and textures", flush=True)
@@ -47,10 +56,13 @@ def make_maps(disc, xbox, out, missing):
         f.write(xbox.level(DONOR).map)
     run(os.path.join(tools, "ravine.py"), xbox.level(RAVINE).path, os.path.join(out, "ravine.nav"))
 
+    with open(os.path.join(tools, "convert.py"), encoding="utf-8") as f:
+        number = re.search(r"^MADE_AS = (\d+)", f.read(), re.M)[1]
+
     def make_map(picture):
         name = picture.split("_")[1]
-        shown = os.path.join(out, name + ".xrp")  # the last to be made
-        if missing and os.path.exists(shown):
+        shown, made_as = (os.path.join(out, name + ending) for ending in (".xrp", ".made"))  # the last to be made
+        if missing and os.path.exists(shown) and number_of(made_as) == number:
             return print("map", name, flush=True)
         level = os.path.join(files, "maps", ("dm_" + name) if name in PLAIN else picture)
         made = os.path.join(CACHE, name + ".bin")
@@ -59,6 +71,8 @@ def make_maps(disc, xbox, out, missing):
             os.replace(made[:-4] + ending, os.path.join(out, name + ending))
         pictures.make_map(disc, picture, shown + ".part")
         os.replace(shown + ".part", shown)
+        with open(made_as, "w", encoding="utf-8") as f:
+            f.write(number)
         print("map", name, flush=True)
 
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
@@ -71,7 +85,7 @@ def main():
     ap.add_argument("--assets", default=os.path.join(REPO, "assets"), help="the Xbox version's files")
     ap.add_argument("--out", default=os.path.join(REPO, "resources"), help="the resources folder")
     ap.add_argument("--only", nargs="+", choices=PARTS, default=PARTS)
-    ap.add_argument("--missing", action="store_true", help="only the maps that are not there yet")
+    ap.add_argument("--missing", action="store_true", help="only the maps that are not there yet, or are from an older version")
     ap.add_argument("--esrgan", help="the folder with realesrgan-ncnn-vulkan.exe, for a sharper P99")
     args = ap.parse_args()
     disc, xbox = PcDisc(args.pc), Xbox(args.assets)

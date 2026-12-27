@@ -93,6 +93,12 @@ uint32_t game::Mp9Sound(uint32_t object, uint32_t id) {
 
 void game::ForgetMp9Changes() {
     for (Change& c : g_changes) c.figure = c.count = 0, c.changes = c.begun = false;
+    // the next level may not have the MP5K's animation, and what lends its record to another gun wants all it names
+    if (!g_own_change) return;
+    for (uint32_t mode : {kMp9, kMp9Silenced}) {
+        uint32_t& change = G<uint32_t>(kRecords + mode * kRecordSize + kRecordChange);
+        if (change == kMp5kOn || change == kMp5kOff) change = g_own_change;
+    }
 }
 
 void game::Mp9Frame(X86Context& ctx, uint32_t player) {

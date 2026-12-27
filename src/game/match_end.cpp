@@ -4,6 +4,7 @@
 // it, with a line that says what to press.
 #include "game/match_end.h"
 #include "game/gun_game.h"
+#include "game/lan_match.h"
 #include "game/round_modes.h"
 
 #include <algorithm>
@@ -99,9 +100,11 @@ bool Wait(X86Context& ctx) {
         LOGR("match end: waiting for a player");
         return true;
     }
-    if (Clock::now() - g_since < kDeaf) return true;
-    if (!g_line) ShowLine(ctx);
-    if (!(kernel::CallGuest(ctx, kRead, {0xFFFFFFFF, kAccept, kPressed}) & 0xFFFF)) return true;
+    if (!game::LanHostBack()) {  // else the host takes everyone along
+        if (Clock::now() - g_since < kDeaf) return true;
+        if (!g_line) ShowLine(ctx);
+        if (!(kernel::CallGuest(ctx, kRead, {0xFFFFFFFF, kAccept, kPressed}) & 0xFFFF)) return true;
+    }
     if (g_line) kernel::CallGuest(ctx, kFreeItem, {g_line});
     g_line = 0;
     g_waits = false;

@@ -1494,6 +1494,7 @@ void RestoreDefaults(int page) {
     s.aniso = game::kDefaultAniso;
     game::Opt().skip_intros = game::Options{}.skip_intros;
     game::Opt().check_updates = game::Options{}.check_updates;
+    game::Opt().hd_textures = game::Options{}.hd_textures;
     game::Opt().fov = game::Options{}.fov;
     game::Opt().viewmodel_fov = game::Options{}.viewmodel_fov;
     game::Opt().crosshair_type = game::Options{}.crosshair_type;
@@ -1809,9 +1810,10 @@ struct BindInput {
 
 // label left, a box per key (the key and its alternate side by side) ending where the other rows' values do;
 // Enter or a click on a box starts its capture, a right click or Delete clears it
-BindInput BindRow(const char* label, const std::vector<std::string>& keys, int capturing) {
+// id: the action's, as FIRE and others are in two sections of a page
+BindInput BindRow(int id, const char* label, const std::vector<std::string>& keys, int capturing) {
     RowLayout row = MeasureRow();
-    ImGui::PushID(label);
+    ImGui::PushID(id);
     DrawLabel(row, label);
     int count = int(keys.size());
     float spacing = ImGui::GetStyle().ItemSpacing.x;
@@ -1834,7 +1836,7 @@ BindInput BindRow(const char* label, const std::vector<std::string>& keys, int c
 
 void DrawBindRow(const Row& row) {
     int capturing = CapturingRow(row) ? g_capture.slot : -1;
-    BindInput seen = BindRow(row.label, KeyBoxes(size_t(row.id)), capturing);
+    BindInput seen = BindRow(int(row.id), row.label, KeyBoxes(size_t(row.id)), capturing);
     if (seen.pointed >= 0) g_hovered_box = seen.pointed;
     // a Delete that answered a capture is no clear
     if (seen.cleared >= 0 && BindingSettled()) input::Bind(size_t(row.id), 0, seen.cleared);
@@ -1844,7 +1846,7 @@ void DrawBindRow(const Row& row) {
 // one box; a button moves between actions, so none is cleared
 void DrawPadBindRow(const Row& row) {
     std::string button = KeyText(input::PadBindingName(size_t(row.id)));
-    BindInput seen = BindRow(row.label, {button}, CapturingRow(row) ? 0 : -1);
+    BindInput seen = BindRow(int(row.id), row.label, {button}, CapturingRow(row) ? 0 : -1);
     if (seen.pressed >= 0 && BindingSettled()) StartCapture(row.id, 0, true);
 }
 

@@ -1368,7 +1368,8 @@ void D3D12Backend::BindSoftDepth(DrawTextures& stages, DrawShaders& sh) {
         *soft = {};
         D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
         D3D12_RESOURCE_DESC cd = dd;
-        cd.Flags = D3D12_RESOURCE_FLAG_NONE;
+        // a multisampled one needs either target's flag, or it is refused
+        cd.Flags = dd.SampleDesc.Count > 1 ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_NONE;
         if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &cd, soft->state, nullptr,
                                                  IID_PPV_ARGS(&soft->res)))) {
             soft->res.Reset();
@@ -2106,6 +2107,7 @@ void D3D12Backend::CreatePackTexture(Tex& r, const texturedumper::Image& img) {
 // go of its old copy before it draws
 void D3D12Backend::ReleasePackTextures() {
     for (auto& entry : pack_textures_) CurrentFrame().garbage.push_back(entry.second.res);
+    ForgetPackImages(textures_);
     pack_textures_.clear();
 }
 

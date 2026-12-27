@@ -11,6 +11,11 @@ struct ImFontAtlas;
 // switch; this side keeps the pointer and draws the wheel over the frame.
 namespace wheel {
 
+// the player's view of this screen, as parts of the display: less than all of it in split screen
+struct View {
+    float left = 0, top = 0, right = 1, bottom = 1;
+};
+
 struct Item {
     std::string name;
     std::string ammo;  // empty for none
@@ -28,7 +33,7 @@ struct Item {
 
 // game thread, each frame of play: the key, what the player carries, whether the gadget ring is shown and the mouse's
 // counts this frame. The pointer starts in the middle each time the wheel opens.
-void Update(bool held, std::vector<Item> items, bool gadgets, float dx, float dy);
+void Update(bool held, std::vector<Item> items, bool gadgets, float dx, float dy, const View& view = {});
 bool IsOpen();
 // game thread: the record picked when the key was let go, -1 for none
 int TakePick();

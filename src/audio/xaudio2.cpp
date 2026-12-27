@@ -9,7 +9,9 @@
 #include <mmreg.h>
 #include <xaudio2.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <future>
 #include <optional>
 #include <thread>
@@ -38,6 +40,14 @@ std::atomic<bool> g_mono{false};
 std::atomic<uint32_t> g_mode{kOutputAuto};
 std::atomic<bool> g_mode_changed{false};
 std::atomic<bool> g_paused{false};
+std::atomic<bool> g_lost{false};  // the device in use is gone
+
+// XAudio2 follows the PC's default device by itself; this comes when none is left, or its driver starts anew
+struct Watch final : IXAudio2EngineCallback {
+    void STDMETHODCALLTYPE OnProcessingPassStart() override {}
+    void STDMETHODCALLTYPE OnProcessingPassEnd() override {}
+    void STDMETHODCALLTYPE OnCriticalError(HRESULT) override { g_lost = true; }
+} g_watch;
 
 struct Output {
     IXAudio2* xa = nullptr;
@@ -149,16 +159,44 @@ void ApplyMatrix(Output& out) {
     LOGR("audio: %s output, %u device channels", OutputName(), outputs);
 }
 
+void Close(Output& out) {
+    if (out.voice) out.voice->DestroyVoice();
+    if (out.master) out.master->DestroyVoice();
+    if (out.xa) out.xa->Release();
+    out = {};
+}
+
 std::optional<Output> Open() {
     Output out;
-    if (FAILED(XAudio2Create(&out.xa, 0, XAUDIO2_DEFAULT_PROCESSOR))) return std::nullopt;
-    if (FAILED(out.xa->CreateMasteringVoice(&out.master))) return std::nullopt;
     WAVEFORMATEXTENSIBLE wf = MixFormat();
-    if (FAILED(out.xa->CreateSourceVoice(&out.voice, &wf.Format))) return std::nullopt;
+    g_lost = false;
+    if (FAILED(XAudio2Create(&out.xa, 0, XAUDIO2_DEFAULT_PROCESSOR)) || FAILED(out.xa->RegisterForCallbacks(&g_watch)) ||
+        FAILED(out.xa->CreateMasteringVoice(&out.master)) || FAILED(out.xa->CreateSourceVoice(&out.voice, &wf.Format))) {
+        Close(out);
+        return std::nullopt;
+    }
     ApplyMatrix(out);
     return out;
 }
 
+// the mix goes on unheard until there is a device, so that sounds and what waits for them end
+Output WaitForDevice(const std::function<void(float*, uint32_t)>& render) {
+    using Clock = std::chrono::steady_clock;
+    constexpr uint32_t kFrames = kRate / 100;
+    constexpr auto kStep = std::chrono::milliseconds(10), kTryEvery = std::chrono::milliseconds(2000);
+    std::vector<float> unheard(kFrames * kChannels);
+    for (auto next = Clock::now(), again = next + kTryEvery;;) {
+        if (Clock::now() >= again) {
+            if (std::optional<Output> out = Open()) return *out;
+            again = Clock::now() + kTryEvery;
+        }
+        if (!g_paused) render(unheard.data(), kFrames);
+        next = std::max(next + kStep, Clock::now() - kStep * 10);
+        std::this_thread::sleep_until(next);
+    }
+}
+
+// until its device is gone
 void Pump(Output& out, const std::function<void(float*, uint32_t)>& render) {
     out.voice->Start();
     constexpr uint32_t kFrames = kRate / 100;
@@ -169,7 +207,7 @@ void Pump(Output& out, const std::function<void(float*, uint32_t)>& render) {
     std::vector<float> bufs(kSlots * kFrames * kChannels);
     uint32_t depth = kMinQueued;
     bool stopped = false;
-    for (uint32_t n = 0;;) {
+    for (uint32_t n = 0; !g_lost;) {
         if (g_mode_changed.exchange(false)) ApplyMatrix(out);
         if (g_paused != stopped) {
             stopped = !stopped;
@@ -220,11 +258,16 @@ void StartOutput(std::function<void(float*, uint32_t)> render) {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         std::optional<Output> out = Open();
         opened.set_value();
-        if (!out) {
-            LOGE("audio: XAudio2 unavailable, no sound");
-            return;
+        for (;;) {
+            if (!out) {
+                LOGE("audio: no device, no sound until there is one");
+                out = WaitForDevice(render);
+            }
+            Pump(*out, render);
+            Close(*out);
+            Sleep(200);
+            out = Open();
         }
-        Pump(*out, render);
     }).detach();
     known.wait();
 }

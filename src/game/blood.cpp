@@ -565,7 +565,7 @@ void game::DrawStains(X86Context& ctx, const std::vector<std::vector<StainDraw>>
 void game::UpdateBlood(X86Context& ctx) {
     ForgetLastLevel();
     if (!Opt().blood) {  // turned off: what is there goes too
-        for (auto& [particle, blood] : g_blood) blood.life = 0.0f, blood.age = std::max(blood.age, 0.0f);
+        for (auto& [particle, blood] : g_blood) blood.life = blood.age = 1.0f;
         g_splats.clear();
         g_throws.clear();
         ForgetAllStains();

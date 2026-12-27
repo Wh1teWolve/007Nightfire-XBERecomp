@@ -4,7 +4,7 @@
 //
 // A grenade's victims drop their gun, sink down and stay so for some ten seconds, and any hit is death to them. Those the
 // watch blinded enter the state another way: they keep the gun, take their hands to their face and stagger for kSeconds,
-// then go back to the fight as after a grenade, and a hit meanwhile hurts as it would at any other time. The upgraded
+// then go back to the fight as after a grenade, and a hit or a punch meanwhile hurts as it would at any other time. The upgraded
 // watch, a record of its own with twice the reach, blinds for longer. It blinds civilians too, and a blinded civilian
 // fails the mission as a dead one does (0x3E010): with the same words, where the game would have that one's death.
 #include <unordered_set>
@@ -59,7 +59,7 @@ constexpr uint32_t kFailedByHarm = 0x1DF198, kFailedAt = 0x1DF5A8, kClock = 0x1F
 
 // what a state is told (its fourth argument, the kind first)
 constexpr uint32_t kEnters = 1;
-constexpr uint32_t kShotHit = 8, kBlastHit = 9;
+constexpr uint32_t kPunched = 6, kShotHit = 8, kBlastHit = 9, kStunned = 0x19;  // by a stunner
 constexpr uint32_t kTimer = 0xC;
 constexpr uint32_t kFlash = 0x18;
 
@@ -170,7 +170,7 @@ X86_FUNC(sub_00055FC0) {
         // the action runs on for twice as long, and the fight would wait for it
         kernel::CallGuest(ctx, kPlay, {kReady, 0, 0, 0, 0, 0, actor});
         kernel::CallGuest(ctx, kSetState, {R32(actor + kActorBrain), kFights, 0});
-    } else if (message == kShotHit || message == kBlastHit) {
+    } else if (message == kPunched || message == kShotHit || message == kBlastHit || message == kStunned) {
         kernel::CallGuest(ctx, kTakeHit, {actor, R32(ctx.esp + 0x10), 0, 0});
     } else {
         return __imp__sub_00055FC0(ctx, base);

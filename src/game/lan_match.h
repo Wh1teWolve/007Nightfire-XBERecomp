@@ -21,6 +21,8 @@ bool LanMatchOn();               // set up or played
 bool LanPuppet(uint32_t object);   // a character another copy plays
 bool LanPerson(int slot);          // a person at another copy, in the match or its results
 uint32_t LanOthers();  // on the results of a match over the network: how many it had besides our own, else 0
+bool LanHostBack();                // a guest's match is behind the host, who is in the lobby or in the next one
+bool LanWithoutHost();             // a guest's match that ends as the host is gone
 bool LanGone(int slot);            // the copy that played this place in the match has left
 // a person of another copy as they go: their legs turned to where they go, their upper body up or down
 bool LanPoses(uint32_t object);

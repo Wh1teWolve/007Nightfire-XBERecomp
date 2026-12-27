@@ -585,6 +585,10 @@ void AddChoice(X86Context& ctx, uint32_t player) {
         g_choices.together = true;
         return;
     }
+    if (list && game::LanMatchOn() && R32(list + kListRowCount) == 2) {  // come back to from a page of ours: still as made above
+        g_choices.together = true;
+        return;
+    }
     if (!list || game::CheckpointLines(ctx).empty()) return;
     if (R32(list + kListRowCount) == kStockChoices) {
         std::vector<std::string> texts = ChoiceTexts(list);

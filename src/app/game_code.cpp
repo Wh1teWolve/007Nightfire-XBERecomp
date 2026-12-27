@@ -125,7 +125,9 @@ fs::path CodeDll(const Image& image) { return ExeDir() / (image.exe + L".dll"); 
 // the image's runtime, which nightfire.exe loads, and the import library of its exports
 fs::path RuntimeDll(const Image& image) { return ExeDir() / (image.exe + L"Runtime.dll"); }
 fs::path RuntimeLib(const Image& image) { return CompilerDir() / (image.exe + L"Runtime.lib"); }
-fs::path StampFile(const Image& image) { return WorkDir(image) / "built.txt"; }
+// beside the DLL, as the compiler folder may be deleted; before 1.8.1 in there
+fs::path StampFile(const Image& image) { return ExeDir() / (image.exe + L".dll.built.txt"); }
+fs::path OldStampFile(const Image& image) { return WorkDir(image) / "built.txt"; }
 std::wstring Quote(const fs::path& path) { return L"\"" + path.wstring() + L"\""; }
 fs::path CompileLog() { return ExeDir() / "logs" / "compile.log"; }
 
@@ -159,6 +161,8 @@ bool Current(const Target& target) {
     std::error_code ec;
     fs::file_time_type built = fs::last_write_time(CodeDll(*target.image), ec);
     if (ec) return false;
+    std::error_code moved;
+    if (!fs::exists(StampFile(*target.image), moved)) fs::rename(OldStampFile(*target.image), StampFile(*target.image), moved);
     std::ifstream f(StampFile(*target.image));
     if (!f) return built > fs::last_write_time(RuntimeDll(*target.image), ec);
     std::string line;

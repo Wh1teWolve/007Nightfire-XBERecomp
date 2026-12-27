@@ -180,6 +180,7 @@ struct Player {
     std::thread thread;
     std::atomic<bool> stop{false};
     std::atomic<bool> held{false};
+    std::atomic<bool> gave_up{false};  // none of the songs can be played
     std::atomic<float> volume{0.0f};
 };
 Player* g_player = nullptr;
@@ -246,7 +247,7 @@ void Play(Player* p, std::vector<std::filesystem::path> files, bool shuffle) {
             failed_in_a_row = 0;
             bool running = false, ended = false;
             while (!p->stop) {
-                bool held = p->held;
+                bool held = p->held || game::FocusPaused();  // the game's thread waits then
                 voice->SetVolume(p->volume);
                 XAUDIO2_VOICE_STATE state{};
                 voice->GetState(&state);
@@ -298,6 +299,7 @@ void Play(Player* p, std::vector<std::filesystem::path> files, bool shuffle) {
             file = (file + 1) % files.size();
         }
     }
+    p->gave_up = !p->stop;
     MFShutdown();
     CoUninitialize();
 }
@@ -389,7 +391,8 @@ X86_FUNC(sub_000CA5E0) {
 
 void game::MatchMusicFrame() {
     if (!g_player) return;
-    if (!R32(kMultiplayer) || R32(kLevel) != g_own_level) return StopOwn();
+    // the game's own piece plays unheard meanwhile, and is heard again without ours
+    if (!R32(kMultiplayer) || R32(kLevel) != g_own_level || g_player->gave_up) return StopOwn();
     g_player->volume = OwnVolume();
     g_player->held = game::FocusPaused();
 }

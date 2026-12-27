@@ -37,6 +37,15 @@ class PackShare {
     size_t bytes_ = 0;
 };
 
+// before every pack image is let go: a texture not drawn since would still point at its own
+template <class Textures>
+void ForgetPackImages(Textures& textures) {
+    for (auto& entry : textures) {
+        entry.second.swap = nullptr;
+        entry.second.pack_gen = 0;
+    }
+}
+
 // textures: the game's, each with the pack image it draws in swap; release(image) frees one
 template <class Textures, class Pack, class Release>
 void DropIdlePackImages(Textures& textures, Pack& pack, uint64_t presents, Release release) {

@@ -11,11 +11,13 @@ import os
 import shutil
 import struct
 import sys
+import time
 from ctypes import wintypes
 
 import numpy as np
 from PIL import Image
 
+TRIES = 20  # half a second apart
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 WORDS_SHOW = 40  # the smallest at which the title's words can be read
 SAMPLES = 8  # across a pixel
@@ -107,7 +109,15 @@ def main():
     if os.path.exists(old):
         os.remove(old)
     os.rename(exe, old)
-    os.rename(new, exe)
+    for i in range(TRIES):  # a scanner may hold the new file for a moment
+        try:
+            os.rename(new, exe)
+            break
+        except OSError:
+            if i == TRIES - 1:
+                os.rename(old, exe)
+                raise
+            time.sleep(0.5)
     try:
         os.remove(old)
     except OSError:

@@ -54,7 +54,7 @@ void FlashSize(X86Context& ctx, uint8_t*) {
     least = std::max(least, uint8_t(G<uint8_t>(ctx.edi + kMost) * 9 / 10));
     int pc_gun = game::PcGunAt(weapon);
     bool rifle = pc_gun == kFamas || (pc_gun < 0 && weapon >= kSg552 && weapon <= kAimsGrenade);
-    if (rifle) G<float>(flash + kScale) *= 0.88f;
+    if (rifle) G<float>(flash + kScale) *= pc_gun != kFamas ? 0.88f : game::HasRetroLook(weapon) ? 0.36f : 0.5f;  // the FAMAS's muzzle is nearer the eyes
     if (pc_gun == kMinigun) G<float>(flash + kScale) *= 0.85f;
     if (pc_gun == 0) G<float>(flash + kScale) *= 0.42f;  // the P90's muzzle is right behind its sight: a whole one hid what was aimed at
     constexpr uint32_t kRecordFlash = 0x48, kCross = 0x2000291;

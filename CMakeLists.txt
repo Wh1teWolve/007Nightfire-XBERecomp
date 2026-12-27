@@ -48,10 +48,10 @@ list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/(game|driving|launcher)/")
 set_source_files_properties(src/common/gyro.cpp src/app/game_code.cpp
                             PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
 # src/d3d, src/dsound and src/audio replace the SDK's Direct3D, renderers, render thread, DirectSound and audio
-# output; src/app and src/kernel its code builder, game check and relaunch, which go through nightfire.exe, and its
+# output; src/app and src/kernel its code builder, game check, settings file and relaunch, which go through nightfire.exe, and its
 # memory and kernel objects, for save states; src/gpu
 # its Vulkan loader, with what FSR calls, and its texture packs, with a folder for HD Textures
-list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/dsound|xdk/d3d8|gpu/d3d12|gpu/d3d11|gpu/vulkan|gpu/vulkan_api|gpu/backend_common|gpu/render_thread|gpu/texturedumper|audio/xaudio2|app/game_code|app/game_files|kernel/boot|kernel/memory|kernel/objects)\\.cpp$")
+list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/(xdk/dsound|xdk/d3d8|gpu/d3d12|gpu/d3d11|gpu/vulkan|gpu/vulkan_api|gpu/backend_common|gpu/render_thread|gpu/texturedumper|audio/xaudio2|app/game_code|app/game_files|app/settings|kernel/boot|kernel/memory|kernel/objects)\\.cpp$")
 
 # AMD FSR 3, built from the open source AMD FSR SDK in third_party/fidelityfx with the glue in src/gpu/fsr; its
 # shaders go to the FSR folder beside the exe, compiled when first used
@@ -163,6 +163,9 @@ set_target_properties(launcher PROPERTIES OUTPUT_NAME nightfire)
 target_compile_definitions(launcher PRIVATE UNICODE _UNICODE)
 target_link_options(launcher PRIVATE -fuse-ld=lld)
 add_dependencies(launcher nightfire driving)
+# narrow paths are UTF-8, so the game runs from a folder of any name; a process has its executable's code page
+target_sources(launcher PRIVATE src/launcher/utf8.manifest)
+target_sources(xbe_recomp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/launcher/utf8.manifest)
 
 # build_info.h for the version resource, rewritten only when the commit changes
 find_package(Git QUIET)

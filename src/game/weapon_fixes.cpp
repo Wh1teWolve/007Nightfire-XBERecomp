@@ -8,6 +8,7 @@
 //   The frag's world model (on the ground, in flight, in others' hands) is drawn at two thirds of the game's size.
 // - The SPAS-12's shot spreads 15% wider in both its modes.
 // The throw itself, faster and flatter, is in tight_movement.cpp beside the other grenades'.
+#include "common/save_keep.h"
 #include "game/weapon_fixes.h"
 
 #include <algorithm>
@@ -321,6 +322,7 @@ Prime g_prime[4];
 
 uint32_t g_frag_mesh = 0;  // its slot of the mesh table; kTableSize when the level hasn't it
 uint32_t g_thrown_meshes[2] = {};  // the stun and smoke grenades', drawn smaller as the frag is
+save::Keep g_keep_thrown{g_frag_mesh, g_thrown_meshes};
 constexpr uint32_t kTableSize = 0x800;  // of the mesh table
 constexpr uint32_t kFindResource = 0x6B610;  // (id), what it is loaded as or 0
 // the frag's model is 0.251 long, drawn 0.165 (a real one's 0.11 read too small beside the game's guns); the stun and
