@@ -102,6 +102,15 @@ void game::frame::Text(X86Context& ctx, const std::string& text, float x, float 
     Put(ctx, length, x * share, y, colour, shadow, shadow == kNoShadow ? 0 : kDropShadow);
 }
 
+float game::frame::TextWidth(X86Context& ctx, const std::string& text, float size) {
+    uint32_t length = uint32_t(std::min<size_t>(text.size(), kScratchSize - kTextAt - 1));
+    std::memcpy(kernel::HostPtr(Scratch() + kTextAt), text.data(), length);
+    G<char>(Scratch() + kTextAt + length) = 0;
+    SetScale(1.0f);
+    Size plain = Put(ctx, length, 0, 0, 0, kNoShadow, kMeasureOnly);
+    return plain.height > 0 ? plain.width / NarrowShare() * size / plain.height : 0;
+}
+
 void game::frame::Picture(X86Context& ctx, const KeyPicture* picture, float x, float y, float w, float h,
                           float alpha) {
     uint32_t id = picture ? PictureId(picture) : 0;

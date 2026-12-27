@@ -1373,6 +1373,7 @@ bool D3D11Backend::BindStageTexturesAndTargets(const State& s, DrawTextures& sta
     draw_rt_ = bound_rt_;
     draw_ds_ = bound_ds_;
     for (int i = 0; i < 4; i++) stages.srv[i] = BindTexture(s, i, stages);
+    if (surfaces::OnlySheen(stages.surface, asm_)) stages.surface = 0;
     if (stages.surface == uint32_t(surfaces::Kind::Water)) KeepBeneath();
     // textures may have drawn copies that unbound the targets
     if (bound_rt_ != draw_rt_ || bound_ds_ != draw_ds_) return BindTargets(s);

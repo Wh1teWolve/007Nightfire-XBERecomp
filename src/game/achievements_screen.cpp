@@ -8,10 +8,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "common/achievements.h"
+#include "common/notice_pictures.h"
 #include "common/mouse_keyboard.h"
 #include "common/translations.h"
 #include "core/log.h"
@@ -414,12 +416,39 @@ void ShowView(X86Context& ctx, bool grid);
 
 // the medals' 007s have no ring of their own and are set in the items' empty one, as all the others are round: they
 // are twice as wide as tall and would be squeezed into a square
-const game::KeyPicture* game::AchievementImage(uint32_t hash, bool dark) {
-    constexpr std::pair<uint32_t, float> kUnringed[] = {
-        {0x0300013D, 0.66f}, {0x03000140, 0.66f}, {0x0300013E, 0.66f}, {0x0300013F, 0.66f}};
+namespace {
+constexpr std::pair<uint32_t, float> kUnringed[] = {
+    {0x0300013D, 0.66f}, {0x03000140, 0.66f}, {0x0300013E, 0.66f}, {0x0300013F, 0.66f}};
+
+// the part of the ring it is set in, 0 for one with its own
+float PartOfRing(uint32_t hash) {
     for (auto [unringed, part] : kUnringed)
-        if (hash == unringed) return RingedMenuImage(hash, part, dark);
-    return MenuImage(hash, dark);
+        if (hash == unringed) return part;
+    return 0;
+}
+}  // namespace
+
+const game::KeyPicture* game::AchievementImage(uint32_t hash, bool dark) {
+    const float part = PartOfRing(hash);
+    return part > 0 ? RingedMenuImage(hash, part, dark) : MenuImage(hash, dark);
+}
+
+void game::KeepAchievementPictures(X86Context& ctx) {
+    static bool kept = false;
+    if (kept) return;
+    kept = true;
+    std::vector<uint32_t> images;
+    for (const Achievement& a : Achievements())
+        if (std::ranges::find(images, a.image) == images.end()) images.push_back(a.image);
+    if (NoticePicturesKept(images)) return;
+    LoadAchievementImages(ctx);
+    std::vector<NoticePicture> pictures;
+    for (uint32_t image : images) {
+        const float part = PartOfRing(image);
+        if (std::optional<MenuPixels> p = part > 0 ? RingedImagePixels(image, part) : MenuImagePixels(image))
+            pictures.push_back({image, p->width, p->height, p->bgra});
+    }
+    KeepNoticePictures(pictures);
 }
 
 void game::LoadAchievementImages(X86Context& ctx) {

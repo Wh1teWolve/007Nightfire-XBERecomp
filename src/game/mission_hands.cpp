@@ -10,6 +10,7 @@
 #include "common/resources.h"
 #include "core/log.h"
 #include "game/mission_hands.h"
+#include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -24,6 +25,9 @@ constexpr uint32_t kNext = 0x1F6588;  // the level to load
 constexpr uint32_t kLevels[] = {0x07000012, 0x0700004A, 0x07000013};  // Phoenix Fire from its second part on
 // and those of the missions on foot without the grapple, whose figure the phone is (phone_gadget.h)
 constexpr uint32_t kPhoneless[] = {0x07000001, 0x07000002, 0x07000003, 0x07000004, 0x07000007, 0x07000008, 0x07000015};
+// and all without the MP5K's change of its silencer, which is the Ruger MP9's too (mp9_silencer.h), Skyrail among them
+constexpr uint32_t kNoChange[] = {0x07000001, 0x07000002, 0x07000003, 0x07000007, 0x07000009, 0x0700000A, 0x0700000B, 0x0700000C,
+                                  0x0700000D, 0x07000011, 0x07000012, 0x07000013, 0x0700001B, 0x07000048, 0x0700004A};
 
 // a package: the size of its list, the entry count; at 0x20 the list, filled up to 32 bytes, then every entry's data
 constexpr uint32_t kEntries = 0x20, kAlign = 32;
@@ -88,25 +92,41 @@ const File& Hands() {
     return file;
 }
 
-const std::vector<Part>& Phone() {
+const File& Phone() {
     static const File file = [] {
         File f;
         if (!Read(f, L"phone_hands.bin")) f = {};
         LOGR("phone: its parts for the levels without them %s", f.parts.empty() ? "are not here" : "read");
         return f;
     }();
-    return file.parts;
+    return file;
+}
+
+const File& Silencer() {
+    static const File file = [] {
+        File f;
+        if (!Read(f, L"silencer_hands.bin")) f = {};
+        LOGR("mp9: its silencer's change for the levels without it %s", f.parts.empty() ? "is not here" : "read");
+        return f;
+    }();
+    return file;
 }
 
 // a level's further parts, by AddLevelParts
 uint32_t g_level = 0;
 File g_parts;
 
-const std::vector<Part>& PartsFor(uint32_t level) {
-    static const std::vector<Part> none;
-    if (level && level == g_level) return g_parts.parts;
-    if (std::ranges::find(kPhoneless, level) != std::end(kPhoneless)) return Phone();
-    return std::ranges::find(kLevels, level) != std::end(kLevels) && game::FamasHere() ? Hands().parts : none;
+std::vector<const Part*> PartsFor(uint32_t level) {
+    std::vector<const Part*> all;
+    auto add = [&](const std::vector<Part>& parts) {
+        for (const Part& part : parts) all.push_back(&part);
+    };
+    auto among = [&](const auto& levels) { return std::ranges::find(levels, level) != std::end(levels); };
+    if (level && level == g_level) add(g_parts.parts);
+    else if (among(kPhoneless)) add(Phone().parts);
+    else if (among(kLevels) && game::FamasHere()) add(Hands().parts);
+    if (among(kNoChange) && game::Mp9Here()) add(Silencer().parts);
+    return all;
 }
 
 // a file's part with textures: its header, with the part's own id, then the count of its textures; its parts follow, each
@@ -140,9 +160,9 @@ uint32_t ListSize(size_t entries) { return uint32_t(entries * sizeof(Entry) + kA
 }  // namespace
 
 uint32_t game::FamasHandsGrowth() {
-    const std::vector<Part>& parts = PartsFor(R32(kNext));
+    const std::vector<const Part*> parts = PartsFor(R32(kNext));
     uint32_t size = ListSize(parts.size()) + kAlign;
-    for (const Part& part : parts) size += part.entry.size;
+    for (const Part* part : parts) size += part->entry.size;
     return parts.empty() ? 0 : size;
 }
 
@@ -164,7 +184,8 @@ void game::AddFamasHands(uint32_t package) {
     std::vector<Row> rows;
     uint32_t at = package + kEntries + list;
     for (uint32_t i = 0; i < count; at += own[i++].size) rows.push_back({own[i], at, nullptr});
-    for (const Part& part : PartsFor(R32(kNext))) {
+    for (const Part* added : PartsFor(R32(kNext))) {
+        const Part& part = *added;
         if (std::ranges::any_of(rows, [&](const Row& r) { return !std::memcmp(r.entry.id, part.entry.id, sizeof r.entry.id); }))
             continue;
         auto last = std::find_if(rows.rbegin(), rows.rend(), [&](const Row& r) { return r.entry.type == part.entry.type; });
@@ -211,4 +232,6 @@ void game::AddFamasHands(uint32_t package) {
     LOGR("mission hands: %u parts added to %08X", uint32_t(rows.size()) - count, R32(kNext));
 }
 
+std::span<const game::FamasSound> game::SilencerSounds() { return Silencer().sounds; }
+std::span<const game::FamasSound> game::PhoneSounds() { return Phone().sounds; }
 std::span<const game::FamasSound> game::FamasSounds() { return Hands().sounds; }

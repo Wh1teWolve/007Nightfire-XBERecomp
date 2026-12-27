@@ -94,6 +94,9 @@ void PlayClang(X86Context& ctx, uint32_t place);  // metal struck hard, from a s
 void HandSoundsFrame();  // each frame: a hum of the gun in hand stops with its holder's death
 bool PcGunsInPlay();
 int PcGunAt(uint32_t record);  // the PC or RetroWars gun a weapon record is now, in a match or a mission; -1 if none
+constexpr float kRedDotZoom = 1.7320508f;  // all it has: what the SG 552's scope comes up at
+bool GrappleGunShown(uint32_t player);  // that player's grapple is our gun, not the phone it was
+bool HasRedDot(uint32_t record);  // the weapon record is the P90 now, or the minigun
 bool PcGunInPlay(size_t gun);
 uint32_t PcGunRecord(size_t gun);  // the record lent to it now, 0 while not in play
 enum class ScopeStyle : uint8_t;

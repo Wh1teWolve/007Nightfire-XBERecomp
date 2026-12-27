@@ -70,6 +70,7 @@ struct State {
 std::optional<State> g_quick;
 uint32_t g_quick_place = 0;  // StateFrame's as it was taken
 std::optional<State> g_checkpoint;
+bool g_checkpoint_newest = false;  // of the two
 
 enum class Ask { None, Save, Load, Checkpoint, LastCheckpoint };
 constexpr uint64_t kGiveUpMs = 2000;  // the helper threads are between two reads for longer than a moment in a load
@@ -248,6 +249,7 @@ void game::RequestLastCheckpoint() { Request(Ask::LastCheckpoint); }
 bool game::HasCheckpoint() { return g_has_checkpoint; }
 void game::DropCheckpoint() {
     g_checkpoint.reset();
+    g_checkpoint_newest = false;
     g_has_checkpoint = false;
 }
 uint32_t game::CheckpointsTaken() { return g_checkpoints_taken; }
@@ -270,16 +272,19 @@ void game::StateFrame(X86Context& ctx, bool can_save, bool can_load, uint32_t pl
         if (!can_save || late) return Done("CAN'T SAVE NOW");
         if (!Save(ctx, stack, g_quick)) return;
         g_quick_place = place;
+        g_checkpoint_newest = false;
         return Done("GAME SAVED");
     }
     if (ask == Ask::Checkpoint) {  // nobody asked for it, so nobody is told it failed
         if (!can_save || late) return Done(nullptr);
         if (!Save(ctx, stack, g_checkpoint)) return;
         g_has_checkpoint = true;
+        g_checkpoint_newest = true;
         g_checkpoints_taken++;
         return Done("CHECKPOINT");
     }
-    bool last_checkpoint = ask == Ask::LastCheckpoint;
+    // the quick load goes back to the mission's checkpoint too, when that is the later
+    bool last_checkpoint = ask == Ask::LastCheckpoint || g_checkpoint_newest;
     const std::optional<State>& state = last_checkpoint ? g_checkpoint : g_quick;
     if (!state) return Done(last_checkpoint ? "CAN'T LOAD NOW" : "NO QUICK SAVE");
     if (!can_load || late || !SamePlace(*state, ctx, stack)) {

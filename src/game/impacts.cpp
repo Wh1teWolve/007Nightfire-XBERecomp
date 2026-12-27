@@ -400,6 +400,24 @@ uint32_t RecordOf(uint32_t shot) {
 
 bool GadgetShot(uint32_t shot) { return GadgetRecord(RecordOf(shot)); }
 
+// A grenade touches whoever it lies against frame after frame: one hit, until it has been off them a while. The bullets
+// have objects that are used again at once, and each is a hit of its own.
+bool TouchesStill(uint32_t shot, uint32_t struck) {
+    constexpr uint8_t kFirstLauncher = 0x2A, kLastGrenade = 0x3B;
+    constexpr uint64_t kApart = 2000;  // ms
+    const uint32_t record = RecordOf(shot);
+    const uint8_t base = record ? G<uint8_t>(record + kRecordBase) : 0;
+    if (base < kFirstLauncher || base > kLastGrenade) return false;
+    struct Touch { uint32_t shot, struck; uint64_t at; };
+    static std::array<Touch, 8> touches{};
+    const uint64_t now = GetTickCount64();
+    auto found = std::ranges::find_if(touches, [&](const Touch& t) { return t.shot == shot && t.struck == struck; });
+    if (found == touches.end()) found = std::ranges::min_element(touches, {}, &Touch::at);
+    const bool still = found->shot == shot && found->struck == struck && now - found->at < kApart;
+    *found = {shot, struck, now};
+    return still;
+}
+
 bool IsWater(uint8_t material) {
     material &= kMaterialBits;
     return material == kWater || material == kWaterToo;
@@ -600,5 +618,5 @@ X86_FUNC(sub_00070430) {
     if (character && !body) game::StatsContact(shot, object, contact);
     if (character && !body && ShotByPlayer1(shot)) game::SawContact(shot);
     if (character && !body && ShotByPlayer1(shot)) game::HeadContact(shot, object, contact);
-    if (character && !body && o.hit_sound && ShotByPlayer1(shot) && !GadgetShot(shot)) PlayHitSound();
+    if (character && !body && o.hit_sound && ShotByPlayer1(shot) && !GadgetShot(shot) && !TouchesStill(shot, object)) PlayHitSound();
 }

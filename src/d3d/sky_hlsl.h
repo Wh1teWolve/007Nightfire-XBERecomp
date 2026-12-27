@@ -139,4 +139,41 @@ float4 SkyEarth(float3 d, float4 drawn, float pixel, float seconds) {
 }
 )";
 
+// The sunset's: where each corner of the box is from the eyes, and where the sun is, on the edge two of its sides share.
+// The game's program has the model to clip space from c0 on (c[96]), and the eyes are where x, y and w are all 0
+inline constexpr const char* kSunsetOutHlsl = "    float3 sky_at : TEXCOORD8;\n    float3 sky_sun : TEXCOORD9;\n";
+inline constexpr const char* kSunsetVertexHlsl = R"(    {
+        float4 ex = c[96], ey = c[97], ew = c[99];
+        float3 yw = cross(ey.xyz, ew.xyz);
+        float3 eyes = -(yw * ex.w + cross(ew.xyz, ex.xyz) * ey.w + cross(ex.xyz, ey.xyz) * ew.w) / dot(ex.xyz, yw);
+        o.sky_at = i.v0.xyz - eyes;
+        o.sky_sun = float3(1694.8, 130, 1692.5) - eyes;
+    }
+)";
+
+// the sunset at a texel of its picture: side 1 where the sun is on the right edge, -1 on the left one of the next. Each
+// picture is a side of a box all round the level; the sun itself goes by the line of sight, round from anywhere
+constexpr const char* kSunsetHlsl = R"(
+float3 Sunset(float3 drawn, float2 uv, float side, float3 sight, float3 sun) {
+    const float kSize = 0.022;
+    float3 at = normalize(float3((uv.x * 2 - 1) * side, 1 - uv.y * 2, 1));
+    float aside = acos(saturate(dot(normalize(at.xz), normalize(float2(1, 1)))));
+    sight = normalize(sight), sun = normalize(sun);
+    float from = 2 * asin(length(sight - sun) * 0.5), up = at.y;
+    // the sea: haze as at the horizon, which takes over from it slowly, and the sun's light on it much weaker
+    float3 haze = lerp(float3(0.455, 0.337, 0.293), float3(0.70, 0.337, 0.285), exp(-aside * 9));
+    float3 sea = lerp(drawn, dot(drawn, float3(0.3, 0.59, 0.11)).xxx * float3(1.5, 0.95, 0.85), 0.8);
+    float3 c = lerp(drawn, haze, smoothstep(0.03, 0.0, up) * 0.6);
+    if (up < 0) c = lerp(sea, haze, exp(up * 5));
+    // round the sun the picture is a few square texels: a glow in their place
+    float3 glow = lerp(haze, float3(1.0, 0.42, 0.26), exp(-from * from * 130));
+    c = lerp(c, glow, smoothstep(0.15, 0.04, from) * smoothstep(-0.03, 0.02, up));
+    // and it dazzles: a yellow shine close about it
+    c += float3(0.6, 0.32, 0.07) * exp(-max(from - kSize, 0) * 70) * smoothstep(-0.03, 0.02, up);
+    float edge = max(fwidth(from), 0.0012);
+    float3 disc = lerp(float3(1.0, 0.80, 0.34), float3(1.0, 0.98, 0.80), saturate((sight.y - sun.y) / kSize * 0.5 + 0.5));
+    return lerp(c, disc, smoothstep(edge, -edge, from - kSize));
+}
+)";
+
 }  // namespace gpu::sky

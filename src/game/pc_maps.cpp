@@ -856,9 +856,9 @@ X86_FUNC(sub_000E04A0) {
     game::g_tiled_ground = replace && g_name.starts_with(kRetroWars);
     if (replace && MapSize() > Head().replaced_size) g_extra = MapSize() - Head().replaced_size;
     uint32_t routes = game::RavineGrowth();
-    if (routes) g_extra = routes;
+    g_extra += routes;
     uint32_t hands = game::FamasHandsGrowth();
-    if (hands) g_extra = hands;
+    g_extra += hands;
     __imp__sub_000E04A0(ctx, base);
     g_extra = 0;
     if (routes) game::AddRavineRoutes(R32(kPackage));
@@ -924,6 +924,7 @@ X86_FUNC(sub_0002F070) {
 // marks one (0xB1F90): the PC's points are close to the wall or ceiling they hang from, which met the look at them, and
 // walls that only stop players stand in front of some. Neither counts: the look ends short of either end.
 static bool g_marks_grapple = false;
+float game::GrappleReach() { return G<float>(0x19237C); }  // 50 m, in its weapon record
 bool game::SeesGrapplePoint(X86Context& ctx, uint32_t point, uint32_t view, uint32_t player) {
     constexpr uint32_t kSees = 0x2C5B0, kPlace = 0x24, kRoom = 0x20, kEyes = 0xB8, kWhat = 8;
     g_marks_grapple = true;
@@ -937,6 +938,15 @@ X86_FUNC(sub_0002C5B0) {
     uint32_t back = R32(ctx.esp), from = R32(ctx.esp + 4), to = R32(ctx.esp + 8), room = R32(ctx.esp + 12), ignore = R32(ctx.esp + 16);
     constexpr uint32_t kPickup = 0xA84D0, kPickupEnd = 0xA88D0, kGrappleAim = 0xB94DC, kGrappleMark = 0xB2699, kSolid = 0x725;
     constexpr float kShortOfPoint = 0.3f;
+    if (back == kGrappleMark) {  // the missions' HUD marks no point the grapple cannot reach from here; the game marked those in white
+        constexpr uint32_t kPlace = 0x24;  // of the player, whom the look ignores
+        float d[3];
+        for (uint32_t i = 0; i < 3; i++) d[i] = G<float>(from + i * 4) - G<float>(ignore + kPlace + i * 4);
+        if (std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) >= game::GrappleReach()) {
+            kernel::Return(ctx, 0, 0);
+            return;
+        }
+    }
     __imp__sub_0002C5B0(ctx, base);
     bool pickup = back >= kPickup && back < kPickupEnd;
     if (g_name.empty() || !(pickup || back == kGrappleAim || back == kGrappleMark || g_marks_grapple) || (ctx.eax & 0xFF)) return;

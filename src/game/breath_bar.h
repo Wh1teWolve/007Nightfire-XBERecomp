@@ -15,6 +15,6 @@ void BreathBarInMatches();                // each frame: the matches' HUD has th
 void ShowBreathBar(uint32_t controller);  // before a player's panels: also while standing on the bottom
 void MarkBreathBar(uint32_t player);  // each frame, for a player's view: its panel's items are drawn as ours
 bool DrawBreathBar(X86Context& ctx, SharpSprite& sprite);
-bool PlaceBreathHand(SharpSprite& sprite);  // the game's hand beside our bar; false, as the game draws it
+void PlaceBreathHand(SharpSprite& sprite);  // the hand beside our bar
 
 }  // namespace game

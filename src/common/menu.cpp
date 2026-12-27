@@ -117,8 +117,8 @@ constexpr std::pair<ImGuiCol, ImVec4> kPanelColors[] = {
 
 constexpr uint32_t kMsaaValues[] = {0, 2, 4, 8};
 const char* const kMsaaNames[] = {"OFF", "2X MSAA", "4X MSAA", "8X MSAA"};
-constexpr uint32_t kAoValues[] = {0, 1, 2};
-const char* const kAoNames[] = {"OFF", "SSAO", "GTAO"};
+constexpr uint32_t kAoValues[] = {0, 1, 2, game::kAoNotOnSnow};
+const char* const kAoNames[] = {"OFF", "SSAO", "GTAO", "GTAO, NOT ON SNOW"};
 constexpr uint32_t kAnisoValues[] = {0, 2, 4, 8, 16};
 const char* const kAnisoNames[] = {"GAME DEFAULT", "2x", "4x", "8x", "16x"};
 constexpr uint32_t kFpsCaps[] = {30, 60, 75, 90, 120, 144, 165, 240, 360, kFpsCapRefresh, 0};

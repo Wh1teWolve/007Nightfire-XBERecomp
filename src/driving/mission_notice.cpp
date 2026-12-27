@@ -39,6 +39,7 @@ constexpr std::string_view kFirstParts[] = {"junglea_mis13a", "jungleb_mis13b"};
 bool g_quiet = false;  // what the HUD draws goes nowhere
 bool g_completed = false;
 uint32_t g_shown_text = 0, g_shown_kind = 0;
+uint32_t g_why = 0;  // the text of the objective that failed it, 0 for none
 
 std::string TextOf(X86Context& ctx, uint32_t id) {
     X86Context before = ctx;
@@ -97,6 +98,10 @@ X86_FUNC(sub_000DEE80) {
 X86_EXTERN_FUNC(__imp__sub_000DEEE0);
 X86_FUNC(sub_000DEEE0) {
     if (g_completed) return kernel::Return(ctx, 0, 1);
+    // it drops the objective's own message, on show or waiting, which is what failed
+    constexpr uint32_t kNextText = 0x3B8, kNextKind = 0x3C0;
+    const uint32_t hud = ctx.ecx;
+    g_why = R32(hud + kNextKind) == kMissed ? R32(hud + kNextText) : R32(hud + kKind) == kMissed ? R32(hud + kText) : 0;
     __imp__sub_000DEEE0(ctx, base);
 }
 
@@ -125,7 +130,10 @@ X86_FUNC(sub_000E0140) {
     if (page && !paused) left = true;
     page = page || (failed && paused);
     if ((was_failed && !failed) || (was_completed && !g_completed) || left) mission_notice::Clear();
-    if ((failed && !left) || g_completed) mission_notice::End(g_completed, TextOf(ctx, g_completed ? kCompleteText : kFailed));
+    if ((failed && !left) || g_completed) {
+        const bool told = failed && g_why;
+        mission_notice::End(g_completed, TextOf(ctx, g_completed ? kCompleteText : kFailed), told ? TextOf(ctx, g_why) : std::string());
+    }
     if (g_completed) G<float>(hud + kEndLeft) = std::max(0.0f, G<float>(hud + kEndLeft) - std::clamp(G<float>(hud + kFrame), 0.0f, kLongestFrame));
     mission_notice::Raise(paused && failed);
     mission_notice::Cover(paused && !failed);

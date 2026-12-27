@@ -30,8 +30,11 @@ const std::unordered_map<uint64_t, Kind> kListed = {
 // the chrome walls of Sub Pen's lit tunnel to bays 12 and 13 (METALTHIN_chromeflat, of its own there): a glare of
 // mirrors under its lamps (his ask)
 constexpr uint32_t kLevel = 0x1F658C;
+constexpr uint32_t kCountdown = 0x07000014;  // its first part
 constexpr uint32_t kSubPen = 0x07000025;
 constexpr uint64_t kSubPenTunnel = 0xce179724a7672b0c;
+// Chain Reaction's old power station: grime all over, so nothing of it mirrors the scene (their ask); water still does
+constexpr uint32_t kChainReaction = 0x0700000C, kChainReactionTwo = 0x0700000D;
 // the water of Phoenix Base's pool, the pit in its middle, and of Sub Pen's pens round the submarines (his ask): the
 // twelve frames of the grey ripples the game turns through, and the pool's bottom. Water on these two maps alone.
 constexpr uint32_t kPhoenixBase = 0x07000026;
@@ -89,6 +92,10 @@ Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette) {
         found.kind = Look(d, static_cast<const uint8_t*>(kernel::HostPtr(d.data)), palette, found.bound);
         found.known = true;
     }
+    if (found.kind == Kind::Polished || found.kind == Kind::Metal || found.kind == Kind::Pane || found.kind == Kind::Ice) {
+        const uint32_t level = kernel::R32(kLevel);
+        if (level == kChainReaction || level == kChainReactionTwo) return Kind::None;
+    }
     if (found.bound == kSubPenMatte && kernel::R32(kLevel) == kSubPen) return Kind::None;
     if (found.bound == kPenWaterBound) {
         uint32_t level = kernel::R32(kLevel);
@@ -139,6 +146,22 @@ float Seen::Share(int which, uint64_t present) {
     if (eased_[which] != present) share_[which] += (float(on) - share_[which]) * kEase;
     eased_[which] = present;
     return share_[which];
+}
+
+// Under the windows of Countdown's first corridors the daylight on the floor is the water's own picture, faintly added.
+bool OnlySheen(uint32_t kind, const Assembled& a) {
+    constexpr uint8_t kFaint = 64;  // the sheen's are up to 52, the least of its water's draws have 255 somewhere
+    if (kind != uint32_t(Kind::Water) || kernel::R32(kLevel) != kCountdown || !a.vertex_count) return false;
+    for (size_t r = 0; r < std::size(a.elements); r++) {
+        const auto& e = a.elements[r];
+        if (!(a.regs >> r & 1) || e.format != kBgra) continue;
+        const auto& vb = a.buffers[e.buffer];
+        if (!vb.src || !vb.stride || uint64_t(a.vertex_count) * vb.stride > vb.bytes) return false;
+        for (uint32_t v = 0; v < a.vertex_count; v++)
+            if (vb.src[size_t(v) * vb.stride + e.offset + 3] >= kFaint) return false;
+        return true;
+    }
+    return false;
 }
 
 bool CountsWater(uint32_t kind) {

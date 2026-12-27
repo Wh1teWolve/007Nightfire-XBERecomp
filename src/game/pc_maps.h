@@ -14,6 +14,7 @@ uint32_t PcMapNumber();  // the one chosen, from 1, 0 for none: all are played a
 
 // whether a grapple point is in sight of a view, as the game asks before it marks one
 bool SeesGrapplePoint(X86Context& ctx, uint32_t point, uint32_t view, uint32_t player);
+float GrappleReach();  // how far the grapple goes, in metres
 bool OnCustomMap();      // the one chosen is the player's own, from custom_maps, or one of RetroWars's
 bool PcMapHere(uint32_t number);     // its file is there
 bool PcMapAllowed(uint32_t number);  // the match may have it: with other copies only what the host allows (pc_content.h)

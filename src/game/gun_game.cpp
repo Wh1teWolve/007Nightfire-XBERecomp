@@ -13,11 +13,13 @@
 #include <random>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "common/guest_call.h"
 #include "common/lan.h"
+#include "common/save_keep.h"
 #include "common/translations.h"
 #include "common/ui_atlas.h"
 #include "core/log.h"
@@ -342,7 +344,10 @@ void Spawn(uint32_t who, bool player, F make) {
     make();
     W32(kWeaponSet, set);
     G<uint16_t>(kRandomWeapons) = first;
-    PackOf(who, player).Fill(weapon);  // a person about to come back has the type of the dead still
+    const Pack pack = PackOf(who, player);  // a person about to come back has the type of the dead still
+    pack.Fill(weapon);
+    if (game::OneInTheChamber() && R32(kMultiplayer))  // the round in it and no more
+        G<uint16_t>(pack.rounds + G<uint8_t>(Record(weapon) + kRecordAmmo) * 2) = 0;
 }
 
 // ---- the menus ----
@@ -560,11 +565,38 @@ X86_FUNC(sub_0001EF90) {
     Spawn(data ? R32(data + kOwner) : 0, false, [&] { __imp__sub_0001EF90(ctx, base); });
 }
 
+// In the missions a dead one's weapon went after two minutes. It stays; only past so many the oldest goes, for the room
+// that the game has for objects. (Matches keep their half minute.)
+static std::unordered_map<uint32_t, uint32_t> g_left_weapons;  // the pickup, and the frame it is from
+static save::Keep g_left_keep{g_left_weapons};
+
+static void LeaveWeapon(uint32_t pickup) {
+    constexpr uint32_t kObjects = 0x1DF34C, kNext = 0x14, kKind = 0xDB, kBorn = 0xC8, kData = 0xBC, kLife = 0x26;  // u16, frames; 0 stays
+    constexpr uint8_t kPickup = 0x2F;
+    constexpr size_t kMostLeft = 60;
+    if (!pickup || R32(kMultiplayer)) return;
+    auto life = [](uint32_t object) -> uint16_t& { return G<uint16_t>(R32(object + kData) + kLife); };
+    std::unordered_map<uint32_t, uint32_t> still;
+    for (uint32_t object = R32(kObjects); object; object = R32(object + kNext)) {
+        const auto left = g_left_weapons.find(object);
+        if (left == g_left_weapons.end() || object == pickup || G<uint8_t>(object + kKind) != kPickup || R32(object + kBorn) != left->second) continue;
+        if (R32(object + kData) && !life(object)) still.insert(*left);
+    }
+    if (still.size() >= kMostLeft) {
+        const auto oldest = std::ranges::min_element(still, {}, [](const auto& left) { return left.second; });
+        life(oldest->first) = 1;
+        still.erase(oldest);
+    }
+    if (R32(pickup + kData)) life(pickup) = 0, still[pickup] = R32(pickup + kBorn);
+    g_left_weapons = std::move(still);
+}
+
 // a weapon is dropped by the dead, cdecl (matrix, weapon, rounds, 0): the pickup, 0 for none
 X86_EXTERN_FUNC(__imp__sub_000A7F10);
 X86_FUNC(sub_000A7F10) {
     if (Arming() || (game::RoundModeOn() && R32(kMultiplayer))) return kernel::Return(ctx, 0, 0);
     __imp__sub_000A7F10(ctx, base);
+    LeaveWeapon(ctx.eax);
 }
 
 // what the results go by, cdecl (slot): in Arena the kills

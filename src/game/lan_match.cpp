@@ -106,6 +106,7 @@ struct Seat {  // a bot's place
     uint64_t moved = 0, since = 0;
     // how its body is turned as it goes: its legs toward where it goes, its upper body up or down (radians)
     float legs_turn = 0, lean = 0;
+    bool backwards = false;  // its walk is played the other way round
 };
 std::array<Seat, kMostBots> g_seats;
 std::array<Seat, kMostBots> g_last_seats;  // the match's before, which its results still show
@@ -505,7 +506,12 @@ void TakeShot(X86Context& ctx, const lan::Event& e) {
     if (sound > kLastSound && (gun < 0 || sound != game::kMissionShot + uint32_t(gun))) sound = kNoSound;
     uint32_t record = WeaponRecord(e.weapon);
     g_replaying = true;
-    uint32_t made = kernel::CallGuest(ctx, kMakeRound, {0xFFFFFFFF, shooter, shooter, record, ways, ways + 12, sound});
+    // A round stops its sound as it ends, and a shot's was cut off as it met the first wall: only one that goes on and on,
+    // a rocket's, stays with it, and the others are played by themselves where the shot was
+    constexpr uint32_t kPlayAt = 0xCB8C0, kSounds = 0x182B94, kSoundSize = 0x18, kLevel = 0x42C80000, kOwnReach = 0xBF800000;
+    const bool goes_on = sound <= kLastSound && G<int8_t>(kSounds + sound * kSoundSize);
+    uint32_t made = kernel::CallGuest(ctx, kMakeRound, {0xFFFFFFFF, shooter, shooter, record, ways, ways + 12, goes_on ? sound : kNoSound});
+    if (!goes_on && sound != kNoSound) kernel::CallGuest(ctx, kPlayAt, {sound, ways, kLevel, kOwnReach, kOwnReach, 0, 0, 0});
     g_replaying = false;
     if (made) MuzzleFlash(ctx, shooter, record, ways);
 }
@@ -981,8 +987,18 @@ void Look(X86Context& ctx, uint32_t object, Seat& seat, const lan::Body& b) {
     float turn = 0;
     if (goes && std::hypot(seat.ahead, seat.aside) > kGoes) {
         turn = std::atan2(seat.aside, seat.ahead);
-        if (std::abs(turn) > kMostTurn + 0.3f) turn -= std::copysign(3.14159265f, turn);  // backwards
+        // Backwards: the legs turned to the other side and their steps played the other way round, for the game's walks
+        // all go forwards. One going nearly sideways does not change between the two each moment
+        constexpr float kSideways = kMostTurn + 0.3f, kEither = 0.15f;
+        seat.backwards = std::abs(turn) > kSideways + (seat.backwards ? -kEither : kEither);
+        if (seat.backwards) turn -= std::copysign(3.14159265f, turn);
         turn = std::clamp(turn, -kMostTurn, kMostTurn);
+    }
+    if (!goes) seat.backwards = false;
+    constexpr uint32_t kSteps = 0x42C, kPlaySpeed = 0x94;  // in its data: the animation of its gait, played backwards below 0
+    if (const uint32_t steps = goes ? R32(R32(object + kData) + kSteps) : 0) {
+        float& speed = G<float>(steps + kPlaySpeed);
+        speed = std::copysign(speed, seat.backwards ? -1.0f : 1.0f);
     }
     const float share = 1 - std::exp(-G<float>(kStepTime) / kSettle);
     seat.legs_turn += (turn - seat.legs_turn) * share;

@@ -1,6 +1,7 @@
 #include "game/unlock_notice.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "common/achievements.h"
@@ -23,14 +24,14 @@ constexpr uint32_t kMenusLevel = 0x07000048;
 constexpr float kFullVolume = 100;
 
 constexpr float kSlide = 0.35f;  // seconds it takes to come and to go
-constexpr float kTop = 14, kMargin = 14;
-constexpr float kPicture = 52;
-constexpr float kPictureX = 7, kPictureY = 6;  // in the panel
-constexpr float kTextX = 66;
-constexpr float kTextWidth = game::kNoticeWide - kTextX - 12;
-constexpr uint32_t kHeading = 0x24100600;  // 0xRRGGBB00
-constexpr uint32_t kTitle = 0xF0E0C000;
-constexpr uint32_t kDetail = 0xC8A88000;
+// Driving.xbe's notice (src/driving/vehicle_hud.cpp), whose units are 1080 high
+constexpr float kTop = 14, kMargin = 13.3f, kSide = 10.7f;
+constexpr int kTall = 55;
+constexpr float kPicture = 41, kPictureX = 9.8f;  // in the panel
+constexpr float kTextX = kPictureX + kPicture + 7;
+constexpr float kSmall = 9.5f, kLarge = 14;  // its letters
+constexpr float kWidest = 300;               // of the title
+constexpr uint32_t kCream = 0xF7D8AC00;      // 0xRRGGBB00, the HUD's
 
 game::Unlock g_unlock;
 
@@ -51,13 +52,15 @@ void game::DrawUnlockNotice(X86Context& ctx) {
         kernel::CallGuest(ctx, kPlaySound, {sound, Bits(kFullVolume), 0, 0});
     }
     float shown = Smooth(std::min(u.age, u.lasts - u.age) / kSlide);
-    uint32_t alpha = uint32_t(shown * 255.0f);
-    float x = frame::Width() - (kNoticeWide + kMargin) * shown, y = kTop;
-    frame::Picture(ctx, NoticePanel(), x, y, kNoticeWide, kNoticeTall, shown);
-    frame::Picture(ctx, AchievementImage(u.image), x + kPictureX, y + kPictureY, kPicture, kPicture, shown);
+    const uint32_t bright = kCream | uint32_t(shown * 255.0f), quiet = kCream | uint32_t(shown * 204.0f);
+    const std::string heading = GameText("ACHIEVEMENT UNLOCKED");
+    const float text = std::max(frame::TextWidth(ctx, heading, kSmall), std::min(frame::TextWidth(ctx, u.title, kLarge), kWidest));
+    const int wide = int(std::ceil(kTextX + text + kSide));
+    float x = frame::Width() - (float(wide) + kMargin) * shown, y = kTop;
+    frame::Picture(ctx, NoticePanel(wide, kTall), x, y, float(wide), kTall, shown);
+    frame::Picture(ctx, AchievementImage(u.image), x + kPictureX, y + (kTall - kPicture) / 2, kPicture, kPicture, shown);
     std::string points = std::to_string(u.points) + " " + GameText("points");
-    frame::Text(ctx, GameText("ACHIEVEMENT UNLOCKED"), x + kTextX, y + 14.5f, 10, kHeading | alpha, frame::kNoShadow,
-                kTextWidth);
-    frame::Text(ctx, u.title, x + kTextX, y + 35, 13, kTitle | alpha, frame::kNoShadow, kTextWidth);
-    frame::Text(ctx, points, x + kTextX, y + 52, 10, kDetail | alpha, frame::kNoShadow, kTextWidth);
+    frame::Text(ctx, heading, x + kTextX, y + 13.5f, kSmall, quiet);
+    frame::Text(ctx, u.title, x + kTextX, y + 31.5f, kLarge, bright, frame::kNoShadow, kWidest);
+    frame::Text(ctx, points, x + kTextX, y + 47.5f, kSmall, quiet);
 }

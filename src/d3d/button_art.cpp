@@ -70,6 +70,14 @@ const Atlas kAtlases[] = {
       {{221, 159, 239, 177}, Art::DPad, 12},                // changepageButXBOX
       {{162, 159, 181, 176}, Art::DPad, 12}},               // changepageButPS2
      {228, 103, 230, 105}},
+    // Driving.xbe's, its hints over the HUD, each taller than wide: hudNTSC.gal's pictures of UF2_HUD2.fsh
+    {0x0B, 256, 256, 0x2577328A04D8168Full,
+     {{{128, 47, 170, 101}, Art::A},     // XBOXA
+      {{171, 47, 213, 101}, Art::X},     // XBOXX
+      {{172, 156, 205, 207}, Art::Rt},   // XBOXRT, and as French and Swedish name it
+      {{178, 102, 211, 153}, Art::Rt},
+      {{215, 102, 248, 153}, Art::Rt}},
+     {}},
 };
 
 // the box's middle and the side of the square inside it

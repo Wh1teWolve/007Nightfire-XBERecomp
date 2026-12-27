@@ -20,6 +20,7 @@ void End(X86Context& ctx);
 constexpr uint32_t kNoShadow = 0;
 void Text(X86Context& ctx, const std::string& text, float x, float y, float size, uint32_t colour,
           uint32_t shadow = kNoShadow, float widest = 0);
+float TextWidth(X86Context& ctx, const std::string& text, float size);  // as Text shows it
 void Picture(X86Context& ctx, const KeyPicture* picture, float x, float y, float w, float h, float alpha);
 
 }  // namespace game::frame

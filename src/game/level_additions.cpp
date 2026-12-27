@@ -13,6 +13,7 @@
 
 #include "common/save_keep.h"
 #include "core/log.h"
+#include "game/jetties.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -344,6 +345,7 @@ X86_FUNC(sub_000A6A80) {
     static bool inside = false;
     const uint32_t chunk = R32(kChunk);
     bool after = false;
+    if (!inside && R32(kChunkMode) != 1 && chunk) game::LengthenJetties(chunk);
     if (!inside && R32(kChunkMode) != 1 && chunk && !R32(kMultiplayer) && Ours(R32(kLevel))) {
         const uint32_t type = R32(chunk) >> 24;
         if (type == 0x0D && R32(chunk + 4) == kMeshMagic && Named(chunk + 4 + kMeshName, kRoom)) {

@@ -95,7 +95,7 @@ Params BaseParams(uint32_t camera) {
 
 void ApplyOcclusion(uint32_t camera) {
     Params p = BaseParams(camera);
-    p[9] = game::Opt().ambient_occlusion == 1 ? gpu::kAoSsao : gpu::kAoGtao;
+    p[9] = game::AmbientOcclusion() == 1 ? gpu::kAoSsao : gpu::kAoGtao;
     d3d::Occlusion(p.data(), gpu::kOcclusionRects);
 }
 
@@ -388,6 +388,11 @@ X86_FUNC(sub_000B5D50) {
     __imp__sub_000B5D50(ctx, base);
 }
 
+// Alpine Escape and Enemies Vanquished, snow1a_mis3 and snow2a_mis4
+bool SnowMission() {
+    return !std::strncmp(&G<char>(kMissionName), "snow", 4);
+}
+
 // at 0x8D04A, after the cars and people and before the world's alpha list; the view in esi
 void DrivingAmbientOcclusion(X86Context& ctx, uint8_t*) {
     ShowHeadlights();
@@ -399,6 +404,7 @@ void DrivingAmbientOcclusion(X86Context& ctx, uint8_t*) {
         if (game::Opt().heat_haze) ApplyHeat(camera);
     }
     if (!Perspective(camera)) return;
-    if (game::Opt().ambient_occlusion) ApplyOcclusion(camera);
+    game::g_snow_level = SnowMission();
+    if (game::AmbientOcclusion()) ApplyOcclusion(camera);
     if (game::Opt().contact_shadows) ApplyContactShadows(camera);
 }

@@ -1,4 +1,6 @@
 // texture, kind (tools/surfaces/make_list.py)
+    {0xed964d22094d45f2, Kind::SunsetLeft},
+    {0x703adc3bf42d269a, Kind::SunsetRight},
     {0x208fcfac771226ee, Kind::Flake},
     {0x6c72beb54bd6777a, Kind::Glass},
     {0x0583f1b02cb07e3f, Kind::Gold},
@@ -716,7 +718,7 @@
     {0xef387307c041de02, Kind::Steel},
     {0xfa2169b1d3462826, Kind::Steel},
     {0xfdf46242ba97bf4c, Kind::Steel},
-    {0xffa1c88e0e538d89, Kind::Steel},
+    {0xffa1c88e0e538d89, Kind::LensMinigun},
     {0xe722d64d454ad09d, Kind::SteelBomb},
     {0x16c82267eb0edea1, Kind::SteelEagle},
     {0xd42cd46bd935af80, Kind::SteelEagle},

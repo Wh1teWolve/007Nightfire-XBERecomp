@@ -65,6 +65,8 @@ uint32_t g_asked_at = 0;
 uint32_t g_taken = 0;
 uint32_t g_loaded = 0;
 
+bool InDeepDescent() { return !std::strcmp(static_cast<const char*>(kernel::HostPtr(kMission)), kDeepDescent); }
+
 uint32_t PlayerBody(uint32_t list) {
     uint32_t vehicles = R32(kVehicles), car = vehicles ? R32(vehicles) : 0, bodies = R32(kBodies + list);
     return car && bodies ? bodies + uint32_t(int32_t(G<int16_t>(car + kVehicleBody))) * kBodySize : 0;
@@ -111,7 +113,7 @@ void Forget() {
 void driving::CheckpointFrame(float health) {
     uint32_t player = R32(kPlayer);
     uint32_t state = player ? R32(player + kScriptState) : 0;
-    bool here = state && !std::strcmp(static_cast<const char*>(kernel::HostPtr(kMission)), kDeepDescent);
+    bool here = state && InDeepDescent();
     if (!here || state == kFirstState) return Forget();  // a restart or another mission
     if (g_loaded != game::CheckpointsLoaded()) {
         g_loaded = game::CheckpointsLoaded();
@@ -151,4 +153,35 @@ X86_EXTERN_FUNC(__imp__sub_0003EB30);
 X86_FUNC(sub_0003EB30) {
     if (R32(R32(ctx.esp + 4) + 4) == kAttackSubGone) g_progress.sub_gone = true;
     __imp__sub_0003EB30(ctx, base);
+}
+
+// The script's set of one of its timers, cdecl (its parameters: the timer second, then its seconds). The first of them
+// counts from the first charge placed, in the missile silo and in the hangar, to getting out: 91, 61 or 51 seconds and
+// 150, 120 or 90 by the difficulty, which players found too short. They have twice as long.
+X86_EXTERN_FUNC(__imp__sub_00044910);
+X86_FUNC(sub_00044910) {
+    constexpr uint32_t kChargeTimer = 1;
+    constexpr float kLonger = 2;
+    const uint32_t set = R32(ctx.esp + 4);
+    if (!InDeepDescent() || R32(set + 4) != kChargeTimer) return __imp__sub_00044910(ctx, base);
+    float& seconds = G<float>(set + 8);
+    const float given = seconds;
+    seconds = given * kLonger;
+    LOGR("deep descent: %.0f seconds to place the charges and leave", seconds);
+    __imp__sub_00044910(ctx, base);
+    seconds = given;
+}
+
+// The hit on a car, thiscall with six arguments: how much third, of what fifth. The hangar's attack submarine takes 2000 of
+// the car's 2640 with each torpedo, so that two of them ended the mission through full armour; it takes 30% of that.
+X86_EXTERN_FUNC(__imp__sub_0006B6F0);
+X86_FUNC(sub_0006B6F0) {
+    constexpr uint32_t kHangar = 30, kMissile = 3;
+    constexpr float kTorpedo = 1000, kPart = 0.3f;  // the least one takes, and what is left of it
+    const uint32_t player = R32(kPlayer), cars = R32(kVehicles);
+    const bool own = player && cars && ctx.ecx == R32(cars);
+    float& amount = G<float>(ctx.esp + 0xC);
+    if (own && InDeepDescent() && R32(player + kScriptState) == kHangar && R32(ctx.esp + 0x14) == kMissile && amount >= kTorpedo)
+        amount *= kPart;
+    __imp__sub_0006B6F0(ctx, base);
 }

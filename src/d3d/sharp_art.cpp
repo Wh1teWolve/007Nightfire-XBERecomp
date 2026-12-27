@@ -404,7 +404,7 @@ bool WheelSheet(const Job& job) {
 }
 
 // The missions' cards of what can be done there (the grapple, hand over hand, back to a wall, crouch, stand), the marks
-// of the sight for the same, and the grip's hand and gauge: they stay the game's own too, never enlarged (his word).
+// of the sight for the same, and the grip's gauge: they stay the game's own too, never enlarged (his word).
 bool ActionPicture(const Job& job) {
     constexpr uint64_t kPictures[] = {
         0x081CBA4AE4F3715F, 0xA65ACEA129ACC6DE, 0x46D67501FED9DCA0, 0x681AB004C3F4FD49, 0x650E2946401E5D84,
@@ -483,6 +483,96 @@ void DrawMeterRing(uint32_t scale, Picture& out) {
             float covered = std::clamp((r - kInner) * texel + 0.5f, 0.0f, 1.0f) *
                             std::clamp((kOuter - r) * texel + 0.5f, 0.0f, 1.0f);
             out.px[size_t(kY * scale + y) * out.w + kX * scale + x] = uint32_t(covered * 255 + 0.5f) << 24 | kWhite;
+        }
+    }
+}
+
+// The driving missions' second sheet, with a corner of the submarine's sight in 16 texels by 32, drawn four times about the crosshair:
+// part of a large circle and a bar from its lower end, their ends cut square. Enlarged, its steps show.
+bool HintSheet(const Job& job) {
+    constexpr uint32_t kP8 = 0x0B, kSide = 256;
+    constexpr uint64_t kBytes = 0x2577328A04D8168Full;
+    return job.d.format == kP8 && job.d.width == kSide && job.d.height == kSide && Fnv1a(job.bytes) == kBytes;
+}
+
+void DrawSightCorner(const Picture& texels, uint32_t scale, Picture& out) {
+    constexpr uint32_t kX = 95, kY = 104, kWide = 18, kTall = 34;  // what is drawn again, a texel round the cell with it
+    constexpr float kLeft = 96, kTop = 105, kRight = 112, kLow = 137, kBar = 135;
+    constexpr float kMiddleX = 160.03f, kMiddleY = 142.36f, kRadius = 63.39f, kHalf = 1;  // the line's middle, and half of its width
+    const uint32_t solid = texels.px[size_t(kLow - 1) * texels.w + size_t(kLeft) + 1];
+    const float texel = float(scale);
+    // how much of the pixel at p is past the edge
+    auto past = [&](float p, float edge) { return std::clamp((p - edge) * texel + 0.5f, 0.0f, 1.0f); };
+    for (uint32_t y = 0; y < kTall * scale; y++) {
+        for (uint32_t x = 0; x < kWide * scale; x++) {
+            const float px = float(kX) + (float(x) + 0.5f) / texel, py = float(kY) + (float(y) + 0.5f) / texel;
+            const float off = std::fabs(std::hypot(px - kMiddleX, py - kMiddleY) - kRadius);
+            const float arc = 1 - past(off, kHalf), bar = past(py, kBar) * (1 - past(px, kRight));
+            const float covered = std::max(arc, bar) * past(px, kLeft) * past(py, kTop) * (1 - past(py, kLow));
+            out.px[size_t(kY * scale + y) * out.w + kX * scale + x] =
+                uint32_t(covered * float(solid >> 24) + 0.5f) << 24 | (solid & 0xFFFFFF);
+        }
+    }
+}
+
+// The armour over the health meter, on the same sheet: a round medal of copper in seven blades, each a cell of its own,
+// which go one after the other as it is lost. Their few texels were each coloured apart, so that the light on the medal
+// broke at every blade. It is drawn here as one, a flat rim round a ridge about the coin with the 007, and each blade
+// is given its part of it.
+void DrawArmour(uint32_t scale, Picture& out) {
+    struct Blade {
+        int cell_x, cell_y, wide, tall;
+        int x, y;  // on the medal's picture
+    };
+    constexpr Blade kBlades[] = {{214, 0, 32, 64, 36, 9},   {64, 137, 64, 64, 8, 15},  {0, 201, 64, 32, 14, 51},
+                                 {64, 41, 64, 64, 34, 40},  {206, 154, 32, 64, 64, 34}, {0, 137, 64, 64, 45, 22},
+                                 {0, 105, 64, 32, 36, 17}};
+    constexpr float kMiddleX = 58.9f, kMiddleY = 53.7f, kRadius = 35, kHole = 15;
+    constexpr float kRim = 28.5f, kCrest = 18.2f, kSlope = 23.5f;  // the ridge's top is between the last two
+    constexpr float kLight = 1.95f;                                // where it comes from, radians
+    constexpr float kRamp[][4] = {{0, 26, 13, 7},          {0.28f, 86, 42, 17},     {0.5f, 150, 92, 44},
+                                  {0.72f, 214, 164, 106}, {0.88f, 250, 226, 184}, {1, 255, 248, 228}};
+    auto step = [](float from, float to, float v) {
+        const float t = std::clamp((v - from) / (to - from), 0.0f, 1.0f);
+        return t * t * (3 - 2 * t);
+    };
+    auto line = [](float at, float v) { return std::exp(-(v - at) * (v - at) * 4); };
+    // the seams between the blades of a gun barrel's iris: straight from the hole's edge out, seven round it
+    constexpr int kSeams = 7;
+    constexpr float kFirst = 1.63f, kPi = 3.14159265f;  // where the first leaves the hole, radians
+    auto seams = [](float x, float y) {
+        float sum = 0;
+        for (int i = 0; i < kSeams; i++) {
+            const float a = kFirst - 2 * kPi * float(i) / kSeams, c = std::cos(a), s = std::sin(a);
+            if (x * s + y * c < 0) continue;  // on the other side of the hole
+            const float off = x * c - y * s - kHole;
+            sum += 0.06f * std::exp(-(off - 0.9f) * (off - 0.9f) * 2) - 0.3f * std::exp(-off * off * 9);
+        }
+        return sum;
+    };
+    const float texel = float(scale);
+    for (const Blade& b : kBlades) {
+        for (int v = 0; v < b.tall * int(scale); v++) {
+            for (int u = 0; u < b.wide * int(scale); u++) {
+                uint32_t& pixel = out.px[size_t(b.cell_y * int(scale) + v) * out.w + size_t(b.cell_x * int(scale) + u)];
+                // the blades reach half a texel over one another, so that nothing shows between them
+                const float blade = std::min(float(pixel >> 24) / 127.0f, 1.0f);
+                if (blade <= 0) continue;
+                const float x = float(b.x) + (float(u) + 0.5f) / texel - kMiddleX, y = float(b.y) + (float(v) + 0.5f) / texel - kMiddleY;
+                const float r = std::hypot(x, y);
+                const float lit = std::cos(std::atan2(-y, x) - kLight), facing = std::copysign(std::pow(std::fabs(lit), 0.8f), lit);
+                const float rim = step(kRim - 0.3f, kRim + 0.3f, r), outer = step(kCrest, kSlope, r);
+                const float slope = outer * 0.52f - (1 - outer) * 0.42f;
+                float shade = std::lerp(0.5f + slope * facing, 0.6f + 0.36f * facing, rim);
+                shade += line(kRadius - 0.6f, r) * (0.05f + 0.05f * lit) - line(kRim, r) * 0.1f + seams(x, y);
+                shade = std::clamp(shade, 0.0f, 1.0f);
+                size_t at = 1;
+                while (at + 1 < std::size(kRamp) && kRamp[at][0] < shade) at++;
+                const float *low = kRamp[at - 1], *high = kRamp[at], t = (shade - low[0]) / (high[0] - low[0]);
+                const float inside = std::clamp((kRadius - r) * texel + 0.5f, 0.0f, 1.0f) * std::clamp((r - kHole) * texel + 0.5f, 0.0f, 1.0f);
+                auto channel = [&](int c) { return uint32_t(std::lerp(low[c], high[c], t) + 0.5f); };
+                pixel = uint32_t(blade * inside * 255 + 0.5f) << 24 | channel(1) << 16 | channel(2) << 8 | channel(3);
+            }
         }
     }
 }
@@ -659,6 +749,10 @@ Image Make(const Job& job) {
         if (DrivingSheet(job)) {
             for (const Part& blade : kMeterBlades) Keep(texels, blade, scale, p);
             DrawMeterRing(scale, p);
+        }
+        if (HintSheet(job)) {
+            DrawSightCorner(texels, scale, p);
+            DrawArmour(scale, p);
         }
     } else {
         p = Repeat(texels, scale);

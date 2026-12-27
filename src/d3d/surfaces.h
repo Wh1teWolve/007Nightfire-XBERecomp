@@ -68,6 +68,9 @@ enum class Kind : uint8_t {
     LensLauncher,  // and the two rocket launchers' (Add), a picture each
     SteelOwn,  // the MP9 and the SPAS-12 of our own (Add), a picture each, their plastic told by its place (gold_hlsl.h)
     LensXm,   // and the AIMS-20's red eyepiece
+    LensMinigun,  // the PC version's minigun, steel with a red dot as its P90's
+    SunsetLeft,  // Phoenix Fire's sky either side of its sun (sky.h)
+    SunsetRight,
 };
 
 // a texture's, kept beside it and emptied with its new bytes
@@ -101,6 +104,8 @@ private:
     float share_[2] = {};
 };
 
+// a light with the water's picture, not water: every vertex of the draw all but clear
+bool OnlySheen(uint32_t kind, const Assembled& a);
 // whether a draw of this kind is counted for WaterSight
 bool CountsWater(uint32_t kind);
 

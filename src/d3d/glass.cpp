@@ -84,8 +84,31 @@ constexpr const char* kRwRedSight = R"({ float from = length(frac(i.tc0.xy / i.t
 cur.rgb = max(cur.rgb, float3(0.9, 0.035, 0.09) * 0.7 * saturate(t0.r * 3) * (1 - smoothstep(3.5, 5.5, from))); }
 )";
 
+// the minigun's sight has a screw's cross for a lens: in the middle of its rings a dark tube with a rim, lit from the
+// upper left as the picture is, and deep in it the PC's P90's red dot, small, with its darker rim and its gleam
+constexpr const char* kMinigunSight = R"({ float2 o = frac(i.tc0.xy / i.tc0.w) * 256 - float2(129.5, 24);
+float r = length(o), side = dot(o, float2(-0.55, -0.83)) / max(r, 0.01);
+float lit = dot(cur.rgb, 1) / max(dot(t0.rgb, 1), 0.06);
+float rim = exp(-pow((r - 7.6) / 0.6, 2)) - exp(-pow((r - 6.3) / 0.6, 2));
+float3 metal = 0.1 * max(1 + side * rim * 1.3, 0.15) * float3(0.94, 0.97, 1);
+float3 eye = lerp(metal, float3(0.007, 0.008, 0.011) + 0.02 * saturate(side) * smoothstep(2.5, 5, r), 1 - smoothstep(5, 5.8, r));
+cur.rgb = lerp(cur.rgb, eye * lit, 1 - smoothstep(7.8, 8.6, r));
+float gleam = smoothstep(0.8, 0.95, dot(o, float2(-0.6, 0.8)) / max(r, 0.01)) * exp(-pow((r - 3.1) / 0.35, 2));
+float3 red = lerp(float3(0.42, 0.012, 0.03), float3(0.9, 0.032, 0.094), 1 - smoothstep(1.4, 1.9, r)) * 0.85;
+cur.rgb = max(cur.rgb, max(red * (1 - smoothstep(2.2, 2.8, r)), gleam * 0.3)); }
+)";
+
 // a light of our own models: its picture as it is, however dark the place, a little brighter where lit
 constexpr const char* kGlow = "cur.rgb = max(cur.rgb * 1.3, t0.rgb);\n";
+
+const char* RedDot(uint32_t kind) {
+    switch (surfaces::Kind(kind)) {
+        case surfaces::Kind::LensP90: return kRedSight;
+        case surfaces::Kind::LensRwP90: return kRwRedSight;
+        case surfaces::Kind::LensMinigun: return kMinigunSight;
+        default: return nullptr;
+    }
+}
 
 const LensPlace* PlaceOf(uint32_t kind) {
     auto it = std::ranges::find(kLenses, surfaces::Kind(kind), &LensPlace::kind);
@@ -119,7 +142,7 @@ std::string PixelHlsl(std::string s) {
 
 uint32_t Lens(const State& s, const Assembled& a, uint32_t surface) {
     if (surface == uint32_t(surfaces::Kind::Glow)) return gold::Fits(s, a) ? surface : 0;  // with any settings
-    return game::Opt().scope_glass && (PlaceOf(surface) || surface == uint32_t(surfaces::Kind::LensP90) || surface == uint32_t(surfaces::Kind::LensRwP90)) && gold::Fits(s, a) ? surface : 0;
+    return game::Opt().scope_glass && (PlaceOf(surface) || RedDot(surface)) && gold::Fits(s, a) ? surface : 0;
 }
 
 std::string LensPixelHlsl(std::string s, uint32_t kind) {
@@ -128,9 +151,8 @@ std::string LensPixelHlsl(std::string s, uint32_t kind) {
         if (size_t at = s.find("float4 outc = "); at != std::string::npos) s.insert(at, kGlow);
         return s;
     }
-    if (kind == uint32_t(surfaces::Kind::LensP90) || kind == uint32_t(surfaces::Kind::LensRwP90)) {
-        if (size_t at = s.find("float4 outc = "); at != std::string::npos)
-            s.insert(at, kind == uint32_t(surfaces::Kind::LensP90) ? kRedSight : kRwRedSight);
+    if (const char* dot = RedDot(kind)) {
+        if (size_t at = s.find("float4 outc = "); at != std::string::npos) s.insert(at, dot);
         return s;
     }
     const LensPlace* place = PlaceOf(kind);

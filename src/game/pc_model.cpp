@@ -95,7 +95,15 @@ bool Build(X86Context& ctx, Model& m, uint32_t copies, std::span<const uint16_t>
     W32(r + 0x54, r + l.table_at);
     W32(r + 0x58, 0);
     W32(r + 0x5C, 0);
-    for (uint32_t g = 0; g < l.groups; g++) G<uint16_t>(r + l.table_at + g * kGroupSize) = slots[g];
+    for (uint32_t g = 0; g < l.groups; g++) {
+        const uint32_t group = r + l.table_at + g * kGroupSize;
+        G<uint16_t>(group) = slots[g];
+        // a group that goes by a second picture (0xDD4C0) does without where that is not there: the game reads it unasked
+        constexpr uint32_t kSecond = 2, kGroupFlags = 10;
+        constexpr uint8_t kHasSecond = 0x04;
+        const uint16_t second = G<uint16_t>(group + kSecond);
+        if (second >= kTableSize || !R32(kTextures + second * 4)) G<uint8_t>(group + kGroupFlags) &= uint8_t(~kHasSecond);
+    }
     return true;
 }
 

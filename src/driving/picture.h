@@ -17,6 +17,9 @@ using AlphaAt = std::function<float(float, float)>;
 // white, with the shape in its alpha; w and h are rounded up. It has no levels, so it is for drawing under two texels to a pixel
 Picture MakePicture(float w, float h, const AlphaAt& alpha);
 
+// one of colours, 0xAARRGGBB, as they are; its sides powers of two, else none
+Picture MakeColourPicture(uint32_t w, uint32_t h, const uint32_t* argb);
+
 // the picture's reference becomes like the game's to the sheet, but for the texture
 void ReferLike(const Picture& picture, uint32_t sheet);
 

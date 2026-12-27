@@ -22,6 +22,7 @@ constexpr size_t kMostText = 200;
 // 0x9C280's steps: 1 plays, then the mission is over; the page to try again is up from 5 unless it was completed
 constexpr uint32_t kEndStep = 0x17E540, kEndResult = 0x17E544;
 constexpr uint32_t kPlays = 1, kPageUp = 5, kCompleted = 6;
+constexpr uint32_t kFailReason = 0x17E548, kNoReason = 0xFFFFFFFF;  // a text's id, as the game's own box had it
 constexpr uint32_t kCompleteText = 0x2000006, kFailText = 0x2000007;
 constexpr uint32_t kHeaderText = 0x2000051, kObjectiveDoneText = 0x2000053;
 constexpr uint32_t kTextOf = 0x6D460;  // cdecl (id, 0)
@@ -36,7 +37,7 @@ constexpr uint32_t kMostWidgets = 8;
 
 uint32_t g_ended_level = 0;
 bool g_complete = false;
-std::string g_words;
+std::string g_words, g_why;
 uint32_t g_shown = 0, g_panel = 0;  // the message the box is up for, and its panel: there are others, for other kinds
 struct Panel {
     uint32_t colours[kMostWidgets] = {}, shadows[kMostWidgets] = {};
@@ -104,6 +105,11 @@ bool game::TakeMissionEnd(X86Context& ctx, uint32_t kind, uint32_t text) {
     g_words = Text(text);
     if (g_words == "Mission Fail") g_words += "ed";
     g_complete = complete;
+    g_why.clear();
+    if (const uint32_t why = R32(kFailReason); !complete && why && why != kNoReason) {
+        g_why = TextOf(ctx, why);  // some begin with "Mission Failed - ", which is above them already
+        if (size_t dash = g_why.find(" - "); dash != std::string::npos) g_why.erase(0, dash + 3);
+    }
     g_ended_level = R32(kLevel);
     return true;
 }
@@ -119,7 +125,7 @@ void game::MissionNoticeFrame(bool menu, bool photo) {
         g_ended_level = 0;
         mission_notice::Clear();
     }
-    if (g_ended_level) mission_notice::End(g_complete, g_words);
+    if (g_ended_level) mission_notice::End(g_complete, g_words, g_why);
     mission_notice::Raise(page);
     // the game's own go with its HUD in a cutscene, and have their time after it
     const bool cutscene = R32(kCutscene) != 0 && !g_ended_level;

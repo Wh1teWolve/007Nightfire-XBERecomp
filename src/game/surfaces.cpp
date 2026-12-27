@@ -53,6 +53,7 @@ constexpr uint32_t kMatch = 0x260018;
 constexpr uint32_t kAtlantis = 0x07000023;  // its floors and walls mirror nothing (his ask): water stays water
 constexpr uint32_t kPhoenixBase = 0x07000026;  // its pool (d3d/surfaces.cpp)
 constexpr uint32_t kSubPen = 0x07000025;       // its pens
+constexpr uint32_t kDoubleCross = 0x07000001, kDoubleCrossLast = 0x07000004;  // its pond
 constexpr uint32_t kMissileSilo = 0x07000028;  // its flooded bottom floor
 constexpr uint32_t kFortKnox = 0x07000027;  // marble and steel all over: at full strength a hall of mirrors (his ask)
 constexpr uint32_t kNextThing = 0x14;
@@ -286,7 +287,7 @@ void game::ApplySurfaces(X86Context& ctx, bool late) {
     // floor: 1.25, about as bright as the game's own
     float level = PcMapPods() ? PcMapWaterLevel() : kNoPcWater;
     uint32_t here = R32(kLevel);
-    on[1] = !o.water ? 0.0f : PcMapPods() ? level > kNoPcWater ? 1000 + level : 2.0f : here == kPhoenixBase || here == kSubPen ? 3.0f : here == kMissileSilo ? 1.25f : 1.0f;
+    on[1] = !o.water ? 0.0f : PcMapPods() ? level > kNoPcWater ? 1000 + level : 2.0f : here == kPhoenixBase || here == kSubPen ? 3.0f : here == kMissileSilo ? 1.25f : here >= kDoubleCross && here <= kDoubleCrossLast ? 1.05f : 1.0f;
     bool mirrors = o.reflections && here != kAtlantis;
     on[2] = !mirrors ? 0.0f : here == kFortKnox ? 0.5f : 1.0f;  // and how strongly
     on[3] = o.bumps;

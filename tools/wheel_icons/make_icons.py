@@ -27,6 +27,7 @@ GUNS = {"Pistol", "PistolSilenced", "P99", "P99Silenced", "Glock", "Magnum", "Go
         "Famas"}
 # fitted by a larger area: long and thin with their silencers, they would be small by the guns' own
 ROOMIER = {"SmgSilenced": 1.8, "Mp9Silenced": 1.8}
+MODEL_FIRST = {"Mine"}  # drawn in png/ as well, but the game's model wins where there is one
 SS = 4  # samples a pixel, each way
 CURVE_STEPS = 12
 
@@ -339,7 +340,8 @@ def masks(game=None):
         gun = label in GUNS
         size = DRAWN if gun else SIZE
         png = os.path.join(HERE, "png", label + ".png")
-        if os.path.exists(png):  # a drawn one wins: its alpha, or its brightness where it has none
+        modelled = game and label in MODEL_FIRST and os.path.exists(os.path.join(game, label + ".png"))
+        if os.path.exists(png) and not modelled:  # a drawn one wins: its alpha, or its brightness where it has none
             out.append((label, "png/" + label + ".png", fitted(read_png(png, size), gun, ROOMIER.get(label, 1.0))))
             continue
         png = os.path.join(game or HERE, label + ".png")

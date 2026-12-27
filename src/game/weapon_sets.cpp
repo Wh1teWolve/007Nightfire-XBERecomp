@@ -984,13 +984,18 @@ void game::TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Contex
         if (PcGunsOffered()) kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, SetName(kPc), kPc});
         for (uint32_t set = kRetro; set <= kLastSet; set++)
             if (RetroSetOffered(set)) kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, SetName(set), set});
-        kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, SetName(kRandomizeSet), kRandomizeSet});
         kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, SetName(kCustom), kCustom});
+        kernel::CallGuest(ctx, kTellWidget, {page, kSetWidget, kAddRow, SetName(kRandomizeSet), kRandomizeSet});
+        // and the game's own Random, beside it
         ctx = before;
     }
     if (message == kSelect && R32(ctx.esp + 16) == kRandomSet) W32(ctx.esp + 16, g_set);
     tell(ctx, base);
-    if (message != kSelected || !g_listed) return;
+    if (message != kSelected) return;
+    if (!g_listed) {  // the page's closing keeps the answer (0x8A78F): after an online match the set was Default again
+        ctx.eax = R32(kWeaponSet);
+        return;
+    }
     bool own = ctx.eax <= kRandomizeSet && (ctx.eax > kRandomSet || IsEdited(ctx.eax));
     g_set = own ? ctx.eax : kRandom;
     if (own || ctx.eax > kRandomSet) ctx.eax = kRandomSet;

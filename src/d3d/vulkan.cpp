@@ -2386,6 +2386,7 @@ bool VulkanBackend::BindStageTexturesAndTargets(const State& s, DrawTextures& st
     draw_rt_ = bound_rt_;
     draw_ds_ = bound_ds_;
     for (int i = 0; i < int(kStages); i++) stages.view[i] = BindTexture(s, i, stages);
+    if (surfaces::OnlySheen(stages.surface, asm_)) stages.surface = 0;
     if (stages.surface == uint32_t(surfaces::Kind::Water)) KeepBeneath();
     // a texture's target may have been made again under the bound ones
     if (bound_rt_ != draw_rt_ || bound_ds_ != draw_ds_) return BindTargets(s);

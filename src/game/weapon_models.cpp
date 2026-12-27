@@ -236,7 +236,33 @@ M Over(float x) { return {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {-x, 0, 0}}; }  // 
 constexpr int kAimsLights = 6;        // lights in the AIMS-20's sight, a grenade each
 constexpr bones::V kAimsLightOver{0, 0.00385f, 0.02652f};  // from the last one to the next, in the gun's mesh
 
-game::WeaponDraw g_out[1 + kLights];
+game::WeaponDraw g_out[3 + kLights];
+
+// The charge of the scenes in the lift shaft is a mesh of its own, turned and made smaller, and so are its figures, of
+// which it has four. This is from the one placed to it.
+constexpr float kDemoSize = 0.83333f;
+constexpr M kToDemo{{{-kDemoSize, 0, 0}, {0, 0, -kDemoSize}, {0, -kDemoSize, 0}}, {}};
+constexpr uint32_t kFirstDemoFigure = 0x2000754;
+constexpr int kDemoFigures = 4;
+
+// the figure of either place on a charge, and with the tens the bar of lights for both
+size_t DrawFigure(X86Context& ctx, uint32_t record, const M& face, int which, int figure, int seconds, size_t count) {
+    if (uint32_t mesh = g_charge.Made(ctx, kFigures + size_t(figure), record))
+        g_out[count++] = {mesh, bones::Then(Over(which ? kOnesOver : 0), face)};
+    if (which || seconds < 0) return count;
+    const int lit = std::min((seconds + kSecondsALight - 1) / kSecondsALight, kLights);
+    const uint32_t light = g_charge.Made(ctx, kLight, record);
+    for (int i = 0; light && i < lit; i++) g_out[count++] = {light, bones::Then(Over(kLightOver * float(i)), face)};
+    return count;
+}
+
+// The charges the guards throw down the shaft show nothing in their scenes, and count from 15 once they fall. The last
+// one, stuck to its wall, gets its figures from its scene, from 3.
+bool ThrownInShaft() {
+    constexpr uint32_t kSwitches = 0x1DF138, kLastScene = 0x84;
+    return !bones::G<uint8_t>(kSwitches + kLastScene);
+}
+constexpr int kThrownSeconds = 15;
 
 }  // namespace
 
@@ -244,24 +270,18 @@ bool game::WeaponModel(X86Context& ctx, uint32_t mesh, uint32_t matrix, std::spa
     const uint32_t record = MeshRecord(mesh);
     if (!record || !matrix) return false;
     const uint32_t id = R32(record + kId);
-    if (id >= kFirstFigure && id < kFirstFigure + 10) {
+    const bool demo = id >= kFirstDemoFigure && id < kFirstDemoFigure + kDemoFigures;
+    if (demo || (id >= kFirstFigure && id < kFirstFigure + 10)) {
         if (!g_charge.Here()) return false;
         const M at = bones::Load(matrix);
         int which = 0;
         Charge* c = ChargeOf(at.t, which);
         draws = {};
         if (!c) return true;  // the game's green ones would float before ours
-        c->figures[which] = int(id - kFirstFigure);
+        c->figures[which] = int(id - (demo ? kFirstDemoFigure : kFirstFigure));
         const M face = bones::Then(c->held ? bones::Then(kHeldFace, kHold) : kPlacedFace, c->at);
-        size_t count = 0;
-        if (uint32_t figure = g_charge.Made(ctx, kFigures + (id - kFirstFigure), record))
-            g_out[count++] = {figure, bones::Then(Over(which ? kOnesOver : 0), face)};
-        if (!which && c->figures[1] >= 0) {
-            const int seconds = c->figures[0] * 10 + c->figures[1], lit = std::min((seconds + kSecondsALight - 1) / kSecondsALight, kLights);
-            const uint32_t light = g_charge.Made(ctx, kLight, record);
-            for (int i = 0; light && i < lit; i++) g_out[count++] = {light, bones::Then(Over(kLightOver * float(i)), face)};
-        }
-        draws = {g_out, count};
+        const int seconds = c->figures[1] < 0 ? -1 : c->figures[0] * 10 + c->figures[1];
+        draws = {g_out, DrawFigure(ctx, record, face, which, c->figures[which], seconds, 0)};
         return true;
     }
     const Own* own = Find(record);
@@ -277,6 +297,12 @@ bool game::WeaponModel(X86Context& ctx, uint32_t mesh, uint32_t matrix, std::spa
     if (own->body == &g_charge && own->part <= kPlaced) SawCharge(at, own->part == kHeld);
     g_out[0] = {ours, at};
     size_t count = 1;
+    if (own->body == &g_charge && own->part == kDemo) {
+        const M as_placed = bones::Then(kToDemo, at), face = bones::Then(kPlacedFace, as_placed);
+        SawCharge(as_placed, false);
+        if (ThrownInShaft())
+            for (int which : {0, 1}) count = DrawFigure(ctx, record, face, which, which ? kThrownSeconds % 10 : kThrownSeconds / 10, kThrownSeconds, count);
+    }
     if (own->body == &g_mp9 && (own->part == 0 || own->part == kMp9Far)) {
         const std::optional<M> silencer = Mp9SilencerAt(at);
         if (uint32_t mesh_of = silencer ? g_mp9.Made(ctx, own->part ? kMp9FarSilencer : kMp9Silencer, record) : 0) g_out[count++] = {mesh_of, *silencer};

@@ -50,6 +50,9 @@ void Puff(const float (&at)[3], float size, bool smoke);
 // gas let out of a barrel, whose end is at at and which points along way: a short jet of it and the smoke it leaves,
 // drifting on a little. Drawn whatever IMPROVED EXPLOSIONS is
 void GunSmoke(const float (&at)[3], const float (&way)[3]);
+// the flash of a rifle fired far off, at its muzzle: seen from any distance, not from near by. Drawn whatever
+// IMPROVED EXPLOSIONS is
+void FarFlash(const float (&at)[3]);
 // put out the fire, smoke and sparks begun this moment within radius of at: the game's fire for an explosion that
 // turned out to be under water, made (Puff) before it went off
 void Douse(const float (&at)[3], float radius);

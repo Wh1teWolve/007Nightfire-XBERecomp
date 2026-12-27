@@ -9,6 +9,7 @@
 #include <cstdint>
 
 #include "game/crouch_height.h"
+#include "game/explosions.h"
 #include "game/feats.h"
 #include "game/knife.h"
 #include "game/lan_match.h"
@@ -165,7 +166,8 @@ X86_FUNC(sub_000211F0) {
     // a computer player's rounds are made without a sound, which its own code plays after them (0x67BBF): told with the
     // first of a shot, for the other copies to have it
     constexpr uint32_t kOfComputer = 0x67B19, kShotSound = 0x60, kNoShot = 0x5EF;
-    if (R32(ctx.esp) == kOfComputer && !uint16_t(ctx.ebx) && record)
+    const bool of_computer = R32(ctx.esp) == kOfComputer && !uint16_t(ctx.ebx);
+    if (of_computer && record)
         if (uint32_t sound = R32(record + kShotSound) & 0xFFFF; sound && sound != kNoShot) shot.sound = sound;
     if (uint32_t sound = SoundForOthers(ctx, record)) shot.sound = sound;
     if (!game::LanMayShoot(shot.shooter)) return kernel::Return(ctx, 0, 0);
@@ -176,6 +178,7 @@ X86_FUNC(sub_000211F0) {
     game::ScopeShot(shot.shooter, record);
     game::PcGunShot(shot.shooter);
     game::NoteGunfire(shot.shooter, shot.record);
+    if (of_computer) game::SniperFlash(record, shot.origin);
     uint32_t object = ctx.eax;
     if (!object) return;
     game::SawRoundMade(object);
@@ -203,10 +206,30 @@ X86_FUNC(sub_000211F0) {
     g_next = (g_next + 1) % g_grenades.size();
 }
 
+// A match's timed charge that is shot goes off at once. The game has the rounds that meet one in its list, for the
+// gadgets that take its time away; the same on every copy of an online match, which all have each other's rounds.
+static void ChargeShot(uint32_t object) {
+    constexpr uint32_t kMatch = 0x260018, kRecord = 0x38, kFamily = 0x02, kState = 0xD0, kHits = 0xAC, kNextHit = 0x04;
+    constexpr uint32_t kHitRound = 0x4C, kType = 0xDB;
+    constexpr uint16_t kCharge = 0x3B, kStuck = 3, kLasers[] = {0x4E, 0x4F};
+    constexpr uint8_t kRound = 5;
+    const uint32_t data = object && R32(kMatch) ? R32(object + kObjectData) : 0, record = data ? R32(data + kRecord) : 0;
+    if (!record || G<uint16_t>(record + kFamily) != kCharge || G<uint16_t>(object + kState) != kStuck) return;
+    for (uint32_t hit = R32(object + kHits); hit; hit = R32(hit + kNextHit)) {
+        const uint32_t round = R32(hit + kHitRound);
+        if (!round || round == object || G<uint8_t>(round + kType) != kRound) continue;
+        const uint32_t by = R32(round + kObjectData) ? R32(R32(round + kObjectData) + kRecord) : 0;
+        if (!by || std::ranges::find(kLasers, G<uint16_t>(by + kFamily)) != std::end(kLasers)) continue;
+        G<float>(data + kFuse) = 0;
+        return;
+    }
+}
+
 // a round's update, cdecl (object)
 X86_EXTERN_FUNC(__imp__sub_00023670);
 X86_FUNC(sub_00023670) {
     uint32_t object = R32(ctx.esp + 4);
+    ChargeShot(object);
     Heavier heavier(Grenade(object) || Frag(object), Frag(object) ? kFragGravity : kGravityScale);
     __imp__sub_00023670(ctx, base);
 }

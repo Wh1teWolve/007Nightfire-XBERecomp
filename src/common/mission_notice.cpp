@@ -33,6 +33,7 @@ constexpr float kHeaderGap = 0.9f;
 constexpr float kWidest = 0.62f;  // of a 16:9 display's width, before a text takes another line
 constexpr float kPromptHalf = 34, kPromptAside = 42, kPromptUnder = 18;  // an objective's box
 constexpr float kBandMiddle = 517.5f, kBandRaised = 127, kBandHalf = 69, kBandLine = 3.75f, kBandGap = 7.5f;
+constexpr float kWhyHalf = 27, kWhyDown = 72;  // with the reason under its words: as much higher, and the reason under its middle
 
 // seconds
 constexpr float kLineRuns = 0.3f, kPause = 0.04f, kOpens = 0.3f, kWordsAt = 0.62f, kWordsFade = 0.1f;
@@ -42,7 +43,7 @@ constexpr float kLeastRead = 1.0f;    // once all of it is there
 constexpr float kWordsGo = 0.2f;
 constexpr float kPromptComes = 0.3f, kPromptGoes = 0.2f, kPromptFollows = 12;  // a second
 constexpr double kPromptStays = 0.25;  // without a word from the game
-constexpr float kBandRuns = 0.4f, kBandOpensAt = 0.45f, kBandOpens = 0.35f, kBandWordsAt = 0.8f, kBandDeciphers = 0.95f;
+constexpr float kBandRuns = 0.4f, kBandOpensAt = 0.45f, kBandOpens = 0.35f, kBandWordsAt = 0.8f, kBandDeciphers = 0.95f, kWhyAt = 1.4f;
 constexpr float kRises = 0.35f;
 constexpr double kStays = 0.25;  // without a word from the game
 constexpr float kLongestFrame = 0.1f;
@@ -63,7 +64,7 @@ struct Prompted {
     Clock::time_point told;
 };
 struct Band {
-    std::string words;
+    std::string words, why;
     bool complete = false;
     float seconds = 0;
     float raised = 0;  // 0 to 1
@@ -262,7 +263,10 @@ void DrawBand(ImDrawList* list, const Band& band) {
     ImVec2 display = ImGui::GetIO().DisplaySize;
     float unit = ui::Unit(), t = band.seconds, middle = display.x / 2;
     float y = std::round((kBandMiddle + (kBandRaised - kBandMiddle) * Smooth(band.raised)) * unit);
-    float across = middle * Smooth(t / kBandRuns), high = kBandHalf * unit * Smooth((t - kBandOpensAt) / kBandOpens);
+    // the reason takes no part of what is above it: the band's top stays where it is without one
+    const float more = band.why.empty() ? 0 : kWhyHalf * unit;
+    y += more;
+    float across = middle * Smooth(t / kBandRuns), high = (kBandHalf * unit + more) * Smooth((t - kBandOpensAt) / kBandOpens);
     if (across <= 0) return;
     if (high > 0) list->AddRectFilled({0, y - high}, {display.x, y + high}, kBandFill);
     ImU32 colour = band.complete ? kGold : kRed;
@@ -270,8 +274,10 @@ void DrawBand(ImDrawList* list, const Band& band) {
         Level(list, middle - across, middle + across, y + side * high, colour, std::max(1.0f, kBandLine * unit));
     float words = Clamp((t - kBandWordsAt) / kWordsFade);
     if (words > 0)
-        Deciphered(list, Letters::Banner, middle, y, Faded(band.complete ? kPaleGold : kPaleRed, words), band.words, t, kBandDeciphers,
+        Deciphered(list, Letters::Banner, middle, y - more, Faded(band.complete ? kPaleGold : kPaleRed, words), band.words, t, kBandDeciphers,
                    kTextEach, kBandGap * unit);
+    if (float why = Clamp((t - kWhyAt) / kWordsFade); why > 0 && !band.why.empty())
+        Deciphered(list, Letters::Notice, middle, y - more + kWhyDown * unit, Faded(kCream, why), band.why, t, kWhyAt, kTextEach, 0);
 }
 
 }  // namespace
@@ -299,10 +305,11 @@ void Prompt(std::string_view text) {
     g_prompt.told = Clock::now();
 }
 
-void End(bool complete, std::string_view words) {
+void End(bool complete, std::string_view words, std::string_view why) {
     ui::Want();
     std::lock_guard lock(g_lock);
-    if (!g_band || g_band->complete != complete) g_band = Band{Capitals(Plain(words)), complete};
+    if (!g_band || g_band->complete != complete) g_band = Band{Capitals(Plain(words)), {}, complete};
+    if (g_band->why.empty()) g_band->why = Plain(why);
     g_band->told = Clock::now();
     if (g_boxes.empty()) return;  // what is up makes room
     g_boxes.resize(1);

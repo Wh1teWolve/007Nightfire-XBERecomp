@@ -5,7 +5,8 @@
 The FAMAS is held with the AIMS-20's arms and animations, which the missions load only in Countdown. This copies them,
 and the shot that goes with them, to resources/xray/famas_hands.bin, and nightfire.exe adds them to the levels
 of Phoenix Fire that have a FAMAS (src/game/mission_hands.cpp). So with Bond's phone, for the levels without the
-grapple it was: its model, arms and animations go to phone_hands.bin. It is the game's art: it stays out of git, and only your
+grapple it was: its model, arms and animations go to phone_hands.bin. And with the MP5K's silencer going on and off,
+which the Ruger MP9 has too: silencer_hands.bin, for the levels without an MP5K (src/game/mp9_silencer.cpp). It is the game's art: it stays out of git, and only your
 own build has it. Needs what tools/wheel_icons/game does to unpack the game.
 """
 import argparse
@@ -31,6 +32,11 @@ MODEL = "010001a3"  # its parts in the player's hands
 PHONE_LEVEL = "07000005.bin"  # Phoenix Rising's first part, which has the grapple
 PHONE_MODEL = "01000101"
 PHONE_FIGURE = {"060004a7", "060004a9", "060004a8", "05000044"}  # held, taken out and put away, and the skeleton
+PHONE_BANK, PHONE_SOUNDS = 3, (0x5CA, 0x5CB)  # opening and closing it
+
+SILENCER_LEVEL = "07000004.bin"  # one with the MP5K
+SILENCER_FIGURE = {"0600056d", "0600056e"}  # its silencer goes on, and off
+SILENCED_SHOT = 0x1FB  # its shot with it on, which only the matches' sounds have
 
 ROW = 38  # of the archives' list of files: the name's checksum, then at 0x14 the size, flags, and which archive and where
 
@@ -94,17 +100,34 @@ def wanted(parts, ids, model):
         of = parts[i][1]
         data += [f"0400{struct.unpack_from('<H', of, at)[0]:04x}" for at in (14,)]
     skeletons = sorted(i for i in ids if i.startswith("05") and i in parts)
-    return sorted(set(data)) + [model] + skeletons + animations
+    return sorted(set(data)) + ([model] if model else []) + skeletons + animations
 
 
-def sounds(archives):
-    folder = f"english\\sb_{BANK // 8}\\sb_{BANK}."
+def bank(archives, number):
+    folder = f"english\\sb_{number // 8}\\sb_{number}."
     table, rows, data = (archives.read(folder + kind) for kind in ("sfx", "shf", "sbf"))
     count = struct.unpack_from("<I", table)[0]
     places = {i & 0xFFFFF: at for i, at in (struct.unpack_from("<II", table, 4 + 8 * k) for k in range(count))}
-    sample = struct.unpack_from("<I", table, places[SHOT_FROM] + 68)[0]
-    start, size, rate = struct.unpack_from("<3I", rows, 4 + 36 * sample + 4)
-    return [struct.pack("<3I", SHOT, int(rate * SHOT_HIGHER), size) + data[start:start + size]]
+
+    def sound(number, called, higher=1.0):
+        sample = struct.unpack_from("<I", table, places[number] + 68)[0]
+        start, size, rate = struct.unpack_from("<3I", rows, 4 + 36 * sample + 4)
+        return struct.pack("<3I", called, int(rate * higher), size) + data[start:start + size]
+
+    return sound
+
+
+def sounds(archives):
+    return [bank(archives, BANK)(SHOT_FROM, SHOT, SHOT_HIGHER)]
+
+
+def silencer_sounds(archives):
+    return [bank(archives, BANK)(SILENCED_SHOT, SILENCED_SHOT)]
+
+
+def phone_sounds(archives):
+    sound = bank(archives, PHONE_BANK)
+    return [sound(number, number) for number in PHONE_SOUNDS]
 
 
 def write(path, archives, level, figure, model, heard):
@@ -132,7 +155,8 @@ def main():
     xbe = open(xbe, "rb").read()
     os.makedirs(args.out, exist_ok=True)
     write(os.path.join(args.out, "famas_hands.bin"), archives, LEVEL, aims_figure(xbe), MODEL, sounds(archives))
-    write(os.path.join(args.out, "phone_hands.bin"), archives, PHONE_LEVEL, PHONE_FIGURE, PHONE_MODEL, [])
+    write(os.path.join(args.out, "phone_hands.bin"), archives, PHONE_LEVEL, PHONE_FIGURE, PHONE_MODEL, phone_sounds(archives))
+    write(os.path.join(args.out, "silencer_hands.bin"), archives, SILENCER_LEVEL, SILENCER_FIGURE, None, silencer_sounds(archives))
 
 
 if __name__ == "__main__":

@@ -90,18 +90,14 @@ float CardRound(int tall) { return std::min(12.0f, float(tall) * 0.4f); }
 
 }  // namespace
 
-const game::KeyPicture* game::NoticePanel() {
-    constexpr float kW = kNoticeWide, kH = kNoticeTall, kRound = 22, kEdge = 2.2f, kBand = 19;
-    static KeyPicture picture{};
-    if (!picture.texture && (!picture.width || MakeAgain(picture))) picture = Draw(1024, 256, kW, kH, kRound, [](float x, float y, float inside) {
-        if (inside < kEdge) return Mix(kRim, kRimDark, y / kH);
-        if (y < kBand) return Mix(Mix(kBandLeft, kGold, x / (kW * 0.45f)), kBandLeft, (x - kW * 0.6f) / (kW * 0.4f));
-        if (y < kBand + 1) return kRimDark;
-        Colour glass = Mix(kGlassLit, kGlass, (y - kBand) / (kH - kBand));
-        glass.a = 0.92f;
-        return glass;
+const game::KeyPicture* game::NoticePanel(int wide, int tall) {
+    constexpr Colour kBack{0.039f, 0.039f, 0.047f, 0.78f}, kLine{0.87f, 0.63f, 0.33f, 0.94f};
+    constexpr float kRound = 4.5f, kLineLeft = 2.7f, kLineRight = 4.5f, kLineInset = 6.2f;
+    static std::map<std::pair<int, int>, KeyPicture> made;
+    return Kept(made, wide, tall, kRound, [=](float x, float y, float) {
+        const bool line = x > kLineLeft && x < kLineRight && y > kLineInset && y < float(tall) - kLineInset;
+        return line ? kLine : kBack;
     });
-    return &picture;
 }
 
 const game::KeyPicture* game::PauseFrame() {

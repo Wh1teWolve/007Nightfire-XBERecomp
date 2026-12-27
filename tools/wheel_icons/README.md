@@ -31,3 +31,4 @@ The PC version's P90, silenced MP9 and minigun and the FAMAS are drawn the same 
 
 The first run unpacks the archives (a few minutes) and keeps the files it needs in `.local/game_icons/`. Its list of
 models is `MODELS` in the script. The melee, camera, watch, grapple, key, pen and gear icons keep their drawings.
+The remote mine has both: the drawing in `png/` (from `draw_gadgets.py`) and, where there is one, the game's model over it.

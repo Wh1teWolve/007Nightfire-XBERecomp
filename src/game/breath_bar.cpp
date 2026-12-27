@@ -152,12 +152,11 @@ bool game::DrawBreathBar(X86Context& ctx, SharpSprite& s) {
     return true;
 }
 
-bool game::PlaceBreathHand(SharpSprite& s) {
+void game::PlaceBreathHand(SharpSprite& s) {
     std::lock_guard<std::mutex> lock(g_lock);
     auto hand = g_hands.find(s.item);
-    if (hand == g_hands.end()) return false;
+    if (hand == g_hands.end()) return;
     auto bar = g_bars.find(hand->second);
-    if (bar == g_bars.end() || !bar->second.placed) return false;
+    if (bar == g_bars.end() || !bar->second.placed) return;
     s.x = bar->second.hand_right - s.w, s.y = bar->second.middle - s.h / 2;
-    return false;  // the game draws it there
 }

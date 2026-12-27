@@ -17,6 +17,8 @@ using kernel::R32;
 
 constexpr uint32_t kPlayer = 0x239220;
 constexpr uint32_t kPlayerHealth = 0x49C;  // float
+constexpr uint32_t kHud = 0x23F44C;       // pointer
+constexpr uint32_t kEndStep = 0x314;      // in it: 0 while the mission is played
 constexpr uint32_t kForever = 0xFFFFFFFF;
 
 std::atomic<kernel::Thread*> g_main{nullptr};  // which runs the frames, its sleeps stay the kernel's
@@ -29,7 +31,9 @@ void driving::StateFrame(X86Context& ctx) {
     float health = player ? G<float>(player + kPlayerHealth) : 0;
     game::WatchForDeath(player, health);
     CheckpointFrame(health);
-    game::StateFrame(ctx, health > 0, true);
+    const uint32_t hud = R32(kHud);
+    const bool ended = hud && R32(hud + kEndStep);
+    game::StateFrame(ctx, health > 0 && !ended, true);
 }
 
 // SleepEx, stdcall (ms, alertable)

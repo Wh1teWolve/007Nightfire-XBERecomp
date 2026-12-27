@@ -28,7 +28,8 @@ SEEN = {
     "LensRifle": ["28bd4fd981ddb362", "6d87a53e51d2277a"],
     "LensRocket": ["2ef8ccfb73611729"],
     "LensGrenade": ["4b8c67407e9b9784", "ffeba7db7112e4b2"],
-    "Steel": ["83095bcb52d95985", "ffa1c88e0e538d89", "d84c4686e9978d10"],  # the PC's MP9's silencer, its minigun
+    "Steel": ["83095bcb52d95985", "d84c4686e9978d10"],  # the PC's MP9's silencer
+    "LensMinigun": ["ffa1c88e0e538d89"],  # and its minigun, with the red dot of its sight
     "SteelPc": ["0eedf5ed8079d7b3"],  # its MP9; its P90 is plastic
     # clear glass, of meshes named for it and drawn see-through; the last four are the PC maps'. Not the paper of
     # Double Cross's sliding doors (PAPER_shojisimple f155c16a816a5902, PAPER_japscreen-right-blur1 d89181733db51fd2):
@@ -44,6 +45,8 @@ SEEN = {
     "SkyStars": ["ed7523e75285478b"],
     "SkySun": ["7835558b64513d08"],
     "SkyEarth": ["d6f6fffc006de896", "8a3883156ce27215", "895514c103cc431f", "d452f47fd17f517a"],
+    "SunsetLeft": ["ed964d22094d45f2"],  # Phoenix Fire's: newsky0004 and newsky0001
+    "SunsetRight": ["703adc3bf42d269a"],
     "Flake": ["208fcfac771226ee"],
     "Ripple": ["12854673e9ae28b0"],
     "Water": ["824fd8ca75d37652", "fb34094321cecdea", "e94f4b70be101793", "54cb548072182992", "51ae978aa9e5a8fa",

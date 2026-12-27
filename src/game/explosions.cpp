@@ -348,6 +348,14 @@ void game::GunSmoke(const float (&from)[3], const float (&way)[3]) {
     fx::GunSmoke(from, way);
 }
 
+void game::SniperFlash(uint32_t record, uint32_t origin) {
+    constexpr uint32_t kFlags = 0x68, kSniperRifle = 0x400000, kChainReaction = 0x0700000C, kChainReactionTwo = 0x0700000D;
+    const uint32_t level = R32(kLevel);
+    if ((level != kChainReaction && level != kChainReactionTwo) || !record || !origin || !(R32(record + kFlags) & kSniperRifle)) return;
+    Advance();
+    fx::FarFlash({G<float>(origin), G<float>(origin + 4), G<float>(origin + 8)});
+}
+
 // no size, no colour: alpha blended, added or taken away alike, it shows nothing; the game keeps it as it was made
 void game::HideSprite(uint32_t sprite) {
     constexpr uint32_t kSize = 0xC4, kColour = 0xDF, kData = 0xBC;

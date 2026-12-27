@@ -208,6 +208,40 @@ static void GrappleFromJump(uint32_t player) {
     if (from_zone[index] && zone == kNoZone && (held == kGrapple || held == kGrapple + 1)) zone = kGrappleZone;
 }
 
+// Away from those zones the missions do not let it go at all: it goes there too, holds on to nothing and comes back.
+static bool g_holds_nothing[4] = {};  // by player, the hook that is out
+constexpr uint32_t kGrappleZone = 0x8EF, kHookFlies = 0x110;  // in the controller
+
+// Whether the zone here is lent one to fire from, till the weapon's input is over (0xBBD09 asks for it).
+static bool LendGrappleZone(uint32_t player) {
+    constexpr uint32_t kMatch = 0x260018;
+    constexpr uint8_t kGrapple = 0x50, kMarked = 2;
+    const uint32_t controller = player ? R32(player + kPlayerController) : 0, animation = player ? R32(player + kObjectAnimation) : 0;
+    if (!controller || !animation || R32(kMatch) || G<uint8_t>(controller + kGrappleZone) == kMarked) return false;
+    const uint8_t held = G<uint8_t>(animation + kWeaponInHand);
+    if (held != kGrapple && held != kGrapple + 1) return false;
+    G<uint8_t>(controller + kGrappleZone) = kMarked;
+    return true;
+}
+
+// the hook's end, cdecl (hook): what it struck, a grapple point among them, which pulls Bond up from here
+X86_EXTERN_FUNC(__imp__sub_00022BD0);
+X86_FUNC(sub_00022BD0) {
+    constexpr uint32_t kData = 0xBC, kOwner = 0x24, kRecord = 0x38, kRecordKind = 0x70, kPlayerIndex = 0x8DE, kEnd = 0xD0;
+    constexpr uint32_t kHook = 0x40;
+    constexpr uint8_t kPlayerKind = 3;
+    constexpr uint16_t kStruck = 2;
+    const uint32_t hook = R32(ctx.esp + 4), data = hook ? R32(hook + kData) : 0, owner = data ? R32(data + kOwner) : 0;
+    const uint32_t record = data ? R32(data + kRecord) : 0;
+    const uint32_t controller = owner && G<uint8_t>(owner + 0xDB) == kPlayerKind ? R32(owner + kPlayerController) : 0;
+    const uint8_t index = controller ? G<uint8_t>(controller + kPlayerIndex) : 0xFF;
+    const bool nothing = record && (R32(record + kRecordKind) & kHook) && index < 4 && g_holds_nothing[index] &&
+                         G<uint16_t>(hook + kEnd) == kStruck;
+    if (nothing) G<uint16_t>(hook + kEnd) = 0;
+    __imp__sub_00022BD0(ctx, base);
+    if (nothing) G<uint16_t>(hook + kEnd) = kStruck;
+}
+
 // The AIMS-20's change between bullets and grenades has no sound in the game, where the other guns' animations ask for one:
 // its own bolt clicks.
 static void ModeClick(X86Context& ctx, uint32_t player) {
@@ -234,7 +268,15 @@ X86_FUNC(sub_000BB300) {
     game::WatchPress(ctx, player);
     GrappleFromJump(player);
     bool held = HoldsAims(player);
+    const uint32_t hooks = player ? R32(player + kPlayerController) : 0;
+    const uint8_t zone = hooks ? G<uint8_t>(hooks + kGrappleZone) : 0, flew = hooks ? G<uint8_t>(hooks + kHookFlies) : 0;
+    const bool lent = LendGrappleZone(player);
     __imp__sub_000BB300(ctx, base);
+    if (lent) G<uint8_t>(hooks + kGrappleZone) = zone;
+    if (hooks && !flew && G<uint8_t>(hooks + kHookFlies)) {
+        constexpr uint32_t kPlayerIndex = 0x8DE;
+        if (const uint8_t index = G<uint8_t>(hooks + kPlayerIndex); index < 4) g_holds_nothing[index] = lent;
+    }
     ModeClick(ctx, player);
     uint32_t controller = held && HoldsAims(player) ? R32(player + kPlayerController) : 0;
     uint32_t model = controller ? R32(controller + kControllerModel) : 0;

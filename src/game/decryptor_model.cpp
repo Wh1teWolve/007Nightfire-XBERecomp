@@ -45,9 +45,11 @@ constexpr float kPasses = 0.24f;  // seconds from the one pose to the other
 struct Slide {
     uint32_t figure = 0, animation = 0;  // the animation's id
     bool over = false;                   // past the shake
-    float passed = 0;                    // seconds since
+    float passed = 0;                    // seconds since the last pose before it
+    float step = 0;                      // seconds between the last two of those, 0 with one alone
+    float seen = 0;                      // the animation's frame of the last
     uint32_t count = 0;                  // of bones seen
-    bones::M last[bones::kBones];        // in the figure's space, before the shake
+    bones::M before[bones::kBones], last[bones::kBones];  // those two, in the figure's space
 } g_slides[4];
 
 }  // namespace
@@ -65,18 +67,24 @@ void game::DecryptorFrame(uint32_t player) {
         if (weapon != kDecryptor && weapon != kDecryptor + 1) return;
         const uint32_t body = R32(hand + kFigure), animation = body ? R32(body + kFigureAnimation) : 0, record = kRecords + weapon * kRecordSize;
         const uint32_t id = animation ? R32(animation + kAnimationId) : 0;
-        if (!id || (id != R32(record + kRecordDraw) && id != R32(record + kRecordAway))) return;
+        if (!id) return;
+        if (id != R32(record + kRecordDraw) && id != R32(record + kRecordAway)) {
+            // what is left of the drawing after the shake is over in 0.07 seconds: the rest of the way is into the hold
+            s.passed += bones::FrameSeconds();
+            if (had == hand && s.over && s.passed < kPasses) s.figure = hand;
+            return;
+        }
         const float frames = float(G<uint16_t>(animation + kAnimationFrames));
         if (frames < 4) return;
         s.figure = hand, s.animation = id;
-        if (had != hand || was != id) s.over = false, s.count = 0;
+        if (had != hand || was != id) s.over = false, s.count = 0, s.passed = 0;
         s.passed += bones::FrameSeconds();
         float &speed = G<float>(animation + kAnimationSpeed), &frame = G<float>(animation + kAnimationFrame);
         const Shake& shake = id == R32(record + kRecordDraw) ? kDrawn : kPutAway;
         const float at = (frame - 1) / (frames - 1);
         speed = speed < 0 ? -kPace : kPace;
         if (!s.over && at > shake.from && at < shake.to) {
-            s.over = true, s.passed = 0;
+            s.over = true;
             frame = 1 + (speed < 0 ? shake.from : shake.to) * (frames - 1);
         }
         return;
@@ -100,11 +108,22 @@ void game::PoseDecryptor(uint32_t instance) {
         const uint32_t count = std::min<uint32_t>(kernel::G<uint8_t>(R32(kModels + kernel::G<uint8_t>(model + kModelKind) * 4) + 2), bones::kBones);
         const float part = std::min(s.passed / kPasses, 1.0f), eased = part * part * (3 - 2 * part);
         if (s.over && (s.count != count || part >= 1)) return;
+        const uint32_t animation = R32(body + kFigureAnimation);
+        const float frame = animation ? kernel::G<float>(animation + kAnimationFrame) : 0;
+        const bool next = !s.over && (s.count != count || frame != s.seen);  // the game may make one pose twice
+        if (next) s.step = s.count == count ? s.passed : 0, s.passed = 0, s.seen = frame;
+        // the hands go on as they moved before the shake, and slow down: a pose that stands still would stop them
+        const float on = s.step > 0 ? 1 + s.passed * (1 - part) / s.step : 1;
         for (uint32_t b = 0; b < count; b++) {
             const uint32_t at = world + b * bones::kMatrixSize;
             const bones::M now = bones::Then(bones::Load(at), back);
-            if (s.over) bones::Store(at, bones::Then(bones::Between(s.last[b], now, eased), to));
-            else s.last[b] = now;
+            if (s.over) {
+                const bones::M from = s.step > 0 ? bones::Between(s.before[b], s.last[b], on) : s.last[b];
+                bones::Store(at, bones::Then(bones::Between(from, now, eased), to));
+                continue;
+            }
+            if (next) s.before[b] = s.last[b];
+            s.last[b] = now;
         }
         if (!s.over) s.count = count;
         else kernel::W32(instance + bones::kMade, R32(instance + bones::kMade) & ~kSkinMade);

@@ -10,7 +10,7 @@ namespace mission_notice {
 void Objective(std::string_view header, std::string_view text);  // each has its turn; text may be empty
 void ObjectiveGoes();
 void Prompt(std::string_view text);  // each frame while it is to stay
-void End(bool complete, std::string_view words);  // each frame while it is to stay
+void End(bool complete, std::string_view words, std::string_view why = {});  // each frame while it is to stay; why it failed
 void Raise(bool raised);                          // the band goes up, over a menu
 void Clear();                                     // all of it, at once
 void Cover(bool covered);                         // out of sight, and its time stands still

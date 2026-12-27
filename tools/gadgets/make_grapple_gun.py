@@ -987,14 +987,17 @@ def strip_of(tris):
     return out
 
 
-def record(points, normals, uvs, bones, image, encode=None):
-    """A mesh as the game draws its own, one group, then its picture; and its vertices with their bones."""
+def record(points, normals, uvs, bones, image, encode=None, shade=None):
+    """A mesh as the game draws its own, one group, then its picture; and its vertices with their bones. shade: how light
+    its vertices are, 0 to 255, by their normals; else white, for the level's own light to shade."""
     key = np.c_[points.reshape(-1, 3).round(6), normals.reshape(-1, 3).round(3), uvs.reshape(-1, 2).round(5), np.repeat(bones, 3)]
     table, at = np.unique(key, axis=0, return_inverse=True)
     tris = at.reshape(-1, 3)
     raw = np.zeros((len(table), 7), "<u4")
     raw[:, :3] = table[:, :3].astype("<f4").view("<u4")
     raw[:, 3], raw[:, 4] = pack_normals(-table[:, 3:6]), 0xFFFFFFFF  # the game's normals point into the mesh
+    if shade:
+        raw[:, 4] = np.clip(shade(table[:, 3:6]), 0, 255).astype("<u4") * 0x10101 | 0xFF000000
     raw[:, 5:] = table[:, 6:8].astype("<f4").view("<u4")
     strip = strip_of(tris[:, [0, 2, 1]])  # and an even triangle of a strip faces along them
     if len(table) > 0xFFFF:  # a strip may be longer: its places are sixteen bits, not its length

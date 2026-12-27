@@ -60,6 +60,7 @@ constexpr int kReactions[] = {50, 75, 100, 125, 150, 175, 200};
 constexpr int kRecoveries[] = {200, 175, 150, 125, 100, 75, 50};
 constexpr int kHealths[] = {50, 75, 100, 125, 150, 175, 200, 250, 300};
 constexpr int kPersonalities[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+constexpr int kPlayerSpeed = 1, kPlayerHealth = 100;  // a player's, without a handicap
 
 struct Ladder {
     uint32_t at;
@@ -80,6 +81,7 @@ constexpr Ladder kLadders[game::bots::kSkills] = {
 Sides g_sides = Sides::Even;
 std::array<bool, kMost> g_mi6{};
 Level g_new_level = Level::Default;  // the last one chosen for all, which those added later get too
+std::array<bool, kMost> g_mixed{};   // set up as one of the mixed: with a player's speed and health, whoever it is
 
 std::mt19937& Dice() {
     static std::mt19937 dice{std::random_device{}()};
@@ -105,7 +107,12 @@ int StepIn(uint32_t traits, const Ladder& l) {
 uint32_t Traits(X86Context& ctx, uint32_t character) { return kernel::CallGuest(ctx, kTraitsOf, {character}); }
 bool OwnSideMi6(X86Context& ctx, uint32_t character) { return !G<uint8_t>(Traits(ctx, character) + kPhoenixAt); }
 
-int StepAt(uint32_t traits, const Ladder& l, Level level) {
+// not one the game has set up anew since, as its quick start does
+bool Mixed(int bot) { return g_mixed[size_t(bot)] && G<uint8_t>(Record(bot) + kEdited); }
+
+int StepAt(int bot, uint32_t traits, const Ladder& l, Level level) {
+    if (Mixed(bot) && (l.at == kSpeedAt || l.at == kHealthAt))
+        return int(std::ranges::find(l.steps, l.steps + l.count, l.at == kSpeedAt ? kPlayerSpeed : kPlayerHealth) - l.steps);
     int by = level == Level::Easy ? l.easier : level == Level::Hard ? l.harder : 0;
     return std::clamp(StepIn(traits, l) + by, 0, l.count - 1);
 }
@@ -172,6 +179,7 @@ void Become(X86Context& ctx, int bot, uint32_t character, Level level) {
     uint32_t record = Record(bot);
     std::memcpy(&G<uint8_t>(record), &G<uint8_t>(Traits(ctx, character)), kTraitsSize);
     G<uint8_t>(record + kWho) = uint8_t(character);
+    if (!G<uint8_t>(record + kEdited)) g_mixed[size_t(bot)] = g_new_level == Level::Other;
     G<uint8_t>(record + kEdited) = 1;
     game::bots::SetLevel(ctx, bot, level);
     Name(ctx, bot);
@@ -231,6 +239,7 @@ void Remove(X86Context& ctx, int bot) {
     for (int i = bot; i + 1 < count; i++) std::memcpy(&G<uint8_t>(Record(i)), &G<uint8_t>(Record(i + 1)), sizeof gone);
     std::memcpy(&G<uint8_t>(Record(count - 1)), gone, sizeof gone);
     std::rotate(g_mi6.begin() + bot, g_mi6.begin() + bot + 1, g_mi6.begin() + count);  // and their sides
+    std::rotate(g_mixed.begin() + bot, g_mixed.begin() + bot + 1, g_mixed.begin() + count);
     SetCount(ctx, count - 1);
     for (int i = bot; i < count - 1; i++) Name(ctx, i);
 }
@@ -270,7 +279,7 @@ Level LevelOf(X86Context& ctx, int bot) {
     uint32_t traits = Traits(ctx, Character(bot)), record = Record(bot);
     for (Level level : {Level::Default, Level::Easy, Level::Hard}) {
         bool same = true;
-        for (int s = kAccuracy; s < kSkills; s++) same &= StepIn(record, kLadders[s]) == StepAt(traits, kLadders[s], level);
+        for (int s = kAccuracy; s < kSkills; s++) same &= StepIn(record, kLadders[s]) == StepAt(bot, traits, kLadders[s], level);
         if (same) return level;
     }
     return Level::Other;
@@ -278,26 +287,34 @@ Level LevelOf(X86Context& ctx, int bot) {
 
 void SetLevel(X86Context& ctx, int bot, Level level) {
     uint32_t traits = Traits(ctx, Character(bot)), record = Record(bot);
-    for (int s = kAccuracy; s < kSkills; s++) Write(record, kLadders[s], StepAt(traits, kLadders[s], level));
+    for (int s = kAccuracy; s < kSkills; s++) Write(record, kLadders[s], StepAt(bot, traits, kLadders[s], level));
 }
 
 Level LevelOfAll(X86Context& ctx) {
     int count = Count();
     if (!count) return g_new_level;
+    for (int i = 0; i < count; i++)
+        if (Mixed(i)) return Level::Other;
     Level first = LevelOf(ctx, 0);
     for (int i = 1; i < count; i++)
         if (LevelOf(ctx, i) != first) return Level::Other;
     return first;
 }
 
-// mixed, each level comes as often as the others; those taken out get it too, for when they are back
+// mixed, each level comes as often as the others, and speed and health are a player's, not the characters'; those taken
+// out get it too, for when they are back
 void SetLevelOfAll(X86Context& ctx, Level level) {
     g_new_level = level;
     int levels[kMost], first = Roll(kLevels);
     for (int i = 0; i < kMost; i++) levels[i] = level == Level::Other ? (first + i) % kLevels : int(level);
     if (level == Level::Other) std::ranges::shuffle(levels, levels + Count(), Dice());
-    for (int i = 0; i < kMost; i++)
-        if (G<uint8_t>(Record(i) + kEdited)) SetLevel(ctx, i, Level(levels[i]));
+    for (int i = 0; i < kMost; i++) {
+        uint8_t& edited = G<uint8_t>(Record(i) + kEdited);
+        if (!edited && i >= Count()) continue;
+        edited = 1;  // those of the game's quick start are not
+        g_mixed[size_t(i)] = level == Level::Other;
+        SetLevel(ctx, i, Level(levels[i]));
+    }
 }
 
 int SkillStep(int bot, Skill skill) { return StepIn(Record(bot), kLadders[skill]); }

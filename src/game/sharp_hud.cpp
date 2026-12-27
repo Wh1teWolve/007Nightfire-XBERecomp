@@ -192,6 +192,50 @@ Picture DrawGrapplePoint(float k) {
     return p;
 }
 
+// The hand beside the bar of the grip: a shape of our own that stands as the game's small picture does, in 768ths of its
+// box: a palm with round corners and five fingers, each narrower at its tip, all run into one another.
+Picture DrawHand(uint32_t side) {
+    struct Point {
+        float x, y;
+    };
+    struct Finger {
+        Point tip, base;
+        float at_tip, at_base;  // half its width
+    };
+    constexpr float kBox = 768, kMelt = 34, kCorners = 40;
+    constexpr Finger kFingers[] = {{{40, 250}, {207, 498}, 36, 50}, {{224, 114}, {272, 488}, 36, 46}, {{356, 84}, {364, 488}, 40, 48},
+                                   {{524, 84}, {457, 488}, 40, 48}, {{728, 384}, {577, 613}, 30, 74}};
+    constexpr Point kPalm[] = {{222, 488}, {462, 488}, {572, 603}, {572, 633}, {484, 728}, {297, 728}, {244, 648}};
+    // from a line between two points, and how far along it the nearest is
+    auto off = [](Point p, Point a, Point b, float& along) {
+        float x = b.x - a.x, y = b.y - a.y;
+        along = std::clamp(((p.x - a.x) * x + (p.y - a.y) * y) / (x * x + y * y), 0.0f, 1.0f);
+        return std::hypot(p.x - a.x - along * x, p.y - a.y - along * y);
+    };
+    Picture p = Blank(side);
+    for (uint32_t y = 0; y < side; y++) {
+        for (uint32_t x = 0; x < side; x++) {
+            const Point at{(float(x) + 0.5f) * kBox / float(side), (float(y) + 0.5f) * kBox / float(side)};
+            float out = kBox, along = 0;
+            bool within = true;
+            for (size_t i = 0; i < std::size(kPalm); i++) {
+                const Point a = kPalm[i], b = kPalm[(i + 1) % std::size(kPalm)];
+                out = std::min(out, off(at, a, b, along));
+                within &= (at.x - a.x) * (b.y - a.y) <= (at.y - a.y) * (b.x - a.x);
+            }
+            out = (within ? -out : out) - kCorners;
+            for (const Finger& f : kFingers) {
+                const float away = off(at, f.tip, f.base, along);
+                const float finger = away - std::lerp(f.at_tip, f.at_base, along);
+                const float mix = std::clamp(0.5f + 0.5f * (out - finger) / kMelt, 0.0f, 1.0f);
+                out = std::lerp(out, finger, mix) - kMelt * mix * (1 - mix);
+            }
+            p.alpha[size_t(y) * p.width + x] = Byte(In(-out * float(side) / kBox));
+        }
+    }
+    return p;
+}
+
 // The modern radars, see-through discs with a beam a quarter wide ahead: the first has a thin rim with ticks and two circles;
 // the second has four arcs for a rim, the one ahead brighter, over a dial of ticks, a circle and a cross. The picture has three
 // parts, each with a colour of its own: the disc, to its right the lines, and below it the mark of the player, which
@@ -1035,6 +1079,18 @@ bool DrawGrappleSprite(X86Context& ctx, const game::SharpSprite& s) {
     return true;
 }
 
+bool DrawHandSprite(X86Context& ctx, const game::SharpSprite& s) {
+    Screen screen = TheScreen();
+    const float side = std::round(s.h * screen.h / kFrameHeight);
+    if (side < 4) return false;
+    Made* made = Find({10, int(side), 0, 0, false}, [&] { return DrawHand(uint32_t(side)); });
+    if (!made) return false;
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    Pixels p{std::round((s.x + s.w / 2) * screen.w / kFrameWidth - side / 2), std::round(s.y * screen.h / kFrameHeight), side, side};
+    Queue(ctx, p, screen, float(made->side), s.item, s.colour);
+    return true;
+}
+
 // a piece of Equinox's panel of missiles
 bool DrawSiloSprite(X86Context& ctx, const game::SharpSprite& s) {
     Screen screen = TheScreen();
@@ -1340,7 +1396,7 @@ bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
         case Sharp::EnergyBar: return DrawEnergyBar(ctx, sprite);
         case Sharp::AmmoRounds: return DrawAmmoRounds(ctx, sprite);
         case Sharp::BreathBar: return DrawBreathBar(ctx, sprite);
-        case Sharp::BreathHand: return PlaceBreathHand(sprite);
+        case Sharp::BreathHand: PlaceBreathHand(sprite); return DrawHandSprite(ctx, sprite);
         case Sharp::Hidden: return true;
         default: return DrawBarSprite(ctx, what, sprite);
     }

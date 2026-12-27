@@ -248,7 +248,7 @@ constexpr float kSmallFlash = 0.22f;
 constexpr std::wstring_view kGrappleFile = L"grapple.pcg";  // ours (tools/gadgets), beside the match knife
 constexpr float kMinigunReload = 6;  // s, not 2.5; its sound is made for that
 Gun g_guns[] = {
-    {L"p90.pcg", 0x14, {0x15, "P90", "P90", kAuto, 3.5f, 12.0f, kUntilReleased, 50, 4},
+    {L"p90.pcg", 0x14, {0x15, "P90", "P90", kAuto, 3.5f, 18.0f, kUntilReleased, 50, 4},
      {3, 1, {-0.03f, -0.01f, 0.03f}}, false, true, 0.2f, false, 0.8f, {0, -0.055f, 0}},
     {L"mp9s.pcg", 0x12, {0x12, "Ruger MP9 Silenced", "Ruger MP9 Silenced", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 5, true},
      {1, -1, {-0.12f, 0.02f, -0.01f}}, false, false, 1, false, 0.8f},
@@ -1238,6 +1238,11 @@ void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
         W32(r + 0x64, 0);
         W32(r + 0x68, R32(r + 0x68) | 0x880);
     }
+    if (&gun == &g_guns[kP90] || &gun == &g_guns[game::kMinigun]) {  // a little nearer as it aims, as the SG 552 at first, whoever lends it; no scope
+        constexpr uint32_t kZoom = 0x88, kToScope = 0xB8;
+        G<float>(r + kZoom) = game::kRedDotZoom;
+        W32(r + kToScope, 0);
+    }
     G<uint16_t>(r + 0x92) = t.clip;
     for (uint32_t i = 0; i < 3; i++) gun.stand[i] = G<float>(r + kRecordStand + i * 4);
 }
@@ -1256,7 +1261,7 @@ void LendModes(Gun& gun, uint32_t record) {
         W32(r + kModes, OwnWord(kTwoModes + mode, kModes));
         std::memcpy(&G<uint8_t>(r + kFigure), &G<uint8_t>(Record(kAims) + kFigure), kRecordSize - kFigure);
         W32(r + kReloading, R32(Record(kAimsGrenade) + kReloading));
-        W32(r + kZoom, OwnWord(kPlainSight, kZoom));
+        if (&gun != &g_guns[game::kMinigun]) W32(r + kZoom, OwnWord(kPlainSight, kZoom));  // its own from LendRecord
         W32(r + kToScope, 0);  // the AIMS-20's way up to the eye
         W32(r + kOtherModes, OwnWord(kTwoModes, kOtherModes));
         W32(r + kRecordWorldMesh, mesh);
@@ -2224,6 +2229,10 @@ void game::LendMissionGuns(X86Context& ctx) {
         W32(kMeshes + slot * 4, gun.world.data);
         if (gun.in_parts) LendModes(gun, mission.record);
         else LendRecord(gun, mission.record, lender->weapon);
+        if (!gun.in_parts && g != kP90) {  // it aims as in a match, not as the lender
+            constexpr uint32_t kZoom = 0x88, kToScope = 0xB8;
+            for (uint32_t field : {kZoom, kToScope}) W32(Record(mission.record) + field, OwnWord(gun.traits.like, field));
+        }
         if (g == kP90) {  // its own flash, not the lender's: the SG 552's large cross filled the screen this close
             for (uint32_t flash : {0x48u, 0x4Cu}) W32(Record(mission.record) + flash, R32(Record(gun.traits.like) + flash));
         }
@@ -2239,6 +2248,18 @@ void game::LendMissionGuns(X86Context& ctx) {
 
 bool game::MissionGuns() {
     return std::ranges::any_of(g_mission, [](const InMission& mission) { return mission.lender != 0; });
+}
+
+bool game::GrappleGunShown(uint32_t player) {
+    constexpr uint32_t kGrapple = 0x50;  // and the longer one after it
+    const uint32_t character = player ? R32(player + kPlayerCharacter) : 0;
+    const uint32_t held = character ? G<uint8_t>(character + kWeaponInHand) : 0;
+    return (held == kGrapple || held == kGrapple + 1) && g_guns[kGuns + kLookGrapple].good;
+}
+
+bool game::HasRedDot(uint32_t record) {
+    const int gun = record ? PcGunAt(record) : -1;
+    return gun == int(kP90) || gun == int(kMinigun);
 }
 
 uint32_t game::MissionRecord(size_t gun) { return kMissions[gun].record; }

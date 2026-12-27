@@ -30,6 +30,7 @@
 #include "game/mission_bodies.h"
 #include "game/pc_fighters.h"
 #include "game/covert_silencer.h"
+#include "game/chart_table.h"
 #include "game/data_drive.h"
 #include "game/drawn_texture.h"
 #include "game/glock.h"
@@ -45,6 +46,7 @@
 #include "game/weapon_fixes.h"
 #include "game/weapon_models.h"
 #include "game/xray.h"
+#include "game/vest_size.h"
 #include "gpu/texture.h"
 #include "kernel/memory.h"
 #include "kernel/ram.h"
@@ -1088,8 +1090,24 @@ X86_FUNC(sub_000DDE50) {
     uint32_t item = R32(ctx.esp + 4), mesh = item ? R32(item + 4) : 0;
     if (item) game::SeaAfterSky(mesh);
     if (item && game::PcMapHides(mesh)) return kernel::Return(ctx, ctx.eax, 0);
+    if (const auto table = game::ChartTable(ctx, mesh); table[0]) {
+        const uint32_t own = R32(kMeshes + mesh * 4);
+        const X86Context before = ctx;
+        const uint32_t back = R32(before.esp), at = R32(before.esp + 8);
+        for (const uint32_t part : table) {
+            ctx = before;
+            W32(before.esp, back);
+            W32(before.esp + 4, item);
+            W32(before.esp + 8, at);
+            W32(kMeshes + mesh * 4, part);
+            __imp__sub_000DDE50(ctx, base);
+        }
+        W32(kMeshes + mesh * 4, own);
+        return;
+    }
     W32(ctx.esp + 8, game::GunLightMatrix(item, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::FlashMatrix(mesh, R32(ctx.esp + 8)));
+    W32(ctx.esp + 8, game::VestMatrix(mesh, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::FragMatrix(ctx, item, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::WorldGunMatrix(item, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::KnifeWorldMatrix(item, R32(ctx.esp + 8)));
@@ -1309,6 +1327,7 @@ X86_FUNC(sub_000E7370) {
     game::ForgetGlockBuffers();
     game::ForgetDataDriveBuffers();
     game::ForgetPhoneBuffers();
+    game::ForgetChartTableBuffers();
     game::ForgetDecryptorBuffers();
     game::ForgetWeaponBuffers();
 }
@@ -1324,6 +1343,7 @@ X86_FUNC(sub_000E02E0) {
     game::FreeCovertRifle(ctx);
     game::FreeDataDrive(ctx);
     game::FreePhoneBody(ctx);
+    game::FreeChartTable(ctx);
     game::FreeDecryptorBody(ctx);
     game::FreeWeaponModels(ctx);
     game::StartGlock(ctx);

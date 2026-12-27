@@ -10,6 +10,7 @@
 
 #include "app/app.h"
 #include "common/achievements.h"
+#include "game/achievements_screen.h"
 #include "common/guest_call.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
@@ -147,6 +148,7 @@ void DebugFrame(X86Context& ctx, uint8_t*) {
     game::MatchMusicFrame();
     constexpr uint32_t kLevel = 0x1F658C, kMenusLevel = 0x07000048;
     gpu::sharp::InMenus(R32(kLevel) == kMenusLevel);
+    if (R32(kLevel) == kMenusLevel) game::KeepAchievementPictures(ctx);
     game::PhotoFrame(ctx);
     game::BotRoutesFrame(ctx);
     game::RavineFrame(ctx);

@@ -3,7 +3,7 @@
 // The surface pass, after kAoHlsl: waves, reflections, snow and bumps on what the stencil marks (surfaces.h). The
 // water's waves and shading, the snow's sparkle, prints and flakes come from 007 Nightfire Remastered (MIT,
 // third_party/nightfire_remastered).
-// more[0..2]: the view to the world, rows; [3]: seconds, then water (1.25 for Missile Silo's, 2 for Caviar's pods, 1000 and its level once its level is known, 3 for Phoenix Base's pool and Sub Pen's pens, 5000 and its level for Beringia's sea), reflections' strength (0 for none) and bumps on or off; [4]: none
+// more[0..2]: the view to the world, rows; [3]: seconds, then water (1.05 for Double Cross's pond, 1.25 for Missile Silo's, 2 for Caviar's pods, 1000 and its level once its level is known, 3 for Phoenix Base's pool and Sub Pen's pens, 5000 and its level for Beringia's sea), reflections' strength (0 for none) and bumps on or off; [4]: none
 // without snow, else 1 and how far off the flakes start, then flakes, wetness, prints; [5]: how far the flakes have come (metres), their brightness; [6] on: kSurfaceLights
 // lights, two each (place in the view and reach, colour). prints: the footprints as occlusion.h has them
 // Each quality (SURFACE QUALITY, kSurfaceEntries) is an entry of its own, so that its loops are as short as they can be.
@@ -201,6 +201,15 @@ float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
     float4 below = under.Load(int3(Within(bent), 0));
     if (KindAt(Within(bent)) != kWater || ViewOf(bent, below.a).z < c.z) below = under.Load(int3(Within(px), 0));
     float path = min(depth / max(facing, 0.2), 12);
+    // Double Cross (1.05): the game draws its pond as a pale sheet and shades it only afterwards, which this water, with a
+    // depth of its own, keeps from it. So its picture is made here, over the bed as it is: a dark blue drifting in soft
+    // streaks, that thins out where the water does, with no foam on a bank so dark
+    bool pond = more[3].y > 1.02 && more[3].y < 1.1;
+    if (pond) {
+        float2 flow = float2(sin(time * kTurn), cos(time * kTurn)) * 2;
+        float streaks = Noise(q * float2(0.55, 1.3) + flow) * 0.6 + Noise(q * float2(1.7, 3.1) - flow * 1.7) * 0.4;
+        col = float3(0.052, 0.059, 0.096) * (0.3 + 1.1 * streaks);
+    }
     // the light the water lies in and the sky it mirrors where the mirror finds nothing: the view's colour about the
     // same places as before, each an average over a patch, not one pixel, which flickered as the view turned
     float3 room = (Around(float2(0.5, 0.2), float2(0.12, 0.07), quality) + Around(float2(0.25, 0.35), float2(0.12, 0.07), quality) +
@@ -212,6 +221,8 @@ float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
     float3 through = exp(-float3(0.45, 0.16, 0.12) * path);
     float3 body = below.rgb * through * float3(0.85, 1, 1) + deep * (1 - through);
     body = lerp(body, max(col, body), 0.45);
+    float shore = smoothstep(0, 0.6, depth);
+    if (pond) body = below.rgb * lerp(1, 0.55, shore) + col * shore;
     // Missile Silo (1.25): its bottom floor is all shallow water, which this left half as bright as the game draws it. Its
     // floor is lit about as the game's water lights it, but from the still floor: the game's picture of ripples steps 17
     // times a second. And its lamps glint less: close by in the dark, on both sides as one walks, they flashed
@@ -226,6 +237,7 @@ float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
     float3 sum = lerp(body, lerp(sky, hit, met), fresnel * lerp(0.7, 1, met));
     sum += Glints(c, n, up) * (0.4 + 0.6 * fresnel) * (silo ? 0.35 : 1);
     sum /= 1 + max(Luma(sum) - 0.85, 0);
+    if (pond) return lerp(below.rgb, sum, 0.25 + 0.75 * smoothstep(0, 0.35, depth));
 
     float wide = 0.4 * vp.w * 0.5 / (proj.y * c.z), nearest = 1, turn = Dither(px) * 0.785;
     static const int kWays[3] = {4, 8, 8};
@@ -243,6 +255,22 @@ float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
     float broken = Noise(q * 4 + drift * 0.7) * 0.6 + Noise(q * 9.1 - drift) * 0.4;
     float foam = smoothstep(0.25, 0.65, band * 0.9 + (broken - 0.5) * 0.55) * band;
     return lerp(sum, float3(0.72, 0.8, 0.8) * (0.05 + around * 1.4), foam * 0.55);
+}
+
+// whether a water pixel is of level water where its own normal can't tell: at a bank, a pillar or between leaves it took
+// in what stands there, and those pixels stayed the game's, white dots along the shore
+bool Level(float2 px, float3 c) {
+    float3 at = World(c);
+    for (int far = 1; far <= 3; far++) {
+        for (int i = 0; i < 6; i++) {
+            float2 p = Within(px + float2(i % 3 - 1, i < 3 ? -1 : 1) * far);
+            if (KindAt(int2(p)) != kWater) continue;
+            float3 way = World(View(p)) - at;
+            float across = length(way);
+            if (across > 1e-5 && across < 0.5 + c.z * 0.1) return abs(way.y) < across * 0.2;
+        }
+    }
+    return false;
 }
 
 // the surface's slope changed by its own picture, darker parts lower, and a fine grain up close
@@ -271,8 +299,12 @@ float3 Bumped(float2 px, float3 c, float3 n, float3 x, float3 y, int kind, int q
     return normalize(n - tilt);
 }
 
-// the share of a metal's shine it keeps: floors, steps and gratings are trodden dull, walls and pipes keep all of it
-float Shiny(int kind, float3 n, float3 up) { return kind == kMetal ? 1 - smoothstep(0.5, 0.7, dot(n, up)) : 1; }
+// the share of a metal's shine it keeps: floors, steps and gratings are trodden dull and roofs seen from below are bare
+// sheets, sloping ones too; walls and pipes keep all of it
+float Shiny(int kind, float3 n, float3 up) {
+    float lies = dot(n, up);
+    return kind == kMetal ? 1 - max(smoothstep(0.5, 0.7, lies), smoothstep(0.35, 0.55, -lies)) : 1;
+}
 
 float3 Lit(float3 c, float3 flat_n, float3 n, int kind, float shiny, float3 col) {
     static const float kDullShine = 10, kDullGloss = 0.08;  // of a metal floor: broad and faint
@@ -512,7 +544,7 @@ float4 Surface(float4 pos, int q) {
     if (kind == kWater && more[3].y > 0) {
         // a fall, or water's light on a wall, stays the game's
         float along = dot(Normal(pos.xy, c), up);
-        if (along > 0.9) col = Water(pos.xy, c, col, up, q);
+        if (along > 0.9 || (along > -0.9 && Level(pos.xy, c))) col = Water(pos.xy, c, col, up, q);
         else if (along < -0.9 && more[3].y > 1.5) col = Underside(pos.xy, c, col, up, q);
     } else if (!late && !near_view && kind != kWater) {
         col = Caustics(pos.xy, c, col);
@@ -527,6 +559,8 @@ float4 Surface(float4 pos, int q) {
         }
         float wet = more[4].z;
         if (wet > 0) wet *= smoothstep(0.4, 0.65, Noise(w.xz * 0.7) * 0.7 + Noise(w.xz * 2.3) * 0.3);
+        // the rain runs off sloping stone: a tiled roof only glistens, where a floor holds puddles
+        if (kind == kStone) wet *= lerp(0.12, 1, smoothstep(0.955, 0.985, dot(n, up)));
         if (more[3].z > 0) col = Reflected(pos.xy, c, normalize(lerp(n, bump, 0.4)), up, kind, shiny, wet, col, q);
         if (more[4].x > 0 && kind == kSnow && dot(n, up) > 0.6) {
             float across = 2 * proj.y * c.z / vp.w;  // a pixel's width there, longer on ground seen from the side

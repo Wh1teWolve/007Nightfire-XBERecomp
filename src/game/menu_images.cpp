@@ -142,12 +142,15 @@ const game::KeyPicture* game::MenuImage(uint32_t hash, bool dark) {
     return shown.texture ? &shown : nullptr;
 }
 
-const game::KeyPicture* game::RingedMenuImage(uint32_t hash, float part, bool dark) {
+namespace {
+
+// null without either of the two
+Image* Ringed(uint32_t hash, float part) {
     static std::unordered_map<uint32_t, Image> ringed;
     auto it = ringed.find(hash);
     if (it == ringed.end()) {
-        auto ring = g_images.find(kRing), inner = g_images.find(hash);
-        if (ring == g_images.end() || !ring->second.w || inner == g_images.end() || !inner->second.w) return MenuImage(hash, dark);
+        auto ring = g_images.find(game::kRing), inner = g_images.find(hash);
+        if (ring == g_images.end() || !ring->second.w || inner == g_images.end() || !inner->second.w) return nullptr;
         const Image& r = ring->second;
         const Image& in = inner->second;
         Image made{r.w, r.h, r.bgra};
@@ -184,10 +187,23 @@ const game::KeyPicture* game::RingedMenuImage(uint32_t hash, float part, bool da
         }
         it = ringed.emplace(hash, std::move(made)).first;
     }
-    Image& image = it->second;
-    KeyPicture& shown = image.shown[dark];
-    if (!shown.texture) shown = MakePicture(int(image.w), int(image.h), dark ? Darkened(image.bgra) : image.bgra);
+    return &it->second;
+}
+
+}  // namespace
+
+const game::KeyPicture* game::RingedMenuImage(uint32_t hash, float part, bool dark) {
+    Image* image = Ringed(hash, part);
+    if (!image) return MenuImage(hash, dark);
+    KeyPicture& shown = image->shown[dark];
+    if (!shown.texture) shown = MakePicture(int(image->w), int(image->h), dark ? Darkened(image->bgra) : image->bgra);
     return shown.texture ? &shown : nullptr;
+}
+
+std::optional<game::MenuPixels> game::RingedImagePixels(uint32_t hash, float part) {
+    const Image* image = Ringed(hash, part);
+    if (!image) return MenuImagePixels(hash);
+    return MenuPixels{image->w, image->h, image->bgra};
 }
 
 std::optional<game::MenuPixels> game::MenuImagePixels(uint32_t hash) {

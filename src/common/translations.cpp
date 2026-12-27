@@ -164,6 +164,7 @@ constexpr Entry kEntries[] = {
     {"VEHICLE HUD", {u"Affichage des véhicules", u"Fahrzeug-HUD", u"HUD dei veicoli", u"HUD de vehículos", u"Voertuig-HUD", u"Fordonens HUD"}},
     {"RENDERER", {u"Moteur de rendu", u"Renderer", u"Renderer", u"Renderizador", u"Renderer", u"Renderare"}},
     {"AMBIENT OCCLUSION", {u"Occlusion ambiante", u"Ambient Occlusion", u"Occlusione ambientale", u"Oclusión ambiental", u"Ambient occlusion", u"Ambient occlusion"}},
+    {"GTAO, NOT ON SNOW", {u"GTAO, sauf sur neige", u"GTAO, nicht bei Schnee", u"GTAO, non sulla neve", u"GTAO, no en nieve", u"GTAO, niet op sneeuw", u"GTAO, inte på snö"}},
     {"SCOREBOARD", {u"Tableau des scores", u"Punktetafel", u"Tabellone", u"Marcador", u"Scorebord", u"Poängtavla"}},
     {"CHAT TO ALL", {u"Message à tous", u"Nachricht an alle", u"Messaggio a tutti", u"Mensaje a todos", u"Bericht aan iedereen", u"Meddelande till alla"}},
     {"CHAT TO TEAM", {u"Message à l'équipe", u"Nachricht ans Team", u"Messaggio alla squadra", u"Mensaje al equipo", u"Bericht aan team", u"Meddelande till laget"}},

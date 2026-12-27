@@ -108,10 +108,21 @@ void ReadGoals(X86Context& ctx) {
 
 // ---- the map
 
+// Night Shift's security guards, not Phoenix's men, are bystanders to the game. The Exchange has one of their class, who
+// is no threat.
+bool IsThreat(uint32_t data) {
+    constexpr uint32_t kSide = 0x44, kClass = 0xAB;
+    constexpr uint8_t kEnemy = 1, kBystander = 3, kSecurity = 0xD;
+    constexpr uint32_t kNightShift = 0x07000009, kNightShiftOffices = 0x0700000A;  // the roof's are enemies
+    const uint8_t side = G<uint8_t>(data + kSide);
+    if (side == kEnemy) return true;
+    const uint32_t level = R32(kLevel);
+    return side == kBystander && G<uint8_t>(data + kClass) == kSecurity && (level == kNightShift || level == kNightShiftOffices);
+}
+
 // everyone who would shoot the player and still can, seen or not, as the matches' radar has them
 void ReadPips(uint32_t player, const M& eyes) {
-    constexpr uint32_t kFirst = 0x1DF34C, kNext = 0x14, kSide = 0x44, kFlags = 0xCC, kGone = 0x10;
-    constexpr uint8_t kEnemy = 1;
+    constexpr uint32_t kFirst = 0x1DF34C, kNext = 0x14, kFlags = 0xCC, kGone = 0x10;
     const V ahead = bones::Unit({eyes.r[2].x, 0, eyes.r[2].z});
     // the camera's first axis points left
     const V right = bones::Unit({-eyes.r[0].x, 0, -eyes.r[0].z});
@@ -122,7 +133,7 @@ void ReadPips(uint32_t player, const M& eyes) {
     for (uint32_t o = R32(kFirst), n = 0; o && n < 4000; o = R32(o + kNext), n++) {
         if (G<uint8_t>(o + bones::kObjectType) != bones::kCharacter || !R32(o + bones::kRoom) || R32(o + kFlags) & kGone) continue;
         const uint32_t data = R32(o + bones::kObjectData);
-        if (!data || G<uint8_t>(data + kSide) != kEnemy || !(G<float>(data + bones::kHealth) > 0)) continue;
+        if (!data || !IsThreat(data) || !(G<float>(data + bones::kHealth) > 0)) continue;
         const V to = V{G<float>(o + bones::kPosition), G<float>(o + bones::kPosition + 4), G<float>(o + bones::kPosition + 8)} - own;
         constexpr float kReach = game::gadget_art::kMapReach;
         Pip pip{bones::Dot(to, right), bones::Dot(to, ahead), to.y > game::kRadarStorey ? 1 : to.y < -game::kRadarStorey ? -1 : 0};

@@ -620,7 +620,7 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
     if (sh.sprite) vkey ^= kSpriteSalt;
     if (sh.output == SceneOutput::Motion) vkey ^= kMotionSalt;
     if (sh.metal || sh.lens) vkey ^= kGoldSalt;
-    if (sh.sky) vkey ^= kSkySalt;
+    if (sh.sky) vkey ^= kSkySalt * (sky::Sunset(sh.sky) ? 3 : 1);
     if (sh.lights) vkey ^= kLightsSalt;
     if (sh.paint == paint::kWallLight) vkey ^= paint::kWallLight * kPaintSalt;
     if (!sh.prog) vkey = Hash(&sh.fk, sizeof(sh.fk), vkey);
@@ -634,14 +634,14 @@ std::string VertexHlslOf(const std::vector<uint32_t>& program, uint16_t regs, bo
     if (sh.prog) {
         std::string src = VertexProgramHlsl(program, regs, decode);
         if (sh.metal || sh.lens) src = gold::VertexHlsl(std::move(src));
-        if (sh.sky) src = sky::VertexHlsl(std::move(src));
+        if (sh.sky) src = sky::VertexHlsl(std::move(src), sh.sky);
         if (sh.lights) src = lights::VertexHlsl(std::move(src), sh.lights);
         if (sh.paint == paint::kWallLight) src = wall_light::VertexHlsl(std::move(src));
         if (sh.output == SceneOutput::Motion) return MotionVertexHlsl(std::move(src));
         return sh.sprite ? SpriteSizeHlsl(std::move(src)) : src;
     }
     std::string src = FixedVertexHlsl(regs, pretransformed, decode, sh.fk);
-    return sh.sky && !pretransformed ? sky::VertexHlsl(std::move(src)) : src;  // a screen with static (tv_static.h)
+    return sh.sky && !pretransformed ? sky::VertexHlsl(std::move(src), sh.sky) : src;  // a screen with static (tv_static.h)
 }
 
 std::string DrawVertexHlslOf(const std::vector<uint32_t>& program, uint16_t regs, bool pretransformed, uint64_t decode,

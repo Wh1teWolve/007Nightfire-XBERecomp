@@ -168,6 +168,16 @@ uint32_t AddLights(Params& p) {
     return count;
 }
 
+// The Exchange's four parts, Skyrail, Snow Blind and Ravine; of the maps that are not the console's, Romania, Austria and
+// RetroWars's Beringia and Cold Cave (pc_maps.cpp has the numbers)
+bool SnowLevel() {
+    constexpr uint32_t kLevel = 0x1F658C, kMatch = 0x260018, kPcMap = 0x07000026;
+    constexpr uint32_t kLevels[] = {0x07000005, 0x07000006, 0x07000007, 0x07000008, 0x07000024, 0x07000029, 0x0700004B};
+    constexpr uint32_t kPcMaps[] = {3, 11, 13, 18};
+    const uint32_t level = R32(kLevel), map = level == kPcMap && R32(kMatch) ? game::PcMapNumber() : 0;
+    return map ? std::ranges::find(kPcMaps, map) != std::end(kPcMaps) : std::ranges::find(kLevels, level) != std::end(kLevels);
+}
+
 void ApplyOcclusion() {
     Params p = game::BasePassParams();
     p[9] = game::AmbientOcclusion() == 1 ? gpu::kAoSsao : gpu::kAoGtao;
@@ -367,6 +377,7 @@ X86_FUNC(sub_000DA890) {
     if (list == kAdditiveList && game::Opt().heat_haze && Perspective()) ApplyHeat();
     if (list != kOpaqueList || !Perspective()) return;
     game::SeeThroughVisor(game::BasePassParams(), PlayerOfView());
+    game::g_snow_level = SnowLevel();
     if (game::AmbientOcclusion()) ApplyOcclusion();
     if (game::Opt().contact_shadows) ApplyContactShadows();
     if (game::Opt().explosions) game::DrawScorches();

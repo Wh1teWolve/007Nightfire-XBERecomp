@@ -62,6 +62,7 @@ uint32_t AsMetal(uint32_t surface) {
     switch (surfaces::Kind(surface)) {
         case surfaces::Kind::LensSniper: return uint32_t(surfaces::Kind::SteelSniper);
         case surfaces::Kind::LensGrenade: return uint32_t(surfaces::Kind::SteelMgl);
+        case surfaces::Kind::LensMinigun: return uint32_t(surfaces::Kind::Steel);
         case surfaces::Kind::LensSg: return uint32_t(surfaces::Kind::SteelSg);
         case surfaces::Kind::LensRifle:
         case surfaces::Kind::LensRocket: return uint32_t(surfaces::Kind::Steel);

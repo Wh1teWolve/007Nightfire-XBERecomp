@@ -33,7 +33,7 @@ constexpr uint32_t kMostDrawn = gpu::kPrintRects / gpu::kParticleRects;
 constexpr int kWays = 8;
 
 // drawn as their number (particles_hlsl.h): 7 and 8 are snow's, a chip and dust of it
-enum Kind : uint8_t { kSpark, kSmokePuff, kFire, kChip, kDust, kDrop, kRipple, kColumn = 9, kCrown, kMist };
+enum Kind : uint8_t { kSpark, kSmokePuff, kFire, kChip, kDust, kDrop, kRipple, kColumn = 9, kCrown, kMist, kFlare = 13 };
 constexpr int kSnowKinds = 4;  // drawn: a chip or dust of snow, its kind and this (particles_hlsl.h)
 
 struct Particle {
@@ -295,7 +295,7 @@ void fx::Step(float dt) {
         case kChip: acc.y = -9.8f, drag = 0.15f; break;
         case kDust: acc.y = -0.35f, drag = 2.2f, windk = 0.7f; break;
         case kDrop: acc.y = -9.8f, drag = 0.4f; break;
-        case kRipple: case kColumn: case kCrown: drag = 0; break;
+        case kRipple: case kColumn: case kCrown: case kFlare: drag = 0; break;
         case kMist: acc.y = -0.2f, drag = 2.2f, windk = 0.7f; break;
         }
         if (p.kind == kSmokePuff || p.kind == kFire || p.kind == kDust || p.kind == kMist) {  // a slow swirl
@@ -464,6 +464,15 @@ void fx::GunSmoke(const float (&at)[3], const float (&way)[3]) {
     Throw(c + w * 0.06f, w, kPale, {kSmokePuff, 9, 5.0f, 0.45f, 0.06f, 0.14f, 0.03f, 0.8f, 0.4f, 0}, -1);
 }
 
+void fx::FarFlash(const float (&at)[3]) {
+    Particle p;
+    p.kind = kFlare;
+    p.pos = {at[0], at[1], at[2]};
+    if (!Finite(p.pos)) return;
+    p.life = 0.18f, p.size = 0.7f, p.turn = Rnd() * 6.2831853f, p.resting = true;
+    Add(p);
+}
+
 void fx::SmokeCloud(const float (&at)[3], float puff_seconds, int steps) {
     V c{at[0], at[1], at[2]};
     if (!Finite(c) || !std::isfinite(puff_seconds)) return;
@@ -553,7 +562,7 @@ void fx::Draw(Params base, ToView to_view) {
         float at[3], way[3];
         to_view({p.pos.x, p.pos.y, p.pos.z}, 1, at);
         to_view({p.vel.x, p.vel.y, p.vel.z}, 0, way);
-        float size = p.resting ? p.size * 0.6f : p.size;  // a chip lying flat shows less of itself
+        float size = p.resting && p.kind != kFlare ? p.size * 0.6f : p.size;  // a chip lying flat shows less of itself
         float col[3] = {p.rgb[0], p.rgb[1], p.rgb[2]};
         if (p.kind == kRipple) {  // flat on the water: the world's x and z in the view in place of colour and motion
             to_view({1, 0, 0}, 0, way);

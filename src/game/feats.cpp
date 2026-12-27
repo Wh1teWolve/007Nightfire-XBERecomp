@@ -12,6 +12,7 @@
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
 #include "game/knife.h"
+#include "game/level_start.h"
 #include "game/lan_match.h"
 #include "game/match_stats.h"
 #include "game/pc_guns.h"
@@ -395,7 +396,10 @@ void game::FeatsFrame() {
     // as a level ends he is freed some frames before he is forgotten
     uint8_t type = player ? G<uint8_t>(player + kType) : 0;
     if (type != kAlive && type != kDead) player = 0;
-    if (!player) g_hits.clear(), g_struck.clear();
+    if (!player) g_hits.clear();
+    // not as he is away for a while, as in a cutscene: who lies there stays warm
+    static uint32_t level = 0;
+    if (level != LevelStarts()) level = LevelStarts(), g_struck.clear();
     uint32_t state = player ? R32(player + kPlayerState) : 0;
     WatchForDeath(state, state ? G<float>(state + kHealth) : 0);
     WatchHits(R32(game::kFrameCount));

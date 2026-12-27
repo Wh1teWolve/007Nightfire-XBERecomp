@@ -396,6 +396,30 @@ def figure(sign):
     return flat(out)
 
 
+def scene_shade(n):
+    """The scene in the lift shaft has no light of its own: the console's charge there has it in its vertices, dim, more of
+    it on the face, the top and one side. In white ours shone, the magnets behind most of all."""
+    return 50 + 58 * np.clip(n @ np.array([-.92, 1, -.76]), 0, 1.15)
+
+
+def darker(look, p, uv):
+    """The charge's case a third darker, its keys and lights as they are, and the magnets on its back, bright steel on the
+    picture, darker than the case."""
+    a = np.asarray(look).astype(float)
+    side = look.width
+    grey = np.clip(1 - (a.max(-1) - 78) / 30, 0, 1) * np.clip(1 - (a.max(-1) - a.min(-1) - 14) / 14, 0, 1)
+    a *= (1 - .34 * grey)[..., None]
+    at = (uv.mean(1) * side).astype(int).clip(0, side - 1)
+    on_back = (p[..., 1].mean(1) > .03) & (np.asarray(look)[at[:, 1], at[:, 0]].mean(-1) > 90)
+    mask = Image.new("L", (side, side))
+    d = ImageDraw.Draw(mask)
+    for t in uv[on_back] * side:
+        d.polygon([tuple(q) for q in t], fill=255, outline=255)
+    steel = np.asarray(mask.filter(ImageFilter.MaxFilter(3))) > 0
+    a[steel] = a[steel] * .13 + np.array([1, 1, 2])
+    return Image.fromarray(a.round().clip(0, 255).astype("u1"))
+
+
 def charge():
     out = []
 
@@ -407,20 +431,21 @@ def charge():
         return (np.concatenate([p, [[a, b, c], [a, c, d]]]), np.concatenate([n, np.tile([0., -1, 0], (2, 3, 1))]),
                 np.concatenate([uv, np.full((2, 3, 2), DARK)]))
 
-    def add(what, p, n, uv, image=None):
-        out.append(tool.record(p, n, uv, np.zeros(len(p), int), image or Image.new("RGB", (4, 4)), fine_dxt1.levels)[0])
+    def add(what, p, n, uv, image=None, shade=None):
+        out.append(tool.record(p, n, uv, np.zeros(len(p), int), image or Image.new("RGB", (4, 4)), fine_dxt1.levels, shade)[0])
         print(f"charge {what}: {len(p)} triangles")
 
     p, n, uv = floored("timed_charge")
     look = picture("timed_charge", uv)
     x, y = (int(v * look.width) for v in DARK)
+    look = darker(look, p, uv)
     ImageDraw.Draw(look).rectangle((x - 12, y - 12, x + 12, y + 12), (5, 5, 6))
     add("held", *moved(*moved(p, n, CASE, HELD_AT), HOLD), uv, look)
     p, n, uv = floored("timed_charge_far")
     p, n = moved(p, n, CASE, PLACED_AT)
     add("placed", p, n, uv)
-    for way in PICKUPS:
-        add("pickup", *moved(p, n, *way), uv)
+    add("pickup", *moved(p, n, *PICKUPS[0]), uv)
+    add("demo", *moved(p, n, *PICKUPS[1]), uv, None, scene_shade)
     red = Image.new("RGB", (64, 64), (255, 34, 22))
     for sign in "0123456789":
         p, n, uv = figure(sign)

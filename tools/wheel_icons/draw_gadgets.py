@@ -89,21 +89,51 @@ def grapple():
     return im
 
 
+# the remote mine as the hand holds it: a ball, its light in a ring at the top, a grooved band round its middle. In the
+# 512 box: where it is, its radius, and the way its light looks (right, up, to the viewer)
+MINE_AT, MINE_R = (192, 320), 186
+MINE_LIGHT = (0.545, 0.545, 0.637)
+MINE_LAMP = 0.27  # the light's radius, of the ball's
+
+
+def mine_ball(size):
+    """For each pixel of the box, how far up the ball's axis it is (1 at the light) and how far out from the axis."""
+    import numpy as np
+    k = 512 / size
+    x = ((np.arange(size) + 0.5) * k - MINE_AT[0])[None, :] / MINE_R
+    y = (MINE_AT[1] - (np.arange(size) + 0.5) * k)[:, None] / MINE_R
+    z = np.sqrt(np.clip(1 - x * x - y * y, 0, 1))
+    up = x * MINE_LIGHT[0] + y * MINE_LIGHT[1] + z * MINE_LIGHT[2]
+    up = np.where(x * x + y * y < 1, up, 0)  # nothing of it past its edge
+    return up, np.sqrt(np.clip(1 - up * up, 0, 1))
+
+
+def mine_marks(size):
+    """What is cut out of the ball, as a mask: the ring round its light and the two grooves of its band, all a little
+    wider than the model's, or they close up at the wheel's size."""
+    up, out = mine_ball(size)
+    ring = (up > 0) & (out > MINE_LAMP) & (out < 0.43)
+    band = (abs(up) > 0.075) & (abs(up) < 0.205)
+    return Image.fromarray(((ring | band) * 255).astype("uint8"))
+
+
+def mine_light(size):
+    up, out = mine_ball(size)
+    return Image.fromarray((((up > 0) & (out <= MINE_LAMP)) * 255).astype("uint8"))
+
+
+def mine_signal(d):
+    """The signal that sets it off, going out from its light."""
+    x, y = MINE_AT[0] + MINE_LIGHT[0] * MINE_R, MINE_AT[1] - MINE_LIGHT[1] * MINE_R
+    for r in (110, 151, 192):
+        d.arc([(x - r) * S, (y - r) * S, (x + r) * S, (y + r) * S], 278, 352, fill=255, width=int(23 * S))
+
+
 def mine():
     im, d = canvas()
-    # the remote mine from the front, its light, and the signal that sets it off
-    cx, cy = 216, 300
-    for k in range(8):  # what it grips by
-        t = math.radians(22.5 + 45 * k)
-        line(d, [(cx + 150 * math.cos(t), cy + 150 * math.sin(t)), (cx + 184 * math.cos(t), cy + 184 * math.sin(t))], 34)
-    ellipse(d, cx, cy, 160)
-    ellipse(d, cx, cy, 112, fill=0)
-    ellipse(d, cx, cy, 92)
-    ellipse(d, cx, cy, 44, fill=0)
-    ellipse(d, cx, cy, 24)
-    for r in (70, 130):
-        d.arc([(370 - r) * S, (146 - r) * S, (370 + r) * S, (146 + r) * S], 272, 358, fill=255, width=int(30 * S))
-    ellipse(d, 376, 140, 22)
+    ellipse(d, *MINE_AT, MINE_R)
+    im.paste(0, (0, 0), mine_marks(N))
+    mine_signal(d)
     return im
 
 

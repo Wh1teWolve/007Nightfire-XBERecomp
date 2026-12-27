@@ -2,6 +2,56 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.8.2
+
+### Changed
+- Everyone in an online or LAN match needs 1.8.2.
+- The P90 and the minigun zoom in a fixed step, without a scope. The minigun has a red dot sight.
+- The P90 is less accurate at long range.
+- In Deep Descent, the time to place the charges and leave is doubled, and the last submarine's torpedoes do 30% of their damage.
+- Quick load goes to the mission's latest checkpoint when that is newer than your quick save.
+- Mission Failed says why, such as a civilian killed.
+- Achievements on foot are announced as in the driving missions, both with the achievement's picture.
+- The grapple gun can be fired anywhere in the missions; when there is nothing for the hook to hold on to, it comes back.
+- Weapons dropped by enemies in the missions stay where they fall instead of vanishing after two minutes.
+- In matches, a timed charge explodes when it is shot.
+- Ambient occlusion can be on everywhere but in the snow, which is now the default.
+- In One in the Chamber, the Golden Gun has to be reloaded after a kill.
+- In Chain Reaction, snipers' muzzle flashes can be seen from far away.
+- Armoured vests have one realistic size in every level; Chain Reaction had them more than a meter wide.
+- The mounted laser gun in the missions bursts in blue light where it hits someone.
+- The two random weapon sets are next to each other.
+- The Remote Mine has an icon made to look like it.
+- The timed charge is darker, with black magnets on its back.
+- In Phoenix Base, the platforms on both sides of the hanging one reach further, so that it can be jumped to.
+- Phoenix Base's control room has a new table, with a sea chart, buttons and a keyboard.
+- The phone shows the security guards in Night Shift.
+- Mixed bots have the health and speed of a player; their skills and personalities still vary.
+
+### Fixed
+- In online matches, gunshots no longer cut off right away.
+- Joining players no longer lose sight of the others in the round modes.
+- Players walking backwards in an online match look like it.
+- One in the Chamber and Infection start with the right weapon in hand.
+- The host's weapon set is kept after an online match.
+- The hit sound of a grenade plays once.
+- The game's window stays open, with a loading circle, between missions on foot and driving missions.
+- A quick save can't be made while you are dying or after the mission has failed.
+- The weapon wheel shows the ammo with any number of weapons.
+- The mark for a grapple point only shows within the grapple's reach.
+- The phone and the grapple gun each have their own sound as they are taken out.
+- The Ruger MP9's silencer is screwed on and off again in the levels where that animation was missing, and its silenced shot in the missions is a submachine gun's, not the pistol's.
+- Timed charges placed by enemies have their lights and countdown, also in the elevator cutscene.
+- Phoenix Fire's sun is a small, bright disc, and the skyline before it has no box.
+- Double Cross's pond looks like the original's again, with soft banks under our waves and reflections. Water no longer has white dots along its edges.
+- A pale sheet on the floor at the start of Countdown is gone.
+- The game no longer crashes as the covert sniper rifle is drawn after a match or another mission.
+- The Decryptor comes out in one smooth movement.
+- Enemies you only knocked out stay warm in the infrared view after a cutscene too.
+- Roofs and ceilings no longer mirror the scene, and the grimy surfaces of Chain Reaction don't mirror at all.
+- In the driving missions, the armour, Deep Descent's aiming brackets and its button prompts are sharp.
+- The hand beside the grip bar is sharp.
+
 ## 1.8.1
 
 ### Changed

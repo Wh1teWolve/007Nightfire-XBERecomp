@@ -11,6 +11,7 @@ void LoadAchievementImages(X86Context& ctx);  // ahead of need: it reads the men
 // an achievement's icon as the page, the grid and the unlock notice show it, round in the items' ring; none while the
 // menus' pictures for it are not loaded
 const KeyPicture* AchievementImage(uint32_t hash, bool dark = false);
+void KeepAchievementPictures(X86Context& ctx);  // in a file for Driving.xbe's notice, which has no menus' file to read
 void OpenAchievementsScreen(X86Context& ctx, uint32_t player);  // over the page the player's menus show
 void UpdateAchievementsScreen(X86Context& ctx, uint32_t page);  // each frame, the page that takes input
 // the mouse at x, y of the page, its button down or just pressed: its scrollbar, the grid's icons, the legend's grid or

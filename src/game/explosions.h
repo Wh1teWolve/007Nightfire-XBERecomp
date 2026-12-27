@@ -27,6 +27,9 @@ void HitFlash(bool making);
 void RocketSmoke(X86Context& ctx, uint32_t room, const float (&from)[3], const float (&to)[3]);
 // the puff of gas a barrel lets out with a hook or the like, its end at from
 void GunSmoke(const float (&from)[3], const float (&way)[3]);
+// a computer player's round is made (0x211F0) with this weapon record, from this place (three floats): in Chain Reaction
+// its snipers' flashes are seen from afar
+void SniperFlash(uint32_t record, uint32_t origin);
 // a view's, in its camera: the particles after its additive list, the scorch marks after its opaque list
 void DrawExplosions();
 void DrawScorches();

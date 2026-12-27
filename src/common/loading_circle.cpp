@@ -27,7 +27,7 @@ constexpr float kWidth = 0.11f;  // the line's, of the circle's size
 constexpr float kLight = 0.8f;   // at its head, from where it fades out all the way round
 constexpr float kTurnSeconds = 1.1f;
 constexpr DWORD kStepMs = 15;
-constexpr ULONGLONG kLongestMs = 120000;  // however the game goes on
+constexpr ULONGLONG kLongestMs = 180000;  // however the game goes on
 constexpr int kSwaps = 1;                 // the picture's own frame has to be on the window first
 
 std::atomic<bool> g_loading{false};
@@ -104,6 +104,11 @@ void game::StartLoadingCircle(void* hwnd) {
     // started by the other image, it takes the place of a window that is up
     if (app::HandingOver() || std::wcsstr(GetCommandLineW(), L"--relaunched")) return;
     g_loading = true;
+    std::thread(Turn, static_cast<HWND>(hwnd)).detach();
+}
+
+void game::HandoverCircle(void* hwnd) {
+    if (!hwnd || g_loading.exchange(true)) return;
     std::thread(Turn, static_cast<HWND>(hwnd)).detach();
 }
 

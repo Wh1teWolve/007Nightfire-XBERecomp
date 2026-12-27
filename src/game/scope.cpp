@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "game/fpsfixes/step.h"
+#include "game/pc_guns.h"
 #include "game/scope_pictures.h"
 #include "game/sharp_hud.h"
 #include "xdk/hle.h"
@@ -188,6 +189,33 @@ private:
     uint16_t first_ = 0;
 };
 
+constexpr uint32_t kWeaponHeld = 0xB8, kAimBits = 0x50, kRecordInHand = 0x52, kZoomTo = 0x864;
+
+bool HoldsRedDot(uint32_t player) {
+    const uint32_t weapon = player ? R32(player + kWeaponHeld) : 0;
+    return weapon && game::HasRedDot(G<uint8_t>(weapon + kRecordInHand));
+}
+
+// The P90 and the minigun have one zoom: the game takes the buttons for more or less of it only from who aims, so for that long this one
+// does not.
+class FixedZoom {
+public:
+    explicit FixedZoom(uint32_t player) {
+        const uint32_t weapon = HoldsRedDot(player) ? R32(player + kWeaponHeld) : 0;
+        if (!weapon || !(G<uint8_t>(weapon + kAimBits) & 1)) return;
+        bits_ = weapon + kAimBits;
+        G<uint8_t>(bits_) &= uint8_t(~1);
+    }
+    ~FixedZoom() {
+        if (bits_) G<uint8_t>(bits_) |= 1;
+    }
+    FixedZoom(const FixedZoom&) = delete;
+    FixedZoom& operator=(const FixedZoom&) = delete;
+
+private:
+    uint32_t bits_ = 0;
+};
+
 // the scope comes up (player), cdecl: its zoom as it was left. The game asks an option of the player's for that, and without
 // it brings every scope up at 1; no menu shows the option and no profile keeps it, so it is off but for what a checkpoint
 // put back. Here it is always on.
@@ -199,6 +227,8 @@ X86_FUNC(sub_000B7100) {
     if (index >= 0 && index < int(kOwnViews)) G<uint8_t>(kZoomAsLeft + uint32_t(index) * kPlayerOptions) = 1;
     OwnZoom own(player);
     __imp__sub_000B7100(ctx, base);
+    // asked as a gun is drawn too: only aiming brings it nearer
+    if (controller && HoldsRedDot(player) && G<uint8_t>(R32(player + kWeaponHeld) + kAimBits) & 1) G<float>(controller + kZoomTo) = game::kRedDotZoom;
 }
 
 // a player's zoom each frame (player), cdecl; the share of the last picture stays as it was, so the mix of a flash
@@ -210,6 +240,7 @@ X86_FUNC(sub_000B7190) {
     uint8_t share = G<uint8_t>(kLastPictureShare);
     {
         OwnZoom own(player);  // and where it is kept
+        FixedZoom fixed(player);
         __imp__sub_000B7190(ctx, base);
     }
     G<uint8_t>(kLastPictureShare) = share;

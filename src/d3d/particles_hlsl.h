@@ -9,7 +9,8 @@
 // in the view: it lies flat, its size the ring's last radius), 7 a flake of snow and 8 its powder (drawn as a chip
 // and as dust; their colour the place they were thrown from in the view, they take the scene's colour round it: lit as
 // the snow they came from), 9 a column of water thrown up and 10 the crown round its foot (their colour the world's up
-// in the view; they stand up from the water, their size a half width), 11 a splash's mist. Sparks and fire are added,
+// in the view; they stand up from the water, their size a half width), 11 a splash's mist, 13 the flash of a rifle far off.
+// Sparks, fire and it are added,
 // the rest blended over (premultiplied). scene a copy of the target before them. Water is lit by it: its foam as light
 // as the water and what is round it, not a colour of its own, and a ring bends what is under it rather than lighten it.
 // scorch: the marks explosions leave on the floor, multiplied into the scene after its opaque list. more[0] the
@@ -80,6 +81,9 @@ PartV particle_vs(uint id : SV_VertexID) {
         r = max(size, 2 * px);
         float high = kind == 9 ? 4.5 * r : 1.4 * r;
         at = v + side * (cn.x * r * (kind == 10 ? 1.2 : 1)) + up * ((cn.y * 0.5 + 0.5) * high * 1.08 - 0.04 * high);
+    } else if (kind == 13) {
+        r = max(size, 0.075 * proj.y * v.z);  // never less across than some thirteenth of the view, zoomed in or not
+        at = v + float3(cn * r, 0);
     } else if (kind == 0 || kind == 5) {
         float3 back = v - m.xyz * 0.03;
         if (back.z < 0.1) back = v;
@@ -399,7 +403,9 @@ float4 particles(PartV o) : SV_Target {
     float vis = soft ? saturate((zs - (z - h)) / max(2 * h, max(o.info.w * 0.2, 0.05))) : (z < zs + 0.03 ? 1 : 0);
     // a ring lies on the water: each pixel at its own depth, a little under the water's own still shows
     if (kind == 6) vis = o.pos.w < zs + 0.05 + 0.01 * o.pos.w ? 1 : 0;
-    vis *= 1 - fog.z * saturate(fog.x * z + fog.y);
+    // a rifle's own muzzle and hands do not hide its flash, and fog takes only half of it
+    if (kind == 13) vis = z < zs + 1.5 ? 1 : 0;
+    vis *= 1 - (kind == 13 ? 0.5 : 1) * fog.z * saturate(fog.x * z + fog.y);
     // water thrown up gone by the time it is at the eye: a drop or a puff over it is a sheet over the screen
     if (kind == 5 || kind >= 9) vis *= saturate((o.pos.w - 0.5) / 1.5);
     // and fire, added, as it reaches the eye: a blast a car or two off had its puffs whiten the screen
@@ -486,6 +492,15 @@ float4 particles(PartV o) : SV_Target {
         a *= saturate(t * 8) * (1 - t) * (1 - t) * 0.4 * vis;
         float3 c = Foam(o.base.xy, 12) * (0.85 + 0.2 * uv.y);
         return float4(c * a, a);
+    }
+    if (kind == 13) {
+        // a white heart, a warm glow and four short rays, turned by chance; near by the gun's own flash is enough
+        float turn = o.col.w * 6.2831853;
+        float2 q = float2(uv.x * cos(turn) - uv.y * sin(turn), uv.x * sin(turn) + uv.y * cos(turn));
+        float edge = saturate(1 - r), rays = edge * edge * (saturate(1 - 14 * abs(q.x)) + saturate(1 - 14 * abs(q.y)));
+        float heart = pow(saturate(1 - r * 2.6), 1.5), glow = edge * edge * edge;
+        float3 c = float3(1, 0.95, 0.85) * heart * 1.6 + float3(1, 0.68, 0.32) * (glow * 0.7 + rays * 0.8);
+        return float4(c * vis * (1 - t * t) * smoothstep(12, 30, z) * 1.3, 0);
     }
     if (kind == 2) {
         float a = pow(saturate(1 - r), 1.5);

@@ -123,6 +123,8 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/m9_knife/README.txt ${CMA
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/grapple.pcg ${CMAKE_BINARY_DIR}/models/grapple.pcg COPYONLY)
 # the phone gadget (src/game/phone_model.cpp), made by tools/gadgets/make_phone.py
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/phone.pcg ${CMAKE_BINARY_DIR}/models/phone.pcg COPYONLY)
+# Phoenix Base's chart table (src/game/chart_table.cpp), made by tools/chart_table/make_table.py
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/chart_table.pcg ${CMAKE_BINARY_DIR}/models/chart_table.pcg COPYONLY)
 # the Decryptor (src/game/decryptor_model.cpp), made by tools/gadgets/make_decryptor.py
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/decryptor.pcg ${CMAKE_BINARY_DIR}/models/decryptor.pcg COPYONLY)
 # the SG 552s and the timed charge (src/game/weapon_models.cpp), made by tools/gadgets/make_weapons.py

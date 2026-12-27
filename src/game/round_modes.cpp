@@ -82,6 +82,7 @@ constexpr int kInfectionRounds = 2, kChamberRounds = 5;
 constexpr float kRoundSeconds = 180;  // without a time chosen
 constexpr float kBetween = 3;         // seconds from a round's end to the next
 constexpr float kRoundPoints = 3;
+constexpr float kLateOut = 2;  // seconds, more than the host is behind
 constexpr float kSettle = 0.5f;  // seconds into a match before its first round
 constexpr float kKnifeHealth = 2;  // Infection's knife team comes in with twice the health
 constexpr uint32_t kPlayerHealth = 0x824;  // a player's own, float
@@ -98,6 +99,7 @@ struct State {
     float left = 0;  // of the pause after a round, or before the first
     uint32_t level = 0;
     std::array<bool, slots::kAll> out{};             // waits for the next round
+    std::array<float, slots::kAll> out_for{};        // a guest's: seconds it has been so here and not at the host
     std::array<bool, slots::kAll> first_knives{};    // the first round's knife team
     std::array<uint32_t, slots::kAll> armed{};       // the object armed for this life
     std::array<uint32_t, slots::kAll> deaths{};      // as last counted
@@ -112,6 +114,7 @@ State g;
 bool g_bringing_back = false;  // our own call of 0x1B4F0
 std::array<bool, slots::kAll> g_setup_knives{};  // Infection's first knife team, chosen with the match's weapons
 bool g_setup_picked = false;
+std::array<bool, slots::kAll> g_held_out{};  // figures of another copy's players that were not made again when the game asked
 game::RoundShare g_host;  // a guest's: what the host told last
 bool g_host_heard = false;
 std::array<uint32_t, slots::kAll> g_infected_at{};  // the frame a survivor turned, for what tells of the kill
@@ -306,7 +309,7 @@ void KeepBullets(X86Context& ctx, uint32_t who, uint32_t slot) {
     ctx = before;
 }
 
-// the round a kill gives: one without its gun has it back, loaded; a bot draws it
+// the round a kill gives, to be loaded: one without its gun has it back; a bot draws it
 void OneMore(X86Context& ctx, uint32_t who, uint32_t slot) {
     const Pack pack = PackOf(who);
     if (!pack.weapons) return;
@@ -314,9 +317,8 @@ void OneMore(X86Context& ctx, uint32_t who, uint32_t slot) {
     g.empty_for[slot] = 0;
     const bool person = G<uint8_t>(who + kType) == kPlayer;
     const X86Context before = ctx;
-    if (pack.Has(kGoldenGun)) {  // in the chamber at once if it is empty, and in hand
-        if (pack.InGun(kGoldenGun) == 0) pack.InGun(kGoldenGun) = 1;
-        else pack.Spare(kGoldenGun)++;
+    if (pack.Has(kGoldenGun)) {  // to spare, so that every shot is loaded by hand, and the gun in hand
+        pack.Spare(kGoldenGun)++;
         const uint32_t hand = R32(who + kHandWeapon);
         if (person && hand) G<uint8_t>(hand + kWanted) = uint8_t(kGoldenGun);
         else if (!person && (!hand || G<uint8_t>(hand + kInHand) != kGoldenGun))
@@ -328,8 +330,8 @@ void OneMore(X86Context& ctx, uint32_t who, uint32_t slot) {
     kernel::CallGuest(ctx, person ? kGive : kGiveComputer, {R32(who + kOwn), kGoldenGun, 1});
     ctx = before;
     if (!pack.Has(kGoldenGun)) return;
-    pack.InGun(kGoldenGun) = 1;
-    pack.Spare(kGoldenGun) = uint16_t(g.bullets[slot] - 1);
+    pack.InGun(kGoldenGun) = 0;
+    pack.Spare(kGoldenGun) = uint16_t(g.bullets[slot]);
     const uint32_t hand = R32(who + kHandWeapon);
     if (person && hand) G<uint8_t>(hand + kWanted) = uint8_t(kGoldenGun);
     else if (!person) kernel::CallGuest(ctx, kDraw, {R32(who + kOwn), kGoldenGun});
@@ -350,8 +352,8 @@ std::string RoundLine() {
 // ---- the rounds ----
 
 // the first round's knife team: half of everyone, people and bots alike, an odd one either side by chance
-void PickKnives(std::vector<uint32_t> all) {
-    static std::mt19937 random{std::random_device{}()};
+void PickKnives(std::vector<uint32_t> all, uint32_t seed = std::random_device{}()) {
+    std::mt19937 random{seed};
     std::shuffle(all.begin(), all.end(), random);
     size_t count = all.size() / 2 + (all.size() % 2 ? std::uniform_int_distribution<size_t>(0, 1)(random) : 0);
     for (size_t i = 0; i < all.size(); i++) TeamOf(all[i]) = i < count ? kInfected : kSurvivors;
@@ -361,6 +363,23 @@ int Count(uint32_t team) {
     int n = 0;
     for (uint32_t slot : InTheMatch()) n += TeamOf(slot) == team;
     return n;
+}
+
+// The game makes a dead bot again once, and does not ask after that. The figure of another copy's player that was held
+// back then is made again here, once its player may be back: without it they were not seen again until the match's end.
+void BringFiguresBack(X86Context& ctx) {
+    const X86Context before = ctx;
+    for (uint32_t slot : InTheMatch()) {
+        if (!g_held_out[slot] || game::RoundModeHoldsBack(slot)) continue;
+        g_held_out[slot] = false;
+        const uint32_t who = ObjectIn(slot);
+        if (!game::LanPuppet(who) || G<uint8_t>(who + kType) != kOut) continue;
+        g_bringing_back = true;
+        kernel::CallGuest(ctx, kBotBack, {who, slot, 0});
+        g_bringing_back = false;
+        ctx = before;
+        LOGR("rounds: slot %u, of another PC, is made again", slot);
+    }
 }
 
 // whoever is in the match stands at a spawn point again, with what the mode gives; the dead bots who waited are made again
@@ -564,6 +583,7 @@ void game::ArmRoundMode() {
     LendPcGuns(weapons);
     g = {};
     g_setup_picked = false;
+    g_held_out = {};
     g_host = {};
     g_host_heard = false;
     g_infected_at = {};
@@ -572,12 +592,20 @@ void game::ArmRoundMode() {
         g_friendly_fire_played = false;
         W32(kFriendlyFire, 0);
     }
-    if (Infection() && !lan::On()) {  // in a LAN match the host picks them as the first round starts
+    if (Infection() && (LanMatchOn() || !lan::On())) {
         std::vector<uint32_t> coming;  // the people's places, then the bots'
+        if (LanMatchOn()) {  // in the players' order, which every copy has: by the match's seed all pick the same ones
+            uint32_t next = slots::kPeople;
+            for (const lan::Player& p : lan::LastMatch().players)
+                coming.push_back(p.peer == lan::Me() && p.local < slots::kPeople ? p.local : next++);
+            std::erase_if(coming, [](uint32_t slot) { return slot >= slots::kAll; });
+        } else {
         for (uint32_t i = 0; i < std::min(R32(kHumans), slots::kPeople); i++) coming.push_back(i);
         for (uint32_t i = 0; i < std::min(R32(slots::kComputerCount), slots::kComputers); i++) coming.push_back(slots::kPeople + i);
+        }
         if (coming.size() >= 2) {
-            PickKnives(coming);
+            if (LanMatchOn()) PickKnives(coming, LanSeed());
+            else PickKnives(coming);
             for (uint32_t slot = 0; slot < slots::kAll; slot++) g_setup_knives[slot] = TeamOf(slot) == kInfected;
             g_setup_picked = true;
         }
@@ -628,7 +656,12 @@ void game::RoundModeFrame(X86Context& ctx) {
         if ((g.left += G<float>(kStepTime)) < kSettle) return;
         StartRound(ctx, 1);
     }
+    BringFiguresBack(ctx);
     const X86Context before = ctx;
+    if (guest && OneInTheChamber())  // who is out is the host's to say: a death counted late here is of the last round
+        for (uint32_t slot : InTheMatch())
+            if (!g.out[slot] || g_host.out[slot]) g.out_for[slot] = 0;
+            else if ((g.out_for[slot] += G<float>(kStepTime)) > kLateOut) g.out[slot] = false;
     for (uint32_t slot : InTheMatch()) {
         uint32_t deaths = R32(ScoreOf(slot) + kDeaths);
         if (deaths > g.deaths[slot]) Died(ctx, slot);
@@ -677,6 +710,16 @@ void game::RoundModeFrame(X86Context& ctx) {
 }
 
 uint32_t game::RoundModeSpawnWeapon(uint32_t slot) {
+    // as a match starts its characters are made before they are in it: everyone's in One in the Chamber is the same
+    if (OneInTheChamber() && R32(kMultiplayer)) return kGoldenGun;
+    if (Infection() && R32(kMultiplayer) && g.phase == Phase::Off && !g.round && g_setup_picked) {
+        // a person's place is not theirs yet: they come in one after another
+        for (uint32_t i = 0; slot >= slots::kAll && i < slots::kPeople; i++)
+            if (!ObjectIn(i)) slot = i;
+        if (slot >= slots::kAll) return 0;
+        TeamOf(slot) = g_setup_knives[slot] ? kInfected : kSurvivors;
+        return KitOf(slot).front().weapon;
+    }
     if (!InMatch() || slot >= slots::kAll) return 0;
     return KitOf(slot).front().weapon;
 }
@@ -791,6 +834,7 @@ X86_FUNC(sub_0001B4F0) {
     if (!g_bringing_back && object && game::RoundModeHoldsBack(slot)) {
         G<uint8_t>(object + kType) = kOut;
         W32(object + kDiedOn, R32(kFrame));
+        if (slot < slots::kAll) g_held_out[slot] = true;
         return kernel::Return(ctx, 0, 0);
     }
     __imp__sub_0001B4F0(ctx, base);

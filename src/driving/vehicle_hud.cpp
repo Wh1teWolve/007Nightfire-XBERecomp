@@ -13,6 +13,7 @@
 #include "common/achievements.h"
 #include "common/aspect.h"
 #include "common/guest_call.h"
+#include "common/notice_pictures.h"
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "common/translations.h"
@@ -304,6 +305,11 @@ public:
         float x = G<float>(object) - PopFloat(ctx_), y = G<float>(object + 4);
         if (!game::Wide()) x = x * 0.9f + 32, y = y * 0.9f + 34;
         return {(x - (game::Wide() ? 320 : anchor_ / 3)) / kDown + (game::Wide() ? 960 : anchor_), y / kDown + kCapitals};
+    }
+
+    // a picture of colours, as it is
+    void Coloured(const Picture& picture, Point at, float side, float alpha) {
+        Quad(picture, at, {at.x + side, at.y}, {at.x, at.y + side}, {at.x + side, at.y + side}, 0, 1, Faded(0xFFFFFFFF, alpha));
     }
 
     // its right side's middle
@@ -786,7 +792,7 @@ void driving::WatchCrashes(X86Context& ctx) {
 
 void driving::DrawUnlockNotice(X86Context& ctx) {
     constexpr float kSlide = 0.35f;  // seconds it takes to come and to go
-    constexpr float kEdge = 1890, kTop = 310, kHigh = 124, kSide = 24;
+    constexpr float kEdge = 1890, kTop = 310, kHigh = 124, kSide = 24, kPicture = 92, kPictureLeft = 22;
     constexpr float kHeadingScale = 0.5f, kTitleScale = 0.75f;
     constexpr uint32_t kBack = 0xC80A0A0C, kGold = 0xF0DEA054;
     static game::Unlock unlock;
@@ -796,11 +802,19 @@ void driving::DrawUnlockNotice(X86Context& ctx) {
     shown = shown * shown * (3 - 2 * shown);
     std::string heading = game::GameText("ACHIEVEMENT UNLOCKED");
     std::string points = std::to_string(unlock.points) + " " + game::GameText("points");
+    static std::map<uint32_t, Picture> pictures;
+    auto [picture, fresh] = pictures.try_emplace(unlock.image);
+    if (fresh) {
+        game::NoticePicture read = game::ReadNoticePicture(unlock.image);
+        if (read.width) picture->second = driving::MakeColourPicture(read.width, read.height, read.bgra.data());
+    }
+    const float before = picture->second.reference ? kPictureLeft + kPicture + 16 : kSide;  // of the text
     Pen pen(ctx, kRight);
-    float wide = std::ceil(2 * kSide + std::max(pen.Width(heading) * kHeadingScale, pen.Width(unlock.title) * kTitleScale));
-    float left = kEdge - wide + (wide + kRight - kEdge) * (1 - shown), text = left + kSide;
+    float wide = std::ceil(before + kSide + std::max(pen.Width(heading) * kHeadingScale, pen.Width(unlock.title) * kTitleScale));
+    float left = kEdge - wide + (wide + kRight - kEdge) * (1 - shown), text = left + before;
     pen.Panel({left, kTop}, wide, kHigh, Pen::Faded(kBack, shown));
     pen.Line({left + 8, kTop + 14}, {left + 8, kTop + kHigh - 14}, 4, Pen::Faded(kGold, shown));
+    pen.Coloured(picture->second, {left + kPictureLeft, kTop + (kHigh - kPicture) / 2}, kPicture, shown);
     pen.Text(heading, {text, kTop + 6}, -1, kHeadingScale, shown * 0.8f);
     pen.Text(unlock.title, {text, kTop + 35}, -1, kTitleScale, shown);
     pen.Text(points, {text, kTop + 82}, -1, kHeadingScale, shown * 0.8f);

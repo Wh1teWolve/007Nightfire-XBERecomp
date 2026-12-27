@@ -392,6 +392,11 @@ uint32_t game::CovertRifle(X86Context& ctx, uint32_t mesh) {
     if (m.mesh.empty()) return 0;
     std::vector<uint16_t> slots;
     for (uint32_t g = 0; g < kGroupsOfIt * copies; g++) slots.push_back(G<uint16_t>(R32(record + kGroups) + g * kGroupSize));
+    // the picture its shine goes by is this level's too: the mesh is kept from level to level, and another level's number
+    // named none here (a crash in The Exchange as the rifle was drawn)
+    const size_t groups_at = m.mesh.size() - slots.size() * kGroupSize;
+    for (size_t g = 0; g < slots.size(); g++)
+        std::memcpy(&m.mesh[groups_at + g * kGroupSize + 2], &G<uint8_t>(R32(record + kGroups) + uint32_t(g) * kGroupSize + 2), 2);
     m.tried = false;
     pcmodel::Build(ctx, m, 1, slots);
     g_level.ours = m.data;

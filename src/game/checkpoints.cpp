@@ -7,6 +7,7 @@
 // LAST CHECKPOINT does what the death menu's first choice does, a part does what the pause menu's RESTART does
 // (0x815BD) for that part's level, with the part's own starting weapons as the debug page's level load gives them.
 // Both then close the pause as RESTART does.
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -107,6 +108,11 @@ bool game::MissionToSave() {
     // a level that goes frees the character some frames before its pointer is cleared: the freed one has no type
     uint32_t character = R32(kPlayer1);
     if (G<uint8_t>(character + kObjectType) != kLivingPlayer) return false;
+    // he is dying, or the mission has failed: what is saved then can only be lost again
+    constexpr uint32_t kObjectFlags = 0xCC, kDeadFlag = 0x20, kEndStep = 0x17E540, kPlays = 1;
+    constexpr uint32_t kFailed[] = {0x1DF198, 0x1DF19A, 0x1DF19B};  // bytes: a civilian killed, he died, the rest
+    if ((R32(character + kObjectFlags) & kDeadFlag) || R32(kEndStep) > kPlays) return false;
+    if (std::ranges::any_of(kFailed, [](uint32_t flag) { return G<uint8_t>(flag) != 0; })) return false;
     uint32_t bond = R32(character + kCharacterData);
     return bond && G<float>(bond + bones::kPlayerHealth) > 0.0f;
 }

@@ -68,7 +68,7 @@ struct Options {
     bool taa = true;  // temporal anti aliasing in place of MSAA, over the scene before the HUD
     bool fsr = false;  // AMD FSR 3 in place of TAA: the scene drawn at the render resolution and upscaled
     bool smaa = true;  // over the scene before the HUD; combines with msaa, taa and fsr
-    uint32_t ambient_occlusion = 0;  // from the scene's depth: 0 off, 1 SSAO, 2 GTAO
+    uint32_t ambient_occlusion = 3;  // from the scene's depth: 0 off, 1 SSAO, 2 GTAO, 3 GTAO but on snow
     bool contact_shadows = true;  // small shadows under things, from the scene's depth
     bool shot_lights = true;  // muzzle flashes and explosions light the level (src/game/ambient_occlusion.cpp)
     bool bloom = true;  // bright parts of the scene glow, before the HUD
@@ -218,9 +218,12 @@ struct Options {
 Options& Opt();
 inline bool g_tiled_ground = false;  // a RetroWars map is on, whose ground is drawn by what its picture is (paint.h)
 inline std::atomic<bool> g_weak_gpu{false};  // the renderer's: it draws with an Intel processor's own graphics
-// on foot; RetroWars's maps always have it, but on weak graphics: their own light leaves things floating over the ground
+inline bool g_snow_level = false;  // the level on is one of snow, whose white shows ambient occlusion as dirt
+constexpr uint32_t kAoNotOnSnow = 3;
+// RetroWars's maps always have it, but on weak graphics: their own light leaves things floating over the ground
 inline uint32_t AmbientOcclusion() {
     uint32_t chosen = Opt().ambient_occlusion;
+    if (chosen == kAoNotOnSnow) return g_snow_level ? 0 : 2;
     return chosen || !g_tiled_ground || g_weak_gpu ? chosen : 2;
 }
 // the passes over the scene's depth leave characters out, or shade them less (src/game/fov.cpp marks them)

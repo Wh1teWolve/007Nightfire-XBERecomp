@@ -17,6 +17,7 @@
 #include "game/knife.h"
 #include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
+#include "game/phone_gadget.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -55,6 +56,7 @@ constexpr uint32_t kHeldSg552Shot = 0x004;  // the SG 552's in first person, whi
 constexpr uint32_t kFamasClicks[][2] = {{0x409, 0x058}, {0x408, 0x059}, {0x405, 0x05A}};
 
 constexpr uint32_t kRaise = 0x282, kLower = 0x283;  // any gun's
+constexpr uint32_t kMultiplayer = 0x260018;
 constexpr uint32_t kPlayers = 4;
 constexpr size_t kGuns = 3;  // the FAMAS has the console's
 static_assert(kGuns == game::kFamas);
@@ -97,6 +99,8 @@ struct FamasSample {
     Sample sample;
 };
 std::vector<FamasSample> g_famas;  // its own shot (mission_hands.h)
+Sample g_silenced{};  // the MP9's silenced shot in the missions, the MP5K's (mission_hands.h)
+std::vector<FamasSample> g_phone;  // its opening and closing (mission_hands.h)
 // the match knife's own, from sounds\knife beside the exe, which the build copies from
 // third_party/knife_sounds (Pixabay's). Any missing leaves the game's own sound where it would play.
 struct KnifeSamples {
@@ -121,7 +125,7 @@ constexpr ULONGLONG kLongestWait = 100;  // ms, for a shot: the game drops some
 std::vector<Waiting> g_waiting;
 bool g_read = false;  // the file
 bool g_ours = false;  // a sound we ask for ourselves
-save::Keep g_keep{g_samples, g_good, g_famas, g_knife, g_none, g_waiting, g_read};
+save::Keep g_keep{g_samples, g_good, g_famas, g_silenced, g_phone, g_knife, g_none, g_waiting, g_read};
 
 uint32_t Keep(const uint8_t* from, uint32_t size) {
     uint32_t to = mem::AllocContiguous(size, 0, 0xFFFFFFFF, 4);
@@ -230,6 +234,11 @@ void Read() {
     for (const game::FamasSound& sound : game::FamasSounds())
         if (uint32_t data = Keep(sound.data.data(), uint32_t(sound.data.size())))
             g_famas.push_back({sound.id, {data, uint32_t(sound.data.size()), sound.rate}});
+    for (const game::FamasSound& sound : game::SilencerSounds())
+        if (uint32_t data = Keep(sound.data.data(), uint32_t(sound.data.size()))) g_silenced = {data, uint32_t(sound.data.size()), sound.rate};
+    for (const game::FamasSound& sound : game::PhoneSounds())
+        if (uint32_t data = Keep(sound.data.data(), uint32_t(sound.data.size())))
+            g_phone.push_back({sound.id, {data, uint32_t(sound.data.size()), sound.rate}});
     const bool pc = ReadGuns(L"pc_guns.snd", std::span(g_samples).first(kGuns));
     // the looks' come last; a file without them is an older one
     const bool retro = game::RetroGunsHere() && (ReadGuns(L"rw_guns.snd", std::span(g_samples).subspan(game::kPcGuns)) ||
@@ -244,10 +253,11 @@ const Sample* Pick(size_t gun, game::GunSound kind) {
     return of.empty() ? nullptr : &of[turn++ % of.size()];
 }
 
-// the console's own shot that one of RetroWars's guns has, as others hear it, or 0: the MP5K's, the SPAS-12's
+// the console's own shot that one of RetroWars's guns has, as others hear it, or 0: the MP5K's, the SPAS-12's, the
+// Glock 17's for the Colt
 uint32_t ConsoleShot(size_t gun) {
-    constexpr size_t kMp5 = game::kPcGuns + 3, kWinchester = game::kPcGuns + 6;
-    return gun == kMp5 ? 0x427 : gun == kWinchester ? 0x42F : 0;
+    constexpr size_t kMp5 = game::kPcGuns + 3, kWinchester = game::kPcGuns + 6, kColt = game::kPcGuns + 7;
+    return gun == kMp5 ? 0x427 : gun == kWinchester ? 0x42F : gun == kColt ? 0x41A : 0;
 }
 
 const Sample* Silence() {
@@ -465,7 +475,7 @@ uint32_t MissionSound(uint32_t id, uint32_t place) {
 // a sound of a first-person figure's animation, asked for by the player's object: while that player holds one of ours, the
 // lender's shot is ours, but for those of ConsoleShot, and its reload silent. True if taken.
 // The MP5's figure is the SG 552's, whose shot is 0x004, or 0x604 by the weapon's number in hand (0x17FC6): it gets the
-// MP5K's, the one without its silencer.
+// MP5K's, the one without its silencer. The Colt's is the .357's, whose shot is 0x1E1, or 0x602: it gets the Glock 17's.
 bool HandSound(uint32_t object, uint32_t& id) {
     const game::HeldGun held = game::PcGunHeldBy(object);
     if (held.gun < 0 || held.gun == int(game::kFamas) || id == kRaise || id == kLower) return false;
@@ -485,9 +495,11 @@ bool HandSound(uint32_t object, uint32_t& id) {
         sample = Silence();
     } else if (held.state == game::kHandFiring) {
         shooter = object, shot = now;
-        if (ConsoleShot(gun)) {  // the lender's animation has it
+        if (ConsoleShot(gun)) {  // the lender's animation has it, or one to change for it
             constexpr uint32_t kSg552Shots[] = {0x004, 0x604}, kMp5kShot = 0x0FA;
+            constexpr uint32_t kEagleShots[] = {0x1E1, 0x602}, kGlockShot = 0x1F7;
             if (std::ranges::find(kSg552Shots, id) != std::end(kSg552Shots)) id = kMp5kShot;
+            if (std::ranges::find(kEagleShots, id) != std::end(kEagleShots)) id = kGlockShot;
             return false;
         }
         Read();
@@ -555,13 +567,39 @@ void game::HandSoundsFrame() {
 // a sound is asked for by number: a match's FAMAS has its own shot and reload
 X86_EXTERN_FUNC(__imp__sub_000CB8C0);
 X86_FUNC(sub_000CB8C0) {
-    if (R32(ctx.esp) == kOfAnimation) W32(ctx.esp + 4, game::Mp9Sound(ctx.esi, R32(ctx.esp + 4)));
+    if (R32(ctx.esp) == kOfAnimation) {
+        const uint32_t asked = R32(ctx.esp + 4), given = game::Mp9Sound(ctx.esi, asked);
+        W32(ctx.esp + 4, given);
+        if (given != asked && !R32(kMultiplayer)) {
+            // the pistol's, which every mission has, holds the place of the MP5K's
+            Read();
+            if (g_silenced.data) g_waiting.push_back({kOthers, given, &g_silenced, GetTickCount64()});
+            return __imp__sub_000CB8C0(ctx, base);
+        }
+    }
     const uint32_t object = R32(ctx.esp) == kOfAnimation ? ctx.esi : 0, id = R32(ctx.esp + 4) & kIdMask;
     AskFor(ctx, base);
     if (object && ctx.eax && GoesOn(id) && LivingPlayer(object)) g_humming.push_back({object, {ctx.eax, R32(ctx.eax + kAskedId)}});
 }
 
 namespace {
+
+// The phone's figure is the grapple's too, and its animations open and close a phone: not with our gun in the hand. The
+// phone itself has the sounds of its own file, as any gun's raise, for some levels (The Exchange's third part) lack them.
+bool PhoneSound(uint32_t object, uint32_t& id) {
+    constexpr uint32_t kOpens = 0x5CA, kCloses = 0x5CB, kNoSound = 0xFFFF;
+    if ((id != kOpens && id != kCloses) || !LivingPlayer(object)) return false;
+    if (game::GrappleGunShown(object)) return id = kNoSound, true;
+    if (!game::PhoneInHand(object)) return false;
+    Read();
+    for (const FamasSample& own : g_phone) {
+        if (own.id != id) continue;
+        id = kRaise;
+        g_waiting.push_back({kOthers, kRaise, &own.sample, GetTickCount64()});
+        return true;
+    }
+    return false;
+}
 
 void AskFor(X86Context& ctx, uint8_t* base) {
     constexpr uint32_t kBounce = 0x51C, kOfBounce = 0x21F87;  // a grenade's, by who asks
@@ -583,6 +621,7 @@ void AskFor(X86Context& ctx, uint8_t* base) {
         return __imp__sub_000CB8C0(ctx, base);
     }
     const uint32_t from = R32(ctx.esp);
+    if (from == kOfAnimation && PhoneSound(ctx.esi, G<uint32_t>(ctx.esp + 4))) return __imp__sub_000CB8C0(ctx, base);
     if (!g_ours && KnifeSound(ctx, from, R32(ctx.esp + 4), R32(ctx.esp + 8))) return __imp__sub_000CB8C0(ctx, base);
     if (g_ours || (!game::PcGunsInPlay() && !game::MissionGuns())) return __imp__sub_000CB8C0(ctx, base);
     uint32_t id = R32(ctx.esp + 4);
@@ -631,9 +670,9 @@ X86_FUNC(sub_000C9E20) {
         W32(row + kRowData, data), W32(row + kRowData + 4, size);
         return;
     }
-    if ((!game::PcGunsInPlay() && !game::MissionGuns() && !game::RetroGrenades() && !game::KnifeInPlay()) || int32_t(R32(what)) < 0) return __imp__sub_000C9E20(ctx, base);
+    if ((g_waiting.empty() && !game::PcGunsInPlay() && !game::MissionGuns() && !game::RetroGrenades() && !game::KnifeInPlay()) || int32_t(R32(what)) < 0) return __imp__sub_000C9E20(ctx, base);
     Read();
-    const Sample* sample = g_good || !g_famas.empty() || game::KnifeInPlay() ? InPlaceOf(R32(sound + kSoundId) & kIdMask) : nullptr;
+    const Sample* sample = g_good || !g_famas.empty() || !g_waiting.empty() || game::KnifeInPlay() ? InPlaceOf(R32(sound + kSoundId) & kIdMask) : nullptr;
     if (!sample) return __imp__sub_000C9E20(ctx, base);
     uint32_t row = R32(kBanks + bank * kRowSize) + R32(what) * kRowSize;
     uint32_t own[kRowSize / 4];

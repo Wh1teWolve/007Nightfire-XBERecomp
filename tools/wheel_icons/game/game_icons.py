@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ICONS_DIR = os.path.dirname(HERE)
 REPO = os.path.normpath(os.path.join(ICONS_DIR, "..", ".."))
 CACHE = os.path.join(REPO, ".local", "game_icons")
+sys.path.insert(0, ICONS_DIR)  # make_icons and draw_gadgets
 
 # the wheel's icon: the model it is drawn from (its name and vertex count, as one name is used by many), how many
 # records from it make up the whole (its parts follow it in the file), parts left out, and a turn in degrees. The _3rd
@@ -55,6 +56,7 @@ MODELS = {
     "Grenade": ("Frag", 1883, 4, (), 90),
     "Flash": ("Grenade", 349, 4, (), 90),
     "Tripbomb": ("Tripbomb_3rd", 1794, 1, (), 0),
+    "Mine": ("Sticky_mine_3rd", 212, 1, (), 0),  # the remote mine; drawn by mine()
     "Hat": ("Hat", 479, 1, (), 0),
     "Lighter": ("Lighter_Case", 1030, 5, (), 0),
     "Phone": ("CellPhoneBase", 526, 3, (), 0),
@@ -399,6 +401,40 @@ def let_through(im, boxes=(), rounds=(), solid=(), left=0.22):
     return im
 
 
+def mine(v, t, size=256):
+    """The remote mine, turned as the hand holds it, with what its texture shows (the ring round its light, the grooves
+    of its band) cut through, and the signal to it; laid out as draw_gadgets.py's."""
+    import draw_gadgets as g
+    v = v - (v.max(0) + v.min(0)) / 2
+    for _ in range(3):  # the ball has twelve sides: each triangle in four, their middles as far out as their ends
+        a, b, c = (v[t[:, k]] for k in range(3))
+        mids = []
+        for p, q in ((a, b), (b, c), (c, a)):
+            m = p + q
+            far = (np.linalg.norm(p, axis=1) + np.linalg.norm(q, axis=1)) / 2
+            mids.append(m * (far / np.maximum(1e-9, np.linalg.norm(m, axis=1)))[:, None])
+        ab, bc, ca = mids
+        v = np.stack([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], 1).reshape(-1, 3)
+        t = np.arange(len(v)).reshape(-1, 3)
+    up = np.array(g.MINE_LIGHT) / np.linalg.norm(g.MINE_LIGHT)  # the model's light is at its top
+    x = np.cross(up, [0, 0, 1])
+    x /= np.linalg.norm(x)
+    big = size * 4
+    ball = shaded(*draw(v, t, np.array([x, up, np.cross(x, up)]).T, big, 0), big)
+    n = round(2 * g.MINE_R * big / 512)
+    out = Image.new("L", (big, big), 0)
+    out.paste(ball.getchannel("A").resize((n, n), Image.LANCZOS),
+              tuple(round((c - g.MINE_R) * big / 512) for c in g.MINE_AT))
+    out = out.point(lambda a: a and min(255, round(a * 0.7 + 78)))  # its far side no darker than the grenades' are
+    out = ImageChops.multiply(out, g.mine_marks(big).point(lambda a: 255 - a))
+    out = ImageChops.lighter(out, g.mine_light(big))  # lit
+    signal, pen = g.canvas()
+    g.mine_signal(pen)
+    out = ImageChops.lighter(out, signal.resize(out.size, Image.LANCZOS)).resize((size, size), Image.LANCZOS)
+    white = Image.new("L", (size, size), 255)
+    return Image.merge("RGBA", (white, white, white, out))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--assets", default=os.path.join(REPO, "assets"))
@@ -417,6 +453,10 @@ def main():
             continue
         path, offset = found[name][:2]
         v, t = model(path, offset, count, skip, PLACES.get(name, {}))
+        if name == "Mine":
+            mine(v, t).save(os.path.join(drawn, "Mine.png"))
+            print("drew Mine")
+            continue
         if name in UPRIGHT:
             v = v @ upright(v, t).T
         im = icon(v, t, turn, name in THIN_UP, other_side=name in OTHER_SIDE)
@@ -452,7 +492,6 @@ def main():
         if os.path.exists(path):
             icon(*pc_gun(path, parts), 0, other_side=parts is not None).save(os.path.join(drawn, name + ".png"))
             print("drew", name)
-    sys.path.insert(0, ICONS_DIR)
     import make_icons
     masks = make_icons.masks(drawn)
     make_icons.write_file(args.out, masks)

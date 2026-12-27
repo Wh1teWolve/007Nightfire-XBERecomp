@@ -4,6 +4,7 @@
 #include <fstream>
 
 #include "app/app.h"
+#include "common/loading_circle.h"
 #include "common/options.h"
 #include "kernel/kernel.h"
 
@@ -227,7 +228,12 @@ void Relaunch(const char* exe) {
         g_relaunching = true;
         ResumeThread(pi.hThread);
         HANDLE wait[] = {ready, pi.hProcess};
-        if (ready) WaitForMultipleObjects(2, wait, FALSE, 15000);
+        // long for one that makes its shaders first, after an update; a start that fails ends the wait
+        constexpr DWORD kSoon = 1500, kLongest = 180000;  // ms
+        if (ready && WaitForMultipleObjects(2, wait, FALSE, kSoon) == WAIT_TIMEOUT) {
+            game::HandoverCircle(app::Window());
+            WaitForMultipleObjects(2, wait, FALSE, kLongest);
+        }
         if (ready) ::CloseHandle(ready);
         ::CloseHandle(pi.hThread);
         ::CloseHandle(pi.hProcess);
