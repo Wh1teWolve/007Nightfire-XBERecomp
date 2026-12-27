@@ -19,6 +19,8 @@
 #include "game/mission_tally.h"
 #include "game/bot_routes.h"
 #include "game/feats.h"
+#include "game/breath_bar.h"
+#include "game/pc_guns.h"
 #include "game/pc_maps.h"
 #include "game/photo_mode.h"
 #include "game/match_music.h"
@@ -149,6 +151,8 @@ void DebugFrame(X86Context& ctx, uint8_t*) {
     game::BotRoutesFrame(ctx);
     game::RavineFrame(ctx);
     game::PcMapFrame();
+    game::BreathBarInMatches();
+    game::HandSoundsFrame();
     if (tour::On()) TourFrame(ctx);
     if (!game::kDebug) return;
     game::Options& o = game::Opt();

@@ -23,7 +23,7 @@ DRAWN = 256  # the guns' size before they are fitted
 # fitted by area, so a rifle looks as big as a pistol; the rest keep to the square in the middle
 GUNS = {"Pistol", "PistolSilenced", "P99", "P99Silenced", "Glock", "Magnum", "GoldenGun", "Dart", "Smg", "SmgSilenced",
         "Uzi", "Rifle", "Bullpup", "Aims", "Samurai", "Crossbow", "Sniper", "CovertSniper", "Shotgun", "Mgl", "Launcher",
-        "Torpedo", "Tripbomb", "Hat", "P90", "Mp9Silenced", "Minigun",
+        "Torpedo", "Tripbomb", "Explosive", "Hat", "P90", "Mp9Silenced", "Minigun",
         "Famas"}
 # fitted by a larger area: long and thin with their silencers, they would be small by the guns' own
 ROOMIER = {"SmgSilenced": 1.8, "Mp9Silenced": 1.8}
@@ -80,6 +80,7 @@ ICONS = [
     ("Worm", "lorc/cog"),  # drawn: png/Worm.png
     ("Specs", "lorc/cog"),  # drawn: png/Specs.png
     ("Gear", "lorc/cog"),
+    ("GrappleGun", "lorc/anchor"),  # drawn: png/GrappleGun.png
 ]
 
 NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
@@ -387,7 +388,7 @@ def write_header(made):
     ]
     for label, _, _ in made:
         lines.append(f"    k{label},")
-    lines += ["    kCount", "};", "", "// as the file of the game's own icons names them", "inline const char* const kNames[kCount] = {"]
+    lines += ["    kCount", "};", "", "// as the file of the game's own icons names them", "inline constexpr const char* kNames[kCount] = {"]
     lines += [f'    "{label}",' for label, _, _ in made]
     lines += ["};", "", f"inline const uint8_t kMasks[kCount][{WIDE * SIZE // 2}] = {{"]
     for _, name, img in made:

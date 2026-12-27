@@ -445,7 +445,10 @@ void SayMissing(X86Context& ctx, uint32_t asked) {
     if (missing.retro)
         return Say(ctx, "This game uses RetroWars content that is not installed here.", "To join, import it, or ask the host to leave it out.");
     if (missing.retro_map) return Say(ctx, "The host has chosen a map that is not installed here.", "You can join when another map is chosen.");
-    Say(ctx, "The host's RetroWars files were made by another version of the import.", "Update the game on both PCs and import RetroWars again.");
+    // made as other numbers: one of the two did not make them again after an update, which needs the installer still there
+    if (game::RetroMadeAs() != game::kRetroMadeNow)
+        return Say(ctx, "Your RetroWars files are from an older import.", "Put RetroWar_Installer_Beta.exe in the assets folder and run setup.bat.");
+    Say(ctx, "The host's RetroWars files are from another import.", "The host puts RetroWar_Installer_Beta.exe in the assets folder and runs setup.bat.");
 }
 
 void DescribeExtras(X86Context& ctx) {
@@ -453,7 +456,8 @@ void DescribeExtras(X86Context& ctx) {
     constexpr char kPc[] = "Your games have the PC version's maps, characters and guns.";
     constexpr char kWhoToo[] = "Only players who have them too can join.";
     uint32_t extras = Extras();
-    if (!game::RetroWarsWhole() && (game::PcContentHere() & game::kRetroParts))  // from before online games had it, or only a part
+    // from before online games had it, only a part, or not made again since an update
+    if ((!game::RetroWarsWhole() || game::RetroMadeAs() != game::kRetroMadeNow) && (game::PcContentHere() & game::kRetroParts))
         return Say(ctx, extras ? kPc : kNone, "To host with RetroWars, import all of it again with this version.");
     if (!ExtrasHere()) return Say(ctx, "No extra content is installed on this PC.", " ");
     if (extras == (kPcExtra | kRetroExtra))

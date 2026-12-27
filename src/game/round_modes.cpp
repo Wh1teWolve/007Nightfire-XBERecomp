@@ -737,7 +737,15 @@ bool game::RoundModePicture(const char* name, XrayPicture& picture) {
 // would have
 X86_EXTERN_FUNC(__imp__sub_0009CC50);
 X86_FUNC(sub_0009CC50) {
-    if (!InMatch() || g.phase == Phase::Off) return __imp__sub_0009CC50(ctx, base);
+    if (!InMatch() || g.phase == Phase::Off) {
+        __imp__sub_0009CC50(ctx, base);
+        const uint32_t step = R32(kMatchStep);
+        if ((step == kWon || step == kTimeOver) && game::LanHoldsEnd()) {
+            W32(kMatchStep, kPlaying);
+            G<uint8_t>(kTimeUp) = 0;
+        }
+        return;
+    }
     uint32_t points = R32(kScoreLimit), time = R32(kTimeLimit);
     W32(kScoreLimit, kNoLimit);
     W32(kTimeLimit, uint32_t(RoundSeconds()));

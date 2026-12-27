@@ -4,7 +4,8 @@
 
 The FAMAS is held with the AIMS-20's arms and animations, which the missions load only in Countdown. This copies them,
 and the shot that goes with them, to resources/xray/famas_hands.bin, and nightfire.exe adds them to the levels
-of Phoenix Fire that have a FAMAS (src/game/mission_hands.cpp). It is the game's art: it stays out of git, and only your
+of Phoenix Fire that have a FAMAS (src/game/mission_hands.cpp). So with Bond's phone, for the levels without the
+grapple it was: its model, arms and animations go to phone_hands.bin. It is the game's art: it stays out of git, and only your
 own build has it. Needs what tools/wheel_icons/game does to unpack the game.
 """
 import argparse
@@ -26,6 +27,10 @@ RECORDS, RECORD = 0x18CFA0, 0x10C
 AIMS, AIMS_GRENADE = 0x1A, 0x1B  # its two modes: the second one's reload takes the magazine behind the grip
 FIGURE = range(0xA0, 0xE0, 4)  # the animations and the skeleton in a weapon's record
 MODEL = "010001a3"  # its parts in the player's hands
+
+PHONE_LEVEL = "07000005.bin"  # Phoenix Rising's first part, which has the grapple
+PHONE_MODEL = "01000101"
+PHONE_FIGURE = {"060004a7", "060004a9", "060004a8", "05000044"}  # held, taken out and put away, and the skeleton
 
 ROW = 38  # of the archives' list of files: the name's checksum, then at 0x14 the size, flags, and which archive and where
 
@@ -71,21 +76,25 @@ def entries(package):
     return out
 
 
-def wanted(xbe, parts):
-    """The ids of the AIMS-20's animations, each with the data it plays, its skeleton and its model."""
+def aims_figure(xbe):
+    """The ids of the AIMS-20's animations and its skeleton."""
     at = game_icons.file_at(game_icons.xbe_sections(xbe), RECORDS)
 
     def field(weapon, offset):
         return f"{struct.unpack_from('<I', xbe, at + weapon * RECORD + offset)[0]:08x}"
 
-    ids = {field(AIMS, f) for f in FIGURE} | {field(AIMS_GRENADE, 0xA4)}
+    return {field(AIMS, f) for f in FIGURE} | {field(AIMS_GRENADE, 0xA4)}
+
+
+def wanted(parts, ids, model):
+    """A figure's animations, each with the data it plays, its skeleton and its model."""
     animations = sorted(i for i in ids if i.startswith("06") and i in parts)
     data = []
     for i in animations:
         of = parts[i][1]
         data += [f"0400{struct.unpack_from('<H', of, at)[0]:04x}" for at in (14,)]
     skeletons = sorted(i for i in ids if i.startswith("05") and i in parts)
-    return sorted(set(data)) + [MODEL] + skeletons + animations
+    return sorted(set(data)) + [model] + skeletons + animations
 
 
 def sounds(archives):
@@ -98,6 +107,19 @@ def sounds(archives):
     return [struct.pack("<3I", SHOT, int(rate * SHOT_HIGHER), size) + data[start:start + size]]
 
 
+def write(path, archives, level, figure, model, heard):
+    parts = entries(archives.read(level))
+    ids = wanted(parts, figure, model)
+    missing = [i for i in ids if i not in parts]
+    if missing:
+        sys.exit(f"the level has no {', '.join(missing)}")
+    with open(path, "wb") as f:
+        f.write(b"NFH1" + struct.pack("<I", len(ids)) + b"".join(parts[i][0] for i in ids))
+        f.write(b"".join(parts[i][1] for i in ids))
+        f.write(struct.pack("<I", len(heard)) + b"".join(heard))
+        print(f"{len(ids)} parts, {len(heard)} sounds, {f.tell()} bytes written to {path}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--assets", default=os.path.join(REPO, "assets"), help="the game's extracted files")
@@ -107,19 +129,10 @@ def main():
     xbe = os.path.join(args.assets, "default.xbe")
     game_icons.make_blob(xbe)
     archives = Archives(args.assets)
-    parts = entries(archives.read(LEVEL))
-    ids = wanted(open(xbe, "rb").read(), parts)
-    missing = [i for i in ids if i not in parts]
-    if missing:
-        sys.exit(f"the level has no {', '.join(missing)}")
-    heard = sounds(archives)
+    xbe = open(xbe, "rb").read()
     os.makedirs(args.out, exist_ok=True)
-    path = os.path.join(args.out, "famas_hands.bin")
-    with open(path, "wb") as f:
-        f.write(b"NFH1" + struct.pack("<I", len(ids)) + b"".join(parts[i][0] for i in ids))
-        f.write(b"".join(parts[i][1] for i in ids))
-        f.write(struct.pack("<I", len(heard)) + b"".join(heard))
-        print(f"{len(ids)} parts, {len(heard)} sounds, {f.tell()} bytes written to {path}")
+    write(os.path.join(args.out, "famas_hands.bin"), archives, LEVEL, aims_figure(xbe), MODEL, sounds(archives))
+    write(os.path.join(args.out, "phone_hands.bin"), archives, PHONE_LEVEL, PHONE_FIGURE, PHONE_MODEL, [])
 
 
 if __name__ == "__main__":

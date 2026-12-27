@@ -3223,6 +3223,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     uint32_t query = BeginCountedDraw(s, water);
     DrawGeometry(a);
     EndCountedDraw(s, query, water);
+    // a copy taken for this very draw (the scene under water, the room a gun mirrors) is from before it: with MSAA the
+    // water's pass took that one when nothing was drawn after it, and Caviar's nets were not in it
+    if (bound_rt_) bound_rt_->resolved = false;
 }
 
 // a draw while the title counts visible pixels gets an occlusion query of its own, kNoQuery otherwise; a query

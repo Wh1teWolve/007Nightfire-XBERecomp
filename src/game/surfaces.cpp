@@ -245,6 +245,30 @@ void game::AddFootprint(const float place[3], float turn) {
 
 void game::ForgetFootprints() { g_prints.clear(); }
 
+namespace {
+// Beringia's open sea, over its bed and the sky's lower half: 5000 and its level
+void DrawSea() {
+    game::PassParams p = game::BasePassParams();
+    p[9] = gpu::kAoSurface;
+    float* more = &p[gpu::kOcclusionParams];
+    AddCamera(more);
+    more[12] = std::fmod(Seconds(), kClock);
+    more[13] = 5000 + game::PcMapSea();
+    d3d::Occlusion(p.data(), uint32_t(p.size() / 4));
+}
+}  // namespace
+
+// The game draws the sky after all that is solid, and before what is see-through (smoke): the sea goes between those.
+void game::SeaAfterSky(uint32_t mesh) {
+    static bool sky = false;
+    if (sky) {
+        d3d::MarksSeaSky(false);
+        DrawSea();
+    }
+    sky = mesh != kNoSeaMesh && PcMapSea() > kNoPcWater && PcMapSky(mesh);
+    if (sky) d3d::MarksSeaSky(true);
+}
+
 void game::ApplySurfaces(X86Context& ctx, bool late) {
     const Options& o = Opt();
     CountPlayed();

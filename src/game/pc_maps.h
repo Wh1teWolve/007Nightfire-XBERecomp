@@ -12,6 +12,8 @@ bool SetPcMapNumber(uint32_t number);  // as PcMapNumber has them; false when it
 uint32_t PcMapsHere();   // whose files are there, a bit each from the first
 uint32_t PcMapNumber();  // the one chosen, from 1, 0 for none: all are played as one level of the game
 
+// whether a grapple point is in sight of a view, as the game asks before it marks one
+bool SeesGrapplePoint(X86Context& ctx, uint32_t point, uint32_t view, uint32_t player);
 bool OnCustomMap();      // the one chosen is the player's own, from custom_maps, or one of RetroWars's
 bool PcMapHere(uint32_t number);     // its file is there
 bool PcMapAllowed(uint32_t number);  // the match may have it: with other copies only what the host allows (pc_content.h)
@@ -21,6 +23,9 @@ constexpr uint32_t kRetroOwnMapNumber = 25;  // Artifact: with other copies only
 uint32_t RetroMadeAs();  // the number its files were made as, 0 for none
 void PcMapFrame();       // tells the renderer which of a RetroWars map's walls have light of their own
 bool PcMapPods();        // Caviar: its water is its fish farm's pods, which the renderer draws as such
+float PcMapSea();        // Beringia's sea level, which the renderer draws out to the horizon, or kNoPcWater (pc_water.h)
+bool PcMapSky(uint32_t mesh);    // a mesh of the map's sky, by its number
+bool PcMapHides(uint32_t mesh);  // the map's own sheet of water, by its number, while the renderer draws the sea
 void PrepareCustomMaps();  // once, at the start
 
 // the map menu's texts and rows for them: 0 for any other text, rows or level

@@ -44,6 +44,23 @@ constexpr LensPlace kLenses[] = {
      "float4(0.257, 0.751, 0.1, 0.1), float4(0.34, 0.31, 0.44, 0.3), float3(0.26, 0.23, 0.36), 1, 0, 0.6, 1"},
     {surfaces::Kind::LensAw50f,
      "float4(0.158, 0.466, 0.054, 0.054), float4(0.27, 0.34, 0.44, 0.3), float3(0.16, 0.24, 0.34), 1, 0, 0.6, 1"},
+    // dark grey blue as the sniper's; where tools/gadgets/make_grapple_gun.py says it put it
+    {surfaces::Kind::LensGrapple,
+     "float4(0.70801, 0.69727, 0.02344, 0.04688), float4(0.27, 0.31, 0.37, 0.2), float3(0.2, 0.23, 0.28), 1, 1, 1, 0"},
+    // the same on the SG 552 of our own, where tools/gadgets/make_weapons.py says it put it
+    {surfaces::Kind::LensSg,
+     "float4(0.954, 0.954, 0.04, 0.04), float4(0.27, 0.31, 0.37, 0.2), float3(0.2, 0.23, 0.28), 1, 1, 1, 0"},
+    // amber and violet, the crossbow's and the grenade launcher's of our own, there too
+    {surfaces::Kind::LensBow,
+     "float4(0.963, 0.947, 0.03, 0.03), float4(0.46, 0.19, 0.05, 0.12), float3(0.5, 0.2, 0.05), 1, 0.6, 1, 0"},
+    {surfaces::Kind::LensMgl,
+     "float4(0.963, 0.947, 0.03, 0.03), float4(0.34, 0.31, 0.44, 0.25), float3(0.24, 0.19, 0.38), 1, 0.6, 1, 0"},
+    // the rocket launchers' of our own, there too: the picture's glass with its marks, the room over it
+    {surfaces::Kind::LensLauncher,
+     "float4(0.963, 0.947, 0.03, 0.03), float4(0.27, 0.3, 0.33, 0.2), float3(0.13, 0.15, 0.17), 1, 0, 0.6, 1"},
+    // red, the AIMS-20's of our own, there too
+    {surfaces::Kind::LensXm,
+     "float4(0.963, 0.947, 0.03, 0.03), float4(0.23, 0.035, 0.033, 0.15), float3(0.26, 0.035, 0.03), 1, 0.6, 1, 0"},
     // black, the AI AW's: on the tactical sniper and the covert one (his ask)
     {surfaces::Kind::LensAiAw,
      "float4(0.841, 0.718, 0.138, 0.138), float4(0.22, 0.22, 0.23, 0), float3(0.1, 0.1, 0.105), 1, 0, 0.6, 1"},
@@ -123,11 +140,14 @@ std::string LensPixelHlsl(std::string s, uint32_t kind) {
         return s;
     }
     s.insert(end, std::string("cur.rgb = Lens(i, cur.rgb, t0.rgb, v0.rgb, ") + place->hlsl + ", surf.w);\n");
+    const bool sight = kind == uint32_t(surfaces::Kind::LensXm);
+    const std::string lens = std::string(kLensHlsl) + (sight ? kAimsSightHlsl : "");
+    if (sight) s.insert(s.find("float4 outc = "), "cur.rgb = AimsSight(i, cur.rgb, float4(0.963, 0.947, 0.03, 0.03));\n");
     if (s.find("float3 GoldRoom(") != std::string::npos) {  // steel round the glass: gold::PixelHlsl brought them
-        s.insert(entry, kLensHlsl);
+        s.insert(entry, lens);
         return s;
     }
-    s.insert(entry, std::string(gold::kGoldPixelHlsl) + kLensHlsl);
+    s.insert(entry, std::string(gold::kGoldPixelHlsl) + lens);
     s.insert(outs + kOuts.size(), gold::kGoldOutHlsl);
     return s;
 }

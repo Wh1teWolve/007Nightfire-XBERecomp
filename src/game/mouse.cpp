@@ -5,6 +5,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "game/phone_gadget.h"
 #include "game/ladder_climb.h"
 #include "game/scope_recoil.h"
 #include "game/weapon_wheel.h"
@@ -109,8 +110,9 @@ uint8_t& RecordFlags(uint32_t player) {
 // manual aim with a weapon whose own sight moves
 bool WeaponSightMoves(uint32_t player) { return ManualAim(player) && !(RecordFlags(player) & kSightStays); }
 
-// the static manual aim setting of the input the player uses now
+// the static manual aim setting of the input the player uses now; the phone at the eyes has nothing to aim
 bool StaticAim(uint32_t player) {
+    if (game::PhoneInHand(player)) return true;
     uint32_t controller = kernel::R32(player + kPlayerController);
     bool keyboard = G<int8_t>(controller + kControllerPlayer) == input::KeyboardPlayer() && input::KeyboardActive();
     return keyboard ? game::Opt().mouse_static_aim : game::Opt().pad_static_aim;

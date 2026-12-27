@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "common/options.h"
+#include "core/log.h"
 #include "d3d/occlusion.h"
 #include "gpu/shaders.h"
 #include "kernel/kernel.h"
@@ -16,7 +17,7 @@ namespace gpu::surfaces {
 namespace {
 
 constexpr uint32_t kSmallest = 16;
-constexpr uint32_t kLargest = 1024;
+constexpr uint32_t kLargest = 4096;
 // tools/retrowars/retro_maps.py makes these pictures; the mark is their first block
 constexpr uint32_t kTiledWidth = 2048, kTiledHeight = 1024;
 constexpr char kTiledMark[] = "RWGROUND";
@@ -45,9 +46,10 @@ struct Added {
     Kind kind;
     std::atomic<uint64_t> key{0};
 } g_added[] = {{Kind::Gold}, {Kind::Gold}, {Kind::Steel}, {Kind::SteelHeldFamas}, {Kind::SteelSight}, {Kind::SteelPcP99}, {Kind::LensP90},
-                 {Kind::Glow},  {Kind::LensAiAw}, {Kind::LensAw50f}, {Kind::LensDragunov},
+                 {Kind::Glow}, {Kind::Glow}, {Kind::Glow}, {Kind::Glow}, {Kind::SteelSg}, {Kind::LensSg}, {Kind::LensBow}, {Kind::LensMgl}, {Kind::LensXm}, {Kind::LensLauncher}, {Kind::LensLauncher}, {Kind::Glow}, {Kind::LensAiAw}, {Kind::LensAw50f}, {Kind::LensDragunov},
                  {Kind::LensAug}, {Kind::LensL85a1}, {Kind::LensTar21}, {Kind::LensRpg7},
-                 {Kind::LensRwP90}, {Kind::SteelRwEagle}};
+                 {Kind::LensRwP90}, {Kind::LensGrapple}, {Kind::SteelRwEagle}, {Kind::SteelOwn}, {Kind::SteelOwn},
+                 {Kind::Glow}, {Kind::Glow}, {Kind::Glow}};
 
 Kind Look(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette, uint8_t& bound) {
     auto fits = [](uint32_t side) { return side >= kSmallest && side <= kLargest; };
@@ -75,10 +77,11 @@ void Add(Kind kind, uint32_t width, uint32_t height, const uint8_t* dxt) {
     uint32_t shape[] = {kDxt1, width, height};
     uint64_t key = Hash(dxt, width * height / 2, Hash(shape, sizeof(shape)));
     for (Added& added : g_added) {
-        if (added.kind != kind || (added.key && added.key != key && kind == Kind::Gold)) continue;
+        if (added.kind != kind || (added.key && added.key != key && (kind == Kind::Gold || kind == Kind::Glow || kind == Kind::SteelOwn || kind == Kind::LensLauncher))) continue;
         added.key = key;
         return;
     }
+    LOGR("surfaces: no room for a picture of kind %u", uint32_t(kind));
 }
 
 Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette) {
@@ -101,6 +104,7 @@ void Seen::Saw(Kind kind, uint64_t present) {
 }
 
 bool Seen::Work(float* more, uint64_t present) {
+    constexpr float kOpenSea = 4000;      // drawn by the pass alone, whatever the level draws
     constexpr float kNoWeather = 0.01f;  // the eased share never quite gets to none
     constexpr auto bit = [](Kind kind) { return 1ull << uint32_t(kind); };
     constexpr uint64_t kSolid = bit(Kind::Ice) | bit(Kind::Polished) | bit(Kind::Snow) | bit(Kind::Ground) |
@@ -117,6 +121,7 @@ bool Seen::Work(float* more, uint64_t present) {
     if (weather[2] > 0) wanted |= bit(Kind::Ground) | bit(Kind::Stone);
     if (weather[0] > 0) wanted |= bit(Kind::Snow);
     if (on[3] > 0) wanted |= kSolid;
+    if (on[1] > kOpenSea) return true;  // the view's surfaces are still to have theirs
     return (std::exchange(kinds_, 0) & wanted) || weather[1] > 0;
 }
 

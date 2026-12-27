@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "common/save_keep.h"
+#include "game/lan_match.h"
 #include "game/blood.h"
 #include "game/bones.h"
 #include "game/cold_breath.h"
@@ -17,6 +18,7 @@
 #include "game/level_start.h"
 #include "game/mp_bodies.h"
 #include "game/stains.h"
+#include "game/xray.h"
 #include "core/log.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -140,8 +142,21 @@ X86_FUNC(sub_0002D080) {
         game::ForgetStains(object);
         game::ForgetRagdoll(object);
         game::ForgetFace(object);
+        game::ForgetDrawnAsPc(object);
     }
     __imp__sub_0002D080(ctx, base);
+}
+
+// The two red lamps of a guard's night vision goggles (the snow guards', the ninjas'), made anew each frame, cdecl (the
+// character). They go out as he falls: the game leaves them on, and on a body that stays they hung there for good. Not
+// in a cutscene, whose actors need no health. A PC figure has no goggles, and never has them.
+X86_EXTERN_FUNC(__imp__sub_0003B6C0);
+X86_FUNC(sub_0003B6C0) {
+    constexpr uint32_t kFromCutscene = 0xC3BE4;
+    const uint32_t object = R32(ctx.esp + 4);
+    const bool dead = object && R32(ctx.esp) != kFromCutscene && Dead(object);
+    if (dead || game::DrawnAsPc(object)) return kernel::Return(ctx, ctx.eax, 0);
+    __imp__sub_0003B6C0(ctx, base);
 }
 
 // makes an object, cdecl (type's extra bytes, ...): 0 when the game's memory for objects is used up, as kept bodies
@@ -198,7 +213,10 @@ X86_FUNC(sub_0002DD00) {
         g_seen.clear();
     }
     g_level = game::LevelStarts();
-    __imp__sub_0002DD00(ctx, base);
+    {
+        game::LanMenuHold hold;
+        __imp__sub_0002DD00(ctx, base);
+    }
     static int logged = 0;
     for (uint32_t object : g_bodies) {
         if (!Dead(object)) continue;

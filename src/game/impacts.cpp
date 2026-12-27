@@ -385,7 +385,7 @@ bool GadgetRecord(uint32_t record) {
     return base >= kFirstGadget && base <= kLastGadget && base != kRonin;
 }
 
-// draws no blood: a gadget, or the Korsakov K5 with its sleeping darts, whose second record a PC gun may have
+// draws no blood: a gadget, or the Korsakov K5 with its sleeping darts and its upgrade
 bool Bloodless(uint32_t record) {
     constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C, kKorsakov[] = {0x43, 0x44};
     for (uint32_t dart : kKorsakov)

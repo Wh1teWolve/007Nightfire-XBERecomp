@@ -455,6 +455,15 @@ void fx::Puff(const float (&at)[3], float size, bool smoke) {
     else Throw(c, kUpward, kFireColour, {kFire, 1, 1.0f, 0.5f, 0.5f * sm, 0.6f, 0.2f * sm, 0.5f, 0.3f, 0}, -1);
 }
 
+void fx::GunSmoke(const float (&at)[3], const float (&way)[3]) {
+    const V c{at[0], at[1], at[2]}, w = Unit({way[0], way[1], way[2]});
+    if (!Finite(c) || !Finite(w)) return;
+    constexpr float kPale[3] = {0.80f, 0.79f, 0.76f};
+    // gone as fast as a muzzle flash
+    Throw(c, w, kPale, {kDust, 16, 9.0f, 0.22f, 0.045f, 0.10f, 0.012f, 0.85f, 0.35f, 0}, -1);
+    Throw(c + w * 0.06f, w, kPale, {kSmokePuff, 9, 5.0f, 0.45f, 0.06f, 0.14f, 0.03f, 0.8f, 0.4f, 0}, -1);
+}
+
 void fx::SmokeCloud(const float (&at)[3], float puff_seconds, int steps) {
     V c{at[0], at[1], at[2]};
     if (!Finite(c) || !std::isfinite(puff_seconds)) return;

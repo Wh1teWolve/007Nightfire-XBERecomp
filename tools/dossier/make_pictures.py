@@ -63,6 +63,9 @@ HANDGUN, LONG_GUN = 0.7, 0.86
 # the PC's guns: which model of the .pcg is the one in others' hands (the FAMAS's cocking handle comes after it), and
 # which of its groups are the gun, None for all
 PC_GUNS = {"p90": (-1, None), "mp9s": (-1, None), "minigun": (-1, None), "famas": (2, None)}
+# of RetroWars's, those whose model in others' hands is not the last: the one fitted on the game's own rifle has its
+# bolt and its cap after it (tools/retrowars/retro_guns.py make_fitting)
+RETRO_GUNS = {"aiaw": 2}
 SHINE = 0.7  # of their metal
 
 GLOCK, GLOCK_PICTURES = ("Glock_3rd_LOD0", 508), {0: "Metal_Darkx", 1: "GLOCK_ALL", 2: "Metal_Stripes"}
@@ -187,7 +190,7 @@ def write_retro(assets, xray, handguns):
     """The pictures of RetroWars's guns, from their .pcg files in xray (tools/retrowars), those of handguns drawn smaller."""
     dial = empty_dial(menu_pictures(assets).values())
     for name in sorted(f[3:-4] for f in os.listdir(xray) if f.startswith("rw_") and f.endswith(".pcg")):
-        model = game_guns.pc_model(os.path.join(xray, f"rw_{name}.pcg"), -1)
+        model = game_guns.pc_model(os.path.join(xray, f"rw_{name}.pcg"), RETRO_GUNS.get(name, -1))
         image = on_dial(dial, *drawn(model, name in handguns))
         write(os.path.join(xray, f"dossier_rw_{name}.xrp"), image)
         yield name, image

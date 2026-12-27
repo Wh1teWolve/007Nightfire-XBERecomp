@@ -6,12 +6,18 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <numbers>
+#include <optional>
+#include <thread>
 #include <tuple>
 #include <string>
 #include <vector>
@@ -25,6 +31,7 @@
 #include "game/menu_images.h"
 #include "game/menu_widgets.h"
 #include "game/mission_tally.h"
+#include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
 #include "game/xray.h"
 #include "kernel/memory.h"
@@ -130,6 +137,7 @@ uint32_t Shown(uint32_t picture) {
 
 bool Here(const Weapon& weapon) {
     if (weapon.gun < 0) return true;
+    if (weapon.gun == int(game::kSilencedMp9Gun) && game::Mp9Here()) return false;  // one with the console's
     if (game::IsRetroGun(weapon.gun)) return game::RetroGunsHere();
     return weapon.gun == int(game::kFamas) ? game::FamasHere() : game::PcGunsHere();
 }
@@ -332,7 +340,7 @@ namespace pages {
 
 using namespace game::widgets;
 
-constexpr uint32_t kRecordsPage = 0x4000003A, kRewardsPage = 0x4000003B;
+constexpr uint32_t kRecordsPage = 0x4000003A, kRewardsPage = 0x4000003B, kLastOwnPage = 0x4000003D;
 constexpr uint32_t kRecordsMission = 0x10000174, kRewardsMission = 0x1000017A;  // the row of missions
 constexpr uint32_t kOurId = 0x10000A41;
 constexpr uint32_t kId = 0x18, kRect = 0x70;
@@ -454,6 +462,82 @@ float Inside(float x, float y, float x0, float y0, float x1, float y1, float r) 
 }
 
 float Cover(float distance) { return std::clamp(0.5f - distance, 0.0f, 1.0f); }  // a pixel's share inside
+
+// Pictures drawn before they are first shown, by threads of ours while the Dossier's or the results' pages are up: a
+// card's words take long to draw, and the menus stood still for each. One asked for that no thread has begun is drawn
+// at once.
+class Ahead {
+public:
+    using Draw = std::function<game::ReadyPicture()>;
+
+    void Ask(const std::string& key, Draw draw) {
+        std::lock_guard lock(mutex_);
+        if (jobs_.contains(key)) return;
+        jobs_[key] = std::make_shared<Job>(Job{std::move(draw)});
+        order_.push_back(key);
+        constexpr int kThreads = 3;
+        if (threads_ < kThreads) {
+            threads_++;
+            std::thread([this] { Work(); }).detach();
+        }
+    }
+
+    game::ReadyPicture Take(const std::string& key, const Draw& draw) {
+        std::unique_lock lock(mutex_);
+        auto it = jobs_.find(key);
+        if (it == jobs_.end() || it->second->step == kWaiting) {
+            jobs_.erase(key);
+            lock.unlock();
+            return draw();
+        }
+        std::shared_ptr<Job> job = it->second;
+        done_.wait(lock, [&] { return job->step == kDone; });
+        jobs_.erase(key);
+        return std::move(job->made);
+    }
+
+    void Drop() {  // what was not shown after all
+        std::lock_guard lock(mutex_);
+        jobs_.clear();
+        order_.clear();
+    }
+
+private:
+    enum Step { kWaiting, kDrawing, kDone };
+    struct Job {
+        Draw draw;
+        Step step = kWaiting;
+        game::ReadyPicture made;
+    };
+
+    void Work() {
+        std::unique_lock lock(mutex_);
+        while (!order_.empty()) {
+            auto it = jobs_.find(order_.front());
+            order_.pop_front();
+            if (it == jobs_.end() || it->second->step != kWaiting) continue;
+            std::shared_ptr<Job> job = it->second;
+            job->step = kDrawing;
+            lock.unlock();
+            game::ReadyPicture made = job->draw();
+            lock.lock();
+            job->made = std::move(made);
+            job->step = kDone;
+            done_.notify_all();
+        }
+        threads_--;
+    }
+
+    std::mutex mutex_;
+    std::condition_variable done_;
+    std::map<std::string, std::shared_ptr<Job>> jobs_;
+    std::deque<std::string> order_;
+    int threads_ = 0;
+};
+Ahead& Early() {
+    static Ahead& early = *new Ahead;  // its threads may outlast the statics
+    return early;
+}
 
 game::KeyPicture Upload(const Paint& p) { return game::MakePicture(p.side, p.side, p.Bgra()); }
 
@@ -618,11 +702,10 @@ const game::KeyPicture* ArtPicture(uint32_t hash, bool locked) {
     return &made.emplace(key, game::MakePicture(kArtSide, kArtSide, std::move(art))).first->second;
 }
 
-// over the picture: REWARD CARD along the top, the name on a dark plate at the foot, LOCKED and how to earn it
-const game::KeyPicture* PlatePicture(const std::string& name, bool locked, const std::string& earn) {
-    static std::map<std::string, game::KeyPicture> made;
-    std::string key = name + (locked ? "\1" + earn : "");
-    if (auto it = made.find(key); it != made.end()) return &it->second;
+// over the picture: REWARD CARD along the top, the name on a dark plate at the foot, LOCKED and how to earn it; with the
+// bronze medal's badge
+game::ReadyPicture DrawPlate(const std::string& name, bool locked, const std::string& earn,
+                             const std::optional<std::vector<uint32_t>>& badge) {
     namespace s = gpu::strokes;
     s::Canvas c{1, kCardSide, std::vector<std::array<float, 4>>(size_t(kCardSide) * kCardSide, {0, 0, 0, 0})};
     float w = (kCardW - 2 * kFrame) * kTwice, h = (kCardH - 2 * kFrame) * kTwice;
@@ -658,7 +741,7 @@ const game::KeyPicture* PlatePicture(const std::string& name, bool locked, const
         text(earn, w / 2, h * 0.42f + 34 * k, 10 * k, w - 30 * k, {200, 160, 110, 255});
     }
     // the bronze medal's badge at the top right, as the card's emblem
-    if (auto badge = game::MedalBadgePixels(0, kBadge * kTwice, locked)) {
+    if (badge) {
         int side = kBadge * kTwice, left = int(w) - side - 5 * kTwice, top = 4 * kTwice;
         for (int y = 0; y < side; y++)
             for (int x = 0; x < side; x++) {
@@ -673,7 +756,26 @@ const game::KeyPicture* PlatePicture(const std::string& name, bool locked, const
         auto ch = [&](int k) { return uint32_t(std::clamp(a > 0 ? c.px[i][size_t(k)] / a : 0.0f, 0.0f, 1.0f) * 255 + 0.5f); };
         bgra[i] = uint32_t(std::clamp(a, 0.0f, 1.0f) * 255 + 0.5f) << 24 | ch(0) << 16 | ch(1) << 8 | ch(2);
     }
-    return &made.emplace(key, game::MakePicture(kCardSide, kCardSide, std::move(bgra))).first->second;
+    return game::PreparePicture(kCardSide, kCardSide, std::move(bgra));
+}
+
+std::map<std::string, game::KeyPicture> g_plates;
+
+std::string PlateKey(const std::string& name, bool locked, const std::string& earn) { return name + (locked ? "\1" + earn : ""); }
+
+Ahead::Draw PlateDrawing(const std::string& name, bool locked, const std::string& earn) {
+    return [=, badge = game::MedalBadgePixels(0, kBadge * kTwice, locked)] { return DrawPlate(name, locked, earn, badge); };
+}
+
+void AskPlate(const std::string& name, bool locked, const std::string& earn) {
+    const std::string key = PlateKey(name, locked, earn);
+    if (!g_plates.contains(key)) Early().Ask(key, PlateDrawing(name, locked, earn));
+}
+
+const game::KeyPicture* PlatePicture(const std::string& name, bool locked, const std::string& earn) {
+    const std::string key = PlateKey(name, locked, earn);
+    if (auto it = g_plates.find(key); it != g_plates.end()) return &it->second;
+    return &g_plates.emplace(key, game::PlacePicture(Early().Take(key, PlateDrawing(name, locked, earn)))).first->second;
 }
 
 // a 007 token as the levels have them: a gold coin with the medals' gold 007 on it. Four texels a unit.
@@ -880,11 +982,7 @@ float EaseOut(float t, float p) {
 
 // the card's back: dark red with a fine lattice, two gold lines round it and the medals' gold 007 in the middle; the
 // size of the plate, inside the frame
-const game::KeyPicture* BackPicture() {
-    static game::KeyPicture made{};
-    if (made.texture) return &made;
-    auto word = game::MenuImagePixels(game::kMedalImages[2]);
-    if (!word || !word->width) return nullptr;
+game::ReadyPicture DrawBack(const std::optional<game::MenuPixels>& word) {
     namespace s = gpu::strokes;
     s::Canvas c{1, kCardSide, std::vector<std::array<float, 4>>(size_t(kCardSide) * kCardSide, {0, 0, 0, 0})};
     float w = (kCardW - 2 * kFrame) * kTwice, h = (kCardH - 2 * kFrame) * kTwice;
@@ -936,8 +1034,23 @@ const game::KeyPicture* BackPicture() {
         auto ch = [&](int k) { return uint32_t(std::clamp(a > 0 ? c.px[i][size_t(k)] / a : 0.0f, 0.0f, 1.0f) * 255 + 0.5f); };
         bgra[i] = uint32_t(std::clamp(a, 0.0f, 1.0f) * 255 + 0.5f) << 24 | ch(0) << 16 | ch(1) << 8 | ch(2);
     }
-    made = game::MakePicture(kCardSide, kCardSide, std::move(bgra));
-    return &made;
+    return game::PreparePicture(kCardSide, kCardSide, std::move(bgra));
+}
+
+game::KeyPicture g_back{};
+constexpr char kBackKey[] = "\2back";
+
+void AskBack() {
+    auto word = game::MenuImagePixels(game::kMedalImages[2]);
+    if (!g_back.texture && word && word->width) Early().Ask(kBackKey, [word] { return DrawBack(word); });
+}
+
+const game::KeyPicture* BackPicture() {
+    if (g_back.texture) return &g_back;
+    auto word = game::MenuImagePixels(game::kMedalImages[2]);
+    if (!word || !word->width) return nullptr;
+    g_back = game::PlacePicture(Early().Take(kBackKey, [&] { return DrawBack(word); }));
+    return &g_back;
 }
 
 // the card small for its row: its picture in a gold rim, in the middle of a square
@@ -1470,15 +1583,39 @@ void ShowRecords(X86Context& ctx, Records& r, uint32_t level) {
     MoveTo(r.goals_text, kGoalsX + shown * kGoalStep + 10, kGoalsTop + (kGoalsTall - kTextTall) / 2);
 }
 
+std::string CardName(X86Context& ctx, uint32_t row) {
+    std::string name = TextOf(ctx, R32(row + kRewardTexts));
+    if (size_t at = name.find('\n'); at != std::string::npos) name = name.substr(at + 1);
+    return name;
+}
+
+std::string EarnText(X86Context& ctx) {
+    std::string earn = "EARN THE " + TextOf(ctx, kMedalNames[0]);
+    for (char& ch : earn) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    return earn;
+}
+
+// every mission's card, for the Rewards page
+void AskCards(X86Context& ctx) {
+    const std::string earn = EarnText(ctx);
+    for (uint32_t m = 0; m < kMissionCount; m++) {
+        const uint32_t row = kRewards + m * kRewardsSize;
+        AskPlate(CardName(ctx, row), !MedalsOf(ctx, R32(row)).won[0], earn);
+    }
+}
+
+// the mission's just done
+void AskWonCard(X86Context& ctx) {
+    if (const uint32_t row = RewardsRow(g_won.level)) AskPlate(CardName(ctx, row), false, "");
+    AskBack();
+}
+
 void ShowRewards(X86Context& ctx, Rewards& r, uint32_t level) {
     uint32_t row = RewardsRow(level);
     Medals medals = MedalsOf(ctx, level);
     g_card = {};
     if (!row) return;
-    std::string name = TextOf(ctx, R32(row + kRewardTexts));
-    if (size_t at = name.find('\n'); at != std::string::npos) name = name.substr(at + 1);
-    std::string earn = "EARN THE " + TextOf(ctx, kMedalNames[0]);
-    for (char& ch : earn) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    const std::string name = CardName(ctx, row), earn = EarnText(ctx);
     g_card.page = r.page;
     g_card.locked = !medals.won[0];
     g_card.art = ArtPicture(R32(row + kRewardPictures), g_card.locked);
@@ -1541,8 +1678,7 @@ void BuildWon(X86Context& ctx, uint32_t record, uint32_t page) {
     Image(ctx, record, kWonX, kWonHeadY + 20, kWonLineW, 1, LinePicture(), 27);  // above the rows' animated band
     g_card = {};
     if (row) {
-        std::string name = TextOf(ctx, R32(row + kRewardTexts));
-        if (size_t at = name.find('\n'); at != std::string::npos) name = name.substr(at + 1);
+        const std::string name = CardName(ctx, row);
         g_card.page = page;
         g_card.locked = false;
         g_card.art = ArtPicture(R32(row + kRewardPictures), false);
@@ -1912,6 +2048,16 @@ void game::UpdateDossierPages(X86Context& ctx, uint32_t record, uint32_t page) {
     uint32_t id = page ? R32(page + kId) : 0;
     if (id != kWonPage) g_wonpage = {};
     if (id != kStatsPage) g_stats = {};
+    constexpr uint32_t kResultsPage = 0x40000036;
+    if (again && page) {
+        const bool dossier = id >= kRecordsPage && id <= kLastOwnPage || id == kDossierPage, results = id >= kResultsPage && id <= kWonPage;
+        const X86Context before = ctx;
+        if (dossier || results) game::LoadMenuImages(ctx, Pictures());
+        if (dossier) AskCards(ctx);
+        else if (results && g_won.level && g_won.levels == game::LevelStarts()) AskWonCard(ctx);
+        else if (!results) Early().Drop();
+        ctx = before;
+    }
     if (id == kStatsPage) {
         std::vector<StatsLine> shown = StatsShown();
         // once the game has told its list all the rows, the totals' last

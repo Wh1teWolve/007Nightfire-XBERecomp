@@ -13,7 +13,8 @@ struct ImVec2;
 // changes and when the faces come.
 namespace ui {
 
-enum class Letters { Small, Body, Large, Subtitle };  // Large has no accents, Subtitle the size chosen for them
+// Large has no accents, Subtitle the size chosen for them, Banner capitals alone
+enum class Letters { Small, Body, Large, Subtitle, Notice, Banner };
 
 // game thread: the letters and faces are wanted from now on; without it the atlas stays as ImGui has it
 struct Face {

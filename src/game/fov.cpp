@@ -13,8 +13,10 @@
 #include "game/knife.h"
 #include "game/laser_sight.h"
 #include "game/mission_bodies.h"
+#include "game/mission_notice.h"
 #include "game/pc_guns.h"
 #include "game/pc_water.h"
+#include "game/phone_gadget.h"
 #include "game/xray.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -251,6 +253,7 @@ X86_FUNC(sub_00070A40) {
         fov.player = 0;
         fov.model = 0;
     }
+    game::ForgetMissionNotices();
     __imp__sub_00070A40(ctx, base);
 }
 
@@ -322,6 +325,36 @@ private:
     bool own_ = false;
 };
 
+// round a draw of the player's phone or the hands with it: through a view that has them up at the eyes while they aim it
+class PhoneNear {
+public:
+    PhoneNear(X86Context& ctx, uint32_t owner, uint32_t view, float angle) : ctx_(ctx) {
+        if (!owner) return;
+        const float tall = std::tan(angle / 2) / G<float>(view + kViewZoom);
+        float moved[kWords];
+        for (uint32_t i = 0; i < kWords; i++) moved[i] = scene_[i] = G<float>(kViewMatrix + i * 4);
+        on_ = game::PhoneView(0, moved, tall, tall * G<float>(view + kViewAspect));
+        if (on_) Set(moved);
+    }
+    ~PhoneNear() {
+        if (on_) Set(scene_);
+    }
+    PhoneNear(const PhoneNear&) = delete;
+    PhoneNear& operator=(const PhoneNear&) = delete;
+
+private:
+    static constexpr uint32_t kWords = 16;
+    void Set(const float (&matrix)[kWords]) {
+        const X86Context before = ctx_;
+        for (uint32_t i = 0; i < kWords; i++) G<float>(kViewMatrix + i * 4) = matrix[i];
+        kernel::CallGuest(ctx_, kSetView, {kViewMatrix});
+        ctx_ = before;
+    }
+    X86Context& ctx_;
+    float scene_[kWords];
+    bool on_ = false;
+};
+
 // a model draw (object, view, ...) from a view's object lists (0xDA890)
 void DrawModel(X86Context& ctx, uint8_t* base, GuestFn original) {
     uint32_t object = R32(ctx.esp + 4);
@@ -334,13 +367,17 @@ void DrawModel(X86Context& ctx, uint8_t* base, GuestFn original) {
             owner = g_views[i].player;
     }
     uint32_t previous = owner ? game::SetFirstPersonFighter(owner) : 0;
-    if (index < 0 || view != R32(kViews + uint32_t(index) * 4)) {
+    const bool own_angle = index >= 0 && view == R32(kViews + uint32_t(index) * 4);
+    float angle = own_angle ? ModelAngle(index) : view ? G<float>(view + kViewAngle) : 0;
+    const bool near_eyes = owner && game::PhoneNarrows(owner, angle);
+    const PhoneNear phone(ctx, near_eyes ? owner : 0, view, angle);
+    if (!own_angle && !near_eyes) {
         original(ctx, base);
         if (owner) game::SetFirstPersonFighter(previous);
         return;
     }
     Projection scene = SaveProjection();
-    SetProjection(ctx, view, ModelAngle(index));
+    SetProjection(ctx, view, angle);
     g_drawing = true;
     original(ctx, base);
     g_drawing = false;
@@ -368,6 +405,50 @@ X86_FUNC(sub_00016C20) {
     if (marked) d3d::MarkCharacters(false);
 }
 
+// the grapple's rope from its hook to the gun (edi the player). The game stretches it before the view has moved, which
+// the console's phone hid: once more as it is drawn, or it starts beside the muzzle
+X86_EXTERN_FUNC(__imp__sub_000AA190);
+X86_FUNC(sub_000AA190) { game::RopeComesBack(ctx.edi, __imp__sub_000AA190, ctx, base, false); }
+
+void game::PlaceForModel(X86Context& ctx, uint32_t object, float (&at)[3]) {
+    const int index = ModelView(object);
+    if (index < 0) return;
+    Squash back = MakeSquash(ctx, index);
+    back.scale = 1 / back.scale;
+    const Vec v = back.Point({at[0], at[1], at[2]});
+    at[0] = v.x, at[1] = v.y, at[2] = v.z;
+}
+
+static void StretchRope(X86Context& ctx, uint8_t* base, uint32_t object) {
+    const uint32_t player = game::RopeOwner(object);
+    if (!player) return;
+    const X86Context before = ctx;
+    ctx.edi = player;
+    ctx.esp -= 4;  // where it returns to
+    game::RopeComesBack(player, __imp__sub_000AA190, ctx, base, true);
+    ctx = before;
+    constexpr uint32_t kLong = 0x90, kLength = 0xC4;  // of the rope: its matrix's row along it, which is as long as it is
+    // to its length, not times it: the game leaves the matrix as it was, already that long, when the rope has just gone
+    float row[3], long_ = 0;
+    for (uint32_t i = 0; i < 3; i++) row[i] = G<float>(object + kLong + i * 4), long_ += row[i] * row[i];
+    if (long_ <= 0) return;
+    for (uint32_t i = 0; i < 3; i++) G<float>(object + kLong + i * 4) = row[i] * G<float>(object + kLength) / std::sqrt(long_);
+}
+
+// The muzzle flash of a PC or RetroWars gun is put at its muzzle in the player's update, before the view, the steps and
+// the sway have moved the gun: once more as it is drawn, or it trails the gun.
+static void PlaceFlash(X86Context& ctx, uint32_t object) {
+    const uint32_t figure = game::FlashOwner(object);
+    if (!figure) return;
+    constexpr uint32_t kNodePlace = 0x13070, kAt = 0x24, kMatrixAt = 0xA0;
+    static const uint32_t place = mem::AllocSystem(3 * sizeof(float));
+    const X86Context before = ctx;
+    kernel::CallGuest(ctx, kNodePlace, {figure, 0, 0, place, 0});
+    ctx = before;
+    for (uint32_t i = 0; i < 3; i++)
+        G<float>(object + kAt + i * 4) = G<float>(object + kMatrixAt + i * 4) = G<float>(place + i * 4);
+}
+
 X86_EXTERN_FUNC(__imp__sub_000DA750);
 X86_FUNC(sub_000DA750) {
     if (game::DrawBloodParticle(ctx, kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8))) {
@@ -375,6 +456,8 @@ X86_FUNC(sub_000DA750) {
         return;
     }
     if (game::HidesPart(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
+    StretchRope(ctx, base, R32(ctx.esp + 4));
+    PlaceFlash(ctx, R32(ctx.esp + 4));
     game::BeginHeldPart(ctx, R32(ctx.esp + 4));
     Casting casting(R32(ctx.esp + 4), false);
     DrawModel(ctx, base, __imp__sub_000DA750);
@@ -384,6 +467,8 @@ X86_FUNC(sub_000DA750) {
 X86_EXTERN_FUNC(__imp__sub_00068930);
 X86_FUNC(sub_00068930) {
     if (game::HidesPart(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
+    StretchRope(ctx, base, R32(ctx.esp + 4));
+    PlaceFlash(ctx, R32(ctx.esp + 4));
     game::BeginHeldPart(ctx, R32(ctx.esp + 4));
     Casting casting(R32(ctx.esp + 4), false);
     DrawModel(ctx, base, __imp__sub_00068930);

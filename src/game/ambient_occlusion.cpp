@@ -360,6 +360,7 @@ X86_FUNC(sub_000DA890) {
         game::HideUnderWaterBlasts();
     }
     __imp__sub_000DA890(ctx, base);
+    game::SeaAfterSky(game::kNoSeaMesh);
     if (list == kOpaqueList) game::DrawPcMapMarks(ctx, view);
     if (list == kAdditiveList && game::Opt().water && Perspective()) game::ApplySurfaces(ctx, true);
     if (list == kAdditiveList && Perspective()) game::DrawExplosions();

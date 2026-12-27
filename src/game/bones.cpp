@@ -10,7 +10,10 @@
 #include "game/fpsfixes/step.h"
 #include "game/knife.h"
 #include "game/lan_match.h"
+#include "game/decryptor_model.h"
+#include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
+#include "game/phone_gadget.h"
 
 namespace bones {
 
@@ -179,6 +182,22 @@ void SeeHead(uint32_t object, uint32_t instance) {
 
 }  // namespace
 
+bones::M bones::Between(const M& a, const M& b, float part) {
+    M from = a, turn = b, back;
+    from.t = turn.t = {};
+    if (!Inverse(from, back)) return b;
+    turn = Then(back, turn);
+    const V axis = Unit({turn.r[1].z - turn.r[2].y, turn.r[2].x - turn.r[0].z, turn.r[0].y - turn.r[1].x});
+    const float angle = std::acos(std::clamp((turn.r[0].x + turn.r[1].y + turn.r[2].z - 1) / 2, -1.0f, 1.0f)) * part;
+    const float c = std::cos(angle), s = std::sin(angle);
+    M by = kSame;
+    if (Length(axis) > 0.5f)
+        for (V& row : by.r) row = row * c + Cross(axis, row) * s + axis * (Dot(axis, row) * (1 - c));
+    M m = Then(from, by);
+    m.t = Mix(a.t, b.t, part);
+    return m;
+}
+
 std::optional<float> bones::HeadOver(uint32_t object) {
     auto head = g_heads.find(object);
     if (head == g_heads.end() || NowMs() - head->second.at > kHeadKept) return {};
@@ -199,23 +218,26 @@ X86_FUNC(sub_000DD290) {
     uint32_t parents = 0;
     bool cold = game::Cold();
     const bool fist = !inner && game::HoldsKnife(object);
-    bool changes = !inner && (o.feet_on_ground || o.snow || o.ragdolls || cold || fist || game::LanCrouch(object)) && object && instance &&
+    bool changes = !inner && (o.feet_on_ground || o.snow || o.ragdolls || cold || fist || game::LanCrouch(object) || game::LanPoses(object)) && object && instance &&
                    !(G<uint32_t>(instance + bones::kMade) & bones::kWorldMade) && bones::Human(instance, parents);
     bool arms = !inner && instance && game::PosesHeldArms(object);
     bool knife = !inner && instance && !arms && game::PosesKnifeArms(object);
-    if (arms || knife) {
+    bool phone = !inner && instance && !arms && !knife && game::PosesPhoneHand(object);
+    bool mp9 = !inner && instance && !arms && !knife && !phone && game::PosesMp9Hand(object);
+    bool slides = !inner && instance && !arms && !knife && !phone && !mp9 && game::PosesDecryptor(object);
+    if (arms || knife || phone || mp9 || slides) {
         // Paused, the game keeps the bones it made: the arms' pose is on them still, and not put on again. The game
         // may make them earlier in the frame without drawing them (the gun's points), so bones made already that are
         // not as the arms' pose left them are the game's own, and posed.
-        static std::unordered_map<uint32_t, bones::M> left;  // by instance: its upper arm as last posed
-        constexpr uint32_t kUpperArm = 1;
+        static std::unordered_map<uint32_t, bones::M> left;  // by instance: a bone as last posed
+        const uint32_t told_by = phone ? 21 : 1;  // the phone's pose leaves the left arm as it is
         X86Context saved = ctx;
         inner = true;
         kernel::CallGuest(ctx, kPose, {object, instance, 0});
         inner = false;
         uint32_t world = R32(instance + bones::kWorld);
         if (world) {
-            const uint32_t arm = world + kUpperArm * bones::kMatrixSize;
+            const uint32_t arm = world + told_by * bones::kMatrixSize;
             auto was = left.find(instance);
             const bones::M now = bones::Load(arm);
             auto same = [](bones::V a, bones::V b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
@@ -223,6 +245,9 @@ X86_FUNC(sub_000DD290) {
                                same(was->second.r[1], now.r[1]) && same(was->second.r[2], now.r[2]);
             if (!posed && arms) game::PoseHeldArms(instance);
             if (!posed && knife) game::PoseKnifeArms(instance);
+            if (!posed && phone) game::PosePhoneHand(instance);
+            if (!posed && mp9) game::PoseMp9Hand(instance);
+            if (!posed && slides) game::PoseDecryptor(instance);
             left[instance] = bones::Load(arm);
         }
         ctx = saved;
@@ -234,6 +259,7 @@ X86_FUNC(sub_000DD290) {
         inner = false;
         bool made = G<uint32_t>(instance + bones::kMade) & bones::kWorldMade && R32(instance + bones::kWorld);
         if (made && !game::BodyFalls(ctx, object, instance, parents)) {
+            game::LanPose(object, instance, parents);
             game::FeetOnGround(ctx, object, instance, parents);
             game::LeaveFootprints(ctx, object, instance);
             if (cold) game::NoteFace(object, instance);

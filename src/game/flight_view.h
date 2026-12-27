@@ -23,7 +23,7 @@ bool DrawSamuraiSight(X86Context& ctx, const SharpSprite& s);
 void CameraPanelMade(uint32_t controller, uint32_t slot);
 bool DrawCameraSight(X86Context& ctx, const SharpSprite& s);
 // the glasses' battery in the camera's look: a panel's three items of it, the first of which draws all
-enum class Battery : uint8_t { Console, Drawn, Hidden };
+enum class Battery : uint8_t { Console, Drawn };
 void ShowBattery(uint32_t controller, uint32_t slot, uint32_t first, Battery how);
 bool DrawGlassesBattery(X86Context& ctx, const SharpSprite& s);
 

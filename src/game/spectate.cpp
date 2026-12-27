@@ -1,6 +1,7 @@
 // Watching the others: one who is out until the next round (One in the Chamber) sees, a moment after the death, the match
-// from behind one still standing, and A and D (the left stick) go to the one before or after. As photo mode does, the
-// view is ours only while the frame's views draw (motion_vectors.cpp's 0xDAC20), and put back after.
+// from behind one still standing, and A and D (the left stick) go to the one before or after. The mouse (the right stick)
+// goes round the one watched, and the camera then stays on the side it was put to until another is watched. As photo mode
+// does, the view is ours only while the frame's views draw (motion_vectors.cpp's 0xDAC20), and put back after.
 #include "game/spectate.h"
 
 #include <algorithm>
@@ -18,6 +19,7 @@
 #include "common/spectate_line.h"
 #include "common/translations.h"
 #include "core/log.h"
+#include "game/lan_match.h"
 #include "game/level_start.h"
 #include "game/round_modes.h"
 #include "game/scoreboard.h"
@@ -67,22 +69,32 @@ constexpr uint32_t kPlayerHealth = 0x824, kPlayerArmour = 0x840, kBotHealth = 0x
 constexpr uint32_t kBotMost = 100;
 
 
-constexpr uint32_t kActionBlock = 0x158, kStrafe = 1;  // left positive
+constexpr uint32_t kActionBlock = 0x158, kTurn = 0, kStrafe = 1, kPitch = 5;  // right, left and up positive
+constexpr uint8_t kPausedNow = 1;
+constexpr uint32_t kPaused = 0x1F65D0;
 constexpr float kPush = 0.5f;
 
 constexpr float kAfterDeath = 1.5f;  // seconds of the game's own camera on the death first
 constexpr float kBehind = 2.8f;      // metres
 constexpr float kAbove = 0.9f;       // over the middle
+const float kFarthest = std::hypot(kBehind, kAbove);
 constexpr float kLookAbove = 0.3f;
 constexpr float kFromWall = 0.3f;
-constexpr float kFollow = 7;  // how fast the camera comes after: a part of the way each second
+constexpr float kFollow = 7, kFollowPlace = 14;  // how fast the camera turns and comes after: a part of the way each second
+constexpr float kBackOff = 4;                     // m/s, away again once a wall has let go
+constexpr float kPerCount = 0.04f / 57.29578f;    // radians, the mouse's, as in play
+constexpr float kStickYaw = 2.6f, kStickPitch = 1.6f, kStickRest = 0.15f;  // radians a second
+constexpr float kLowest = -0.5f, kHighest = 1.3f;                          // radians over the one watched
 
 struct Watch {
     bool on = false;
     float dead = 0;
     int target = -1;
     bool placed = false;
-    V at{};
+    V middle{}, at{};  // the point it goes round, and where the camera is
+    float yaw = 0, rise = 0, away = 0;
+    bool turned = false;      // by the player: it no longer goes behind the one watched
+    float right_sign = 1;
     float strafe = 0;  // the last frame's
     int step = 0;      // asked by the keys: -1 the one before, 1 the one after
     float camera[kMatrixFloats] = {};  // the last frame's, behind the one watched
@@ -198,6 +210,20 @@ void game::SpectateKeys(const float* actions) {
         float strafe = actions[i * kActionBlock / 4 + kStrafe];
         if (w.on && std::fabs(strafe) > kPush && std::fabs(w.strafe) <= kPush) w.step = strafe > 0 ? -1 : 1;
         w.strafe = strafe;
+        if (!w.on || !w.placed || G<uint8_t>(kPaused) == kPausedNow || LanMenuHolds(int(i))) continue;
+        const float step = std::min(G<float>(kStepTime), 0.1f);
+        auto stick = [&](uint32_t value) {
+            const float v = std::clamp(actions[i * kActionBlock / 4 + value], -1.0f, 1.0f);
+            return std::fabs(v) > kStickRest ? v : 0.0f;
+        };
+        float dx = 0, dy = 0;
+        if (int(i) != input::KeyboardPlayer() || !input::TakeMouse(dx, dy)) dx = dy = 0;
+        const float across = dx * kPerCount + stick(kTurn) * kStickYaw * step;  // right positive
+        const float up = -dy * kPerCount + stick(kPitch) * kStickPitch * step;
+        if (!across && !up) continue;
+        w.turned = true;
+        w.yaw -= across * w.right_sign;
+        w.rise = std::clamp(w.rise - up, kLowest, kHighest);
     }
 }
 
@@ -220,19 +246,24 @@ void game::SpectateBeforeViews(X86Context& ctx) {
         std::memcpy(k.copy, kernel::HostPtr(view + kViewWorldCopy), sizeof k.copy);
         // behind the one watched, as far as the walls let it be
         const V middle = Middle(target);
-        const float yaw = G<float>(target + kYaw);
-        const V back{-std::sin(yaw), 0, -std::cos(yaw)};
-        const V way = Unit(back * kBehind + kUp * kAbove);
-        const float clear = Clear(ctx, R32(target + kRoom), target, middle, way, Length(back * kBehind + kUp * kAbove));
-        const V wanted = middle + way * clear;
-        w.at = w.placed ? w.at + (wanted - w.at) * std::min(1.0f, kFollow * step) : wanted;
+        if (!w.placed) {
+            w.middle = middle, w.yaw = G<float>(target + kYaw), w.rise = std::atan2(kAbove, kBehind);
+            w.away = kFarthest, w.turned = false;
+        }
+        w.middle = w.middle + (middle - w.middle) * std::min(1.0f, kFollowPlace * step);
+        if (!w.turned) w.yaw += std::remainder(G<float>(target + kYaw) - w.yaw, 6.2831853f) * std::min(1.0f, kFollow * step);
+        const V way{-std::sin(w.yaw) * std::cos(w.rise), std::sin(w.rise), -std::cos(w.yaw) * std::cos(w.rise)};
+        const float clear = Clear(ctx, R32(target + kRoom), target, w.middle, way, kFarthest);
+        w.away = w.placed ? std::min(clear, w.away + kBackOff * step) : clear;
+        w.at = w.middle + way * w.away;
         w.placed = true;
         // its axes: the signs of the game's own, which turn the view's picture as the game wants it
-        const V forward = Unit(middle + kUp * kLookAbove - w.at);
+        const V forward = Unit(w.middle + kUp * kLookAbove - w.at);
         const V old_right{k.world[0], k.world[1], k.world[2]}, old_up{k.world[4], k.world[5], k.world[6]};
         const V old_forward = Unit({k.world[8], k.world[9], k.world[10]});
         const V old_across = Unit(Cross(kUp, old_forward));
         const float right_sign = Dot(old_right, old_across) < 0 ? -1.0f : 1.0f;
+        w.right_sign = right_sign;
         const float up_sign = Dot(old_up, Cross(old_forward, old_across)) < 0 ? -1.0f : 1.0f;
         const V across = Unit(Cross(kUp, forward));
         const V rows[4] = {across * right_sign, Unit(Cross(forward, across)) * up_sign, forward, w.at};

@@ -1,5 +1,5 @@
 // The models' screens are textures of their own, "GLASS_CellPhoneScreenA_REV1" and the like. While one of the gadgets is
-// in hand its textures' headers point at larger ones of ours, which a thread draws 30 times a second; with the setting
+// in hand its textures' headers point at larger ones of ours, which a thread draws 15 or 30 times a second; with the setting
 // off they point at the game's pixels again. A level that goes takes the headers with it, ours only are kept. The
 // Decryptor's small display is a part of its body's texture: while it is in hand that mesh wears a screen's texture.
 #include "game/gadget_screens.h"
@@ -16,9 +16,11 @@
 
 #include "common/options.h"
 #include "common/save_keep.h"
+#include "game/decryptor_model.h"
 #include "game/drawn_texture.h"
 #include "game/gadget_art.h"
 #include "game/mission_time.h"
+#include "game/phone_gadget.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -40,7 +42,7 @@ constexpr uint32_t kController = 0xBC;
 constexpr uint32_t kControllerHand = 0x778;
 constexpr uint32_t kHandState = 0xD0;
 constexpr int kTakingOut = 3, kFiring = 9;
-constexpr int kGrapple = 0x50, kDecryptor = 0x56;  // and the record after each
+constexpr int kDecryptor = 0x56;  // and the record after it
 
 // a lock's code as it is put in or found out
 constexpr uint32_t kCodeShown = 0x1F6575;  // its four digits
@@ -62,15 +64,19 @@ struct Kind {
     uint32_t width, height;
     bool upside_down = false;  // as the model wears it
 };
-constexpr uint32_t kSide = game::gadget_art::kSide;
+constexpr uint32_t kSide = game::gadget_art::kSide, kMapSide = game::gadget_art::kMapSide * game::gadget_art::kMapFine;
 constexpr Kind kKinds[] = {
-    {kPhone, "GLASS_CellPhoneScreenA_REV1", game::gadget_art::Phone, kSide, kSide},
+    {kPhone, "GLASS_CellPhoneScreenA_REV1", game::gadget_art::PhoneMap, kMapSide, kMapSide},
     {kPhone, "GLASS_CellPhoneScreenB_REV1", game::gadget_art::PhoneFront, kSide, kSide / 2},
     {kPda, "v_pda_screenREDUCED_A", game::gadget_art::DecryptorFront, kSide, kSide / 2},
     {kPda, "v_pda_screen2REDUCED_B", game::gadget_art::DecryptorLid, kSide, kSide, true},
 };
 constexpr size_t kScreens = std::size(kKinds);
-constexpr size_t kDisplay = 2, kLid = 3;  // the Decryptor's, above
+constexpr size_t kMap = 0;                // the phone's, above
+constexpr size_t kDisplay = 2, kLid = 3;  // and the Decryptor's
+// the one screen of our own model of it, which wears the display's texture
+constexpr Kind kWhole{kPda, "v_pda_screenREDUCED_A", game::gadget_art::DecryptorWhole, kSide * 2, kSide * 2};
+const Kind& KindOf(size_t i) { return i == kDisplay && game::DecryptorIsOurs() ? kWhole : kKinds[i]; }
 
 constexpr uint32_t kMeshes = 0x2A0E68;  // the loaded meshes' records
 constexpr uint32_t kMeshCount = 0x800;
@@ -194,9 +200,10 @@ void Draw() {
             gadget = a.gadget, moment = a.moment;
         }
         for (size_t i = 0; i < kScreens; i++) {
-            if (kKinds[i].gadget != gadget) continue;
-            Image image = kKinds[i].draw(moment);
-            for (uint32_t y = 0; kKinds[i].upside_down && y < image.height / 2; y++) {
+            const Kind& kind = KindOf(i);
+            if (kind.gadget != gadget || (i == kLid && game::DecryptorIsOurs())) continue;
+            Image image = kind.draw(moment);
+            for (uint32_t y = 0; kind.upside_down && y < image.height / 2; y++) {
                 auto row = image.px.begin() + y * image.width, other = image.px.end() - (y + 1) * image.width;
                 std::swap_ranges(row, row + image.width, other);
             }
@@ -218,15 +225,16 @@ struct Doing {
     bool stopped_once = false;
 };
 Doing g_doing;
+Clock::time_point g_digit;  // when it began on the digit it looks for
+uint32_t g_digits = 0;     // how many it had then
 Clock::time_point g_decrypted;  // when it last worked on a lock
 char g_last_code[5];
-Clock::time_point g_seen[kPlayerCount];  // when a point was last marked for the player
 
 Gadget InHand(uint32_t player) {
     if (!player || G<uint8_t>(player + kObjectType) != kLivingPlayer) return kNone;
     uint32_t character = R32(player + kCharacter);
     int weapon = character ? G<int8_t>(character + kWeaponInHand) : 0;
-    return weapon == kGrapple || weapon == kGrapple + 1 ? kPhone : weapon == kDecryptor || weapon == kDecryptor + 1 ? kPda : kNone;
+    return game::PhoneInHand(player) ? kPhone : weapon == kDecryptor || weapon == kDecryptor + 1 ? kPda : kNone;
 }
 
 int HandState(uint32_t player) {
@@ -237,11 +245,9 @@ int HandState(uint32_t player) {
 
 float Since(Clock::time_point then, Clock::time_point now) { return std::chrono::duration<float>(now - then).count(); }
 
-Moment Now(uint32_t which, int state, Gadget gadget, Clock::time_point now) {
-    constexpr float kShowFound = 2.5f, kLockTime = 0.25f, kLately = 0.12f;
+Moment Now(int state, Gadget gadget, Clock::time_point now) {
+    constexpr float kShowFound = 2.5f;
     static const Clock::time_point start = now;
-    static Clock::time_point last = now;
-    static float lock = 0;
     Doing& d = g_doing;
     if (d.gadget != gadget || (state == kTakingOut && Since(d.out, now) > 1.5f)) {
         d = {};
@@ -252,8 +258,6 @@ Moment Now(uint32_t which, int state, Gadget gadget, Clock::time_point now) {
     if (firing && !d.firing) d.fired = now;
     if (!firing && d.firing) d.stopped = now, d.stopped_once = true;
     d.firing = firing;
-    float step = std::min(Since(std::exchange(last, now), now), 0.1f) / kLockTime;
-    lock = std::clamp(lock + (Since(g_seen[which], now) < kLately ? step : -step), 0.0f, 1.0f);
 
     Moment m;
     m.time = std::chrono::duration<double>(now - start).count();
@@ -261,69 +265,67 @@ Moment Now(uint32_t which, int state, Gadget gadget, Clock::time_point now) {
     m.use = firing ? Since(d.fired, now) : -1;
     float stopped = d.stopped_once && !firing ? Since(d.stopped, now) : -1;
     m.done = stopped >= 0 && stopped < kShowFound ? stopped : -1;
-    m.lock = lock;
     if (gadget == kPda && G<uint8_t>(kDecrypting)) {  // at a lock: the digits it has found so far
         uint32_t found = G<uint8_t>(kDigitsFound);
         for (uint32_t i = 0; i < kCodeLength; i++) g_last_code[i] = i < found ? G<char>(kCodeShown + i) : '*';
+        if (found != g_digits || Since(g_decrypted, now) > 0.5f) g_digit = now, g_digits = found;
         g_decrypted = now;
+        m.digit = Since(g_digit, now);
         std::memcpy(m.code, g_last_code, sizeof(m.code));
     } else if (gadget == kPda && Since(g_decrypted, now) < kShowFound) {
         std::memcpy(m.code, g_last_code, sizeof(m.code));
     }
     game::TimeOfDay shown = game::ShownTime();
     m.hour = shown.hour, m.minute = shown.minute;
+    if (gadget == kPhone) game::FillPhone(m);
     return m;
 }
 
 }  // namespace
 
-void game::SeeGrapplePoint(uint32_t player, bool seen) {
-    for (uint32_t i = 0; seen && i < kPlayerCount; i++) {
-        if (R32(kPlayerObjects + i * 4) == player) g_seen[i] = Clock::now();
-    }
-}
+bool game::DecryptorInHand(uint32_t player) { return InHand(player) == kPda; }
 
 void game::UpdateGadgetScreens() {
-    ShowDigits(!Opt().gadget_screens);
+    const bool whole = DecryptorIsOurs();  // our models are there for their screens
+    ShowDigits(!Opt().gadget_screens && !whole);
     if (!Opt().gadget_screens) {
         for (size_t i = 0; i < std::size(kParts); i++) Wear(i, false);
         for (size_t i = 0; i < kScreens; i++) {
-            if (g_found[i].record && g_own[i].data && Find(i)) game::PointTexture(g_found[i], g_own[i], false);
+            if (i != kMap && !(whole && i == kDisplay) && g_found[i].record && g_own[i].data && Find(i)) game::PointTexture(g_found[i], g_own[i], false);
         }
-        g_doing = {};
-        return;
     }
+    auto ours = [&](size_t i) { return whole && i >= kDisplay ? i == kDisplay : Opt().gadget_screens || i == kMap; };
     uint32_t which = 0;
     Gadget gadget = kNone;
     for (uint32_t i = 0; i < kPlayerCount && gadget == kNone; i++) {
         gadget = InHand(R32(kPlayerObjects + i * 4));
         which = i;
     }
-    if (gadget == kNone) {
+    if (gadget == kNone || (gadget != kPhone && !whole && !Opt().gadget_screens)) {
         g_doing = {};
         return;
     }
     Clock::time_point now = Clock::now();
-    Moment moment = Now(which, HandState(R32(kPlayerObjects + which * 4)), gadget, now);
+    Moment moment = Now(HandState(R32(kPlayerObjects + which * 4)), gadget, now);
     Artist& a = TheArtist();
     std::call_once(a.started, [] { std::thread(Draw).detach(); });
     {
-        constexpr std::chrono::milliseconds kEach{33};
+        constexpr std::chrono::milliseconds kEach{33}, kEachMap{66};  // the map is a large picture
         static Clock::time_point next;
         std::lock_guard l(a.lock);
         if (!a.wanted && now >= next) {
-            next = now + kEach;
+            next = now + (gadget == kPhone ? kEachMap : kEach);
             a.gadget = gadget, a.moment = moment, a.wanted = true;
             a.wake.notify_one();
         }
     }
     for (size_t i = 0; i < kScreens; i++) {
-        if (kKinds[i].gadget != gadget || !Find(i) || !game::MakePixels(g_own[i], kKinds[i].width, kKinds[i].height)) continue;
+        if (kKinds[i].gadget != gadget || !ours(i) || !Find(i) || !game::MakePixels(g_own[i], KindOf(i).width, KindOf(i).height)) continue;
         game::PointTexture(g_found[i], g_own[i], true);
         std::lock_guard l(a.lock);
         if (std::exchange(a.drawn[i].fresh, false)) game::PutPixels(g_own[i], g_found[i], a.drawn[i].texels);
     }
-    for (size_t i = 0; gadget == kPda && i < std::size(kParts); i++) {
+    for (size_t i = 0; gadget == kPda && !whole && i < std::size(kParts); i++) {
         if (g_found[kDisplay].record && g_found[kLid].record) Wear(i, true);
     }
 }

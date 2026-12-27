@@ -1,6 +1,8 @@
 #include "common/key_pictures.h"
 
+#include <algorithm>
 #include <bit>
+#include <cstring>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -16,12 +18,19 @@ using kernel::W32;
 
 constexpr uint32_t kA8R8G8B8 = 0x06;
 
-uint32_t Swizzled(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
-    uint32_t out = 0;
+// where a column's and a row's texels are in the swizzled order: the two or'd
+std::pair<std::vector<uint32_t>, std::vector<uint32_t>> Swizzles(uint32_t w, uint32_t h) {
+    std::pair<std::vector<uint32_t>, std::vector<uint32_t>> out{std::vector<uint32_t>(w), std::vector<uint32_t>(h)};
     int bit = 0;
     for (uint32_t b = 1; b < w || b < h; b <<= 1) {
-        if (b < w) out |= (x & b ? 1u : 0u) << bit++;
-        if (b < h) out |= (y & b ? 1u : 0u) << bit++;
+        if (b < w) {
+            for (uint32_t x = 0; x < w; x++) out.first[x] |= (x & b ? 1u : 0u) << bit;
+            bit++;
+        }
+        if (b < h) {
+            for (uint32_t y = 0; y < h; y++) out.second[y] |= (y & b ? 1u : 0u) << bit;
+            bit++;
+        }
     }
     return out;
 }
@@ -38,6 +47,7 @@ struct Level {
 // half the size, the colours weighed by their alpha
 Level Halve(const Level& in) {
     Level out{std::max(in.width / 2, 1u), std::max(in.height / 2, 1u), {}};
+    out.bgra.reserve(size_t(out.width) * out.height);
     for (uint32_t y = 0; y < out.height; y++) {
         for (uint32_t x = 0; x < out.width; x++) {
             uint32_t sum[4] = {};
@@ -56,16 +66,30 @@ Level Halve(const Level& in) {
     return out;
 }
 
+// all its sizes in a row, each half the last, swizzled
+game::ReadyPicture Ready(Level level) {
+    game::ReadyPicture out{level.width, level.height, {}};
+    const int levels = std::bit_width(std::max(level.width, level.height));
+    for (int l = 0; l < levels; l++) {
+        if (l) level = Halve(level);
+        const auto [columns, rows] = Swizzles(level.width, level.height);
+        const size_t from = out.texels.size();
+        out.texels.resize(from + size_t(level.width) * level.height);
+        for (uint32_t y = 0; y < level.height; y++)
+            for (uint32_t x = 0; x < level.width; x++)
+                out.texels[from + (columns[x] | rows[y])] = level.bgra[size_t(y) * level.width + x];
+    }
+    return out;
+}
+
 // a D3DTexture: Common, Data, Lock, Format, Size
-uint32_t MakeTexture(Level level) {
+uint32_t MakeTexture(const game::ReadyPicture& ready) {
     constexpr uint32_t kOwnedTexture = 0x00040001;  // a texture, one reference
     constexpr uint32_t kTwoDimensions = 0x29;
     constexpr uint32_t kPageSize = 0x1000;
-    uint32_t w = level.width;
-    uint32_t h = level.height;
+    uint32_t w = ready.width, h = ready.height;
     uint32_t levels = uint32_t(std::bit_width(std::max(w, h)));
-    uint32_t bytes = 0;
-    for (uint32_t l = 0; l < levels; l++) bytes += std::max(w >> l, 1u) * std::max(h >> l, 1u) * 4;
+    uint32_t bytes = uint32_t(ready.texels.size() * 4);
     // past the console's own 64 MB, which a level nearly fills
     uint32_t data = mem::AllocSystem(bytes, kPageSize);
     uint32_t header = data ? mem::AllocSystem(20) : 0;
@@ -78,15 +102,7 @@ uint32_t MakeTexture(Level level) {
     W32(header + 8, 0);
     W32(header + 12, kA8R8G8B8 << 8 | kTwoDimensions | levels << 16 | log_w << 20 | log_h << 24);
     W32(header + 16, 0);
-    for (uint32_t l = 0; l < levels; l++) {
-        if (l) level = Halve(level);
-        for (uint32_t y = 0; y < level.height; y++) {
-            for (uint32_t x = 0; x < level.width; x++) {
-                W32(data + Swizzled(x, y, level.width, level.height) * 4, level.At(x, y));
-            }
-        }
-        data += level.width * level.height * 4;
-    }
+    std::memcpy(&G<uint32_t>(data), ready.texels.data(), bytes);
     return header;
 }
 
@@ -101,14 +117,22 @@ game::KeyPicture Make(const std::string& key) {
             level.bgra[size_t(y) * w + size_t(x)] = image.bgra[size_t(y) * size_t(image.width) + size_t(x)];
         }
     }
-    return {MakeTexture(std::move(level)), image.width, image.height, int(w), int(h)};
+    return {MakeTexture(Ready(std::move(level))), image.width, image.height, int(w), int(h)};
 }
 
 }  // namespace
 
+game::ReadyPicture game::PreparePicture(int width, int height, std::vector<uint32_t> bgra) {
+    return Ready({uint32_t(width), uint32_t(height), std::move(bgra)});
+}
+
+game::KeyPicture game::PlacePicture(const ReadyPicture& ready) {
+    const int w = int(ready.width), h = int(ready.height);
+    return {MakeTexture(ready), w, h, w, h};
+}
+
 game::KeyPicture game::MakePicture(int width, int height, std::vector<uint32_t> bgra) {
-    Level level{uint32_t(width), uint32_t(height), std::move(bgra)};
-    return {MakeTexture(std::move(level)), width, height, width, height};
+    return PlacePicture(PreparePicture(width, height, std::move(bgra)));
 }
 
 const game::KeyPicture& game::KeyPictureOf(const std::string& key) {

@@ -44,6 +44,7 @@
 #include "game/drawn_texture.h"
 #include "game/gun_game.h"
 #include "game/pc_sight.h"
+#include "game/pc_water.h"
 #include "game/ravine.h"
 #include "game/random_weapons.h"
 #include "game/weapon_sets.h"
@@ -583,7 +584,38 @@ uint32_t game::PcMapNumber() {
 
 bool game::OnCustomMap() { return LocalMap(g_name); }
 
+namespace {
+constexpr uint32_t kNoMesh = 0xFFFFFFFF;
+uint32_t g_sheet = kNoMesh;  // the mesh of Beringia's water: a sheet that ends where the map does
+
+void FindSheet() {
+    constexpr uint32_t kMeshes = 0x2A0E68, kMeshName = 0x2C, kMostMeshes = 0x800;
+    const auto water = [](uint32_t i) {
+        const uint32_t mesh = R32(kMeshes + i * 4);
+        return mesh && !std::strncmp(&G<char>(mesh + kMeshName), "water", 6);
+    };
+    if (g_name != "retrowars_maps\\rw_beringia") g_sheet = kNoMesh;
+    else if (g_sheet == kNoMesh || !water(g_sheet))
+        for (uint32_t i = g_sheet = kNoMesh; ++i < kMostMeshes && g_sheet == kNoMesh;)
+            if (water(i)) g_sheet = i;
+}
+}  // namespace
+
+float game::PcMapSea() {
+    constexpr float kLevel = 16.632f;  // metres, by its Init.dat
+    return g_sheet != kNoMesh && Opt().water ? kLevel : kNoPcWater;
+}
+
+bool game::PcMapSky(uint32_t mesh) {
+    constexpr uint32_t kMeshes = 0x2A0E68, kMeshName = 0x2C;
+    const uint32_t own = mesh < 0x800 ? R32(kMeshes + mesh * 4) : 0;
+    return own && !std::strncmp(&G<char>(own + kMeshName), "skydome", 7);
+}
+
+bool game::PcMapHides(uint32_t mesh) { return mesh == g_sheet && PcMapSea() > kNoPcWater; }
+
 void game::PcMapFrame() {
+    FindSheet();
     constexpr uint32_t kEvery = 32;  // frames; the level's textures come and go with it alone
     static uint32_t frame = 0;
     static bool found = false;
@@ -891,6 +923,15 @@ X86_FUNC(sub_0002F070) {
 // eyes do as well as the middle. The grapple's phone asks before it aims at a point (0xB91E0), and the HUD before it
 // marks one (0xB1F90): the PC's points are close to the wall or ceiling they hang from, which met the look at them, and
 // walls that only stop players stand in front of some. Neither counts: the look ends short of either end.
+static bool g_marks_grapple = false;
+bool game::SeesGrapplePoint(X86Context& ctx, uint32_t point, uint32_t view, uint32_t player) {
+    constexpr uint32_t kSees = 0x2C5B0, kPlace = 0x24, kRoom = 0x20, kEyes = 0xB8, kWhat = 8;
+    g_marks_grapple = true;
+    bool sees = kernel::CallGuest(ctx, kSees, {point + kPlace, view + kEyes, R32(point + kRoom), player, point, kWhat}) & 0xFF;
+    g_marks_grapple = false;
+    return sees;
+}
+
 X86_EXTERN_FUNC(__imp__sub_0002C5B0);
 X86_FUNC(sub_0002C5B0) {
     uint32_t back = R32(ctx.esp), from = R32(ctx.esp + 4), to = R32(ctx.esp + 8), room = R32(ctx.esp + 12), ignore = R32(ctx.esp + 16);
@@ -898,7 +939,7 @@ X86_FUNC(sub_0002C5B0) {
     constexpr float kShortOfPoint = 0.3f;
     __imp__sub_0002C5B0(ctx, base);
     bool pickup = back >= kPickup && back < kPickupEnd;
-    if (g_name.empty() || !(pickup || back == kGrappleAim || back == kGrappleMark) || (ctx.eax & 0xFF)) return;
+    if (g_name.empty() || !(pickup || back == kGrappleAim || back == kGrappleMark || g_marks_grapple) || (ctx.eax & 0xFF)) return;
     auto at = [](uint32_t p, float up) { return std::array<float, 3>{G<float>(p), G<float>(p + 4) + up, G<float>(p + 8)}; };
     const X86Context after = ctx;
     bool sees = false;

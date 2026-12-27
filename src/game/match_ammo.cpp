@@ -80,7 +80,7 @@ float TopFor(uint32_t hud, uint32_t view) {
     constexpr float kFromEdge = 12, kFromRadar = 6;
     float top = G<float>(view + game::hud::kViewTop) + kFromEdge;
     uint32_t slot = hud + kRadarSlot, items = R32(slot) == kRadarPanel ? R32(slot + kSlotItems) : 0;
-    uint32_t radar = items && game::RadarShown() ? R32(items) : 0;
+    uint32_t radar = items && game::MatchRadar() != game::RadarMode::Off ? R32(items) : 0;
     if (!radar) return top;
     return std::max(top, float(G<int16_t>(radar + kItemY) + G<int16_t>(radar + kItemH)) + kFromRadar);
 }

@@ -40,10 +40,12 @@ constexpr uint32_t kClearCharacters = 0x40000000;
 constexpr uint32_t kClearSteel = 0x02000000;
 // no rects, stencil 1 or 0: the draws that follow are a player's own gun or not
 constexpr uint32_t kClearOwnGun = 0x01000000;
-// no rects, stencil kCastingObject and kMovingObject or none: what the draws that follow are
+// no rects, stencil kCastingObject, kMovingObject and kSkyOfSea or none: what the draws that follow are
 constexpr uint32_t kClearCasts = 0x00800000;
 constexpr uint32_t kCastingObject = 1;  // casts contact shadows
 constexpr uint32_t kMovingObject = 2;   // moves about: no glints or prints on its snow (MarkRef)
+// Beringia's sky (game::SeaAfterSky): marked as water, by which the sea's pass knows it. The map has no other then
+constexpr uint32_t kSkyOfSea = 4;
 // no rects, stencil 0 to kFadeSteps: how much the draws that follow show, in a dither, kFadeSteps or 0 all of them
 constexpr uint32_t kClearFade = 0x00400000;
 constexpr uint32_t kFadeSteps = 16;
@@ -56,6 +58,7 @@ void Occlusion(const float* p, uint32_t rects);  // over the scene drawn so far
 void MarkCharacters(bool on);  // the draws between on and off stay unoccluded
 // the draws between on and off cast contact shadows, or are of a thing that moves, or both
 void CastsShadows(bool on, bool moving = false);
+void MarksSeaSky(bool on);  // the draws between on and off are of the sky over Beringia's sea
 // what tells a gun from another with the same model: a painted band round a rocket launcher, in the player's hands or
 // elsewhere, or the finishes game/glock.cpp gives parts of the Glock 17 (gold_hlsl.h)
 enum class Detail : uint32_t { None, Band, BandElsewhere, Marks };

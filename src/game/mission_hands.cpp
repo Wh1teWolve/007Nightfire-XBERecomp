@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -21,6 +22,8 @@ using kernel::W32;
 
 constexpr uint32_t kNext = 0x1F6588;  // the level to load
 constexpr uint32_t kLevels[] = {0x07000012, 0x0700004A, 0x07000013};  // Phoenix Fire from its second part on
+// and those of the missions on foot without the grapple, whose figure the phone is (phone_gadget.h)
+constexpr uint32_t kPhoneless[] = {0x07000001, 0x07000002, 0x07000003, 0x07000004, 0x07000007, 0x07000008, 0x07000015};
 
 // a package: the size of its list, the entry count; at 0x20 the list, filled up to 32 bytes, then every entry's data
 constexpr uint32_t kEntries = 0x20, kAlign = 32;
@@ -85,6 +88,16 @@ const File& Hands() {
     return file;
 }
 
+const std::vector<Part>& Phone() {
+    static const File file = [] {
+        File f;
+        if (!Read(f, L"phone_hands.bin")) f = {};
+        LOGR("phone: its parts for the levels without them %s", f.parts.empty() ? "are not here" : "read");
+        return f;
+    }();
+    return file.parts;
+}
+
 // a level's further parts, by AddLevelParts
 uint32_t g_level = 0;
 File g_parts;
@@ -92,7 +105,34 @@ File g_parts;
 const std::vector<Part>& PartsFor(uint32_t level) {
     static const std::vector<Part> none;
     if (level && level == g_level) return g_parts.parts;
+    if (std::ranges::find(kPhoneless, level) != std::end(kPhoneless)) return Phone();
     return std::ranges::find(kLevels, level) != std::end(kLevels) && game::FamasHere() ? Hands().parts : none;
+}
+
+// a file's part with textures: its header, with the part's own id, then the count of its textures; its parts follow, each
+// with a tag: its size, with the tag, and its kind
+constexpr uint32_t kHeader = 0x0E000014, kHeaderWithin = 0x40, kTextureKind = 0x18;
+constexpr uint32_t kTextureMagic = 0x0654584B;  // "KXT" 6
+constexpr uint16_t kReference = 0x4454;         // "TD", after the number of the texture meant, counted from the file's first
+
+template <class F>
+void EachTexture(uint32_t data, const Entry& entry, F&& each) {
+    uint32_t id = uint32_t(std::strtoul(entry.id, nullptr, 16)), at = data, end = data + entry.size;
+    while (at + 8 <= std::min(end, data + kHeaderWithin) && (R32(at) != kHeader || R32(at + 4) != id)) at += 4;
+    if (at + 8 > std::min(end, data + kHeaderWithin)) return;
+    for (uint32_t size; at + 4 <= end && (size = R32(at) & 0xFFFFFF) >= 4 && size <= end - at; at += size)
+        if (R32(at) >> 24 == kTextureKind) each(at + 4);
+}
+
+bool Refers(uint32_t texture) { return G<uint16_t>(texture + 2) == kReference; }
+
+// a texture's sizes and name, the same in it and in what refers to it
+std::string Kin(uint32_t texture) {
+    constexpr uint32_t kSizes = 8, kSizesSize = 12, kName = 0x34, kNameSize = 0x20, kPadding = 64;
+    if (!Refers(texture))
+        for (uint32_t i = 0; i < kPadding && R32(texture) != kTextureMagic; i += 4) texture += 4;
+    const char* name = &G<char>(texture + kName);
+    return std::string(&G<char>(texture + kSizes), kSizesSize) + std::string(name, strnlen(name, kNameSize));
 }
 
 uint32_t ListSize(size_t entries) { return uint32_t(entries * sizeof(Entry) + kAlign - 1) / kAlign * kAlign; }
@@ -129,7 +169,7 @@ void game::AddFamasHands(uint32_t package) {
             continue;
         auto last = std::find_if(rows.rbegin(), rows.rend(), [&](const Row& r) { return r.entry.type == part.entry.type; });
         if (last == rows.rend()) {
-            LOGR("pc guns: the level has no place for the parts added");
+            LOGR("mission hands: the level has no place for the parts added");
             return;
         }
         rows.insert(last.base(), {part.entry, 0, &part});
@@ -144,9 +184,31 @@ void game::AddFamasHands(uint32_t package) {
     }
     std::memset(&G<uint8_t>(package + kEntries), 0, grown);
     for (size_t i = 0; i < rows.size(); i++) G<Entry>(package + kEntries + uint32_t(i * sizeof(Entry))) = rows[i].entry;
+    // Parts put in before a level's own move the numbers of its textures up, and what refers to them must follow. Ours refer
+    // to textures of the level they are from: the same ones here, or our own first.
+    std::vector<uint32_t> now;  // the new numbers of the package's own, by the old
+    std::vector<std::string> kin;  // of all until now, nothing for what refers
+    uint32_t data = package + kEntries + grown;
+    for (const Row& row : rows) {
+        uint32_t first = uint32_t(kin.size());
+        EachTexture(data, row.entry, [&](uint32_t texture) {
+            uint32_t number = uint32_t(kin.size());
+            if (!row.ours) now.push_back(number);
+            bool refers = Refers(texture);
+            std::string own = Kin(texture);
+            if (refers && row.ours) {
+                auto same = std::ranges::find(kin, own);
+                G<uint16_t>(texture) = uint16_t(same == kin.end() ? first : same - kin.begin());
+            } else if (refers && G<uint16_t>(texture) < now.size()) {
+                G<uint16_t>(texture) = uint16_t(now[G<uint16_t>(texture)]);
+            }
+            kin.push_back(refers ? std::string() : own);
+        });
+        data += row.entry.size;
+    }
     W32(package, grown);
     W32(package + 4, uint32_t(rows.size()));
-    LOGR("pc guns: %u parts added to %08X", uint32_t(rows.size()) - count, R32(kNext));
+    LOGR("mission hands: %u parts added to %08X", uint32_t(rows.size()) - count, R32(kNext));
 }
 
 std::span<const game::FamasSound> game::FamasSounds() { return Hands().sounds; }

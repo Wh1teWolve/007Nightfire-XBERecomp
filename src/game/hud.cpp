@@ -3,6 +3,7 @@
 #include <bit>
 #include <chrono>
 #include <climits>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -13,6 +14,7 @@
 #include "common/match_slots.h"
 #include "common/options.h"
 #include "common/save_keep.h"
+#include "game/phone_gadget.h"
 #include "game/spectate.h"
 #include "game/ammo_rounds.h"
 #include "game/bones.h"
@@ -21,9 +23,9 @@
 #include "game/dossier.h"
 #include "game/energy_bar.h"
 #include "game/fpsfixes/animated_textures.h"
-#include "game/gadget_screens.h"
 #include "game/health_bar.h"
 #include "game/hud_corner.h"
+#include "game/hud_marks.h"
 #include "game/lan_match.h"
 #include "game/loading_hints.h"
 #include "game/match_ammo.h"
@@ -32,8 +34,10 @@
 #include "game/name_colours.h"
 #include "game/pause_dancer.h"
 #include "game/pc_guns.h"
+#include "game/pc_maps.h"
 #include "game/pc_water.h"
 #include "game/radar_arrows.h"
+#include "game/radar_reveal.h"
 #include "game/photo_mode.h"
 #include "game/flight_view.h"
 #include "game/results_screen.h"
@@ -66,6 +70,7 @@ constexpr uint32_t kDotDrawn = 0xDC94D;  // where a dot's sprite returns to
 // view: its rectangle on the frame, floats
 constexpr uint32_t kViewLeft = 0xDC;
 constexpr uint32_t kViewRight = 0xE0;
+constexpr uint32_t kViewBottom = 0xE8;
 
 // 2D layer, cdecl (view, items, first, end)
 constexpr uint32_t kLayerArgs = 4;
@@ -342,7 +347,7 @@ X86_FUNC(sub_000B4B60) {
     if (item) {
         game::MarkSharp(item, game::Sharp::Crosshair);
         game::OwnCrosshair(item, uint32_t(kernel::G<int8_t>(controller + kControllerPlayer)));
-        if (controller && OnCivilian(controller)) kernel::G<uint8_t>(item + kItemLook) = kNotDrawn;
+        if (controller && (OnCivilian(controller) || game::PhoneRaised(kernel::R32(0x1F6654 + 4 * uint32_t(kernel::G<int8_t>(controller + kControllerPlayer)))))) kernel::G<uint8_t>(item + kItemLook) = kNotDrawn;
     }
     if (!item || !game::Wide()) return;
     int16_t& item_x = kernel::G<int16_t>(item + kItemX);
@@ -387,9 +392,6 @@ X86_FUNC(sub_000B1F90) {
     uint32_t items = has ? kernel::R32(slot + kSlotItems) : 0;
     uint32_t marker = items ? kernel::R32(items + kGrappleMarker * 4) : 0;
     if (!marker) return;
-    constexpr uint32_t kItemLayer = 0x38;
-    constexpr uint8_t kHidden = 0xFF;
-    game::SeeGrapplePoint(player, kernel::G<uint8_t>(marker + kItemLayer) != kHidden);
     game::MarkSharp(marker, game::Sharp::GrapplePoint);
     std::lock_guard<std::mutex> lock(g_lock);
     g_markers[marker] = kRight;
@@ -494,7 +496,6 @@ void NamesOverHeads(X86Context& ctx) {
 
 // 0xB2750, cdecl (item, player), puts a panel's item within the player's view, off the sides of the screen but not off
 // the line between two views, where the panels of both met. The view it goes by is made smaller there.
-constexpr uint32_t kViewBottom = 0xE8;
 constexpr float kOffLine = 10;
 
 }  // namespace
@@ -554,7 +555,14 @@ void Quiet(uint32_t index, uint32_t item) {
     if (text && kernel::G<char>(text)) {
         std::string said(&kernel::G<char>(text), strnlen(&kernel::G<char>(text), kLongest));
         std::lock_guard<std::mutex> lock(g_lock);
-        for (const std::string& name : g_feed_names[index]) kill = kill || (name.size() > 1 && said.find(name) != std::string::npos);
+        // a name of one letter, Q's, only as a word of its own
+        auto has = [&](const std::string& name) {
+            auto letter = [&](size_t at) { return at < said.size() && (std::isalnum(uint8_t(said[at])) || uint8_t(said[at]) >= 0x80 || said[at] == '\''); };
+            for (size_t at = said.find(name); !name.empty() && at != std::string::npos; at = said.find(name, at + 1))
+                if (name.size() > 1 || (!(at && letter(at - 1)) && !letter(at + 1))) return true;
+            return false;
+        };
+        for (const std::string& name : g_feed_names[index]) kill = kill || has(name);
     }
     bool was = g_quieted.contains(item);
     if (kill && !was) game::MarkSharp(item, game::Sharp::Hidden), g_quieted[item] = true;
@@ -732,7 +740,7 @@ void SizeRadar(uint32_t slot, uint32_t view) {
 
 // The radar is the slot's own item. The first half of the added ones are the others on it, by kind from 0x1819A0: the
 // objectives keep their icons, 8 texels wide, and the players' 4 wide squares become dots.
-void MarkRadar(uint32_t slot, uint32_t added, uint32_t count, uint32_t view, uint32_t seen_by) {
+void MarkRadar(X86Context& ctx, uint32_t slot, uint32_t added, uint32_t count, uint32_t view, uint32_t seen_by) {
     constexpr uint32_t kItemUw = 0x34;
     constexpr uint32_t kItemVh = 0x36;
     constexpr int16_t kPlayerSquare = 4;
@@ -744,6 +752,7 @@ void MarkRadar(uint32_t slot, uint32_t added, uint32_t count, uint32_t view, uin
         if (game::SharpItem(item) == what) game::ForgetSharp(item);
     };
     bool modern = game::Opt().radar != 0;
+    bool by_gunfire = game::MatchRadar() == game::RadarMode::Gunfire;
     mark(radar, !modern && game::Opt().radar_colour, game::Sharp::RadarTinted);
     mark(radar, modern, game::Sharp::Radar);
     for (uint32_t i = 0; added && i < count / 2; i++) {
@@ -755,7 +764,11 @@ void MarkRadar(uint32_t slot, uint32_t added, uint32_t count, uint32_t view, uin
         }
         bool someone = kernel::G<int16_t>(item + kItemUw) == kPlayerSquare;
         // the pips follow the radar's list, entry by entry
-        int height = someone ? game::RadarHeight(view, seen_by, match_slots::kRadarList + i * match_slots::kRadarEntry) : 0;
+        uint32_t entry = match_slots::kRadarList + i * match_slots::kRadarEntry;
+        uint8_t& layer = kernel::G<uint8_t>(item + kItemLayer);  // the game's again each frame
+        if (by_gunfire && someone && layer != kHidden)
+            if (int who = game::RadarSlot(seen_by, entry); who >= 0 && !game::RevealedTo(ctx, seen_by, uint32_t(who))) layer = kHidden;
+        int height = someone ? game::RadarHeight(view, seen_by, entry) : 0;
         game::MarkRadarArrow(item, height);
         mark(item, modern && someone, game::Sharp::RadarDot);
         mark(item, !modern && height, game::Sharp::RadarSquare);
@@ -764,6 +777,34 @@ void MarkRadar(uint32_t slot, uint32_t added, uint32_t count, uint32_t view, uin
 }
 
 }  // namespace
+
+// who the radar shows, cdecl (?, count): asked for right after the camera's matrix is turned round, by which each one's place is
+// brought before it and its distance measured. Aimed up or down it drew those ahead and behind nearer, and someone a
+// storey up farther away: here it is made level, so that only where the camera is turned to counts.
+X86_EXTERN_FUNC(__imp__sub_0009DA80);
+X86_FUNC(sub_0009DA80) {
+    constexpr uint32_t kByRadar = 0xB5566, kMatrix = 0x2790E0;  // each axis is a column of it
+    if (kernel::R32(ctx.esp) == kByRadar) {
+        auto axis = [](uint32_t column) {
+            return bones::V{kernel::G<float>(kMatrix + column), kernel::G<float>(kMatrix + 0x10 + column), kernel::G<float>(kMatrix + 0x20 + column)};
+        };
+        auto set = [](uint32_t column, bones::V v) {
+            kernel::G<float>(kMatrix + column) = v.x;
+            kernel::G<float>(kMatrix + 0x10 + column) = v.y;
+            kernel::G<float>(kMatrix + 0x20 + column) = v.z;
+        };
+        // from the axis to the side, which stays level and is there even with the camera straight up or down
+        const bones::V side = axis(0), up = axis(4), ahead = axis(8), level{side.x, 0, side.z};
+        if (const float length = std::sqrt(bones::Dot(level, level)); length > 0.01f) {
+            const bones::V right = level * (1 / length);
+            const float hand = bones::Dot(bones::Cross(side, up), ahead) < 0 ? -1.0f : 1.0f;
+            set(0, right);
+            set(4, {});
+            set(8, bones::Cross(right, {0, 1, 0}) * hand);
+        }
+    }
+    __imp__sub_0009DA80(ctx, base);
+}
 
 // a player's multiplayer names and radar, cdecl (player, slot, descriptor)
 X86_EXTERN_FUNC(__imp__sub_000B54D0);
@@ -783,7 +824,7 @@ X86_FUNC(sub_000B54D0) {
     constexpr uint32_t kOwnRadar = match_slots::kRadars, kProfileSize = match_slots::kSize;
     uint32_t setting = kOwnRadar + uint32_t(g_names_view) * kProfileSize;
     uint32_t own = kernel::R32(setting);
-    kernel::W32(setting, game::RadarShown());
+    kernel::W32(setting, game::MatchRadar() != game::RadarMode::Off);
     g_names.clear();
     // one who watches the others has the radar and the names as the one watched sees them
     const bool watching = game::SpectateCamera(uint32_t(g_names_view), true);
@@ -795,7 +836,12 @@ X86_FUNC(sub_000B54D0) {
     const int watched = watching ? game::SpectatedSlot(uint32_t(g_names_view)) : -1;
     const int seen_by = watched >= 0 ? watched : g_names_view;
     game::ColourNames(uint32_t(seen_by), added, count);
-    MarkRadar(slot, added, count, uint32_t(g_names_view), uint32_t(seen_by));
+    MarkRadar(ctx, slot, added, count, uint32_t(g_names_view), uint32_t(seen_by));
+}
+
+void game::CenterItem(uint32_t item) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    g_anchors[item] = kCenter;
 }
 
 // edi: its player's slot, as the arrays' offset
@@ -884,11 +930,47 @@ X86_FUNC(sub_000CEC90) {
     game::ForgetSharp(ctx.eax);
 }
 
+// The mark on the nearest grapple point in sight, which the game's ammo panel puts up with the grapple in hand (0xB2610) and
+// which has no place in the panel of a match: the same rules here.
+static void MarkGrapplePoint(X86Context& ctx, uint32_t index, uint32_t view) {
+    constexpr uint32_t kMultiplayer = 0x260018, kObjects = 0x1F6654, kHands = 0xB8, kInHand = 0x52, kKind = 0xDB, kData = 0xBC;
+    constexpr uint32_t kFirstThing = 0x1DF34C, kNext = 0x14, kUsed = 0xD8, kPlace = 0x24;
+    constexpr uint32_t kProject = 0xDB230, kReach = 0x19237C;
+    constexpr uint32_t kInReach = 0xFF00FF00, kFar = 0xFFFFFFFF;
+    constexpr uint8_t kGrapple = 0x50, kGrappleToo = 0x51, kPoint = 0x51, kAlive = 3;
+    if (index >= 4 || !view || !kernel::R32(kMultiplayer)) return;
+    uint32_t player = kernel::R32(kObjects + index * 4);
+    if (!player || kernel::G<uint8_t>(player + kKind) != kAlive) return;
+    uint32_t hands = kernel::R32(player + kHands), controller = kernel::R32(player + kData);
+    uint8_t held = hands ? kernel::G<uint8_t>(hands + kInHand) : 0;
+    if (!controller || (held != kGrapple && held != kGrappleToo)) return;
+    static const uint32_t out = mem::AllocSystem(16);
+    const X86Context before = ctx;
+    float nearest = 10000, x = 0, y = 0;
+    for (uint32_t thing = kernel::R32(kFirstThing); thing; thing = kernel::R32(thing + kNext)) {
+        if (!kernel::G<uint8_t>(thing + kUsed) || kernel::G<uint8_t>(thing + kKind) != kPoint) continue;
+        float d[3];
+        for (uint32_t i = 0; i < 3; i++) d[i] = kernel::G<float>(thing + kPlace + i * 4) - kernel::G<float>(player + kPlace + i * 4);
+        float far = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (far >= nearest || !game::SeesGrapplePoint(ctx, thing, view, player)) continue;
+        if (int16_t(kernel::CallGuest(ctx, kProject, {thing + kPlace, out, index})) <= 0) continue;
+        nearest = far, x = kernel::G<float>(out), y = kernel::G<float>(out + 4);
+    }
+    uint32_t like = nearest < 10000 ? game::hud::AnyTexture() : 0;
+    if (like) {
+        bool reaches = nearest < kernel::G<float>(kReach);  // a match has no places to swing from, one may anywhere
+        game::PaintGrapplePoint(ctx, like, kernel::G<float>(view + kViewLeft) + x,
+                                kernel::G<float>(view + kViewBottom) - y, reaches ? kInReach : kFar);
+    }
+    ctx = before;
+}
+
 // what goes over a player's view or over the HUD once a layer's own items are drawn
 static void EndLayer(X86Context& ctx, uint32_t index, uint32_t view, uint32_t items, uint32_t first, uint32_t end) {
     game::DrawUnderwater(ctx, index);
     game::MarkBreathBar(index);
     game::DrawDamageMarker(ctx, index);
+    MarkGrapplePoint(ctx, index, view);
     if (index != kHudView) return;
     for (const game::WheelRim& rim : game::WheelRims()) {
         bool here = false;

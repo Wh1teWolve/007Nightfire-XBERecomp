@@ -27,6 +27,7 @@
 #include "game/hud_corner.h"
 #include "game/knife.h"
 #include "game/lan_match.h"
+#include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
 #include "game/random_weapons.h"
 #include "game/spawn_weapons.h"
@@ -310,7 +311,7 @@ void Name(X86Context& ctx) {
 std::vector<game::Loadout> game::OwnLoadouts() {
     const std::vector<uint32_t>& saved = SavedLoadouts();
     std::vector<Loadout> loadouts;
-    for (size_t i = 0; i + 1 < saved.size() && loadouts.size() < kMostLoadouts; i += 2) loadouts.push_back({saved[i], saved[i + 1]});
+    for (size_t i = 0; i + 1 < saved.size() && loadouts.size() < kMostLoadouts; i += 2) loadouts.push_back({WithoutPcMp9(saved[i]), WithoutPcMp9(saved[i + 1])});
     if (loadouts.empty()) loadouts.push_back({});
     return loadouts;
 }
@@ -339,7 +340,7 @@ std::vector<uint32_t> game::LoadoutConsoleWeapons() {
     std::vector<uint32_t> weapons;
     if (!rules.on || ModeSpawnWeapons()) return weapons;
     for (const Loadout& l : rules.loadouts)
-        for (uint32_t w : {l.first, l.second})
+        for (uint32_t w : {WithoutPcMp9(l.first), WithoutPcMp9(l.second)})
             if (w && w < kPcGun) weapons.push_back(w);
     return weapons;
 }
@@ -362,7 +363,7 @@ void game::PrepareLoadouts(const MatchWeapons& set) {
     std::vector<uint32_t> weapons(set.begin(), set.end());
     std::vector<uint32_t> wanted;
     for (const Loadout& l : rules.loadouts) {
-        for (uint32_t w : {l.first, l.second}) {
+        for (uint32_t w : {WithoutPcMp9(l.first), WithoutPcMp9(l.second)}) {
             if (w >= kPcGun && w - kPcGun < kAllGuns && PcGunOffered(w - kPcGun) && !PcGunRecord(w - kPcGun)) wanted.push_back(w);
             else if (w && w < kPcGun) weapons.push_back(w);
         }
@@ -373,6 +374,7 @@ void game::PrepareLoadouts(const MatchWeapons& set) {
     if (!wanted.empty()) LendPcGuns(weapons);  // the knife with them; none of the others' records is lent
     else if (knife && !KnifeInPlay()) LendKnife(weapons);
     auto record = [](uint32_t w) -> uint32_t {
+        w = WithoutPcMp9(w);
         if (w < kPcGun || w == kRandomize) return w;
         uint32_t lent = w - kPcGun < kAllGuns ? PcGunRecord(w - kPcGun) : 0;
         return lent ? lent : 0x06;  // a gun this copy can't have: the P99

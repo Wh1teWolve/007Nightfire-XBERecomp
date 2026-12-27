@@ -1,0 +1,28 @@
+#pragma once
+#include <cstdint>
+#include <span>
+
+#include "game/bones.h"
+
+namespace game {
+
+// Eleven of the game's weapons in shapes of our own (models\sg552.pcg, sg552_arctic.pcg, delta_repeater.pcg, spas12.pcg,
+// mgl.pcg, mp9.pcg, mp5k.pcg, scorpion.pcg, sentinel.pcg, xm29.pcg, timed_charge.pcg; tools/gadgets/make_weapons.py): the SG 552 with its scope, the white silenced one,
+// the crossbow, the shotgun, the grenade launcher, the Ruger MP9, the MP5K, the two rocket
+// launchers (one plain, one with a guidance computer), the AIMS-20 and the satchel charge, in the player's hands, others'
+// and on the ground, in missions and matches. The game's hands, movements and play stay, but for the MP9's second mode
+// (mp9_silencer.h). The charge's figures and row of lights show the seconds left, the AIMS-20's six lights its grenades. A copy without a file keeps the game's.
+
+struct WeaponDraw {
+    uint32_t mesh = 0;  // the record to draw in the mesh's place
+    bones::M at;
+};
+// what to draw in place of a mesh with its matrix (0xDDE50, xray.cpp); false for what is not theirs
+bool WeaponModel(X86Context& ctx, uint32_t mesh, uint32_t matrix, std::span<const WeaponDraw>& draws);
+bool LauncherModelsHere();  // else a band tells the two apart (gun_look.h)
+bool Mp9ModelHere();  // mp9.pcg's, whose silencer is mp9_silencer.h's
+bool OwnAims();  // the AIMS-20 is ours
+void FreeWeaponModels(X86Context& ctx);  // the level's meshes go
+void ForgetWeaponBuffers();              // the game let go of all buffers
+
+}  // namespace game

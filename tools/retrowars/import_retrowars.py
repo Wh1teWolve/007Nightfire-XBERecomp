@@ -23,7 +23,7 @@ INSTALLER_SHA256 = "ca79abd9a5a612a80c8d014375f65c5df0ff1ffdebf8fedc4d19ef332438
 MADE_AS = 6
 # Raised when only pictures of the fighters or the weapons change: the setup makes those two again, and matches go on between
 # copies with either. Kept in looks_as.txt, a line for each of the two
-LOOKS_AS = 2
+LOOKS_AS = 3
 CHANGED = {5: {"Ravello_2nd_st"}, 6: {"BlueStorm"}}  # the parts a number makes otherwise than the one before; all of them for one left out
 FIGHTERS, WEAPONS = "fighters", "weapons"  # the parts that are no maps
 FOLDER = "retrowars_maps"  # of the maps, beside the game
@@ -325,7 +325,7 @@ def main():
         if WEAPONS in todo:
             from retro_guns import build_guns
             print("== Weapons", flush=True)
-            build_guns(root, texture_index(root), archives.read("07000026.bin"), work / "weapons", stage / "xray")
+            build_guns(root, texture_index(root), archives.read("07000026.bin"), work / "weapons", stage / "xray", archives)
             weapon_pictures(args.assets.resolve(), stage / "xray", xbox)
             publish(stage, runtime)
             parts.step(WEAPONS)

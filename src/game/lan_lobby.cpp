@@ -52,6 +52,7 @@ constexpr uint32_t kJoined = 0x245240, kJoinSize = 0x10;
 constexpr uint32_t kPorts = 4;
 constexpr uint32_t kNames = match_slots::kRecords, kSlotSize = match_slots::kSize, kNameSize = 16;
 
+constexpr uint32_t kJoinPage = 0x40000019;  // the multiplayer screen: four places, each player joins one
 constexpr DWORD kLostFor = 5000, kAwayFor = 500;  // ms
 
 uint32_t g_player = 0, g_page = 0;  // the lobby's, as it was opened
@@ -201,6 +202,33 @@ void ToMainMenu(X86Context& ctx) {
     ctx = before;
 }
 
+// After a match its pages are made anew, and a guest, whose menus skip the host's pages, could see one that was never put
+// away drawn over the one shown: the options' wheel over the choice of the character. Whatever is not shown goes.
+void PutAwayOthers() {
+    constexpr uint32_t kPages = 0x98, kPagesLink = 0xA4, kNextPage = 0xA4, kState = 0x78, kHidden = 0x7A;
+    constexpr uint32_t kLeavingPage = 0x1C0, kPageUnder = 0x1C4;
+    if (!lan::Guest()) return;
+    for (uint32_t i = 0; i < kRecordCount; i++) {
+        const uint32_t record = kRecords + i * kRecordSize, shown = R32(record + kRecordPage);
+        const uint32_t id = shown ? R32(shown + kId) : 0;
+        if (id != kJoinPage && id != kCharacterPage && id != kLobbyPage) continue;
+        uint32_t page = R32(record + kPages);
+        if (page) page -= R32(record + kPagesLink) * 4;
+        for (int n = 0; page && n < 200; n++) {
+            const uint32_t which = R32(page + kId);
+            const bool hosts = which == kOptionsPage || which == kModePage;
+            const bool kept = page == shown || (!hosts && (page == R32(record + kLeavingPage) || page == R32(record + kPageUnder)));
+            if (!kept && !G<uint8_t>(page + kHidden)) {
+                LOGR("lan: page %08X was still drawn under %08X", which, id);
+                G<uint8_t>(page + kHidden) = 1;
+                G<uint16_t>(page + kState) = 0;
+            }
+            const uint32_t next = R32(page + kNextPage);
+            page = next ? next - kNextPage : 0;
+        }
+    }
+}
+
 // the session ends on the pages it is begun from
 bool Away() {
     bool away = true;
@@ -218,7 +246,7 @@ bool Away() {
 void game::PutLanNote(X86Context& ctx, uint32_t record, uint32_t page) {
     using namespace game::widgets;
     constexpr uint32_t kNoteId = 0x10000A50, kPageWidgets = 0x94, kPageLink = 0xA0;
-    constexpr Place kNoteAt = {50, 419, 185, 21, 26};  // left of the buttons
+    constexpr Place kNoteAt = {50, 441, 540, 21, 26};  // below the buttons, whose words are longer in some languages
     uint32_t widget = R32(page + kPageWidgets);
     if (widget) widget -= R32(page + kPageLink) * 4;
     while (widget && R32(widget + kId) != kNoteId) widget = R32(widget);
@@ -226,7 +254,7 @@ void game::PutLanNote(X86Context& ctx, uint32_t record, uint32_t page) {
     if (widget) {
         Post(ctx, widget, kSetLabel, note);
     } else {
-        MakeText(ctx, record, kNoteId, kNoteAt, note, false);
+        MakeText(ctx, record, kNoteId, kNoteAt, note, true);
     }
 }
 
@@ -479,6 +507,7 @@ void game::LanLobbyFrame(X86Context& ctx) {
         return;
     }
     if (Away()) return lan::Leave();
+    PutAwayOthers();
     g_closing = false;
     if (!InLobby()) g_pick = {};
     if (lan::Kicked()) {  // told on the lobby, and gone once that is answered

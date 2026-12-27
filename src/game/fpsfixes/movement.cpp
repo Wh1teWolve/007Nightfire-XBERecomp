@@ -42,7 +42,7 @@ bool WalkSpeed(X86Context& ctx, uint8_t*) {
 // The grapple's pull (0xAA340) speeds up 0.05 a frame to 1.5 (0.5 in multiplayer) and moves that far each frame,
 // and Bond lets go if he is on the ground once 15 frames have passed. Both run as at 60 fps. It ends on the first frame
 // he is within 2 of the point, up to 1.5 further on at 60 fps, which carries him up into vents; it ends on a 60 fps
-// frame too.
+// frame too. In the missions all of it goes at less than half its pace, which is the same way, only slower.
 namespace {
 
 // the grapple, Bond's state +0xF4: its point, then
@@ -52,12 +52,16 @@ constexpr float kPullGain = 0.05f;
 constexpr float kPullTop = 1.5f;
 constexpr float kPullTopMultiplayer = 0.5f;
 constexpr float kPullFrames = 15.0f;
+constexpr float kPullPace = 0.425f;  // of the game's, in the missions
 constexpr uint32_t kMultiplayer = 0x260018;
 constexpr uint32_t kBondPosition = 0x24;
 constexpr uint32_t kPullDirection = 0xC;  // the direction vector 0xAA4EB points eax at, from the stack pointer
 
 std::unordered_map<uint32_t, double> g_pull_frames;  // grapple -> 60 fps frames pulled
 save::Keep g_keep{g_pull_frames};
+
+// 60 fps frames of the pull in this one
+float PullFrames() { return G<float>(game::kStepScale) * (kernel::R32(kMultiplayer) ? 1.0f : kPullPace); }
 
 float Distance(uint32_t a, uint32_t b) {
     float x = G<float>(a) - G<float>(b);
@@ -70,7 +74,7 @@ float Distance(uint32_t a, uint32_t b) {
 
 // at 0xAA4A9, in place of the pull's speed up to 0xAA4F2; grapple in esi, Bond in edi
 bool GrapplePull(X86Context& ctx, uint8_t*) {
-    float frames = G<float>(game::kStepScale);
+    float frames = PullFrames();
     float top = kernel::R32(kMultiplayer) ? kPullTopMultiplayer : kPullTop;
     float& step = G<float>(ctx.esi + kPullStep);
     float speed = std::min(step / frames + kPullGain * frames, top);  // per 60 fps frame
@@ -83,11 +87,11 @@ bool GrapplePull(X86Context& ctx, uint8_t*) {
 // at 0xAA4A1, Bond is within 2 of the point; true pulls on until a 60 fps frame ends (grapple in esi)
 bool GrappleArrival(X86Context& ctx, uint8_t*) {
     double before = g_pull_frames[ctx.esi];
-    return std::floor(before + G<float>(game::kStepScale)) == std::floor(before);
+    return std::floor(before + PullFrames()) == std::floor(before);
 }
 
 // at 0xAA334, once a grapple's start set its time; grapple in edi
 void GrappleStartTime(X86Context& ctx, uint8_t*) {
-    G<uint16_t>(ctx.edi + kPullTime) = uint16_t(std::lround(kPullFrames / G<float>(game::kStepScale)));
+    G<uint16_t>(ctx.edi + kPullTime) = uint16_t(std::lround(kPullFrames / PullFrames()));
     g_pull_frames[ctx.edi] = 0.0;
 }

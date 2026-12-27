@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "common/options.h"
+#include "game/mission_notice.h"
 #include "xdk/hle.h"
 
 namespace {
@@ -24,6 +25,7 @@ constexpr size_t kMostText = 400;
 X86_EXTERN_FUNC(__imp__sub_000D1D70);
 X86_FUNC(sub_000D1D70) {
     uint32_t text = R32(ctx.esp + kText);
+    if (game::TakeMissionEnd(ctx, R32(ctx.esp + kKind), text)) return kernel::Return(ctx, 0, 0);
     // in split screen each has their own view to tell it in
     bool alone = !R32(kMultiplayer) || R32(kHumans) <= 1;
     if (!game::Opt().sharp_pickups || R32(ctx.esp + kKind) != kPickedUp || !text || !alone)

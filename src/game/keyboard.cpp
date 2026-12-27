@@ -16,6 +16,7 @@
 #include "game/loadouts.h"
 #include "game/weapon_sets.h"
 #include "game/match_stats.h"
+#include "game/mission_notice.h"
 #include "game/options_menu.h"
 #include "game/pc_guns.h"
 #include "game/photo_mode.h"
@@ -121,6 +122,7 @@ X86_FUNC(sub_000DE720) {
     input::SetMenu(MenuUp() && !game::PhotoActive());
     game::ScoreboardFrame(ctx, MenuUp());
     captions::Cover(MenuUp() || game::PhotoActive());
+    game::MissionNoticeFrame(MenuUp(), game::PhotoActive());
     struct Primed {  // after the keys have joined
         ~Primed() {
             game::PrimeFrags(&kernel::G<float>(kPlayer1Actions), kPlayerBlock);
@@ -153,6 +155,7 @@ X86_FUNC(sub_0006C9A0) {
     uint32_t value = kernel::R32(ctx.esp + 8);
     uint8_t bits = kernel::G<uint8_t>(ctx.esp + 12);
     __imp__sub_0006C9A0(ctx, base);
+    if (game::LanMenuHolds(player)) return void(ctx.eax &= 0xFFFF0000u);
     game::HoldFire(ctx, uint16_t(player), value, bits);
     constexpr uint32_t kAimAction = 0x13;
     if (value == kAimAction && game::AimHeldBack(uint16_t(player))) ctx.eax &= 0xFFFF0000u;

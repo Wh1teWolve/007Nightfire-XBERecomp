@@ -25,6 +25,7 @@ void NoRandomWeapons();
 // the record of one, another than the last given; one to come into the match with is none that is thrown or laid
 uint32_t RandomWeapon(bool to_start_with, uint32_t other_than = 0);
 
+uint32_t NextRandomPickup();         // the record of the next one laid, the same on every copy of a match
 void RandomPickup(uint32_t pickup);  // one just laid has another weapon each time
 void RollRandomPickup(X86Context& ctx, uint32_t pickup, uint32_t own);  // each pickup's frame
 

@@ -77,10 +77,11 @@ constexpr uint32_t kCodenameLoaded = 0x17D550, kCodename = 0x17D558;
 constexpr uint32_t kRoom = 0x20, kPosition = 0x24, kYaw = 0x40, kHitList = 0xAC, kAnimation = 0xB8, kData = 0xBC, kType = 0xDB;
 constexpr uint8_t kPlayerType = 3, kRoundType = 5;
 constexpr uint32_t kFindRoom = 0x21110, kRooms = 0x1F6674;  // cdecl (object, 0, rooms): the room it stands in
+constexpr uint32_t kStepTime = 0x17C104;  // a frame's seconds
 constexpr uint32_t kInHand = 0x52;  // in what is at kAnimation
 // a player's data, a bot's, a round's
 constexpr uint32_t kPitch = 0x838, kEyeDrop = 0x89C;
-constexpr uint32_t kOwner = 0x0C, kHealth = 0x90, kTarget = 0x148, kPosture = 0x466, kLegs = 0x820, kBrain = 0x974;
+constexpr uint32_t kOwner = 0x0C, kHealth = 0x90, kTarget = 0x148, kPosture = 0x466, kBrain = 0x974;
 constexpr uint32_t kShooter = 0x24, kRoundRecord = 0x38;
 constexpr uint32_t kHasWeapon = 0x13A, kWeaponSlot = 12;  // in a bot's brain
 // a hit in a character's list, and what of it is sent, from its damage on
@@ -88,8 +89,9 @@ constexpr uint32_t kNextHit = 0x04, kDamage = 0x08, kHitTime = 0x0C, kHitRound =
 constexpr int kMostHits = 64;
 
 constexpr uint32_t kWeapons = 0x18CFA0, kWeaponSize = 0x10C, kLastWeapon = 0x5E;
+constexpr uint32_t kLastRecord = 0x70;  // past the carried ones, those of the fixed guns and the mini vehicles
 
-constexpr int64_t kLateHit = 400, kLateHitOnline = 800;  // ms: no one is shot that long after reaching cover
+constexpr int64_t kLateHit = 800, kLateHitOnline = 1500;  // ms: no one is shot that long after reaching cover
 constexpr int64_t kHitterFor = 2000;
 
 struct Seat {  // a bot's place
@@ -101,6 +103,8 @@ struct Seat {  // a bot's place
     float ahead = 0, aside = 0;
     uint32_t gait = 0;
     uint64_t moved = 0, since = 0;
+    // how its body is turned as it goes: its legs toward where it goes, its upper body up or down (radians)
+    float legs_turn = 0, lean = 0;
 };
 std::array<Seat, kMostBots> g_seats;
 std::array<Seat, kMostBots> g_last_seats;  // the match's before, which its results still show
@@ -164,7 +168,7 @@ uint32_t WeaponRecord(uint32_t weapon) { return kWeapons + weapon * kWeaponSize;
 
 uint16_t WeaponOf(uint32_t record) {
     uint32_t off = record - kWeapons;
-    return record >= kWeapons && off % kWeaponSize == 0 && off / kWeaponSize <= kLastWeapon ? uint16_t(off / kWeaponSize) : 0;
+    return record >= kWeapons && off % kWeaponSize == 0 && off / kWeaponSize <= kLastRecord ? uint16_t(off / kWeaponSize) : 0;
 }
 
 uint8_t InHand(uint32_t object) {
@@ -436,7 +440,11 @@ void TakeHit(const lan::Event& e) {
     int slot = SlotOf(e.victim_peer, e.victim_local), by = SlotOf(e.by_peer, e.by_local);
     uint32_t victim = slot >= 0 ? ObjectIn(slot) : 0, shooter = by >= 0 ? ObjectIn(by) : 0;
     int64_t late = lan::Online() ? kLateHitOnline : kLateHit;
-    if (!victim || !shooter || lan::Clock() - int64_t(e.time) > late) return;
+    if (!victim || !shooter || (slot < kFirstBot && lan::Clock() - int64_t(e.time) > late)) {
+        LOGR("lan: a hit on %u:%u passed over, %lld ms old, there %d, by one there %d", e.victim_peer, e.victim_local,
+             lan::Clock() - int64_t(e.time), int(victim != 0), int(shooter != 0));
+        return;
+    }
     Pending hit{};
     if (!TakeRecord(e, hit.record) || g_pending[victim].size() >= size_t(kMostHits)) return;
     hit.round = StandIn(by, shooter, e.weapon);
@@ -500,6 +508,16 @@ bool OwnSide(int victim, int by) {
     return R32(kSides) && team(victim) == team(by);
 }
 
+// a team's points in Team Arena, as the game counts them (0xA2449): one for the other side's kill, one less for one of
+// its own or its own doing
+constexpr uint32_t kTeamScores = 0x262918, kTeamArena = 0x20000002;
+void CountForTeams(int victim, int by, float points = 1) {
+    if (by < 0 || R32(kMode) != kTeamArena) return;
+    const uint32_t team = R32(match_slots::kTeams + uint32_t(victim) * kSlotSize) != 0;
+    if (by == victim || OwnSide(victim, by)) G<float>(kTeamScores + team * 4) -= points;
+    else G<float>(kTeamScores + (team ^ 1) * 4) += points;
+}
+
 // as the game counts one (0xA2211): by the victim for one of its own doing, which costs it a kill, or -1 for nobody's
 void CountDeath(int victim, int by) {
     game::GunGameCount count;
@@ -508,6 +526,7 @@ void CountDeath(int victim, int by) {
     W32(dead + kDeaths, R32(dead + kDeaths) + 1);
     G<int16_t>(dead + kKiller) = int16_t(own ? -1 : by);
     if (by < 0) return;
+    CountForTeams(victim, by);
     uint32_t killer = ScoreOf(by);
     if (own || !OwnSide(victim, by)) {
         W32(killer + kKills, R32(killer + kKills) + (own ? uint32_t(-1) : 1));
@@ -535,15 +554,18 @@ int RightKiller(int slot, int by) {
     W32(score + kDeaths, R32(score + kDeaths) - 1);
     if (by == slot) {
         W32(score + kKills, R32(score + kKills) + 1);
+        CountForTeams(slot, slot, -1);
         if (PointsForKills()) G<float>(score + kScore) += game::GunGame() ? game::GunGameLost(slot) : 1;
     }
     CountDeath(slot, hitter.slot);
     return hitter.slot;
 }
 
+std::array<uint32_t, kSlots> g_deaths_told{};
+
 // those of this copy's players, as the game has counted them
 void TellDeaths() {
-    static std::array<uint32_t, kSlots> counted{};
+    std::array<uint32_t, kSlots>& counted = g_deaths_told;
     for (int slot = 0; slot < kSlots; slot++) {
         uint32_t deaths = R32(ScoreOf(slot) + kDeaths);
         bool more = deaths > counted[size_t(slot)];
@@ -561,7 +583,7 @@ void TellDeaths() {
 
 void TakeEvents(X86Context& ctx) {
     for (const lan::Event& e : lan::TakeEvents()) {
-        if (!g_playing || e.weapon > kLastWeapon) continue;
+        if (!g_playing || e.weapon > kLastRecord) continue;
         if (e.kind == lan::Kind::Hit && e.victim_peer == lan::Me()) TakeHit(e);
         if (e.kind == lan::Kind::Shot) Aside(ctx, [&] { TakeShot(ctx, e); });
         if (e.kind == lan::Kind::Death) Aside(ctx, [&] { TakeDeath(ctx, e); });
@@ -907,17 +929,8 @@ uint32_t Gait(Seat& seat, float speed, uint64_t now) {
 
 // the legs of a puppet, by how fast it goes and which way for where it faces
 void Walk(X86Context& ctx, uint32_t object, uint32_t data, uint16_t posture, Seat& seat, uint64_t now) {
-    constexpr float kStill = 0.4f;
-    constexpr uint32_t kStrafe = 0x18BB0, kAskPosture = 0x341C0, kRate = 0x17C100;
-    float ahead = seat.ahead, aside = seat.aside, speed = std::hypot(ahead, aside);
-    uint32_t legs = R32(object + kAnimation) ? R32(data + kLegs) : 0;
-    bool sideways = std::abs(aside) > 0.6f * std::abs(ahead), back = !posture && ahead < -kStill;  // a person backs up
-    if (speed >= kStill && (sideways || back) && legs) {
-        float rate = G<float>(kRate);
-        kernel::CallGuest(ctx, kStrafe, {object, legs, game::Bits(std::abs(ahead)), game::Bits(ahead),
-                                         game::Bits(0.1f * rate), game::Bits(aside), game::Bits(0.075f * rate)});
-    }
-    uint32_t asked = posture ? posture : Gait(seat, speed, now);
+    constexpr uint32_t kAskPosture = 0x341C0;
+    uint32_t asked = posture ? posture : Gait(seat, std::hypot(seat.ahead, seat.aside), now);
     static const uint32_t pair = mem::AllocSystem(8);
     W32(pair, object);
     W32(pair + 4, data);
@@ -936,12 +949,30 @@ void TakeWeapon(X86Context& ctx, Seat& seat, uint32_t object, uint32_t data, uin
     kernel::CallGuest(ctx, kDraw, {data, weapon});
 }
 
-// its upper body turned to what its player looks at
-void Look(X86Context& ctx, uint32_t object, const lan::Body& b) {
+// Its upper body turned to what its player looks at: by the game's own aim as it stands. As it goes, that fights the
+// swing of the shoulders in the animation (the chest went from 14 to 138 degrees and back each stride), so there the
+// aim is off and LanPose turns the body instead: the upper one up or down, the legs to where it goes.
+void Look(X86Context& ctx, uint32_t object, Seat& seat, const lan::Body& b) {
     constexpr uint32_t kAim = 0x12220;  // (object, target, range, speed, 0, bone)
     constexpr float kEyes = 0.45f, kAway = 20, kQuarterTurn = 1.5707964f;
+    constexpr float kMostTurn = 1.2f, kMostLean = 0.9f, kSettle = 0.12f, kGoes = 0.6f;
+    constexpr uint32_t kStand = 0x0A;
     static const uint32_t target = mem::AllocSystem(16);
     float up = b.pitch * kQuarterTurn;
+    const bool goes = seat.gait && seat.gait != kStand;
+    float turn = 0;
+    if (goes && std::hypot(seat.ahead, seat.aside) > kGoes) {
+        turn = std::atan2(seat.aside, seat.ahead);
+        if (std::abs(turn) > kMostTurn + 0.3f) turn -= std::copysign(3.14159265f, turn);  // backwards
+        turn = std::clamp(turn, -kMostTurn, kMostTurn);
+    }
+    const float share = 1 - std::exp(-G<float>(kStepTime) / kSettle);
+    seat.legs_turn += (turn - seat.legs_turn) * share;
+    seat.lean += ((goes ? std::clamp(up, -kMostLean, kMostLean) : 0) - seat.lean) * share;
+    if (goes) {
+        kernel::CallGuest(ctx, kAim, {object, 0, game::Bits(1000.0f), game::Bits(0.2f), 0, 5});
+        return;
+    }
     Put(target, b.at[0] + std::sin(b.yaw) * std::cos(up) * kAway, b.at[1] + kEyes - b.crouch + std::sin(up) * kAway,
         b.at[2] + std::cos(b.yaw) * std::cos(up) * kAway);
     kernel::CallGuest(ctx, kAim, {object, target, game::Bits(1000.0f), game::Bits(0.2f), 0, 5});
@@ -959,7 +990,7 @@ void PlacePuppet(X86Context& ctx, uint32_t object, Seat& seat, const lan::Body* 
     G<float>(object + kYaw) = b->yaw;
     if (b->posture) return;  // a computer player's own moves
     seat.crouch = b->crouch;
-    Look(ctx, object, *b);
+    Look(ctx, object, seat, *b);
 }
 
 void MovePuppet(X86Context& ctx, uint32_t object, int slot, void (*update)(X86Context&, uint8_t*), uint8_t* base) {
@@ -991,7 +1022,7 @@ void MovePuppet(X86Context& ctx, uint32_t object, int slot, void (*update)(X86Co
             Walk(ctx, object, data, now.posture, seat, ms);
         });
     }
-    if (!alive) seat.weapon = -1;
+    if (!alive) seat.weapon = -1, seat.legs_turn = seat.lean = 0;
     update(ctx, base);
     if (alive) Aside(ctx, [&] { PlacePuppet(ctx, object, seat, there ? &now : nullptr); });
 }
@@ -1034,8 +1065,23 @@ void Unlock(bool on) {
 
 constexpr float kOver = 1;  // the limit once it is, and more played
 
+// how the match ended for the host, as lan::Scores::over has it: every copy's match ends with the host's, and only then
+constexpr uint8_t kOverByPoints = 1, kOverByTime = 2;
+uint8_t g_over = 0;
+
+void ShareScores();
+
 void EndMatch() {
-    if (lan::Hosting()) lan::SetMatchTime(2 * kOver, kOver);
+    if (lan::Hosting()) {
+        lan::Scores scores{};
+        lan::HostScores(scores);
+        if (!scores.over) scores.over = kOverByPoints;  // left from the pause menu
+        lan::SetScores(scores);
+        lan::SetMatchTime(2 * kOver, kOver);
+    } else if (lan::On()) {
+        ShareScores();  // for the results
+    }
+    g_over = 0;
     g_on = g_playing = false;
     g_last_seats = std::exchange(g_seats, {});
     g_pending.clear();
@@ -1054,20 +1100,63 @@ void EndMatch() {
 
 // What a mode counts besides kills is counted in each copy too, ground held and dishes owned (whose state is the host's,
 // see the modes' things), and can differ a little in time: the host's count goes for all.
+// Kills and deaths, and Arena's points, are counted by each copy as the deaths are told, so a copy is a moment ahead or
+// behind; but one that missed a death stayed wrong to the end. What stays apart by the same for kApartFor is put right.
+struct Apart {
+    int gap = 0;
+    int64_t since = 0;
+};
+int Correct(Apart& apart, int here, int hosts) {
+    if (g_over) return hosts;  // the results are the host's
+    constexpr int64_t kApartFor = 2000;  // ms
+    if (const int gap = hosts - here; gap != apart.gap) apart = {gap, lan::Clock()};
+    else if (gap && lan::Clock() - apart.since > kApartFor) {
+        apart = {};
+        return hosts;
+    }
+    return here;
+}
+
 void ShareScores() {
-    constexpr uint32_t kTeamScores = 0x262918, kArena = 1, kTeamArena = 0x20000002;
+    static std::array<std::array<Apart, 3>, kSlots> apart;
+    static std::array<Apart, 2> teams_apart;
+    constexpr uint32_t kArena = 1;
     const bool rounds = game::RoundModeOn();  // their points for a round, and the rounds themselves, are the host's
-    if (!rounds && ((R32(kMode) == kArena && !game::GunGame()) || R32(kMode) == kTeamArena)) return;  // deaths are told one by one
+    const bool by_deaths = !rounds && ((R32(kMode) == kArena && !game::GunGame()) || R32(kMode) == kTeamArena);  // told one by one
     lan::Scores scores{};
     if (!lan::Hosting() && !lan::HostScores(scores)) return;
-    auto share = [](uint32_t here, float& hosts) {
+    if (lan::Hosting()) scores.over = g_over;
+    else g_over = scores.over;
+    auto share = [&](uint32_t here, float& hosts, Apart& by) {
         if (lan::Hosting()) hosts = G<float>(here);
-        else G<float>(here) = hosts;
+        else if (!by_deaths) G<float>(here) = hosts;
+        else if (int now = int(G<float>(here)), right = Correct(by, now, int(hosts)); right != now) G<float>(here) = float(right);
     };
-    for (uint32_t t = 0; t < 2; t++) share(kTeamScores + t * 4, scores.team[t]);
+    for (uint32_t t = 0; t < 2; t++) share(kTeamScores + t * 4, scores.team[t], teams_apart[t]);
     const std::vector<lan::Player> players = lan::LastMatch().players;
     for (size_t i = 0; i < std::min(players.size(), std::size(scores.player)); i++)
-        if (int slot = SlotOf(players[i].peer, players[i].local); slot >= 0) share(ScoreOf(slot) + kScore, scores.player[i]);
+    {
+        const int slot = SlotOf(players[i].peer, players[i].local);
+        if (lan::Hosting()) scores.kills[i] = scores.deaths[i] = lan::kNotCounted;
+        if (slot < 0) continue;
+        const uint32_t own = ScoreOf(slot);
+        auto& by = apart[size_t(slot)];
+        share(own + kScore, scores.player[i], by[0]);
+        if (lan::Hosting()) {
+            scores.kills[i] = int16_t(R32(own + kKills));
+            scores.deaths[i] = int16_t(R32(own + kDeaths));
+            continue;
+        }
+        if (scores.kills[i] == lan::kNotCounted) continue;
+        const int kills = int(R32(own + kKills)), deaths = int(R32(own + kDeaths));
+        const int kills_now = Correct(by[1], kills, scores.kills[i]), deaths_now = Correct(by[2], deaths, scores.deaths[i]);
+        if (kills_now == kills && deaths_now == deaths) continue;
+        LOGR("lan: %u:%u put right as the host has it, kills %d to %d, deaths %d to %d", players[i].peer, players[i].local,
+             kills, kills_now, deaths, deaths_now);
+        W32(own + kKills, uint32_t(kills_now));
+        W32(own + kDeaths, uint32_t(deaths_now));
+        g_deaths_told[size_t(slot)] = uint32_t(deaths_now);
+    }
     if (rounds) {  // the slots by the players' order, which is everyone's
         const size_t count = std::min(players.size(), size_t(32));
         game::RoundShare share = lan::Hosting() ? game::HostRoundShare() : game::RoundShare{};
@@ -1097,16 +1186,23 @@ void ShareScores() {
     if (lan::Hosting()) lan::SetScores(scores);
 }
 
-// a guest's match ends with the host's, should it not have by itself
+// a guest's match ends with the host's, and keeps to its clock
 void KeepClock() {
     constexpr float kApart = 0.5f;  // seconds
-    constexpr float kLate = 2;
-    static float past = 0;
-    bool ended = R32(kMatchStep) != 0;
+    constexpr uint32_t kByTime = 2;
+    const uint32_t step = R32(kMatchStep);
+    const bool ended = step != 0;
     if (lan::Hosting()) {
-        past = ended ? past + bones::FrameSeconds() : 0;
-        if (past > kLate) return lan::SetMatchTime(2 * kOver, kOver);
+        if (ended && step != kTargetDown && !g_over) {
+            g_over = step == kByTime ? kOverByTime : kOverByPoints;
+            LOGR("lan: our match has ended, step %u", step);
+        }
         return lan::SetMatchTime(G<float>(kPlayed), G<float>(kLimit));
+    }
+    if (g_over && !ended) {
+        LOGR("lan: the host's match has ended");
+        W32(kMatchStep, g_over);  // the game's own steps of the same numbers
+        return;
     }
     float played, limit;
     if (ended || !lan::MatchTime(played, limit)) return;
@@ -1140,8 +1236,19 @@ bool SoundOptions(const uint8_t (&options)[lan::kOptionsSize]) {
     return true;
 }
 
+// a guest's own match as it was chosen before the host's went over it
+std::optional<lan::Rules> g_own_rules;
+
 void LeaveSession() {
     if (g_on) EndMatch();
+    if (g_own_rules) {
+        const uint32_t humans = R32(kHumans), bots = R32(kBots);
+        std::memcpy(&G<uint8_t>(kOptions), g_own_rules->options, sizeof g_own_rules->options);
+        W32(kHumans, humans);
+        W32(kBots, bots);
+        game::SetMatchWeaponSet(g_own_rules->weapon_set);
+        g_own_rules.reset();
+    }
     Unlock(false);
     game::SetMatchRadar(std::nullopt);
     game::SetMatchAutoSwitch(std::nullopt);
@@ -1181,6 +1288,44 @@ bool game::LanGone(int slot) {
     return Puppet(slot) && lan::HasLeft(SeatOf(slot).who.peer);
 }
 
+bool game::LanPoses(uint32_t object) {
+    constexpr float kNone = 0.01f;
+    const int slot = g_playing ? SlotOf(object) : -1;
+    if (slot < kFirstBot) return false;
+    const Seat& seat = SeatOf(slot);
+    return std::abs(seat.legs_turn) > kNone || std::abs(seat.lean) > kNone;
+}
+
+void game::LanPose(uint32_t object, uint32_t instance, uint32_t parents) {
+    constexpr uint32_t kHead = 5;
+    constexpr float kPelvisShare = 0.7f, kWaistShare = 0.35f;
+    if (!LanPoses(object)) return;
+    const Seat& seat = SeatOf(SlotOf(object));
+    const uint32_t world = R32(instance + bones::kWorld);
+    // the bones from the pelvis up to the head, the waist the first after it
+    uint32_t waist = kHead;
+    for (uint32_t i = 0; i < bones::kBones && bones::Parent(parents, waist) != 0; i++) {
+        waist = bones::Parent(parents, waist);
+        if (waist >= bones::kBones) return;
+    }
+    auto place = [&](uint32_t bone) { return world + bone * bones::kMatrixSize; };
+    const float yaw = G<float>(object + kYaw);
+    const bones::V facing{std::sin(yaw), 0, std::cos(yaw)}, pelvis = bones::Load(place(0)).t;
+    auto turned = [&](float by) { return bones::TurnAbout(facing, {std::sin(yaw + by), 0, std::cos(yaw + by)}, pelvis); };
+    const bones::M legs = turned(seat.legs_turn), middle = turned(seat.legs_turn * kPelvisShare), belly = turned(seat.legs_turn * kWaistShare);
+    const bones::M lean = bones::TurnAbout(facing, facing * std::cos(seat.lean) + bones::kUp * std::sin(seat.lean),
+                                           bones::Load(place(waist)).t);
+    for (uint32_t bone = 0; bone < bones::kBones; bone++) {
+        bool upper = bone == waist;
+        for (uint32_t up = bone, i = 0; !upper && up < bones::kBones && up && i < bones::kBones; i++) {
+            up = bones::Parent(parents, up);
+            upper = up == waist;
+        }
+        const bones::M was = bones::Load(place(bone));
+        bones::Store(place(bone), bones::Then(was, !bone ? middle : bone == waist ? bones::Then(belly, lean) : upper ? lean : legs));
+    }
+}
+
 float game::LanCrouch(uint32_t object) {
     int slot = g_playing ? SlotOf(object) : -1;
     return slot >= kFirstBot ? SeatOf(slot).crouch : 0;
@@ -1216,7 +1361,7 @@ lan::Rules game::LanRules() {
     std::memcpy(rules.options, &G<uint8_t>(kOptions), sizeof rules.options);
     rules.pc_map = PcMapNumber();
     rules.weapon_set = MatchWeaponSet();
-    rules.radar = MatchRadar();
+    rules.radar = uint32_t(OwnMatchRadar());
     rules.auto_switch = OwnMatchAutoSwitch();
     rules.gun_game = GunGame() ? 1 + uint32_t(GunGameGuns()) : Sharpshooter() ? 4 + uint32_t(GunGameGuns()) : 0;
     rules.turn = SharpshooterTurn();
@@ -1240,12 +1385,14 @@ bool game::TakeLanRules(const lan::Rules& rules) {
     for (uint32_t weapon : rules.loadouts)
         if (weapon > kLastWeapon && weapon - kPcGun >= kAllGuns && weapon != kRandomize) return false;
     if (rules.loadout_count < 1 || rules.loadout_count > kMostLoadouts) return false;
+    if (lan::Guest() && !g_own_rules) g_own_rules = LanRules();
     uint32_t humans = R32(kHumans), bots = R32(kBots);
     std::memcpy(&G<uint8_t>(kOptions), rules.options, sizeof rules.options);
     W32(kHumans, humans);
     W32(kBots, bots);
     SetMatchWeaponSet(rules.weapon_set);
-    SetMatchRadar(rules.radar != 0);
+    // a mode this version does not know shows everyone, as Gunfire does to those before it
+    SetMatchRadar(rules.radar <= uint32_t(RadarMode::Gunfire) ? RadarMode(rules.radar) : RadarMode::On);
     SetMatchAutoSwitch(rules.auto_switch != 0);
     if (rules.gun_game > 6) return false;
     if (!lan::Hosting()) SetSharpshooterTurn(rules.turn);
@@ -1369,7 +1516,7 @@ void game::LanFrame(X86Context& ctx) {
     if (g_playing) {
         TellDeaths();
         KeepClock();
-        if (!R32(kMatchStep) || GunGame() || RoundModeOn()) ShareScores();  // its winner's last point ends it; the last round
+        ShareScores();  // to the end and past it: the last points are those that end it
         if (!R32(kMatchStep) || R32(kMatchStep) == kTargetDown) ShareThings();  // and a target's end, which ends its round
         for (uint32_t thing : std::exchange(g_rooms, {}))  // its room, for where it was put
             if (ThingIndex(thing) >= 0) Aside(ctx, [&] { kernel::CallGuest(ctx, kFindRoom, {thing, 0, R32(kRooms)}); });
@@ -1382,6 +1529,77 @@ void game::LanFrame(X86Context& ctx) {
     }
 }
 
+// A guest's own count or clock may be a moment ahead, or wrong: its match goes on until the host's is over, unless
+// nothing is heard of that.
+bool game::LanHoldsEnd() {
+    constexpr int64_t kPatience = 6000;  // ms
+    static int64_t since = 0, last = 0;
+    if (!g_playing || lan::Hosting() || g_over) return false;
+    const int64_t now = lan::Clock();
+    if (now - last > 1000) since = now;
+    last = now;
+    return now - since < kPatience;
+}
+
+// The pause menu's records, 0x1D8 apart; START closes it, which it does no other menu.
+constexpr uint32_t kMenus = 0x25F1D0, kMenuSize = 0x1D8, kMenuCount = 4;
+constexpr uint32_t kMenuClose = 0x1C8, kMenuPort = 0x1CC, kMenuUp = 0x1D1, kStartKey = 0x1E;
+constexpr uint32_t kActions = 0x1FE6E4, kActionStates = 0xF0, kActionBlock = 0x158, kActionCount = 0x28;  // by player
+
+bool PauseUp(uint32_t menu) { return G<uint8_t>(menu + kMenuUp) && R32(menu + kMenuClose) == kStartKey; }
+
+struct Held {
+    std::array<uint8_t, kActionCount * 4> values;
+    std::array<uint8_t, kActionCount> states;
+};
+std::array<std::optional<Held>, kFirstBot> g_held;
+
+bool game::LanMenuHolds(int player) { return player >= 0 && player < int(g_held.size()) && g_held[size_t(player)].has_value(); }
+
+game::LanMenuHold::LanMenuHold() {
+    if (!g_playing || R32(kMatchStep)) return;
+    for (uint32_t i = 0; i < kMenuCount; i++) {
+        const uint32_t menu = kMenus + i * kMenuSize, player = G<uint16_t>(menu + kMenuPort);
+        if (!PauseUp(menu) || player >= g_held.size() || g_held[player]) continue;
+        Held& held = g_held[player].emplace();
+        const uint32_t block = kActions + player * kActionBlock;
+        std::memcpy(held.values.data(), &G<uint8_t>(block), held.values.size());
+        std::memcpy(held.states.data(), &G<uint8_t>(block + kActionStates), held.states.size());
+        std::memset(&G<uint8_t>(block), 0, held.values.size());
+        std::memset(&G<uint8_t>(block + kActionStates), 0, held.states.size());
+    }
+}
+
+game::LanMenuHold::~LanMenuHold() {
+    for (uint32_t player = 0; player < g_held.size(); player++) {
+        if (!g_held[player]) continue;
+        const uint32_t block = kActions + player * kActionBlock;
+        std::memcpy(&G<uint8_t>(block), g_held[player]->values.data(), g_held[player]->values.size());
+        std::memcpy(&G<uint8_t>(block + kActionStates), g_held[player]->states.data(), g_held[player]->states.size());
+        g_held[player].reset();
+    }
+}
+
+uint32_t game::LanSeed() { return g_on ? lan::LastMatch().rules.random_seed : 0; }
+
+// Everything is paused or goes on, cdecl (whether). A match over the network goes on for the others, and one that stood
+// still here lost what they did meanwhile, so the pause menu, or the message about a controller that is gone, only comes
+// up over it. The match's end does pause it, and puts away a pause menu that is still open.
+X86_EXTERN_FUNC(__imp__sub_0006AF70);
+X86_FUNC(sub_0006AF70) {
+    constexpr uint32_t kByMenu[] = {0x948E0, 0x94A8C, 0xAD58C}, kByEnd[] = {0x9C519, 0x9C551}, kCloseMenu = 0x942B0;
+    const uint32_t from = R32(ctx.esp);
+    const bool pauses = G<uint8_t>(ctx.esp + 4) != 0;
+    if (g_playing && pauses && std::ranges::find(kByMenu, from) != std::end(kByMenu)) {
+        LOGR("lan: the match goes on behind the menu");
+        return kernel::Return(ctx, 0, 0);
+    }
+    if (g_on && pauses && std::ranges::find(kByEnd, from) != std::end(kByEnd))
+        for (uint32_t i = 0; i < kMenuCount; i++)
+            if (PauseUp(kMenus + i * kMenuSize)) Aside(ctx, [&] { kernel::CallGuest(ctx, kCloseMenu, {i}); });
+    __imp__sub_0006AF70(ctx, base);
+}
+
 // cdecl (object, ...): counts a death. The game leaves the killer of the death before where nobody did it, and none where
 // it was the dead one's own doing, which costs it a kill. A puppet's is counted as its own copy tells it (CountDeath).
 X86_EXTERN_FUNC(__imp__sub_000A1FC0);
@@ -1392,6 +1610,7 @@ X86_FUNC(sub_000A1FC0) {
     if (Puppet(slot)) {
         std::array<uint8_t, kSlots * kSlotSize> before;
         std::memcpy(before.data(), &G<uint8_t>(kScores), before.size());
+        const float teams[] = {G<float>(kTeamScores), G<float>(kTeamScores + 4)};
         __imp__sub_000A1FC0(ctx, base);
         auto back = [&](uint32_t field, size_t size) {
             for (uint32_t at = field; at < before.size(); at += kSlotSize) std::memcpy(&G<uint8_t>(kScores + at), &before[at], size);
@@ -1399,6 +1618,8 @@ X86_FUNC(sub_000A1FC0) {
         for (uint32_t field : {kKills, kDeaths, kStreak}) back(field, 4);
         back(kKiller, 2);
         if (PointsForKills()) back(kScore, 4);
+        if (R32(kMode) == kTeamArena)
+            for (uint32_t t = 0; t < 2; t++) G<float>(kTeamScores + t * 4) = teams[t];
         return;
     }
     auto kills = [slot] { return int32_t(R32(ScoreOf(slot) + kKills)); };
@@ -1408,10 +1629,42 @@ X86_FUNC(sub_000A1FC0) {
     g_own_doing[size_t(slot)] = kills() < before;
 }
 
+// A codename's save read, and with it the match options that were in it. The multiplayer pages read the codename in
+// player 1's box again for each match, which put back the weapon set and the rules of before the last one: once a match
+// was played they stay as they were chosen for it.
+bool g_match_chosen = false;
+constexpr uint32_t kInMultiplayer = 0x260018;
+X86_EXTERN_FUNC(__imp__sub_00019DB0);
+X86_FUNC(sub_00019DB0) {
+    constexpr uint32_t kChosen[] = {0x260030, 0x260034, 0x260038, 0x26004C, 0x260050, 0x260054,
+                                    0x260058, 0x26005C, 0x260060, 0x260064, 0x260068, 0x26006C};
+    std::array<uint32_t, std::size(kChosen)> chosen;
+    std::ranges::transform(kChosen, chosen.begin(), R32);
+    __imp__sub_00019DB0(ctx, base);
+    if (!g_match_chosen) return;
+    if (chosen[3] != R32(kChosen[3])) LOGR("match: the weapon set %u stays, not the save's %u", chosen[3], R32(kChosen[3]));
+    for (size_t i = 0; i < chosen.size(); i++) W32(kChosen[i], chosen[i]);
+}
+
+// This copy's own players on the teams the match began with. One changed just before the start was on one team here and
+// on the other for everyone else: its hits were those of a friend, and its kills none.
+void TakeOwnTeams() {
+    if (!R32(0x260024)) return;
+    for (const lan::Player& p : lan::LastMatch().players) {
+        if (p.peer != lan::Me() || p.local >= kFirstBot) continue;
+        uint32_t& team = G<uint32_t>(match_slots::kTeams + p.local * kSlotSize);
+        const uint32_t right = p.team == 1;
+        if (team != right) LOGR("lan: our player %u is on team %u, as the match has it", p.local, right);
+        team = right;
+    }
+}
+
 // a match is made, its level there
 X86_EXTERN_FUNC(__imp__sub_000A25F0);
 X86_FUNC(sub_000A25F0) {
-    if (g_on) WriteBots(Seated());
+    if (g_on) WriteBots(Seated()), TakeOwnTeams();
+    if (R32(kInMultiplayer) && !lan::Guest()) g_match_chosen = true;
+    game::NewMatchWeaponSets();
     __imp__sub_000A25F0(ctx, base);
     game::StartMatchStats();
     game::LoadFaces(ctx);

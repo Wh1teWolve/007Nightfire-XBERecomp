@@ -343,6 +343,11 @@ void game::RocketSmoke(X86Context& ctx, uint32_t room, const float (&from)[3], c
     ctx = before;
 }
 
+void game::GunSmoke(const float (&from)[3], const float (&way)[3]) {
+    Advance();
+    fx::GunSmoke(from, way);
+}
+
 // no size, no colour: alpha blended, added or taken away alike, it shows nothing; the game keeps it as it was made
 void game::HideSprite(uint32_t sprite) {
     constexpr uint32_t kSize = 0xC4, kColour = 0xDF, kData = 0xBC;

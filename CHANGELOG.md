@@ -2,6 +2,71 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.8
+
+**Everyone in an online or LAN match needs this version: it can't join matches with 1.7.11 or older.** If you use RetroWars, keep `RetroWar_Installer_Beta.exe` in the `assets` folder when you update, or your RetroWars files stay old and matches with them won't connect.
+
+### New
+- **Remodelled weapons and gadgets**, all original models made for this fork:
+  - MP5K, Ruger MP9, SPAS-12, Milkor MGL and Delta Repeater
+  - SG 552, both the scoped one and the silenced arctic one
+  - XM29 in place of the AIMS-20's look: six lights count its grenades, and there is a sight mark in the eyepiece
+  - AT-420 Sentinel and AT-600 Scorpion launchers, which now look different from each other
+  - Satchel charge and Decryptor
+  - Scope glass on the remodels reflects what is around you
+- **Grapple gun** based on GoldenEye's, in place of the grapple phone in missions and matches. The hook flies out on its cable and comes back if it misses.
+- **Bond's phone** as a gadget in on-foot missions, except Equinox: aim to raise it and read your objectives and a map with enemies.
+- **Radar by gunfire**: the radar setting is now Off, Gunfire or On. Gunfire, the new default, shows enemies when they shoot, or when they are close and in sight. Silenced weapons only give you away at very close range.
+- **Mission messages**: objectives open in a gold box and decode themselves, prompts match, and Mission Complete or Mission Failed runs across the screen, on foot and driving.
+- **Breath meter** under water in matches. On the added maps you have 50 seconds of air, then lose 3 health a second.
+- **Beringia** (RetroWars) has an open sea with drifting ice.
+- **Fixed gun emplacements**: the match's environment page now also chooses the gun: the weapon set's, random, or one type on every mount.
+- **Spectators** can turn the view round the player they watch with the mouse or the right stick.
+- The grapple mark shows on grapple points in matches too, as in the missions.
+- New weapon wheel icons for the phone, Decryptor, laser watch, micro-camera, grapple gun, satchel charge and trip bomb.
+
+### Changed
+- The Ruger MP9's second mode is a silencer that Bond screws on and off, instead of single shots. It replaces the separate silenced MP9 from the PC version.
+- Vents on the PC maps break as metal, with sparks and a clang.
+- Goggles show their battery in night vision and X-ray too.
+- The shaver grenade is no longer in missions.
+- The P90's muzzle flash is smaller.
+- The two random weapon sets have clearer names: Random (static) keeps the same weapons for the whole match, Random (rotate) changes them. Both have the dice icon.
+- The XM29's scope opens at once, and switching its fire mode clicks.
+- Your weapon set stays chosen for the next match, unless a mode needs its own.
+- The Rewards page's cards show at once instead of a second or so apart.
+
+### Fixed
+- Online: everyone gets the same emplacement guns, small vehicles and random weapons on the map.
+- Online: a joined player's hits and kills count, and kills, deaths and team scores are the same on every PC.
+- Online: the match goes on behind the pause menu and when you switch to another window.
+- Online: you hear the other players' shots.
+- Online: when the host ends the match it ends for everyone.
+- Online: joining again after losing the connection no longer goes through the old match's screens.
+- Players and computer players no longer twist at the waist while running.
+- The radar's dots no longer move when you look up or down.
+- The grapple works in mid-jump.
+- PC Office: the vents can be entered, and broken windows are gone from both sides.
+- Kill messages use the PC characters' own names, Q among them.
+- The reload of RetroWars' AUG no longer bends the fingers.
+- Online: the room code was covered by the button hints in some languages. It now has its own line.
+- Online: when RetroWars files don't match, the message says whose are old and what to do.
+- Muzzle flashes stay on the barrel of PC and RetroWars weapons while you move, and no longer show seams.
+- 3D Sound: rain was muffled when you faced a wall.
+- Laser watch: holding fire while it is raised or lowered now works (The Exchange's fuse box).
+- Caviar: the nets with MSAA on Vulkan and Direct3D 11, and the floor of one room.
+- The Samurai no longer uses the FAMAS's shot, and its hum stops when its holder dies.
+- RetroWars reload sounds match the hands.
+- Missions: the P90 has its own muzzle flash, and an upgraded tranquilizer gun no longer turns into it.
+- The lamps on guards' goggles go out when they die, and no longer float in front of the PC version's characters.
+- Thermal view: knocked-out people stay warm.
+- The Tactical Sniper's dossier picture shows the whole rifle.
+- Double Cross, the Phoenix building and Countdown: displays that were upside down or mirrored (radios, video recorders, photocopiers, drinks machines, monitors) read the right way.
+- Phoenix Fire: some surfaces in its later parts had the wrong picture on them when the FAMAS was made by the setup.
+
+### If you're updating
+The PC maps, Bond's phone hand, the weapon wheel icons and the RetroWars weapons are made again on the first start.
+
 ## 1.7.11
 
 **You can play online and LAN matches with people on 1.7.9 and 1.7.10, RetroWars content included.**

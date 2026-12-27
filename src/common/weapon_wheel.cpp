@@ -331,6 +331,9 @@ void DrawIcon(ImDrawList* dl, ImVec2 at, float size, int icon, ImU32 colour) {
     if (!rect) return;
     ImVec2 uv0, uv1;
     atlas->CalcCustomRectUV(rect, &uv0, &uv1);
+    // half a texel in: the atlas has the icons side by side, and the next one's edge showed as a line
+    uv0.x += atlas->TexUvScale.x / 2, uv0.y += atlas->TexUvScale.y / 2;
+    uv1.x -= atlas->TexUvScale.x / 2, uv1.y -= atlas->TexUvScale.y / 2;
     float half = size / 2.0f;
     float across = half * float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
     dl->AddImage(atlas->TexID, {at.x - across, at.y - half}, {at.x + across, at.y + half}, uv0, uv1, colour);
@@ -359,6 +362,8 @@ void Dice(ImDrawList* dl, ImVec2 at, float size, ImU32 colour) {
 }
 
 void DrawIcon(ImDrawList* dl, ImVec2 at, float size, const Item& item, ImU32 colour) {
+    if (item.gadget && item.pc_gun >= 0) return DrawIcon(dl, at, size, wheel_icons::kGrappleGun, colour);
+    if (item.phone) return DrawIcon(dl, at, size, wheel_icons::kPhone, colour);
     if (item.random) return Dice(dl, at, size, colour);
     const float across = size * float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
     if (item.pc_gun >= 0 && ui::DrawPicture(dl, GunIcon(item.pc_gun), at.x - across / 2, at.y - size / 2, across, size, colour)) return;
@@ -476,6 +481,7 @@ struct OwnIcons {
 
     OwnIcons() {
         using namespace wheel_icons;
+        static_assert(kNames[kCount - 1] != nullptr, "an icon has no name");
         constexpr size_t kHead = 16, kName = 24, kEntry = kName + sizeof(kMasks[0]);
         std::ifstream f(game::Resource("wheel_icons.bin"), std::ios::binary);
         file.assign(std::istreambuf_iterator<char>(f), {});

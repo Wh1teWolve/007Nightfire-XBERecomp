@@ -21,6 +21,7 @@
 #include "game/code_page.h"
 #include "game/drawn_texture.h"
 #include "game/terminal_art.h"
+#include "game/turned_screens.h"
 #include "game/mission_time.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -318,6 +319,50 @@ void PointPenScreens(const bool on[2]) {
     }
 }
 
+// ---- the other levels' screens that are not upright (turned_screens.h), while ours are shown
+
+constexpr size_t kTurned = std::size(game::terminal_art::kTurnedScreens);
+PenQuad g_turned[kTurned];
+save::Keep g_keep_turned{g_turned};
+
+bool IsTurnedModel(uint32_t record, const game::terminal_art::TurnedScreen& t) { return IsPenModel(record, {t.model, t.vertices}); }
+
+void TurnScreens(const bool shown[kScreens]) {
+    bool want[kTurned], missing = false;
+    for (size_t i = 0; i < kTurned; i++) {
+        const game::terminal_art::TurnedScreen& t = game::terminal_art::kTurnedScreens[i];
+        PenQuad& q = g_turned[i];
+        want[i] = false;
+        for (size_t k = 0; k < kScreens && !want[i]; k++) want[i] = shown[k] && std::string_view(kKinds[k].name) == t.texture;
+        if (q.mesh && !IsTurnedModel(q.mesh, t)) q = {};
+        missing |= want[i] && !q.mesh;
+    }
+    for (uint32_t m = 0; missing && m < kMeshCount; m++) {
+        uint32_t mesh = R32(kMeshes + m * 4);
+        if (mesh < mem::kContiguousBase || !mem::IsCommitted(mesh) || R32(mesh) != kMeshMagic) continue;
+        for (size_t i = 0; i < kTurned; i++) {
+            const game::terminal_art::TurnedScreen& t = game::terminal_art::kTurnedScreens[i];
+            if (want[i] && !g_turned[i].mesh && R32(mesh + kMeshVertexCount) == t.vertices && IsTurnedModel(mesh, t)) g_turned[i].mesh = mesh;
+        }
+    }
+    for (size_t i = 0; i < kTurned; i++) {
+        const game::terminal_art::TurnedScreen& t = game::terminal_art::kTurnedScreens[i];
+        PenQuad& q = g_turned[i];
+        if (!q.mesh) continue;
+        bool now = true;
+        for (int v = 0; v < 4; v++)
+            for (int a = 0; a < 2; a++) now = now && Uv(q.mesh, t.corners[v], a) == t.uv[v][a];
+        for (int v = 0; v < 4 && now != want[i]; v++) {
+            for (int a = 0; a < 2; a++) {
+                float& uv = Uv(q.mesh, t.corners[v], a);
+                if (want[i]) q.own[v][a] = uv;
+                uv = want[i] ? t.uv[v][a] : q.own[v][a];
+            }
+        }
+        if (!want[i]) q = {};
+    }
+}
+
 }  // namespace
 
 void game::UpdateTerminalScreens() {
@@ -335,6 +380,8 @@ void game::UpdateTerminalScreens() {
         }
         constexpr bool kOff[2] = {};
         if (look) PointPenScreens(kOff);
+        constexpr bool kNone[kScreens] = {};
+        if (look) TurnScreens(kNone);
         return;
     }
     if (std::ranges::none_of(g_found, [](const FoundTexture& f) { return f.record != 0; })) return;
@@ -372,5 +419,9 @@ void game::UpdateTerminalScreens() {
     bool pen[2] = {g_found[kPenBlue].record && drawn[kPenBlue], g_found[kPenRed].record && drawn[kPenRed]};
     if (look || pen[0] != g_pen_was[0] || pen[1] != g_pen_was[1]) PointPenScreens(pen);
     g_pen_was[0] = pen[0], g_pen_was[1] = pen[1];
+    static bool shown[kScreens];
+    bool changed = false;
+    for (size_t i = 0; i < kScreens; i++) changed |= std::exchange(shown[i], g_found[i].record && drawn[i]) != (g_found[i].record && drawn[i]);
+    if (look || changed) TurnScreens(shown);
     a.wake.notify_one();
 }

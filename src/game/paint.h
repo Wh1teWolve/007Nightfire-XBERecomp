@@ -47,20 +47,28 @@ struct Area {
     float x0, y0, x1, y1;
 };
 
-// light is added up on it
+// how many pixels one of the screen's units has across, of the screen this thread draws now
+inline thread_local float t_fine = 1;
+
+// light is added up on it. One may be drawn finer: its shapes and edges stay as they are in its own units
 struct Screen {
-    int w, h;
+    int w, h;  // pixels
+    float fine;
     std::vector<Light> px;
-    Screen(int width, int height) : w(width), h(height), px(size_t(width) * height, Light{0, 0, 0}) {}
+    Screen(int width, int height, int scale = 1)
+        : w(width * scale), h(height * scale), fine(float(scale)), px(size_t(w) * h, Light{0, 0, 0}) {
+        t_fine = fine;
+    }
 
     // how much of the light each pixel within takes
     template <class Share>
     void Add(Area a, Light c, Share share) {
-        int x0 = std::max(0, int(a.x0)), y0 = std::max(0, int(a.y0));
-        int x1 = std::min(w, int(a.x1) + 2), y1 = std::min(h, int(a.y1) + 2);
+        int x0 = std::max(0, int(a.x0 * fine)), y0 = std::max(0, int(a.y0 * fine));
+        int x1 = std::min(w, int(a.x1 * fine) + 2), y1 = std::min(h, int(a.y1 * fine) + 2);
+        const float unit = 1 / fine;
         for (int y = y0; y < y1; y++) {
             for (int x = x0; x < x1; x++) {
-                float k = share(float(x) + 0.5f, float(y) + 0.5f);
+                float k = share((float(x) + 0.5f) * unit, (float(y) + 0.5f) * unit);
                 if (k <= 0) continue;
                 Light& p = px[size_t(y) * w + x];
                 p.r += c.r * k, p.g += c.g * k, p.b += c.b * k;
@@ -69,7 +77,7 @@ struct Screen {
     }
 };
 
-inline float Edge(float distance) { return Clamp(0.5f - distance); }
+inline float Edge(float distance) { return Clamp(0.5f - distance * t_fine); }
 
 inline float ToSegment(float x, float y, const Segment& s) {
     float dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, l = dx * dx + dy * dy;
@@ -82,15 +90,15 @@ inline void Lines(Screen& s, const std::vector<Segment>& lines, float half, Ligh
     constexpr float kGlow = 7, kFar = 1e9f;
     thread_local std::vector<float> nearest;  // how far each pixel is from the lines; kFar past their glow
     nearest.resize(s.px.size(), kFar);
-    float room = half + kGlow;
+    const float room = half + kGlow, fine = s.fine, unit = 1 / fine;
     int left = s.w, top = s.h, right = 0, bottom = 0;
     for (const Segment& l : lines) {
-        int x0 = std::max(0, int(std::min(l.a.x, l.b.x) - room)), x1 = std::min(s.w, int(std::max(l.a.x, l.b.x) + room) + 2);
-        int y0 = std::max(0, int(std::min(l.a.y, l.b.y) - room)), y1 = std::min(s.h, int(std::max(l.a.y, l.b.y) + room) + 2);
+        int x0 = std::max(0, int((std::min(l.a.x, l.b.x) - room) * fine)), x1 = std::min(s.w, int((std::max(l.a.x, l.b.x) + room) * fine) + 2);
+        int y0 = std::max(0, int((std::min(l.a.y, l.b.y) - room) * fine)), y1 = std::min(s.h, int((std::max(l.a.y, l.b.y) + room) * fine) + 2);
         for (int y = y0; y < y1; y++) {
             for (int x = x0; x < x1; x++) {
                 float& d = nearest[size_t(y) * s.w + x];
-                d = std::min(d, ToSegment(float(x) + 0.5f, float(y) + 0.5f, l));
+                d = std::min(d, ToSegment((float(x) + 0.5f) * unit, (float(y) + 0.5f) * unit, l));
             }
         }
         left = std::min(left, x0), right = std::max(right, x1), top = std::min(top, y0), bottom = std::max(bottom, y1);
@@ -153,11 +161,12 @@ inline void Text(Screen& s, const std::string& text, float cx, float cy, float h
 
 // covers what is under it, all of it or a part
 inline void Cover(Screen& s, Area a, float corner, Light c, float part = 1) {
-    int x0 = std::max(0, int(a.x0) - 1), y0 = std::max(0, int(a.y0) - 1);
-    int x1 = std::min(s.w, int(a.x1) + 2), y1 = std::min(s.h, int(a.y1) + 2);
+    const float unit = 1 / s.fine;
+    int x0 = std::max(0, int(a.x0 * s.fine) - 1), y0 = std::max(0, int(a.y0 * s.fine) - 1);
+    int x1 = std::min(s.w, int(a.x1 * s.fine) + 2), y1 = std::min(s.h, int(a.y1 * s.fine) + 2);
     for (int y = y0; y < y1; y++) {
         for (int x = x0; x < x1; x++) {
-            float k = part * Edge(BoxDistance(float(x) + 0.5f, float(y) + 0.5f, a, corner));
+            float k = part * Edge(BoxDistance((float(x) + 0.5f) * unit, (float(y) + 0.5f) * unit, a, corner));
             Light& p = s.px[size_t(y) * s.w + x];
             p = {p.r + (c.r - p.r) * k, p.g + (c.g - p.g) * k, p.b + (c.b - p.b) * k};
         }

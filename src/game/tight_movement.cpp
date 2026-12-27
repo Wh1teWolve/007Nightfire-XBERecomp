@@ -15,6 +15,7 @@
 #include "game/match_stats.h"
 #include "game/pc_guns.h"
 #include "game/pc_water.h"
+#include "game/radar_reveal.h"
 #include "game/scope_recoil.h"
 #include "game/weapon_fixes.h"
 #include "common/save_keep.h"
@@ -128,8 +129,30 @@ X86_FUNC(sub_000AB5D0) {
         game::SmoothHeight smooth(object, true);
         __imp__sub_000AB5D0(ctx, base);
     }
-    game::PcMapMoved(object);
+    game::PcMapMoved(ctx, object);
     game::KnifeLunged(ctx, object);
+}
+
+// What the others are to hear of a round of a person here, which is made without a sound: the first-person figure's
+// animation has a carried weapon's, and a fixed gun's or a mini vehicle's own code plays it beside. By where the round
+// is made from; 0 for none.
+uint32_t SoundForOthers(const X86Context& ctx, uint32_t record) {
+    constexpr uint32_t kCarried = 0xBB1F6, kFixedGun = 0x284D2, kHelicopterGun = 0x279B4, kHelicopterMissile = 0x27AD2, kTankGun = 0x26549;
+    constexpr uint32_t kOfPellets = 0x30, kShotSound = 0x60, kNone = 0xFFFF, kNoShot = 0x5EF;
+    constexpr uint32_t kLauncher = 0x2A, kLauncherShot = 0x40C;  // whose record has none
+    switch (R32(ctx.esp)) {
+        case kCarried: {
+            if (!record || R32(ctx.esp + kOfPellets)) return 0;  // once for all the pellets of a shot
+            const uint32_t sound = R32(record + kShotSound) & 0xFFFF;
+            if (!sound && G<uint16_t>(record + 2) == kLauncher) return kLauncherShot;
+            return sound == kNoShot ? 0 : sound;
+        }
+        case kFixedGun: return (ctx.ebx & 0xFFFF) == kNone ? 0 : ctx.ebx & 0xFFFF;
+        case kHelicopterGun: return 0x5DF;
+        case kHelicopterMissile: return 0x10C;
+        case kTankGun: return 0x10A;
+    }
+    return 0;
 }
 
 // a round is made, cdecl (?, owner, shooter, weapon record, origin, direction, sound): its object
@@ -144,6 +167,7 @@ X86_FUNC(sub_000211F0) {
     constexpr uint32_t kOfComputer = 0x67B19, kShotSound = 0x60, kNoShot = 0x5EF;
     if (R32(ctx.esp) == kOfComputer && !uint16_t(ctx.ebx) && record)
         if (uint32_t sound = R32(record + kShotSound) & 0xFFFF; sound && sound != kNoShot) shot.sound = sound;
+    if (uint32_t sound = SoundForOthers(ctx, record)) shot.sound = sound;
     if (!game::LanMayShoot(shot.shooter)) return kernel::Return(ctx, 0, 0);
     if (game::KnifeStrikeRecord(record) != record) game::KnifeStrikeMade(shot.shooter);
     __imp__sub_000211F0(ctx, base);
@@ -151,6 +175,7 @@ X86_FUNC(sub_000211F0) {
     game::LanShot(shot);
     game::ScopeShot(shot.shooter, record);
     game::PcGunShot(shot.shooter);
+    game::NoteGunfire(shot.shooter, shot.record);
     uint32_t object = ctx.eax;
     if (!object) return;
     game::SawRoundMade(object);

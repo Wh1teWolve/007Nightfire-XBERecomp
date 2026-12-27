@@ -43,6 +43,7 @@ std::string_view Plastic(uint32_t metal) {
         case surfaces::Kind::SteelPc: return "float4(0, 0.565, 1, 1)";
         case surfaces::Kind::SteelPcP99:
             return "float4(0, 0.395, 1, 0.5), float4(0.25, 0.49, 1, 0.68), float4(0.63, 0.67, 1, 1)";
+        case surfaces::Kind::SteelSg: return "float4(0, 0, 1, 0.42)";  // tools/gadgets/make_weapons.py's pictures
         case surfaces::Kind::SteelRwEagle: return "float4(0, 0.66, 0.29, 1), float4(0.72, 0.79, 0.87, 0.97)";
         default: return {};
     }
@@ -52,7 +53,8 @@ constexpr uint32_t kShareShift = 8, kDetailShift = 16, kKindMask = 0xFF;
 
 bool IsSteel(uint32_t surface) {
     return (surface >= uint32_t(surfaces::Kind::Steel) && surface <= uint32_t(surfaces::Kind::SteelPcP99)) ||
-           surface == uint32_t(surfaces::Kind::SteelRwEagle);
+           surface == uint32_t(surfaces::Kind::SteelRwEagle) || surface == uint32_t(surfaces::Kind::SteelSg) ||
+           surface == uint32_t(surfaces::Kind::SteelOwn);
 }
 
 // a gun with the glass of its scope on its texture is steel round the glass
@@ -60,6 +62,7 @@ uint32_t AsMetal(uint32_t surface) {
     switch (surfaces::Kind(surface)) {
         case surfaces::Kind::LensSniper: return uint32_t(surfaces::Kind::SteelSniper);
         case surfaces::Kind::LensGrenade: return uint32_t(surfaces::Kind::SteelMgl);
+        case surfaces::Kind::LensSg: return uint32_t(surfaces::Kind::SteelSg);
         case surfaces::Kind::LensRifle:
         case surfaces::Kind::LensRocket: return uint32_t(surfaces::Kind::Steel);
         default: return surface;

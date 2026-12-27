@@ -18,6 +18,15 @@ namespace game {
 void BeginHeldGun(X86Context& ctx, uint32_t object);
 void EndHeldGun();
 
+// the first-person figure whose gun's muzzle flash an object is, 0 for none or a gun of the console's
+uint32_t FlashOwner(uint32_t object);
+// the player whose grapple gun a rope (an object) hangs from, 0 for any other thing
+uint32_t RopeOwner(uint32_t object);
+// round the rope's update (0xAA190, fov.cpp) for a player, the game's own or once more as it is drawn: a hook that found
+// nothing to hold comes back on it
+void RopeComesBack(uint32_t player, void (*update)(X86Context&, uint8_t*), X86Context& ctx, uint8_t* base, bool drawn);
+// a place of the world where a player's first-person model, drawn at its own angle, has to be to show there (fov.cpp)
+void PlaceForModel(X86Context& ctx, uint32_t object, float (&at)[3]);
 // a point of a figure (0x13070, fov.cpp): where the gun that stands in has its muzzle or sheds its shells
 void PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uint32_t matrix);
 
@@ -79,6 +88,8 @@ void StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound kind,
                    uint32_t place);  // in place of that player's last
 void MoveGunSound(uint32_t player, uint32_t place);
 void StopGunSound(uint32_t player);
+void PlayClang(X86Context& ctx, uint32_t place);  // metal struck hard, from a sound of the game's own
+void HandSoundsFrame();  // each frame: a hum of the gun in hand stops with its holder's death
 bool PcGunsInPlay();
 int PcGunAt(uint32_t record);  // the PC or RetroWars gun a weapon record is now, in a match or a mission; -1 if none
 bool PcGunInPlay(size_t gun);
@@ -119,8 +130,8 @@ uint32_t MissionGunMesh(size_t gun);       // its mesh's resource
 // the ammo panel was updated: its column of rounds is as long as that gun's clip
 void ShowPcGunRounds(X86Context& ctx, uint32_t panel, uint32_t player);
 // Where a round reaches a character (0x364F0) the game knows some weapons by their number: the Korsakov K5's 0x43 and
-// 0x44 put the one hit to sleep, and a round of 0x46 hurts no one. A mission gun in one of those records (the P90 in 0x44,
-// the silenced MP9 and the minigun in 0x46) has its round taken there for the console gun it is like, while this lives.
+// 0x44 put the one hit to sleep, and a round of 0x46 hurts no one. A mission gun in one of those records (the silenced
+// MAC-10 and the minigun in 0x46) has its round taken there for the console gun it is like, while this lives.
 struct ShotAsLender {
     explicit ShotAsLender(uint32_t contact);  // what the character touched
     ~ShotAsLender();

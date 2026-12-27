@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "common/options.h"
@@ -24,14 +25,18 @@
 #include "d3d/surfaces.h"
 #include "game/auto_switch.h"
 #include "game/bones.h"
+#include "game/explosions.h"
 #include "game/knife.h"
 #include "game/weapon_sway.h"
 #include "game/loadouts.h"
 #include "game/pc_content.h"
 #include "game/pc_guns.h"
+#include "game/mp9_silencer.h"
+#include "game/phone_gadget.h"
 #include "game/fpsfixes/step.h"
 #include "game/pc_model.h"
 #include "game/scope_pictures.h"
+#include "game/shaver.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -154,7 +159,6 @@ struct Traits {
     float spread;
     uint32_t burst;
     uint16_t clip;
-    uint32_t sound;
     uint32_t pause;  // between shots, in 60ths of a second; 0 as the console weapon's
     bool silenced = false;
     float reload = 0;  // seconds, 0 for the console weapon's
@@ -229,7 +233,7 @@ Gun Retro(const wchar_t* file, uint32_t lender, uint32_t like, const char* name,
           uint16_t clip, const Extra& extra = {}) {
     const bool automatic = like == 0x19;
     const uint32_t mode = automatic ? kAuto : like == 0x0E || name == std::string_view("Dragunov SVD") ? kSemi : 0;
-    Traits t{like, name, name, mode, damage, spread, automatic ? kUntilReleased : 1, clip, 0x430, pause, false, extra.reload};
+    Traits t{like, name, name, mode, damage, spread, automatic ? kUntilReleased : 1, clip, pause, false, extra.reload};
     t.zoom = extra.zoom, t.scope = extra.scope, t.shells = extra.shells, t.blast = extra.blast, t.rocket = extra.rocket, t.flash = extra.flash, t.sight = extra.sight, t.pistol_rounds = extra.pistol_rounds;
     return {file, lender, t};
 }
@@ -241,15 +245,16 @@ Gun Look(const wchar_t* file, const char* name, bool thrown = false, bool in_par
     return gun;
 }
 constexpr float kSmallFlash = 0.22f;
+constexpr std::wstring_view kGrappleFile = L"grapple.pcg";  // ours (tools/gadgets), beside the match knife
 constexpr float kMinigunReload = 6;  // s, not 2.5; its sound is made for that
 Gun g_guns[] = {
-    {L"p90.pcg", 0x14, {0x15, "P90", "P90", kAuto, 3.5f, 12.0f, kUntilReleased, 50, 0x427, 4},
+    {L"p90.pcg", 0x14, {0x15, "P90", "P90", kAuto, 3.5f, 12.0f, kUntilReleased, 50, 4},
      {3, 1, {-0.03f, -0.01f, 0.03f}}, false, true, 0.2f, false, 0.8f, {0, -0.055f, 0}},
-    {L"mp9s.pcg", 0x12, {0x12, "Ruger MP9 Silenced", "Ruger MP9 Silenced", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 0x426, 5, true},
+    {L"mp9s.pcg", 0x12, {0x12, "Ruger MP9 Silenced", "Ruger MP9 Silenced", kAuto, 2.0f, 10.0f, kUntilReleased, 32, 5, true},
      {1, -1, {-0.12f, 0.02f, -0.01f}}, false, false, 1, false, 0.8f},
-    {L"minigun.pcg", 0x19, {0x19, "Minigun", "Minigun", kAuto, 3.5f, 24.0f, kUntilReleased, 100, 0x430, 3, false, kMinigunReload},
+    {L"minigun.pcg", 0x19, {0x19, "Minigun", "Minigun", kAuto, 3.5f, 24.0f, kUntilReleased, 100, 3, false, kMinigunReload},
      {4, 1, {-0.05f, -0.02f, 0}}, true, false, 1, false, 1, {0, 0.07f, 0}},
-    {L"famas.pcg", 0x16, {0x19, "FAMAS", "FAMAS", kAuto, 4.0f, 10.0f, kUntilReleased, 25, 0x422, 4, false, 0, 6.0f},
+    {L"famas.pcg", 0x16, {0x19, "FAMAS", "FAMAS", kAuto, 4.0f, 10.0f, kUntilReleased, 25, 4, false, 0, 6.0f},
      {}, false, false, 1, true},
     // RetroWars's, which tools/retrowars has put before the eyes already. In the order of GUNS in retro_guns.py
     Retro(L"rw_ak47.pcg", 0x16, 0x19, "AK-47", 4.5f, 12, 6, 30),
@@ -276,9 +281,10 @@ Gun g_guns[] = {
     Look(L"rw_smoke.pcg", "Smoke Grenade", true),
     Look(L"rw_flash.pcg", "Flashbang", true),
     Look(L"rw_knife.pcg", "Knife"),  // the M7's animations with the matches' knife; optional, an import before it has none
+    Look(kGrappleFile.data(), "Grapple"),  // the grapple of the missions and the matches, which was the phone
 };
 constexpr size_t kGuns = game::kAllGuns, kLooks = std::size(g_guns) - kGuns;
-enum LookOf { kLookDeagle, kLookFamas, kLookP90, kLookAiAw, kLookK400, kLookSmoke, kLookFlash, kLookKnife, kLookNone };
+enum LookOf { kLookDeagle, kLookFamas, kLookP90, kLookAiAw, kLookK400, kLookSmoke, kLookFlash, kLookKnife, kLookGrapple, kLookNone };
 static_assert(kLooks == kLookNone);
 bool IsLook(const Gun& gun) { return &gun >= g_guns + kGuns; }
 // for a gun whose own lender is in the match as itself: loaded in every match, and enough for any set and Gun Game
@@ -326,7 +332,9 @@ struct Mission {
     std::span<const uint32_t> levels;  // none: wherever it can be
     uint8_t ammo;  // the P90's: whose rounds in the corner of the screen are enough for its clip
 } constexpr kMissions[] = {
-    {0x44, kP90Lenders, {}, k9mm},  // a second Korsakov K5
+    // a Kowloon with a double magazine, which no mission has. Never 0x44, the Korsakov K5 of who earned its upgrade
+    // (0xB9BF0): it turned into this gun on the way into a part that has it.
+    {0x0D, kP90Lenders, {}, k9mm},
     {0x46, kMacLenders, kDoubleCross, k9mm},
     {0x46, kMinigunLenders, kCountdown, kRifle},  // never in a level with the MAC-10
     {0x22, kFamasLenders, kPhoenixFire, kRifle},  // a sniper rifle's two, which Phoenix Fire hasn't
@@ -350,6 +358,7 @@ struct Hands {
     std::vector<Bone> pose, from;
     float walks = 0;  // 1 on the way, 0 standing
     float since = 0;  // seconds in this animation
+    float step = 0;   // and since the frame before
     float part = 0;   // of the figure's done
     float raised = 0;  // to the eye, 1 as its scope is looked through
     float spin = 0;   // the minigun's barrels, 1 at full speed
@@ -466,6 +475,7 @@ void AddScope(const Gun& gun) {
                              {L"rw_tar21.pcg", 0, gpu::surfaces::Kind::LensTar21},
                              {L"rw_rpg7.pcg", 1, gpu::surfaces::Kind::LensRpg7},
                              {L"rw_p90.pcg", 1, gpu::surfaces::Kind::LensRwP90},
+                             {kGrappleFile, 0, gpu::surfaces::Kind::LensGrapple},
                              {L"rw_deagle.pcg", 0, gpu::surfaces::Kind::SteelRwEagle}};  // not a scope: its steel (his ask)
     for (const auto& scope : kScopes) {
         if (!gun.good || gun.file != scope.file || scope.picture >= gun.held.textures.size()) continue;
@@ -476,7 +486,8 @@ void AddScope(const Gun& gun) {
 
 void Read(Gun& gun) {
     gun.read = true;
-    std::ifstream in(game::Resource("xray") / gun.file, std::ios::binary);
+    // the grapple gun is ours: with our other models, beside the game
+    std::ifstream in((gun.file == kGrappleFile ? game::Resource("models") : game::Resource("xray")) / gun.file, std::ios::binary);
     if (!in) return;
     Reader r;
     r.b.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
@@ -729,6 +740,7 @@ void Follow(Hands& hands, const Gun& gun, uint32_t record, uint32_t figure, int 
     auto now = std::chrono::steady_clock::now();
     float step = std::min(std::chrono::duration<float>(now - hands.last).count(), 0.1f);
     hands.last = now;
+    hands.step = step;
     uint32_t state = R32(kGameState);
     const bool paused = state && G<uint8_t>(state + kPaused);
     if (!paused) hands.since += step;
@@ -782,6 +794,8 @@ void Follow(Hands& hands, const Gun& gun, uint32_t record, uint32_t figure, int 
         constexpr uint32_t kPause = 0x40;
         if (retro && R32(record + kPause)) part = std::max(part, hands.since * 60 / float(R32(record + kPause)));
     }
+    // the grapple gun comes out at its own pace, faster than the phone it was
+    if (role == kDraw && &gun == &g_guns[kGuns + kLookGrapple]) part = hands.since * gun.sequences[kDraw].rate / float(gun.sequences[kDraw].frames - 1);
     if (role == kFire && gun.spins) part = std::fmod(part, 1.0f);
     if (role == kSpinUp && gun.spins) part = hands.spin;
     if (role == kSpinDown && gun.spins) part = 1 - hands.spin;
@@ -908,6 +922,12 @@ bool LooksHere() {
 // the look a weapon has in place of its own, null for its own: gun is the one of ours it is, -1 for the console's
 Gun* LookFor(uint32_t weapon, int gun) {
     constexpr uint32_t kDesertEagle = 0x10, kTactical = 0x1E, kTacticalLast = 0x23, kFrag = 0x34, kStun = 0x35, kSmoke = 0x36;
+    constexpr uint32_t kGrapple = 0x50;  // and the longer one after it
+    if (weapon == kGrapple || weapon == kGrapple + 1) {  // whatever the setting: the phone it was is a gadget of its own
+        Gun& grapple = g_guns[kGuns + kLookGrapple];
+        if (!grapple.read) Read(grapple);
+        return grapple.good ? &grapple : nullptr;
+    }
     if (!weapon || !game::RetroLooksWanted() || !LooksHere()) return nullptr;
     LookOf look = kLookNone;
     if (gun >= 0) look = gun == int(kP90) ? kLookP90 : gun == int(game::kFamas) ? kLookFamas : kLookNone;
@@ -1194,9 +1214,9 @@ void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
     if (t.blast > 0) W32(r + 0x30, kExplosiveText);
     W32(r + 0x38, name);
     W32(r + 0x3C, name + 1);
-    // the shot others hear: a number of ours, the game's own in a gun of two modes (pc_gun_sounds.cpp). The lender's own
-    // number would be shared with that gun wherever it is in play as itself, and the sample swapped for both.
-    W32(r + 0x60, gun.in_parts ? t.sound : game::kMissionShot + uint32_t(&gun - g_guns));
+    // the shot others hear: a number of ours (pc_gun_sounds.cpp). The lender's own number would be shared with that gun
+    // wherever it is in play as itself, and the sample swapped for both; so would the FAMAS's, which is the Samurai's too.
+    W32(r + 0x60, game::kMissionShot + uint32_t(&gun - g_guns));
     W32(r + 0x68, R32(r + 0x68) & ~game::kAimsThroughScope);  // the SG552's, which only RetroWars's may have
     if (game::IsRetroGun(int(&gun - g_guns))) {
         constexpr uint32_t kBlast = 0x08, kFlies = 0x20, kDoes = 0x70, kBursts = 4, kZoom = 0x88, kAmmo = 0x90, kToScope = 0xB8, kSniper = 0x1E;
@@ -1267,6 +1287,51 @@ uint32_t PlayerOf(uint32_t figure) {
 // The eyes' matrix with the figure's sway: the figure's own, moved by where it stands. These guns are made smaller than
 // the console's and are held as much closer, which looks the same until the figure moves: its walk, its turn about a point
 // behind the eyes as one aims and the way it stays lower as one crouches are made as much smaller.
+// the grapple's rope, an object of its own that is always there and hidden but when it is used
+constexpr uint32_t kRope = 0x108;  // in the controller
+bool RopeOut(uint32_t controller) {
+    constexpr uint32_t kFlags = 0xCC, kHidden = 0x10;
+    const uint32_t rope = R32(controller + kRope);
+    return rope && !(R32(rope + kFlags) & kHidden);
+}
+
+// the hook leaves with a puff of smoke, as the gun has no flash
+void HookSmoke(uint32_t player, uint32_t controller, uint32_t object);
+
+// The hook on its way and in the wall. The game hides the rope at once when the hook hits what it can't hold: here both
+// come back to the gun first.
+constexpr uint32_t kHookPlace = 0xF4, kHookFlies = 0x110;  // in the controller: three floats, u8
+struct Reeled {
+    bool flew = false;
+    float left = 0;  // seconds
+    bones::V from;
+} g_back[4];
+constexpr float kBack = 0.35f;
+
+// Its reel lets the rope out as the hook flies and turns the other way as it pulls, then runs on to where one of its
+// five holes is at the top again, as it rests.
+void TurnReel(Hands& hands, const Gun& gun, uint32_t controller, float step) {
+    constexpr uint32_t kState = 0xF4 + 0x18;  // u16, in the controller
+    constexpr uint16_t kPulls = 1;
+    constexpr float kOut = -24, kIn = 13, kRuns = 0.12f, kSlowest = 2.5f;  // radians a second; seconds to get there
+    constexpr float kHole = 2 * std::numbers::pi_v<float> / 5;
+    const uint32_t player = uint32_t(&hands - g_hands);
+    const bool pulls = G<uint16_t>(controller + kState) == kPulls || g_back[player].left > 0, out = !pulls && RopeOut(controller);
+    float& speed = hands.spin;
+    if (pulls || out) {
+        speed += ((pulls ? kIn : kOut) - speed) * (1 - std::exp(-step / kRuns));
+        hands.turned += speed * step;
+    } else if (speed != 0) {
+        const float way = speed < 0 ? -1.0f : 1.0f;
+        speed = way * std::max(std::fabs(speed) * std::exp(-step / (2 * kRuns)), kSlowest);
+        const float before = std::floor(way * hands.turned / kHole), after = way * hands.turned + std::fabs(speed) * step;
+        const bool there = std::fabs(speed) == kSlowest && std::floor(after / kHole) > before;
+        hands.turned = there ? 0 : way * after;
+        if (there) speed = 0;
+    }
+    TurnBarrels(hands, gun, hands.pose);
+}
+
 uint32_t EyeMatrix(const Gun& gun, uint32_t figure) {
     constexpr float kRetroSize = 0.41f, kPcSize = 0.62f;  // of the console's
     constexpr float kFar = 3;                            // metres: no eyes of this figure
@@ -1317,6 +1382,26 @@ uint32_t EyeMatrix(const Gun& gun, uint32_t figure) {
     return matrix;
 }
 
+// the hook's bone while the rope is out: at its end, along it. The figure is the first-person model's.
+void SendHook(X86Context& ctx, Bone& bone, const Gun& gun, uint32_t controller, uint32_t figure) {
+    // in the gun's rest pose (tools/gadgets/make_grapple_gun.py): the hook's tip and which way it points
+    constexpr bones::V kTip = {-0.0776f, -0.0516f, 0.5867f}, kPoints = {0.0697f, 0.0523f, 0.9962f};
+    constexpr float kLarger = 0.10f, kLargest = 2.6f;  // a metre away: it would be lost to the sight
+    float at[3];
+    for (uint32_t k = 0; k < 3; k++) at[k] = G<float>(controller + kHookPlace + k * 4);
+    game::PlaceForModel(ctx, figure, at);
+    bones::M from_eyes;
+    if (!bones::Inverse(bones::Load(EyeMatrix(gun, figure)), from_eyes)) return;
+    const bones::V place = bones::Turned({at[0], at[1], at[2]}, from_eyes) + from_eyes.t;
+    const bones::V muzzle{gun.muzzle.at[0], gun.muzzle.at[1], gun.muzzle.at[2]}, way = place - muzzle;
+    const float away = bones::Length(way), size = std::min(1 + away * kLarger, kLargest);
+    if (!bones::Finite(place) || away < 0.02f) return;
+    const bones::M turn = bones::TurnAbout(kPoints, way * (1 / away), {});
+    const bones::V tip = place - bones::Turned(kTip * size, turn);
+    for (int c = 0; c < 3; c++) bone.m[0][c] = turn.r[c].x * size, bone.m[1][c] = turn.r[c].y * size, bone.m[2][c] = turn.r[c].z * size;
+    bone.m[0][3] = tip.x, bone.m[1][3] = tip.y, bone.m[2][3] = tip.z;
+}
+
 bool HasArms(uint32_t figure) {
     uint32_t body = R32(figure + kFigure), instance = body ? body + kInstance : 0;
     uint32_t model = instance ? R32(instance + bones::kModel) : 0;
@@ -1328,6 +1413,8 @@ bool HasArms(uint32_t figure) {
 // the sounds that go with an animation's start, and stop with it
 void Sound(X86Context& ctx, uint32_t player, size_t gun, Role before, Role now, uint32_t place) {
     if (before == now) return game::MoveGunSound(player, place);
+    // shells click in with the console's own clicks, one each (pc_gun_sounds.cpp)
+    if (g_guns[gun].traits.shells && (now == kReload || now == kReloadEmpty)) return;
     switch (now) {
         case kReload: return game::StartGunSound(ctx, player, gun, game::GunSound::kReload, place);
         case kReloadEmpty: return game::StartGunSound(ctx, player, gun, game::GunSound::kReloadEmpty, place);
@@ -1434,6 +1521,23 @@ void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
         for (uint32_t k = 0; k < 3; k++) gun.stand[k] = G<float>(record + kRecordStand + k * 4);
         Role before = g_hands[i].gun == &gun ? g_hands[i].role : kIdle;
         Follow(g_hands[i], gun, record, object, G<int16_t>(controller + kRounds + uint32_t(weapon) * kRoundsSize), G<float>(controller + kSpeed));
+        constexpr uint32_t kHook = 1;  // the grapple gun's bone, as its tool has it
+        if (&gun == &g_guns[kGuns + kLookGrapple] && g_hands[i].pose.size() > kHook) {
+            g_hands[i].pose[kHook] = g_hands[i].pose[0];  // in the gun till the rope is out, whatever the shot's animation has
+            if (RopeOut(controller)) SendHook(ctx, g_hands[i].pose[kHook], gun, controller, object);
+        }
+        if (&gun == &g_guns[kGuns + kLookGrapple]) {
+            const uint32_t state = R32(kGameState);
+            TurnReel(g_hands[i], gun, controller, state && G<uint8_t>(state + kPaused) ? 0 : g_hands[i].step);
+            HookSmoke(i, controller, object);
+            // put away as fast as it comes out: the game waits for the end of its own animation
+            constexpr float kAway = 0.3f;  // seconds
+            const uint32_t body = R32(object + kFigure), animation = body ? R32(body + kFigureAnimation) : 0;
+            constexpr float kSoon = 5;  // the game's animation comes to its shot late: ours kicks at once
+            if (animation && g_hands[i].role == kFire) G<float>(animation + kAnimationSpeed) = RopeOut(controller) ? 1.0f : kSoon;
+            if (animation && g_hands[i].role == kHolster)
+                G<float>(animation + kAnimationSpeed) = float(G<uint16_t>(animation + kAnimationFrames)) / 60 / kAway;
+        }
         // the P90's and the FAMAS's sounds are ours as well, the others' the game's
         if (int own = PcGunAt(uint32_t(weapon)); own >= 0) Sound(ctx, i, size_t(own), before, g_hands[i].role, object + kObjectMatrix + 48);
         g_drawing = {&gun, object, i, false, false, !gun.arms.empty() && HasArms(object)};
@@ -1552,6 +1656,48 @@ int game::PcGunChanging(bool up) {
     return -1;
 }
 
+uint32_t game::RopeOwner(uint32_t object) {
+    for (uint32_t i = 0; i < 4 && object; i++) {
+        const uint32_t player = R32(kPlayerObjects + i * 4), controller = player ? R32(player + kPlayerController) : 0;
+        if (controller && R32(controller + kRope) == object)
+            return RopeOut(controller) && g_hands[i].gun == &g_guns[kGuns + kLookGrapple] ? player : 0;
+    }
+    return 0;
+}
+
+uint32_t game::FlashOwner(uint32_t object) {
+    constexpr uint32_t kFlash = 0x804;  // in the controller
+    for (uint32_t i = 0; i < 4 && object; i++) {
+        const uint32_t player = R32(kPlayerObjects + i * 4), controller = player ? R32(player + kPlayerController) : 0;
+        if (controller && R32(controller + kFlash) == object) return g_hands[i].gun ? R32(controller + kControllerHand) : 0;
+    }
+    return 0;
+}
+
+void game::RopeComesBack(uint32_t player, void (*update)(X86Context&, uint8_t*), X86Context& ctx, uint8_t* base, bool drawn) {
+    constexpr uint32_t kState = kHookPlace + 0x18;  // u16: 0 for none
+    uint32_t i = 0;
+    while (i < 4 && (!player || R32(kPlayerObjects + i * 4) != player)) i++;
+    const uint32_t controller = i < 4 ? R32(player + kPlayerController) : 0;
+    if (!controller) return update(ctx, base);
+    Reeled& back = g_back[i];
+    const bool flies = G<uint8_t>(controller + kHookFlies) != 0, ours = g_hands[i].gun == &g_guns[kGuns + kLookGrapple];
+    const bones::V now{G<float>(controller + kHookPlace), G<float>(controller + kHookPlace + 4), G<float>(controller + kHookPlace + 8)};
+    if (std::exchange(back.flew, flies) && !flies && !G<uint16_t>(controller + kState) && ours) back.left = kBack, back.from = now;
+    if (flies || G<uint16_t>(controller + kState) == 1 || !ours) back.left = 0;
+    if (back.left <= 0) return update(ctx, base);
+    static const uint32_t place = mem::AllocSystem(3 * sizeof(float));
+    PlaceGunPoint(R32(controller + kControllerHand), 0, place, 0);
+    const bones::V muzzle{G<float>(place), G<float>(place + 4), G<float>(place + 8)};
+    const float part = 1 - back.left / kBack;
+    const bones::V at = bones::Mix(back.from, muzzle, part * part * 0.97f);
+    G<float>(controller + kHookPlace) = at.x, G<float>(controller + kHookPlace + 4) = at.y, G<float>(controller + kHookPlace + 8) = at.z;
+    G<uint8_t>(controller + kHookFlies) = 1;  // for the update to show the rope
+    update(ctx, base);
+    G<uint8_t>(controller + kHookFlies) = 0;
+    if (!drawn) back.left -= bones::FrameSeconds();
+}
+
 void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uint32_t matrix) {
     constexpr uint32_t kShells = 2;  // 0 and 4 are muzzles
     constexpr float kFlashAway = 1.6f;  // the PC's guns are shorter: as far as the console's, or the flash looks too big
@@ -1575,16 +1721,33 @@ void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uin
     uint32_t eyes = EyeMatrix(gun, object);
     float local[3], at[3];
     for (int r = 0; r < 3; r++) local[r] = m[r][0] * p.at[0] + m[r][1] * p.at[1] + m[r][2] * p.at[2] + m[r][3];
-    if (point != kShells)
-        for (float& v : local) v *= kFlashAway;  // on the same line from the eyes
     for (uint32_t k = 0; k < 3; k++) {
         at[k] = G<float>(eyes + 48 + k * 4);
         for (uint32_t axis = 0; axis < 3; axis++) at[k] += local[axis] * G<float>(eyes + axis * 16 + k * 4);
     }
+    // on the same line from the camera, not from where the figure stands, which moves with the steps and the aim
+    if (const uint32_t view = R32(kViews + i * 4); view && point != kShells)
+        for (uint32_t k = 0; k < 3; k++) {
+            const float camera = G<float>(view + kViewWorld + 48 + k * 4);
+            at[k] = camera + (at[k] - camera) * kFlashAway;
+        }
     for (uint32_t k = 0; k < 3; k++) G<float>(position + k * 4) = at[k];
     if (!matrix) return;
     for (uint32_t k = 0; k < 3; k++) G<float>(matrix + 48 + k * 4) = at[k];
 }
+
+namespace {
+void HookSmoke(uint32_t player, uint32_t controller, uint32_t object) {
+    static bool was_out[4];
+    const bool out = RopeOut(controller);
+    if (std::exchange(was_out[player], out) || !out) return;
+    static const uint32_t place = mem::AllocSystem(3 * sizeof(float));
+    game::PlaceGunPoint(object, 0, place, 0);
+    const uint32_t eyes = EyeMatrix(*g_hands[player].gun, object);
+    game::GunSmoke({G<float>(place), G<float>(place + 4), G<float>(place + 8)},
+                   {G<float>(eyes + 32), G<float>(eyes + 36), G<float>(eyes + 40)});
+}
+}  // namespace
 
 void game::PcGunShot(uint32_t shooter) {
     for (uint32_t i = 0; shooter && i < 4; i++)
@@ -1864,6 +2027,7 @@ bool game::FamasOffered() { return PcContent() & kFamasToo; }
 bool game::RetroGunsOffered() { return PcContent() & kRetroGunsToo; }
 
 bool game::PcGunOffered(size_t gun) {
+    if (gun == kSilencedMp9Gun && Mp9Here()) return false;  // the console's has the silencer
     return gun == kFamas ? FamasOffered() : IsRetroGun(int(gun)) ? RetroGunsOffered() : PcGunsOffered();
 }
 
@@ -1921,6 +2085,7 @@ uint32_t game::OwnWeaponWord(uint32_t weapon, uint32_t offset) { return OwnWord(
 void game::TakeBackPcGuns() {
     TakeBack();
     TakeBackKnife();
+    SilenceMp9(Record(kMp9Silenced));
 }
 
 // (player, weapon): the weapon a person in a match gets for one picked up. A player who has earned the better sniper rifle,
@@ -1954,6 +2119,8 @@ X86_FUNC(sub_0001EDB0) {
 }
 
 void game::LendPcGuns(std::span<uint32_t> weapons) {
+    if (std::ranges::find(g_lent, kMp9Silenced, &Lent::record) == g_lent.end()) SilenceMp9(Record(kMp9Silenced));
+    std::ranges::transform(weapons, weapons.begin(), WithoutPcMp9);
     const std::vector<uint32_t> loadouts = LoadoutConsoleWeapons();
     auto taken = [&](uint32_t record) {
         uint32_t mesh = R32(Record(record) + kRecordWorldMesh);
@@ -2039,10 +2206,12 @@ void game::LendMissionGuns(X86Context& ctx) {
     constexpr uint32_t kLevel = 0x1F6588, kShot = 0x60, kAmmo = 0x90;
     TakeBackKnife();  // whose record is one of theirs
     TakeBack();
+    SilenceMp9(Record(kMp9Silenced));
     if (R32(kMultiplayer)) return;
     for (uint32_t g = 0; g < kPcGuns; g++) {
         Gun& gun = g_guns[g];
         const Mission& mission = kMissions[g];
+        if (g == kSilencedMp9Gun && Mp9Here()) continue;
         if (!mission.levels.empty() && std::ranges::find(mission.levels, R32(kLevel)) == mission.levels.end()) continue;
         if (!gun.read) Read(gun);
         uint32_t theirs = 0, slot = kMissionSlot + g;
@@ -2055,6 +2224,9 @@ void game::LendMissionGuns(X86Context& ctx) {
         W32(kMeshes + slot * 4, gun.world.data);
         if (gun.in_parts) LendModes(gun, mission.record);
         else LendRecord(gun, mission.record, lender->weapon);
+        if (g == kP90) {  // its own flash, not the lender's: the SG 552's large cross filled the screen this close
+            for (uint32_t flash : {0x48u, 0x4Cu}) W32(Record(mission.record) + flash, R32(Record(gun.traits.like) + flash));
+        }
         for (uint32_t record : {mission.record, mission.record + gun.in_parts}) {
             W32(Record(record) + kRecordWorldMesh, kMissionMesh + g);
             W32(Record(record) + kShot, kMissionShot + g);
@@ -2190,6 +2362,7 @@ X86_FUNC(sub_00066F10) {
 // two magazines to spare, or as many rounds as its kind allows
 X86_EXTERN_FUNC(__imp__sub_000BA5E0);
 X86_FUNC(sub_000BA5E0) {
+    if (game::NoShaver(R32(ctx.esp + 8) & 0xFFFF)) return kernel::Return(ctx, ctx.eax & ~0xFFu, 0);  // al: not taken
     constexpr uint32_t kMagazines = 3;
     int gun = R32(kMultiplayer) ? game::PcGunAt(R32(ctx.esp + 8) & 0xFFFF) : -1;
     if (gun == int(game::kFamas) || game::IsRetroGun(gun)) {
@@ -2228,7 +2401,9 @@ void HoldBurst(X86Context& ctx, uint16_t player) {
 
 void game::HoldFire(X86Context& ctx, uint16_t player, uint32_t action, uint32_t which) {
     constexpr uint32_t kFireAction = 9;
-    if (!InPlay() || action != kFireAction || player >= 4) return;
+    if (action != kFireAction || player >= 4) return;
+    if (PhoneInHand(R32(kPlayerObjects + player * 4))) return void(ctx.eax &= 0xFFFF0000);  // it has nothing to fire
+    if (!InPlay()) return;
     Hands& hands = g_hands[player];
     if (which == 1) HoldBurst(ctx, player);
     if (which == 1) g_triggers[player] = (ctx.eax & 0xFFFF) != 0;

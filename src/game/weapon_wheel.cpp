@@ -18,6 +18,7 @@
 #include "common/weapon_wheel.h"
 #include "game/knife.h"
 #include "game/pc_guns.h"
+#include "game/phone_gadget.h"
 #include "game/reload_cancel.h"
 #include "game/weapon_wheel.h"
 #include "kernel/memory.h"
@@ -38,7 +39,7 @@ constexpr uint32_t kRecordAmmoKind = 0x90;
 constexpr uint32_t kRecordAmmoMost = 0x92;  // u16
 constexpr int kFirstWeapon = 1;
 constexpr int kLastWeapon = 0x47;
-constexpr int kFirstGadget = 0x4A;
+constexpr int kFirstGadget = game::kPhoneRecord;  // then the game's own
 constexpr int kLastGadget = 0x5E;
 constexpr int kNoModes = 0x54;  // its mode byte is not added
 constexpr int kScopedSg5 = 0x19;  // the SG5 with a sight, named as the one without
@@ -119,6 +120,7 @@ bool Usable(X86Context& ctx, uint32_t controller, int r) {
 }
 
 std::string Ammo(uint32_t controller, int base, int r) {
+    if (r == int(game::kPhoneRecord)) return {};
     uint8_t kind = G<uint8_t>(Record(r) + kRecordAmmoKind);
     uint16_t clip = G<uint16_t>(Slot(controller, base));
     uint16_t spare = G<uint16_t>(controller + kControllerAmmo + kind * 2u);
@@ -150,6 +152,7 @@ void Add(X86Context& ctx, uint32_t controller, int in_hand, int first, int last,
         wheel::Item item;
         item.record = r;
         item.gadget = first == kFirstGadget;
+        item.phone = base == int(game::kPhoneRecord);
         item.usable = usable;
         item.current = in_hand == r || (in_hand > 0 && G<uint8_t>(Record(in_hand) + kRecordBase) == base);
         item.name = Text(ctx, R32(Record(r) + kRecordName));

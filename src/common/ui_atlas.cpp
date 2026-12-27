@@ -23,11 +23,12 @@ namespace ui {
 namespace {
 
 constexpr float kLines = 1080;  // the sizes are for a display this high
-constexpr std::array<float, 4> kSizes = {20, 26, 54, 0};  // the last is an option
+constexpr std::array<float, 6> kSizes = {20, 26, 54, 0, 32.5f, 81};  // 0 is an option
 constexpr float kFaceSide = 44;
 constexpr uint32_t kLeastHeight = 360;
 constexpr ImWchar kLatin[] = {0x20, 0xFF, 0x2026, 0x2026, 0};
 constexpr ImWchar kPlain[] = {0x20, 0x7E, 0};
+constexpr ImWchar kCapitals[] = {0x20, 0x5A, 0xA1, 0xA1, 0xBF, 0xDF, 0};
 
 std::atomic<bool> g_wanted{false}, g_new_faces{false};
 std::mutex g_lock;
@@ -64,7 +65,7 @@ void AddLetters(ImFontAtlas* atlas, float unit) {
     g_subtitles = captions::SubtitleSize();
     for (size_t i = 0; i < kSizes.size(); i++) {
         float size = std::round((kSizes[i] ? kSizes[i] : g_subtitles) * unit);
-        const ImWchar* range = i == size_t(Letters::Large) ? kPlain : kLatin;
+        const ImWchar* range = i == size_t(Letters::Large) ? kPlain : i == size_t(Letters::Banner) ? kCapitals : kLatin;
         g_fonts[i] = path.empty() ? nullptr : atlas->AddFontFromFileTTF(path.string().c_str(), size, nullptr, range);
         if (g_fonts[i]) continue;
         ImFontConfig plain;

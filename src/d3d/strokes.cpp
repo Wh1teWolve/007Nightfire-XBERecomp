@@ -63,6 +63,7 @@ constexpr Glyph kGlyphs[] = {
     {'[', "M3 0 L1.4 0 L1.4 6 L3 6"},
     {']', "M1 0 L2.6 0 L2.6 6 L1 6"},
     {';', "M2 2 L2 2.1 M2.2 5.4 L1.6 6.6"},
+    {'%', "M3.6 0 L0.4 6 e0.8 1.1 0.8 1 0 360 e3.2 4.9 0.8 1 0 360"},
     {'=', "M0.6 2.2 L3.4 2.2 M0.6 3.8 L3.4 3.8"},
     {'`', "M1.4 0 L2.4 1.2"},
     {'\\', "M0.4 0 L3.6 6"},
@@ -174,7 +175,16 @@ void Text(Canvas& c, const char* text, float cx, float cy, float height, float s
     std::vector<Segment> s = TextStrokes(text, cx, cy, height, &w);
     float m = stroke + 1;
     Fill(c, {cx - w / 2 - m, cy - height / 2 - m, cx + w / 2 + m, cy + height / 2 + m}, colour,
-         [&](float x, float y) { return StrokeDistance(x, y, s, stroke / 2); });
+         [&](float x, float y) {  // only of the strokes near enough to colour it
+             float reach = stroke / 2 + 2, best = reach;
+             for (const Segment& one : s) {
+                 if (x < std::min(one.a.x, one.b.x) - reach || x > std::max(one.a.x, one.b.x) + reach) continue;
+                 float dx = one.b.x - one.a.x, dy = one.b.y - one.a.y, len = dx * dx + dy * dy;
+                 float t = len > 0 ? std::clamp(((x - one.a.x) * dx + (y - one.a.y) * dy) / len, 0.0f, 1.0f) : 0;
+                 best = std::min(best, std::hypot(x - one.a.x - t * dx, y - one.a.y - t * dy));
+             }
+             return best - stroke / 2;
+         });
 }
 
 }  // namespace gpu::strokes

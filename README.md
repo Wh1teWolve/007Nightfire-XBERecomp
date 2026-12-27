@@ -1,5 +1,5 @@
 # 007: Nightfire - XBE Recomp Enhanced
-The ultimate way to play 007: Nightfire: the original Xbox version running natively on your PC, with checkpoints, local, LAN and online multiplayer, updated visuals, new multiplayer options, and optional maps, guns and characters from the PC version of the game.
+The ultimate way to play 007: Nightfire: the original Xbox version running natively on your PC, with remodelled weapons and gadgets, updated visuals, checkpoints and quick saves, split screen, LAN and online multiplayer with new modes and computer players, and optional maps, guns and characters from the PC version of the game.
 
 ![The Nightshift level at a high resolution, with HD textures](docs/screenshots/mission.jpg)
 
@@ -9,44 +9,141 @@ This is a fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP4
 > This project does not include any game assets. You must provide the files from your own legally acquired copy of the Xbox version to install or build. The maps, guns and characters of the PC version are optional, and are made from your own copy of that version too: the [first start's setup](#installation) makes it.
 
 ## What This Fork Adds
-Running the Xbox game on a PC at all, with its renderers, widescreen, mouse and keyboard and controller support, is [TGP482's work](#credits). On top of it, this fork adds the following. Every setting and feature is described on the [Features page](docs/FEATURES.md). What changed in each release is in the [changelog](CHANGELOG.md).
+Running the Xbox game on a PC at all, with its renderers, widescreen, mouse and keyboard and controller support, is [TGP482's work](#credits). On top of it, this fork adds the following. Every setting and feature is on the [Features page](docs/FEATURES.md), and what changed in each release is in the [changelog](CHANGELOG.md).
 
 > [!IMPORTANT]
-> What is marked **`Needs PC files`** uses content from the PC version of the game, which you convert from your own copy: the [first start's setup](#installation) makes it. Everything else needs only the Xbox version, and without the PC files the game runs the same, just without those extras.
+> What is marked **`Needs PC files`** uses content from the PC version of the game, which the [first start's setup](#installation) makes from your own copy. Everything else needs only the Xbox version, and without the PC files the game runs the same, just without those extras.
 
-### Single player
-- **[Checkpoints](docs/FEATURES.md#general)**: go back to the last one, or start from any part of a mission, from the pause menu.
-- **[Checkpoints in Deep Descent](docs/FEATURES.md#general)**: the submarine mission starts you again at the beginning of the stage you died in, not of the whole mission: pick LAST CHECKPOINT on the failure screen or in the pause menu.
+### Remodelled weapons and gadgets
+**New in 1.8.** Twelve weapons and gadgets have new, detailed models, made from scratch for this fork. They keep the original's shapes and animations, and their scope glass reflects what is around you. They are there in the missions and in matches.
+
+![Ten remodelled weapons in Bond's hands, the satchel charge and the Decryptor](docs/screenshots/remodelled-weapons.jpg)
+
+- **XM29**: takes the place of the AIMS-20's look, with six lights that count its grenades and a sight mark in the eyepiece.
+- **Ruger MP9**: its second mode is a silencer that Bond screws on and off.
+- **Sentinel and Scorpion**: the two rocket launchers now look different from each other. The guided one has a targeting screen.
+- **Decryptor**: its screen finds the lock's real code digit by digit.
+
+### New gadgets
+**New in 1.8**, with models of their own too.
+- **Grapple gun**: based on GoldenEye's. The hook flies out on its cable, pulls you up, and comes back if it misses.
+- **Bond's phone**: aim to raise it and read your objectives, with a map that shows the enemies around you. In the missions on foot, except Equinox.
+
+| Grapple gun | Bond's phone |
+|---|---|
+| ![The grapple gun as its hook leaves for a grapple point in the snow](docs/screenshots/grapple-gun.jpg) | ![Bond's phone in the Japanese house, with the mission's objectives and a map on its screen](docs/screenshots/phone.jpg) |
+
+### Visuals
+- **A sharp UI**: menus, text, HUD, crosshair and sniper scopes are drawn at your screen's resolution instead of being stretched from the Xbox's 640x480.
+- **Reflections**: marble floors, polished wood, metal, wet ground, windows, cars and scopes mirror their surroundings.
+- **Guns that reflect**: the gold PPK, the gold P99 and the Golden Gun are polished metal, with their ridges and engraving. The steel of the other guns reflects faintly.
+- **Snow**: more flakes, footprints that stay behind you for a while, and snow that sparkles.
+- **Water and explosions**: waves, reflections and foam, shots that splash, and a column of water from a grenade. Optional explosions from 007 Nightfire Remastered throw fire, smoke and debris.
+- **Volumetric smoke**: an optional smoke grenade cloud drawn as a real volume, lit by the room, that spreads from the can and that you can walk into.
+- **Heat haze, better night vision and infrared, sharper muzzle flashes, bloom, contact shadows and bumpy surfaces**. Every effect has its own switch.
+- **New views** from guided missiles, the small remote helicopters and tanks, and the Phoenix Ronin.
+- **Fewer pauses**: shaders come with the release or are made while a level loads, and are kept between starts, so even a first play rarely stops the picture.
+- **[HD textures](#hd-textures-optional)**: an optional pack you make from your own game files.
+
+| Gold PPK, gold P99 and Golden Gun | The castle's marble floor |
+|---|---|
+| ![The three golden guns in the Casino](docs/screenshots/gold-guns.jpg) | ![A painting mirrored in a marble floor](docs/screenshots/castle-marble.jpg) |
+| **Volumetric smoke** | **Headlight beams in Alpine Escape** |
+| ![A smoke grenade's cloud hiding a player across a hall](docs/screenshots/volumetric-smoke.jpg) | ![Snowmobile headlights throwing beams over the snow at night](docs/screenshots/headlights.jpg) |
+| **Footprints in the snow** | **Snowfall** |
+| ![A trail of footprints in the snow](docs/screenshots/snow-footprints.jpg) | ![Guards outside the castle as it snows](docs/screenshots/snow.jpg) |
+
+### Multiplayer
+Up to eight people and eight computer players in one match, over LAN or online, or up to four people and eight computer players on one PC.
+
+**Modes**
+- **Gun Game**: every kill gets you the next weapon, from the P99 to the Golden Gun.
+- **Sharpshooter**: everyone has the same random weapon, which changes for all at once every 10 to 120 seconds.
+- **Infection**: the infected, with only a knife, turn whoever they kill.
+- **One in the Chamber**: a Golden Gun with one bullet, and a kill gives it back.
+
+**Online**
+- **[LAN and online play](docs/FEATURES.md#general)** for up to eight PCs, with a list of the games to join. A game is open to everyone online, to friends with its eight-letter code, or to your own network. With a code the PCs connect directly where they can, so the players can learn each other's IP address. OBFUSCATE MY IP hides yours, and adds lag.
+- **A lobby like the original's**, with portraits, team boxes and signal bars. The host can kick a player, move one to the other team or remove a computer player, and anyone can mute a player's chat. On one PC each controller has its own cursor.
+- **Matches that stay in step**, better in 1.8: weapons on the map, gun emplacements, hits, scores and objectives are the same on every PC.
+- **A scoreboard** on <kbd>Caps Lock</kbd>, text chat with <kbd>Y</kbd> and <kbd>T</kbd>, and match results with your accuracy, favourite weapon and longest kill streak.
+
+**Your match**
+- **Radar by gunfire**, new in 1.8: enemies show when they fire, or when they are close and in sight. Silenced weapons only give you away at very close range. The [radar](#crosshair-and-radar) can also be always on, or off.
+- **Gun emplacements**, new in 1.8: choose which gun the mounts have, or a random one.
+- **Loadouts and weapon sets**: up to five pairs of weapons to pick from after each spawn, your own six weapons for a map, or random ones that change as you play.
+- **A knife** that kills with one cut and lunges at an enemy a few steps ahead, and **a FAMAS** made from your own Xbox game files.
+- **Computer players set up at once**: their number, difficulty, teams and characters on one page.
+- **The missions' detailed character models**, every character open in free-for-all, and six more from the missions, each with their own first-person arms.
+- **A kill feed** with weapon icons and headshots, and name colours for friends and enemies.
+- **Match music**: the map's own, a random song, or one you choose, the game's or your own from a `custom_music` folder.
+
+**Maps**
+- **[Twelve maps from the PC version](#from-the-pc-version)** (**`Needs PC files`**): Casino, Fort Knox Grounds, Romania and more, with computer players.
+- **[Counter-Strike map support](docs/FEATURES.md#characters)** (**`Needs PC files`**): put a `.bsp` map from Counter-Strike: Source, CS:GO, 1.6 or Condition Zero in a folder and play it here. Weapons, computer players and the menu picture are added by themselves. No Counter-Strike maps are included.
+
+> [!WARNING]
+> LAN and online play have only been tested by a few players, so you may still run into problems. Everyone needs 1.8 or later, which does not find or join games of earlier versions.
+
+| Scoreboard | Split screen | LAN and online |
+|---|---|---|
+| ![The scoreboard with eight people and eight computer players](docs/screenshots/scoreboard.jpg) | ![Two players in split screen on Fort Knox Grounds](docs/screenshots/split-screen.jpg) | ![The LAN and online page, with made-up games](docs/screenshots/lan-and-online.jpg) |
+
+![The AI Bots page](docs/screenshots/ai-bots.jpg)
+
+### From the PC version
+**`Needs PC files`** for everything in this section. The [first start's setup](#installation) makes it from your own copy of the PC version. None of it is included.
+- **Twelve new multiplayer maps**, with working doors, lifts and computer players.
+- **New weapons**: the P90 and the minigun, in their own weapon set and in your custom one.
+- **The PC version's characters**, Q and Zoe among them.
+- **The PC version's P99**, in place of the Xbox's if you like it better.
+- **The x-ray view**, which the Xbox version left out, back as a third mode of the glasses.
+
+| Casino | Fort Knox Grounds |
+|---|---|
+| ![The Casino map](docs/screenshots/pc-map-casino.jpg) | ![The Fort Knox Grounds map](docs/screenshots/pc-map-fort-knox.jpg) |
+| **Japanese Estate** | **Romania** |
+| ![The Japanese Estate map](docs/screenshots/pc-map-japanese-estate.jpg) | ![The Romania map](docs/screenshots/pc-map-romania.jpg) |
+| **The x-ray view** | **A custom weapon set with the P90** |
+| ![Guards seen through the x-ray glasses](docs/screenshots/x-ray.jpg) | ![The Custom Weapons page](docs/screenshots/custom-weapons.jpg) |
+
+### Missions
+- **[Checkpoints](docs/FEATURES.md#general)**: go back to the last one, or start from any part of a mission, from the pause menu. The submarine mission starts you again at the stage you died in, not at the beginning.
 - **Quick saves**: <kbd>F4</kbd> saves and <kbd>F5</kbd> loads, anywhere in a mission, on foot and driving.
+- **Mission messages**, new in 1.8: objectives open in a gold box and decode themselves, and Mission Complete or Mission Failed runs across the screen, on foot and driving.
 - **[A new Dossier](docs/FEATURES.md#characters)**: each mission's records and your own best runs, and its rewards as foil cards that lean toward the mouse and catch the light.
-- **New mission results**: a 007 medal that slams in, Mission Stats with headshots and the 007 tokens you found, each token paying its share of the bonus, and a new reward card that spins into view the first time you earn it.
+- **New mission results**: a 007 medal that slams in, your headshots and 007 tokens, and a reward card that spins into view the first time you earn it.
 - **53 achievements**, with a Bond moment to find in almost every mission, a photo mode and a list of every cheat.
 - **Ways to play the driving missions**: the assisted or the manual Paris drive, an SUV or a bonus race in Enemies Vanquished, and modifiers such as super bullets and double speed for all of them.
-- **The laser watch blinds enemies** for a moment when its beam hits their face.
-- **Breath in the cold**, Bond's in cutscenes too.
 - **Loading screens with the mission's objective and a hint**, as on the PS2 and GameCube.
-- **A grand piano to play** in The Exchange's library: it plays a Bond tune when you use it.
-- **Small things put right**: the laser watch shows its hands, which tell the mission's time, and a cutscene's closing fade goes all the way to black.
+- **Small touches**: the laser watch blinds enemies when its beam hits their face, and its hands tell the mission's time. Breath shows in the cold, and the grand piano in The Exchange's library plays a Bond tune.
 
-| Checkpoints | Achievements |
+| A new objective | Mission complete |
 |---|---|
+| ![The gold New Objective box over Bond's snowmobile in a driving mission](docs/screenshots/objective.jpg) | ![Mission Complete in gold across a driving mission](docs/screenshots/mission-complete.jpg) |
+| **Checkpoints** | **Achievements** |
 | ![The list of a mission's parts in the pause menu](docs/screenshots/checkpoints.jpg) | ![The achievements page](docs/screenshots/achievements.jpg) |
 
 | The Dossier's rewards |
 |---|
 | ![The Dossier's Rewards page on four missions: the reward card in a gold frame beside the other rewards and their medals](docs/screenshots/dossier-rewards.jpg) |
 
-### Scopes
-Every scoped weapon now has a sight of its own, drawn at your screen's resolution. The SG 552 and the grenade and rocket launchers had none before. Scopes that zoom show how far, their glass catches the light around you, and a shot kicks the sight up.
-
-![Six sights: the sniper rifle, the SG 552, the grenade launcher, the Sentinel, the XM-29 and the Phoenix Samurai](docs/screenshots/scopes.jpg)
-
 ### Hacking the Phoenix building
-The computers, keypads and gadgets have sharp, moving screens in the original's colours. The Q-Worm takes a computer over before your eyes, the Decryptor finds the lock's real code digit by digit, and codes are put in on a new keypad.
+The computers, keypads and gadgets have sharp, moving screens in the original's colours. The Q-Worm takes a computer over before your eyes, the Decryptor works through a door's code, and codes are put in on a new keypad.
 
-![A computer taken over by the Q-Worm, in four steps](docs/screenshots/q-worm.jpg)
+| The Q-Worm at work | The Decryptor on a door |
+|---|---|
+| ![A computer taken over by the Q-Worm, in four steps](docs/screenshots/q-worm.jpg) | ![The remodelled Decryptor with a door's code found and the word Unlocked](docs/screenshots/decryptor.jpg) |
 
-![The Decryptor with a door's code](docs/screenshots/decryptor.jpg)
+### Scopes
+Every scoped weapon has a sight of its own, drawn at your screen's resolution. The SG 552 and the grenade and rocket launchers had none before. Scopes that zoom show how far, their glass catches the light around you, and a shot kicks the sight up.
+
+![Six sights: the sniper rifle, the SG 552, the grenade launcher, the Sentinel, the XM29 and the Phoenix Samurai](docs/screenshots/scopes.jpg)
+
+### Weapon wheel
+Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner one, with new gadget icons in 1.8. It was inspired by the weapon wheel in [Dokken1337's NightFire Xbox - PC Version](https://github.com/Dokken1337/NightfireXboxPCVersion), another project built on TGP482's port.
+
+![The weapon wheel, with weapons on the outer ring and gadgets on the inner one](docs/screenshots/weapon-wheel.jpg)
 
 ### Driving missions
 A new HUD shows your speed, a radar in the cars, the weapon you have chosen and its ammunition. The submarine has a depth scale, the remote torpedo's camera a full set of readouts, and the armoured jeep a compass. The frozen river and lake of Enemies Vanquished mirror the mountains, the trees and the cars. In Alpine Escape the snowmobiles' headlights throw real beams over the snow, and the crosshair is the one you set up.
@@ -65,49 +162,17 @@ Equinox has sharp stars, northern lights round the Earth and softer lens flares,
 ### Combat
 - **Sniper shots that hit**: in the original port, a scoped shot could pass straight through its target at some frame rates. This fork fixes it.
 - **Deaths without a delay**: enemies fall the moment they are killed. In the original there was a pause before the animation started.
-- **Better bullet hits**: dust and smoke in the colour of the surface, an optional hit sound of your own, and lights from shots and explosions.
 - **Ragdolls**: bodies go limp, settle on steps and against walls, and move when shot or walked into.
+- **Better bullet hits**: dust and smoke in the colour of the surface, an optional hit sound of your own, and lights from shots and explosions.
 - **Blood**: spray, splashes on floors and walls, and stains on characters. It is off until you turn on BLOOD in the EFFECTS settings.
 
 | Blood on a hit | Blood and a ragdoll |
 |---|---|
 | ![A guard hit by a shot, with blood on the ground](docs/screenshots/blood.jpg) | ![A body against a wall, with blood on the floor and wall](docs/screenshots/blood-ragdoll.jpg) |
 
-### Weapon wheel
-Hold <kbd>Tab</kbd> and point: weapons on the outer ring, gadgets on the inner one. It was inspired by the weapon wheel in [Dokken1337's NightFire Xbox - PC Version](https://github.com/Dokken1337/NightfireXboxPCVersion), another project built on TGP482's port.
-
-![The weapon wheel with ten weapons](docs/screenshots/weapon-wheel.jpg)
-
-### Visuals
-- **A sharp UI**: menus, text, HUD, crosshair and sniper scopes are drawn at your screen's resolution instead of being stretched from the Xbox's 640x480.
-- **Snow**: more flakes, footprints that stay behind you for a while, and snow that sparkles.
-- **Reflections**: the castle's marble floors, polished wood, metal and wet ground mirror the room.
-- **Guns that reflect**: the gold PPK, the gold P99 and the Golden Gun are polished metal that mirrors what is around them, with their ridges and engraving, and the steel of the other guns does so faintly.
-- **Windows, cars and scopes** mirror their surroundings too.
-- **Heat haze, better night vision and infrared, and sharper muzzle flashes.**
-- **New views** from guided missiles, the small remote helicopters and tanks, and the Phoenix Ronin.
-- **Fewer pauses**: the release brings starter shaders, made while a level loads, so even a first play rarely stops the picture; what the graphics card needs is also kept between starts, so shots, blood and new places no longer pause the second time round.
-- **Water splashes and explosions**: shots splash water and spray snow, a grenade in the water throws up a column of water, and optional explosions from 007 Nightfire Remastered throw fire, smoke and debris.
-- **Volumetric smoke**: an optional smoke grenade cloud drawn as a real volume, lit by the room around it, that rises and spreads from the can and that you can walk into. Off by default.
-- **Water, bloom, contact shadows and bumpy surfaces**. Every effect has its own switch.
-- **[HD textures](#hd-textures-optional)**: an optional pack you make from your own game files.
-
-| Footprints in the snow | Snowfall |
-|---|---|
-| ![A trail of footprints in the snow](docs/screenshots/snow-footprints.jpg) | ![Guards outside the castle as it snows](docs/screenshots/snow.jpg) |
-| **The castle's marble floor** | **Gold PPK, gold P99 and Golden Gun** |
-| ![A painting mirrored in a marble floor](docs/screenshots/castle-marble.jpg) | ![The three golden guns in the Casino](docs/screenshots/gold-guns.jpg) |
-| **Volumetric smoke** | **Headlight beams in Alpine Escape** |
-| ![A smoke grenade's cloud hiding a player across a hall](docs/screenshots/volumetric-smoke.jpg) | ![Snowmobile headlights throwing beams over the snow at night](docs/screenshots/headlights.jpg) |
-
-### Ammo counter
-The rounds of each weapon drawn sharp, in the original's colours or in one pale gold, and a slimmer bar for the laser and the Phoenix Samurai. Missions and matches have a setting each, and the original stays a choice. The air and ledge-grip meter is drawn sharp in the goggles battery's look.
-
-![The modern rounds, the flat ones and the laser's bar](docs/screenshots/ammo-counter.jpg)
-
 ### Crosshair and radar
 Both are yours to set up, along with the health bars and name colours, under HUD in the game's settings. The edge of the screen also shows which side a hit came from.
-- **Crosshair**: cross, dot, ring, cross and dot, or the new cross without its top arm, in nine colours, at any size and line width, with an optional outline.
+- **Crosshair**: cross, dot, ring, cross and dot, or a cross without its top arm, in nine colours, at any size and line width, with an optional outline.
 - **Multiplayer radar**: the original or two modern styles, in five colours and up to 150% in size, with white or red dots.
 
 ![The HUD options in the pause menu](docs/screenshots/hud-options.jpg)
@@ -116,51 +181,10 @@ Both are yours to set up, along with the health bars and name colours, under HUD
 |---|---|
 | ![A cross and a ring in five widths](docs/screenshots/crosshairs.jpg) | ![The three radar styles in red](docs/screenshots/radar-styles.jpg) |
 
-### Multiplayer
-- **Gun Game**: a new mode. Every kill gets you the next weapon, from the P99 to the Golden Gun.
-- **Sharpshooter**: a new mode. Everyone has the same random weapon, which changes for all at once every 10 to 120 seconds.
-- **Randomize**: random weapons for the whole map, single slots of a weapon set or your loadouts, new ones every time.
-- **Infection and One in the Chamber**: two more modes. In Infection the infected, with only a knife, turn whoever they kill; in One in the Chamber everyone has a Golden Gun with one bullet, and a kill gives it back. Players who are out watch the others.
-- **A knife** for multiplayer that kills with one cut, lunges at an enemy a few steps ahead and throws blood from the cut.
-- **Loadouts**: up to five pairs of weapons to pick from after each spawn, and the weapons on the map can be turned off.
-- **A kill feed** with weapon icons and headshots, the missions' detailed character models in matches, and every character open in free-for-all.
-- **Six characters from the missions**: the Red Beret and the Phoenix Rifleman from Chain Reaction, two Yakuza in trench coats, Kiko in her grey suit and Bond from Agent Under Fire, each with their own first-person arms. Their pictures are made from your game by the setup.
-- **Sixteen in a match**: up to eight people and eight computer players over LAN or online, or up to four people and eight computer players on one PC.
-- **Split screen** with more to set up: your own six weapons for a match, changes to any weapon set, a choice of [radar](#crosshair-and-radar), and name colours for friends and enemies.
-- **Computer players set up at once**: their number, difficulty, teams and characters on one page.
-- **[LAN and online](docs/FEATURES.md#general)** for up to eight PCs, with a list of the games to join. A game is open to everyone online, to friends with its eight-letter code, or to your own network. With a code the PCs connect directly where they can, so the players can learn each other's IP address; OBFUSCATE MY IP hides yours, and adds lag.
-- **A lobby like the original's**, with portraits, team boxes and signal bars, online and on one PC. The host can kick a player, move one to the other team or remove a computer player, and anyone can mute a player's chat; on one PC each controller has its own cursor.
-- **Objectives shared over the network**: the host decides flags, dishes, targets and GoldenEye halves for every PC.
-- **Match music**: the map's own, a random song, or one you choose, the game's or your own from a `custom_music` folder.
-- **A scoreboard** on <kbd>Caps Lock</kbd>, new match results with your own accuracy, favourite weapon and longest kill streak, and text chat with <kbd>Y</kbd> and <kbd>T</kbd>.
-- **A FAMAS to carry**, made from your own Xbox game files.
-- **[Twelve maps from the PC version](#from-the-pc-version)** (**`Needs PC files`**): Casino, Fort Knox Grounds, Romania and more, added to the map list with computer players.
-- **[Counter-Strike map support](docs/FEATURES.md#characters)** (**`Needs PC files`**): put a `.bsp` map from Counter-Strike: Source, CS:GO, 1.6 or Condition Zero in a folder and play it here. Weapons, computer players and the menu picture are added by themselves. No Counter-Strike maps are included.
+### Ammo counter
+The rounds of each weapon drawn sharp, in the original's colours or in one pale gold, and a slimmer bar for the laser and the Phoenix Samurai. Missions and matches have a setting each, and the original stays a choice. The air and ledge-grip meter is drawn sharp too.
 
-> [!WARNING]
-> LAN and online play are untested. They are included for you to try, but expect problems. Everyone needs 1.6 or later, which do not find or join games of earlier versions.
-
-| Scoreboard | Split screen | LAN and online |
-|---|---|---|
-| ![The scoreboard with eight people and eight computer players](docs/screenshots/scoreboard.jpg) | ![Two players in split screen on Fort Knox Grounds](docs/screenshots/split-screen.jpg) | ![The LAN and online page, with made-up games](docs/screenshots/lan-and-online.jpg) |
-
-![The AI Bots page](docs/screenshots/ai-bots.jpg)
-
-### From the PC version
-**`Needs PC files`** for everything in this section. The [first start's setup](#installation) makes it from your own copy of the PC version; none of it is included.
-- **Twelve new multiplayer maps**, with working doors, lifts and computer players.
-- **New weapons**: the P90, the silenced MAC-10 and the minigun, in their own weapon set and in your custom one.
-- **The PC version's characters**, Q and Zoe among them.
-- **The PC version's P99**, in place of the Xbox's if you like it better.
-- **The x-ray view**, a feature of the PC version that the Xbox version left out, brought back as a third mode of the glasses.
-
-| Casino | Fort Knox Grounds |
-|---|---|
-| ![The Casino map](docs/screenshots/pc-map-casino.jpg) | ![The Fort Knox Grounds map](docs/screenshots/pc-map-fort-knox.jpg) |
-| **Japanese Estate** | **Romania** |
-| ![The Japanese Estate map](docs/screenshots/pc-map-japanese-estate.jpg) | ![The Romania map](docs/screenshots/pc-map-romania.jpg) |
-| **The x-ray view** | **A custom weapon set with the P90** |
-| ![Guards seen through the x-ray glasses](docs/screenshots/x-ray.jpg) | ![The Custom Weapons page](docs/screenshots/custom-weapons.jpg) |
+![The modern rounds, the flat ones and the laser's bar](docs/screenshots/ammo-counter.jpg)
 
 ## Installation
 1. Download [007Nightfire-XBERecomp.zip](https://github.com/Wh1teWolve/007Nightfire-XBERecomp/releases/latest/download/007Nightfire-XBERecomp.zip) and extract all of it to a folder of its own. Nothing needs to be installed.
@@ -268,7 +292,7 @@ python tools/setup/setup.py --parts extras pc maps hd --pc "D:\path\to\the PC di
 The sections below are for making one of them by hand. Everything you add goes in one folder, `resources`; [its README](resources/README.md) lists what goes where. They are your own files or made from them, and are not to be passed on.
 
 ### PC Content (optional)
-The PC version's twelve multiplayer maps, its P90, silenced MAC-10 and minigun, its P99, its characters, Q and Zoe among them, and the x-ray view are converted from your own PC disc. It needs [Python 3](https://www.python.org/downloads/) with two packages, the build tools above, and the extracted Xbox files in `assets`:
+The PC version's twelve multiplayer maps, its P90 and minigun, its P99, its characters, Q and Zoe among them, and the x-ray view are converted from your own PC disc. It needs [Python 3](https://www.python.org/downloads/) with two packages, the build tools above, and the extracted Xbox files in `assets`:
 ```
 pip install numpy pillow
 python tools/pc_content/make.py "D:\path\to\the PC disc.iso"

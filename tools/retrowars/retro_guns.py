@@ -54,6 +54,7 @@ class Gun:
     thrown: str = ""  # a grenade: the mesh that goes with the K400's pins, or its own body
     fits: "Fits | None" = None  # held and moved as the game's own gun, whose parts its own stand in for
     knife: bool = False  # the knife of the matches, our own model in place of RetroWars's
+    curls: tuple = ()  # clips where the left fingers bend as the game's own do (own_curls), only as far as RetroWars's
     still: tuple = ()  # parts that stay on the body as they are at rest: RetroWars shakes them as it fires
 
 
@@ -79,7 +80,7 @@ GUNS = {
     "winchester": Gun("DI_WINCHESTER_1300", "winch", 1.05, grip=SHOTGUN, hidden=("SG_winch_shell",), shells=True, reload=.5),
     "colt": Gun("DB_COLT", "gbrt", .27, grip=PISTOL, nudge=TWO_HANDED),
     "m249": Gun("DH_M249", "m249", 1.12, reload=3.333),
-    "aug": Gun("DG_AUG", "aug", .87),
+    "aug": Gun("DG_AUG", "aug", .87, curls=("reload",)),
     "l85a1": Gun("DC_L85A1", "L85a1", .86, ahead=.05),
     "tar21": Gun("DC_TAR_21", "famas", .79, other={"reload": "tar21_all_c02"}),
     "dragunov": Gun("DG_DRAGUNOV_SVD", "SVD", 1.30, grip=SNIPER),
@@ -109,6 +110,7 @@ LOOKS = {
 KNIFE_PLACES = [Path(__file__).resolve().parents[2] / place / "knife.pcg" for place in ("third_party/m9_knife", "models")]
 KNIFE = next((path for path in KNIFE_PLACES if path.is_file()), KNIFE_PLACES[0])
 KNIFE_CLIPS = {"reload": "c02", "start": "a02", "end": "c03"}
+CURL_EASE = 6  # frames over which the fingers go from holding the gun to their own bends
 KNIFE_DRAW = 1.5  # times as fast as its file has it, as RetroWars plays it
 # The console's fists as the matches' fists figure holds them, each finger bone from its hand's, as the game's arms have
 # their bones (taken from the game's own pose in a match, src/game/knife.cpp's hold): rows of a 3x4 matrix
@@ -661,6 +663,66 @@ def whole_hands(sequences, arms, number, joints, size=HAND, thick=THICK, tips=No
     return moved, out
 
 
+def turn_vector(m):
+    """A rotation as its axis times its angle."""
+    angle = np.arccos(np.clip((np.trace(m) - 1) / 2, -1, 1))
+    axis = np.array([m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1]])
+    return axis * (angle / (2 * np.sin(angle)) if 1e-6 < angle < np.pi - 1e-4 else .5)
+
+
+def turned(vector):
+    angle = np.linalg.norm(vector)
+    if angle < 1e-9:
+        return np.eye(3)
+    x, y, z = vector / angle
+    cross = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+    return np.eye(3) + np.sin(angle) * cross + (1 - np.cos(angle)) * cross @ cross
+
+
+def own_curls(before, sequences, arms_before, arms, number, joints, roles):
+    """The left fingers of these clips each bent about the game's own joints, between its open hand and its fist, as far
+    as RetroWars has them bent: a hand that lets go and takes something draws the game's fingers out of shape otherwise.
+    Before are the clips and the arms as RetroWars has them. The first and the last frames stay, as the hand holds the gun."""
+    def rotation(poses, bone, fit):
+        u, _, vt = np.linalg.svd(poses[:, number[bone], :3, :3] @ fit[:, :3])
+        return u @ vt
+    def square(m):
+        return np.vstack([m, [0, 0, 0, 1]])
+    fist = {i: np.reshape(FIST[i], (3, 4)) for i in range(4, 19)}
+    hand = 3
+    for role in roles:
+        old, new = before[role][0], sequences[role][0]
+        theirs = {i: rotation(old, *arms_before[i]) for i in range(hand, 19)}
+        frames = np.arange(len(new))
+        ease = np.clip(np.minimum(frames, frames[::-1]) / CURL_EASE, 0, 1)
+        ease = ease * ease * (3 - 2 * ease)
+        held = new[:, number[arms[hand][0]]] @ square(arms[hand][1])
+        for root in range(4, 19, 3):
+            fulls = [turn_vector((np.eye(3) if i == root else fist[i - 1][:, :3]).T @ fist[i][:, :3]) for i in range(root, root + 3)]
+            for f in frames[ease > 0]:
+                # one bend for the whole finger: a joint folded alone makes a crease of it
+                bends = [turn_vector(theirs[hand if k == 0 else root + k - 1][f].T @ theirs[root + k][f]) @ full for k, full in enumerate(fulls)]
+                bent = np.clip(sum(bends) / sum(full @ full for full in fulls), 0, 1)
+                turn, at = np.eye(3), joints[root - 1] - joints[hand - 1]
+                for i in range(root, root + 3):
+                    if i > root:
+                        at = at + turn @ (joints[i - 1] - joints[i - 2])
+                    turn = turn @ turned(fulls[i - root] * bent)
+                    bone, fit = arms[i]
+                    own = held[f] @ square(np.c_[turn, at]) @ np.linalg.inv(square(fit) @ np.diag([*(1 / np.linalg.norm(fit[:, :3], axis=0) * np.linalg.norm(arms[hand][1][:, :3], axis=0)), 1]))
+                    was = new[f, number[bone]]
+                    e = ease[f]
+                    # part of the way at the ends: the turn between the two, about the joint
+                    a, b = was[:3, :3], own[:3, :3]
+                    u, _, vt = np.linalg.svd(a)
+                    a = u @ vt
+                    u, _, vt = np.linalg.svd(b)
+                    mix = a @ turned(turn_vector(a.T @ (u @ vt)) * e)
+                    joint = fit[:, 3]
+                    place = (1 - e) * (was[:3, :3] @ joint + was[:3, 3]) + e * (own[:3, :3] @ joint + own[:3, 3])
+                    new[f, number[bone]] = square(np.c_[mix, place - mix @ joint])
+
+
 def thumb_tips(first, donor, rig, to_game):
     """The tips of both thumbs, RetroWars' and the game's from its joint, left and right."""
     joints, names = joints_of(donor, rig), bone_names(first)
@@ -866,8 +928,10 @@ def make_gun(name, gun, root, folder, first, clips, donor, rig, output):
             assert own == len(sequences["idle"][0][0])
             sequences = {role: (np.concatenate([q, q[:, number[bone]][:, None]], 1), rate) for role, (q, rate) in sequences.items()}
             arms = [(("hand", b) if b == bone else b, fit) for b, fit in arms]
+        before, arms_before = sequences, arms
         sequences, arms = whole_hands(sequences, arms, number, joints_of(donor, rig), gun.hands[0], gun.hands[1:],
                                       thumb_tips(first, donor, rig, to_game), gun.nudge)
+        own_curls(before, sequences, arms_before, arms, number, joints_of(donor, rig), gun.curls)
     if gun.knife:  # the console's own fists, which its hands are made for: RetroWars's fingers draw them out of shape
         def square(fit):
             return np.vstack([fit, [0, 0, 0, 1]])
@@ -998,8 +1062,8 @@ def repair(root, folder):
                    stdout=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
-def build_guns(root, textures, donor, folder, output, names=None):
-    """root: the extracted game; folder: the repaired guns, made there if it is not."""
+def build_guns(root, textures, donor, folder, output, archives, names=None):
+    """root: the extracted game; archives: the player's own Nightfire's; folder: the repaired guns, made there if it is not."""
     import os
     root = root.resolve()
     if not (folder / "repair-report.json").is_file():
@@ -1013,4 +1077,4 @@ def build_guns(root, textures, donor, folder, output, names=None):
     for name in names or GUNS | LOOKS:
         make_gun(name, (GUNS | LOOKS)[name], root, folder, first, ARCHIVES["first"], donor, rig, output)
     build_sounds([(gun.group, gun.reload) for gun in GUNS.values()], [gun.group for gun in LOOKS.values() if not gun.knife],
-                 json.loads((folder / "sound-bindings.json").read_text(encoding="utf8")), root, output / "rw_guns.snd")
+                 json.loads((folder / "sound-bindings.json").read_text(encoding="utf8")), root, output / "rw_guns.snd", archives)

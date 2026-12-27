@@ -9,7 +9,7 @@ namespace game {
 // do, so vents are crawled through. Round the game's fall and spheres of a player each frame (0xAB5D0): before it, and
 // after it.
 void PcMapMoving(X86Context& ctx, uint32_t object);
-void PcMapMoved(uint32_t object);
+void PcMapMoved(X86Context& ctx, uint32_t object);
 
 // round the game's easing of a player's eyes down as they crouch (0xA8A60): there they go kLower further down,
 // and the camera with them

@@ -10,6 +10,9 @@ namespace game {
 inline constexpr float kRadarStorey = 2.5f;
 inline constexpr float kRadarLevel = 2.0f;
 
+// the slot of the one whose pip is at entry of the radar's list, but for that of the one whose radar it is; -1 for none
+int RadarSlot(uint32_t seen_by, uint32_t entry);
+
 // the radar's pip at entry of its list, drawn for view (0..3) as seen_by sees it: -1 down, 0 none, 1 up
 int RadarHeight(uint32_t view, uint32_t seen_by, uint32_t entry);
 void ForgetRadarHeights(uint32_t view);  // its HUD was made anew

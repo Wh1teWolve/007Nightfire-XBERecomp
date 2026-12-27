@@ -47,6 +47,9 @@ void Spray(const float (&at)[3], const float (&normal)[3]);
 void Splash(const float (&at)[3], float size);
 // one of the game's fire or smoke sprites that gave way: a flame or a puff of ours in its place now and then
 void Puff(const float (&at)[3], float size, bool smoke);
+// gas let out of a barrel, whose end is at at and which points along way: a short jet of it and the smoke it leaves,
+// drifting on a little. Drawn whatever IMPROVED EXPLOSIONS is
+void GunSmoke(const float (&at)[3], const float (&way)[3]);
 // put out the fire, smoke and sparks begun this moment within radius of at: the game's fire for an explosion that
 // turned out to be under water, made (Puff) before it went off
 void Douse(const float (&at)[3], float radius);

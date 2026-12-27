@@ -35,7 +35,7 @@ BARREL_PROPS = (0, 0, 7, 0, 0, 300, 0)
 TURNS, SLIDES = (0, 0, 0, 0, 1, 285, 284, 65535, 1, 2, 0, 0), (2, 0, 0, 0, 1, 23, 24, 65535, 1, 2, 0, 0)
 # Goes up with every change to what the maps are made as. The setup makes the PC version's maps again when it does
 # (tools/setup/setup.py), custom.py the player's own (as the game asks, src/game/pc_maps.cpp)
-MADE_AS = 9
+MADE_AS = 11
 # The PC version's grapple points are on the wall or ceiling they hang from, where the game's look at them and its grapple
 # shots meet the wall first: each stands this far out from it, along the way it faces
 HOOK_OUT = 0.5
@@ -330,7 +330,8 @@ def low_vents(lv):
     went into their ceilings: [(the ceiling's height, how far it goes up, its faces' corners, the top of what goes up
     with it)], in PC units. A vent is the ceilings next to a grate or over a belt, at one height, from 1 to 1.4 m over
     their floors; they go up to CROUCHED_ROOM, or as far as the floor over them leaves room for. A thin lid on one (a
-    belt's housing) goes up with it."""
+    belt's housing) goes up with it, but not the floor of a room over it, which goes on beside it at the same height:
+    lifted, Caviar's stood 0.28 m over its own doorway."""
     unit = lambda m: m / pcbsp.UNIT
     level = [i for i in lv.model_faces(0) if lv.visible(lv.faces[i])]
     at = {i: lv.verts[lv.faces[i][1]:lv.faces[i][1] + lv.faces[i][2]] for i in level}
@@ -352,6 +353,14 @@ def low_vents(lv):
     # each, and trying every pair took hours
     corner_lo = np.array([at[k][:, :2].min(0) for k in floors]).reshape(-1, 2)
     corner_hi = np.array([at[k][:, :2].max(0) for k in floors]).reshape(-1, 2)
+    box_lo, box_hi = (np.array([getattr(at[k], end)(0) for k in floors]).reshape(-1, 3) for end in ("min", "max"))
+
+    def goes_on(k):
+        """Whether another floor lies beside this one at its height, along at least a doorway's width of its edge."""
+        lo, hi = at[k].min(0), at[k].max(0)
+        along = np.minimum(box_hi, hi)[:, :2] - np.maximum(box_lo, lo)[:, :2]
+        beside = (np.abs(box_lo[:, 2] - lo[2]) < 0.5) & (np.abs(box_hi[:, 2] - hi[2]) < 0.5) & (along > -1).all(1) & (along.max(1) >= unit(0.7))
+        return bool((beside & (np.array(floors) != k)).any())
     low = {}
     for i in level:
         if up(i)[2] > -0.7:
@@ -364,7 +373,7 @@ def low_vents(lv):
         over = [at[k][:, 2].mean() for k in column if at[k][:, 2].min() > z + 0.5 and inside(at[k], x, y)]
         if under and unit(1.0) <= z - max(under) < unit(1.4):
             belt = BELT.search(lv.textures[lv.faces[max(below, key=lambda k: at[k][:, 2].mean())][6]])
-            lid = [at[k][:, 2].mean() for k in column if 0 < at[k][:, 2].mean() - z <= unit(LID) and inside(at[k], x, y)]
+            lid = [at[k][:, 2].mean() for k in column if 0 < at[k][:, 2].mean() - z <= unit(LID) and inside(at[k], x, y) and not goes_on(k)]
             top = max(lid, default=z)
             over = [at[k][:, 2].mean() for k in column if at[k][:, 2].min() > top + 0.5 and inside(at[k], x, y)]
             low[i] = (z, max(under), min(over, default=np.inf), bool(belt), top)
@@ -768,6 +777,7 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
             ("glass", STILL, np.zeros(3), [i for i in lv.model_faces(0) if glassy(lv.faces[i])], PANE, True)]
     jobs += [(f"barrel{k}", BREAKS, np.zeros(3), ids, 255, True) for k, ids in enumerate(barrels)]
     ladders, deaths, waters, doors, tracks, together, moved, once = [], [], [], {}, [], {}, {}, {}
+    solid_sides = set()  # faces of a breaking window that one does not see through
     slabs = {}  # of a ladder of the level's own: which way its flat sides face (see ladder_slab)
     moving = movers.find(lv, origin, lambda e, size: door_way(e, size) is not None)
     for e in lv.entities:
@@ -789,8 +799,9 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
         elif what == "func_water":
             waters.append((e, m))
         elif what == "func_breakable" and grate(lv, ids):
-            # a vent's grate: it breaks as the game's glass does, and one crawls in behind it
-            jobs.append((f"glass{m}", GLASS, origin(e), ids, 255, True))
+            # a vent's grate: it breaks as the game's glass does, and one crawls in behind it. By its name it comes apart
+            # as metal (src/game/vent_break.cpp)
+            jobs.append((f"grate{m}", GLASS, origin(e), ids, 255, True))
         elif what == "info_imported_skydome":
             jobs.append(("skydome", SKY, origin(e), ids, 255, False))
         elif what == "info_imported_water":
@@ -812,8 +823,12 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
         elif any(glassy(lv.faces[i]) for i in ids):
             breaks = what == "func_breakable"
             if breaks:  # the game breaks a pane of one picture: its frame (wld_lightmap faces) stays, as the room's
-                frame = [i for i in ids if not glassy(lv.faces[i])]
-                ids = [i for i in ids if glassy(lv.faces[i])]
+                # a window seen into from one side only has the same picture on its other side, solid: that breaks too
+                panes = {lv.textures[lv.faces[i][6]] for i in ids if glassy(lv.faces[i])}
+                backs = {i for i in ids if not glassy(lv.faces[i]) and lv.textures[lv.faces[i][6]] in panes and lv.materials[lv.faces[i][7]] == "wld_maskedenvmapsolid"}
+                solid_sides |= backs
+                frame = [i for i in ids if not glassy(lv.faces[i]) and i not in backs]
+                ids = [i for i in ids if glassy(lv.faces[i]) or i in backs]
                 if frame:
                     jobs.append((f"glassframe{m}", STILL, origin(e), frame, 255, True))
             jobs.append((f"glass{m}", GLASS if breaks else STILL, origin(e), ids, PANE, True))
@@ -899,6 +914,7 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
             if not lv.visible(f):
                 continue
             n = lv.planes[f[0]]["n"].astype(float)
+            shows = 255 if fi in solid_sides else alpha
 
             name = lv.textures[f[6]]
             on_light = (lights or {}).get(fi)
@@ -906,7 +922,7 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
             st = lv.axes[f[8]]
             parts_made.setdefault(part_name, kind)
             s_tris, s_n, s_of = solids.setdefault(part_name, ([], [], []))
-            if kind in (ROOM, STILL) or part_name.startswith("glass"):
+            if kind in (ROOM, STILL) or part_name.startswith(("glass", "grate")):
                 at = lv.verts[f[1]:f[1] + f[2]] + place
                 at_face = number_of(leaves_of[fi] if fi in level_faces else leaves_round(*once.get(fi, (at.min(0) - 1, at.max(0) + 1))))
             else:
@@ -917,7 +933,7 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
                         bottom, by = lifted[fi]
                         p = p + np.outer(p[:, 2] <= bottom + 0.5, [0, 0, by])
                     was = None
-                    if vents and (kind == ROOM or part_name.startswith("glass")):
+                    if vents and (kind == ROOM or part_name.startswith(("glass", "grate"))):
                         was, p = p, raised_in_vents(p, vents)
                         if (was == p).all():
                             was = None
@@ -945,7 +961,7 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
                                 uv = (st[:, :3] @ own + st[:, 3]) / size[name]
                             c = np.full(3, 255.0) if light is None else sample(light, v - place) * LIGHT
                             if on_light is None:
-                                ids.append(corner(to_xbox(v), turn(n), uv, c, alpha))
+                                ids.append(corner(to_xbox(v), turn(n), uv, c, shows))
                                 continue
                             # across in red and green, down in blue and alpha: each two are a number of 16 bits
                             across, down = np.clip(np.rint((on_light[:, :3] @ own + on_light[:, 3]) * 65535), 0, 65535).astype(int)

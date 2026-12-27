@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -17,11 +18,14 @@
 #include "common/resources.h"
 #include "common/save_keep.h"
 #include "core/log.h"
+#include "game/feats.h"
 #include "game/flight_view.h"
 #include "game/gun_game.h"
+#include "game/pc_maps.h"
 #include "game/round_modes.h"
 #include "game/gun_look.h"
 #include "game/knife.h"
+#include "game/flash_turn.h"
 #include "game/gloves.h"
 #include "game/mission_bodies.h"
 #include "game/pc_fighters.h"
@@ -31,10 +35,15 @@
 #include "game/glock.h"
 #include "game/ground_guns.h"
 #include "game/pc_guns.h"
+#include "game/phone_gadget.h"
+#include "game/phone_model.h"
+#include "game/decryptor_model.h"
+#include "game/gadget_screens.h"
 #include "game/pc_pistol.h"
 #include "game/scene_pass.h"
 #include "game/space_suit.h"
 #include "game/weapon_fixes.h"
+#include "game/weapon_models.h"
 #include "game/xray.h"
 #include "gpu/texture.h"
 #include "kernel/memory.h"
@@ -208,6 +217,7 @@ bool g_on = false;       // the bodies are swapped in: through the glasses, or b
 bool g_goggles = false;  // x-ray through the glasses, out of a multiplayer match
 bool g_look = false;     // with the glasses' skeletons and hidden guns
 uint32_t g_drawn = 0;  // the character being drawn
+std::set<uint32_t> g_drawn_as_pc;  // those of the level who were given a body of the PC version
 std::vector<Applied> g_applied;
 bool g_swapped = false;  // since x-ray came on: once, as a level with nothing to swap would scan memory each frame
 bool g_loaded = false;
@@ -473,6 +483,7 @@ void FreeBodies(X86Context& ctx) {
         }
     }
     g_meshes.clear();
+    g_drawn_as_pc.clear();
     for (const Picture& p : g_pictures) {
         if (p.number) kernel::CallGuest(ctx, kFreeTexture, {p.number});
         if (R32(kTextures + p.slot * 4) == p.record) W32(kTextures + p.slot * 4, 0);
@@ -747,6 +758,10 @@ X86_FUNC(sub_000CE5E0) {
     uint32_t first = R32(ctx.esp + 4), data = R32(first + kHolds), view = R32(kViews);
     uint32_t object = data ? R32(data) : 0;
     if (!object) return __imp__sub_000CE5E0(ctx, base);
+    // it takes one off the warmth of who has no health left, each frame until they are cold: not of who is only knocked out
+    constexpr uint32_t kObjectFlags = 0xDA, kGone = 1;
+    constexpr uint32_t kStill = 0x1DF99C;  // set, it takes nothing off
+    if (!R32(kStill) && !(G<uint8_t>(object + kObjectFlags) & kGone) && game::KnockedOut(object)) W32(data + kWarmth, R32(data + kWarmth) + 1);
     if (!view || G<uint16_t>(view + kVisionMode) != kInfrared) {
         __imp__sub_000CE5E0(ctx, base);
         return PlaceGlows(first, data, object, -1);
@@ -856,9 +871,7 @@ X86_FUNC(sub_000B3EE0) {
     if (!G<uint8_t>(panel + kPanelShown)) return;
     constexpr uint32_t kBatteryItems = 2;
     game::ShowBattery(player, panel, kBatteryItems,
-                      xray                         ? game::Battery::Hidden  // it has no end there
-                      : game::Opt().better_goggles ? game::Battery::Drawn
-                                                   : game::Battery::Console);
+                      game::Opt().better_goggles ? game::Battery::Drawn : game::Battery::Console);
     if (xray)
         SetLayer(panel, 0, 0);
     else
@@ -986,6 +999,9 @@ gpu::VisionKind game::VisionOf(uint32_t view) {
 
 void game::SetDrawnCharacter(uint32_t object) { g_drawn = object; }
 
+bool game::DrawnAsPc(uint32_t object) { return Opt().pc_characters && g_drawn_as_pc.contains(object); }
+void game::ForgetDrawnAsPc(uint32_t object) { g_drawn_as_pc.erase(object); }
+
 X86_EXTERN_FUNC(__imp__sub_000DDE50);
 
 namespace {
@@ -1066,8 +1082,12 @@ void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint
 // a mesh drawn (cdecl: an item with the mesh's number at +4, its matrix): what the settings and x-ray make of it
 X86_FUNC(sub_000DDE50) {
     game::SawModel(kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8));
+    game::SeePhone(kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8));
     uint32_t item = R32(ctx.esp + 4), mesh = item ? R32(item + 4) : 0;
+    if (item) game::SeaAfterSky(mesh);
+    if (item && game::PcMapHides(mesh)) return kernel::Return(ctx, ctx.eax, 0);
     W32(ctx.esp + 8, game::GunLightMatrix(item, R32(ctx.esp + 8)));
+    W32(ctx.esp + 8, game::FlashMatrix(mesh, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::FragMatrix(ctx, item, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::WorldGunMatrix(item, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::KnifeWorldMatrix(item, R32(ctx.esp + 8)));
@@ -1160,6 +1180,50 @@ X86_FUNC(sub_000DDE50) {
         W32(kMeshes + mesh * 4, own);
         return;
     }
+    if (std::span<const game::WeaponDraw> draws; game::WeaponModel(ctx, mesh, R32(ctx.esp + 8), draws)) {
+        const uint32_t own = R32(kMeshes + mesh * 4);
+        const X86Context before = ctx;
+        const uint32_t back = R32(before.esp), at = R32(before.esp + 8);
+        const bones::M was = bones::Load(at);
+        uint32_t eax = ctx.eax;
+        for (const game::WeaponDraw& d : draws) {
+            ctx = before;
+            W32(before.esp, back);
+            W32(before.esp + 4, item);
+            W32(before.esp + 8, at);
+            bones::Store(at, d.at);
+            W32(kMeshes + mesh * 4, d.mesh);
+            __imp__sub_000DDE50(ctx, base);
+            eax = ctx.eax;
+        }
+        bones::Store(at, was);
+        W32(kMeshes + mesh * 4, own);
+        if (draws.empty()) return kernel::Return(ctx, eax, 0);
+        return;
+    }
+    const bool phone = game::PhoneInHand(R32(0x1F6654));
+    if (phone || game::DecryptorInHand(R32(0x1F6654))) {
+        if (const game::GadgetPart part = phone ? game::PhoneBody(ctx, mesh) : game::DecryptorBody(ctx, mesh); part.changes) {
+            if (!part.mesh) return kernel::Return(ctx, ctx.eax, 0);
+            const uint32_t own = R32(kMeshes + mesh * 4);
+            const X86Context before = ctx;
+            const uint32_t back = R32(before.esp), at = R32(before.esp + 8);
+            W32(kMeshes + mesh * 4, part.mesh);
+            __imp__sub_000DDE50(ctx, base);
+            if (part.also) {
+                const uint32_t eax = ctx.eax;
+                ctx = before;
+                W32(before.esp, back);
+                W32(before.esp + 4, item);
+                W32(before.esp + 8, at);
+                W32(kMeshes + mesh * 4, part.also);
+                __imp__sub_000DDE50(ctx, base);
+                ctx.eax = eax;
+            }
+            W32(kMeshes + mesh * 4, own);
+            return;
+        }
+    }
     WarmColour warm(ctx, g_drawn ? HeatOf(g_drawn) : 0);
     // a multiplayer character with the mission's finer mesh of it
     uint32_t mission = g_as_loaded ? 0 : game::MissionBody(ctx, mesh);
@@ -1191,6 +1255,7 @@ X86_FUNC(sub_000DDE50) {
     }
     bool pc = game::Opt().pc_characters;
     uint32_t body = pc && l->built[kPcBody].record ? l->built[kPcBody].record : mission ? mission : l->original;
+    if (g_drawn && pc && l->built[kPcBody].record) g_drawn_as_pc.insert(g_drawn);
     if (!g_on) {
         draw(body, matrix);
         return;
@@ -1241,6 +1306,9 @@ X86_FUNC(sub_000E7370) {
     game::ForgetCovertRifleBuffers();
     game::ForgetGlockBuffers();
     game::ForgetDataDriveBuffers();
+    game::ForgetPhoneBuffers();
+    game::ForgetDecryptorBuffers();
+    game::ForgetWeaponBuffers();
 }
 
 // the mesh and texture tables emptied for a level
@@ -1253,6 +1321,9 @@ X86_FUNC(sub_000E02E0) {
     game::FreePcPistol(ctx);
     game::FreeCovertRifle(ctx);
     game::FreeDataDrive(ctx);
+    game::FreePhoneBody(ctx);
+    game::FreeDecryptorBody(ctx);
+    game::FreeWeaponModels(ctx);
     game::StartGlock(ctx);
     game::ForgetFootprints();
     FreeBodies(ctx);

@@ -33,6 +33,7 @@
 #include "common/loadouts_ui.h"
 #include "common/game_options.h"
 #include "common/menu.h"
+#include "common/mission_notice.h"
 #include "common/monitor.h"
 #include "common/mouse_keyboard.h"
 #include "common/option_groups.h"
@@ -2357,6 +2358,7 @@ void DrawUi(double fps) {
         DrawPanel();
     } else {
         captions::Draw();
+        mission_notice::Draw();
         scoreboard::Draw();
         killfeed::Draw();
         spectate_line::Draw();

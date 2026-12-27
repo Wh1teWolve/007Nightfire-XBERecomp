@@ -3,7 +3,7 @@
 // The surface pass, after kAoHlsl: waves, reflections, snow and bumps on what the stencil marks (surfaces.h). The
 // water's waves and shading, the snow's sparkle, prints and flakes come from 007 Nightfire Remastered (MIT,
 // third_party/nightfire_remastered).
-// more[0..2]: the view to the world, rows; [3]: seconds, then water (1.25 for Missile Silo's, 2 for Caviar's pods, 1000 and its level once its level is known, 3 for Phoenix Base's pool and Sub Pen's pens), reflections' strength (0 for none) and bumps on or off; [4]: none
+// more[0..2]: the view to the world, rows; [3]: seconds, then water (1.25 for Missile Silo's, 2 for Caviar's pods, 1000 and its level once its level is known, 3 for Phoenix Base's pool and Sub Pen's pens, 5000 and its level for Beringia's sea), reflections' strength (0 for none) and bumps on or off; [4]: none
 // without snow, else 1 and how far off the flakes start, then flakes, wetness, prints; [5]: how far the flakes have come (metres), their brightness; [6] on: kSurfaceLights
 // lights, two each (place in the view and reach, colour). prints: the footprints as occlusion.h has them
 // Each quality (SURFACE QUALITY, kSurfaceEntries) is an entry of its own, so that its loops are as short as they can be.
@@ -146,7 +146,7 @@ float3 Underside(float2 px, float3 c, float3 col, float3 up, int quality) {
 
 // faint caustics on what lies under Caviar's water, seen from under it: the light the waves gather, in lines that drift
 float3 Caustics(float2 px, float3 c, float3 col) {
-    if (more[3].y < 500 || Character(px)) return col;
+    if (more[3].y < 500 || more[3].y > 4000 || Character(px)) return col;
     float level = more[3].y - 1000;
     float3 w = World(c);
     if (more[1].w >= level || w.y >= level - 0.05) return col;
@@ -399,11 +399,113 @@ float3 Reflected(float2 px, float3 c, float3 n, float3 up, int kind, float shiny
     return lerp(col, hit, saturate(share * fresnel * met));
 }
 
+// Beringia's sea (game::PcMapSea): the game has a flat sheet that ends at the map's edge there. Here every view ray that
+// goes under the sea's level before it meets anything is open water, out to the horizon: dark, with small waves, ice
+// drifting on it and the edge of the pack far off in the haze. The sky's picture, small and in blocks, is smoothed.
+static const float3 kSeaHaze = float3(0.60, 0.655, 0.70);
+bool Sky(float2 px) { return KindAt(int2(px)) == kWater; }  // by its mark (kSkyOfSea): its depth is a dome's, uneven
+// a noise's slope, x and y, and itself, about 0
+float3 NoiseSlope(float2 x) {
+    float2 i = floor(x), f = frac(x), u = f * f * (3 - 2 * f), du = 6 * f * (1 - f);
+    float a = Hash(i), b = Hash(i + float2(1, 0)), c = Hash(i + float2(0, 1)), d = Hash(i + 1);
+    return float3(du * (float2(b - a, c - a) + (a - b - c + d) * u.yx), lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y) - 0.5);
+}
+float Cloudy(float2 p, int octaves) {  // about 0, most of it within 1
+    float sum = 0, high = 1;
+    for (int i = 0; i < octaves; i++) {
+        sum += (Noise(p) - 0.5) * high;
+        p = float2(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6) + 7.3;
+        high *= 0.55;
+    }
+    return sum * 3;
+}
+float3 SeaSky(float2 px, float3 d, float3 col, int quality) {
+    float3 sum = col;
+    float n = 1;
+    int most = quality == kLow ? 6 : quality == kMedium ? 10 : 16;
+    float turn = Dither(px) * 6.283;
+    for (int i = 0; i < most; i++) {
+        float2 at = px + sqrt((i + 0.5) / most) * vp.w * 0.018 * float2(cos(i * 2.4 + turn), sin(i * 2.4 + turn));
+        if (Outside(at) || !Sky(at)) continue;
+        sum += SceneAt(at);
+        n++;
+    }
+    sum /= n;
+    float2 over = d.xz / (max(d.y, 0) + 0.22);
+    sum += Cloudy(over * 1.7, quality == kLow ? 3 : 5) * float3(0.022, 0.022, 0.02);
+    sum = lerp(sum, kSeaHaze, exp(-max(d.y, 0) / 0.071) * 0.85);
+    float2 round = d.xz / max(length(d.xz), 1e-4);
+    float top = 0.0085 + 0.006 * clamp(Cloudy(round * 9, 5), -1.1, 2.5), dot_high = 2 * proj.y / vp.w;
+    return lerp(sum, float3(0.77, 0.81, 0.84), saturate((top - d.y) / dot_high + 0.5) * 0.55);
+}
+float3 Sea(float2 px, float3 eye, float3 d, float3 v, float t, float ground, float3 col, int quality) {
+    float3 at = eye + d * t;
+    float away = t * length(d.xz), high = eye.y - at.y, time = more[3].x * kTurn;
+    float dot_wide = 2 * proj.y / vp.w * t, dot_long = dot_wide / max(-d.y, 1e-4);  // what a pixel spans, across and away
+    // waves, each size gone before it is smaller than a pixel
+    static const float kOften[5] = {0.16, 0.45, 1.3, 3.4, 8};
+    static const float kSteep[5] = {0.10, 0.12, 0.13, 0.12, 0.10};
+    static const float kRounds[5] = {4, 7, 12, 20, 33};
+    float2 slope = 0;
+    for (int k = 0; k < (quality == kLow ? 3 : 5); k++) {
+        float seen = saturate(1.5 - sqrt(dot_wide * dot_long) * kOften[k] * 4);
+        if (seen <= 0) break;
+        // two fields that go round against each other: the clock starts again unseen
+        float2 go = float2(cos(time * kRounds[k] + k), sin(time * kRounds[k] + k)) * 1.6;
+        float2 p = float2(at.x * 0.9 + at.z * 0.43, (at.z * 0.9 - at.x * 0.43) * 1.7) * kOften[k];
+        slope += (NoiseSlope(p + go).xy + NoiseSlope(p.yx * 0.83 - go + 31.7).yx) * kSteep[k] * seen;
+    }
+    float3 n = normalize(float3(-slope.x, 1, -slope.y));
+    float facing = saturate(dot(-d, n));
+    float fresnel = 0.03 + 0.85 * pow(1 - facing, 5);
+    float3 deep = float3(0.045, 0.105, 0.125) * (1 + 0.12 * Cloudy(at.xz * 0.05, 3)), mirrored = float3(0.50, 0.565, 0.62), hit = 0;
+    if (quality != kLow && away < 120) {
+        float3 calm = normalize(float3(n.x * 0.35, n.y, n.z * 0.35));
+        float met = March(v * t, ToView(reflect(d, calm)), px, quality, 32, hit);
+        mirrored = lerp(mirrored, hit * 0.9, met * saturate(3 - away / 40));
+    }
+    float3 sea = lerp(deep, mirrored, fresnel) + saturate(length(slope) - 0.16) * 0.10 * float3(0.8, 0.95, 1);
+    // what lies just under it: the foot of the ice, a hull
+    sea = lerp(sea, col * float3(0.45, 0.75, 0.8), 0.7 * exp(-max(ground - t, 0) * 0.55) * (1 - fresnel));
+
+    // the ice adrift, thickest in belts
+    float2 p = at.xz + 14 * float2(cos(time), sin(time));
+    int octaves = quality == kLow ? 4 : clamp(int(log2(24 / max(dot_wide * 2, 0.02))), 3, 7);
+    float ice = Cloudy(p / 34, octaves) + 0.75 * Cloudy(p / 260 + 3.7, 2);
+    float soft = clamp(sqrt(dot_wide * dot_long) * 0.05, 0.015, 0.7);
+    float floe = smoothstep(0.62, 0.62 + soft, ice), rim = smoothstep(0.42, 0.62, ice) * (1 - floe);
+    float3 snow = float3(0.70, 0.745, 0.78) * (1 + 0.10 * Cloudy(p * 0.9, 3) * saturate(1.5 - dot_long));
+    snow *= lerp(0.80, 1, smoothstep(0.62, 0.78, ice));  // its wet edge
+    sea = lerp(sea, float3(0.10, 0.26, 0.31), rim * 0.4);
+    sea = lerp(sea, snow, floe * 0.92);
+    return lerp(sea, kSeaHaze, 1 - exp(-away / 650));
+}
+// whether the pixel is the sea's or its sky's, and what it looks like then
+bool AtSea(float2 px, float3 c, inout float3 col, int quality) {
+    float3 v = normalize(ViewOf(px, 0.5) * sign(ViewOf(px, 0.5).z));
+    float3 eye = float3(more[0].w, more[1].w, more[2].w), d = World(v) - eye;
+    float level = more[3].y - 5000, ground = Sky(px) ? 1e6 : length(c);
+    if (eye.y <= level) {  // under it, but not through its surface
+        float out_at = d.y > 0 ? (level - eye.y) / d.y : 1e6;
+        col = lerp(float3(0.05, 0.12, 0.14), col, exp(-min(ground, out_at) * 0.18));
+        return true;
+    }
+    float t = d.y < -1e-5 ? (eye.y - level) / -d.y : 1e6;
+    if (t < min(ground, 1e5)) {
+        col = Sea(px, eye, d, v, t, ground, col, quality);
+        return true;
+    }
+    if (ground < 1e6) return false;
+    col = SeaSky(px, d, col, quality);
+    return true;
+}
+
 float4 Surface(float4 pos, int q) {
     float4 was = scene.Load(int3(pos.xy, 0));
     int kind = KindAt(int2(pos.xy));
     float3 c = View(pos.xy), up = more[1].xyz, col = was.rgb;
     float fogged = fog.z * saturate(fog.x * c.z + fog.y);
+    if (more[3].y > 4000 && AtSea(pos.xy, c, col, q)) return float4(col, was.a);
     if (fogged >= 1) kind = 0;
     bool near_view = c.z < 0.75;
     bool late = fog.w > 0;  // only the water drawn since

@@ -84,6 +84,7 @@ float3 Gold(VOut i, float3 own, float3 lit) {
 inline constexpr const char* kSteelPixelHlsl = R"(// drawn: the game's picture of the gun, which stays; own: the texture; lit: the game's light on it, half its scale
 float3 Steel(VOut i, float3 drawn, float3 own, float3 lit) {
     float2 uv = i.tc0.xy / i.tc0.w, in_uv = frac(uv);
+    if (uv.x > 6 && uv.x < 10) return drawn;  // plastic of our own guns, told by whole turns in u: make_weapons.py
     float metal = 1;
     for (int p = 0; p < kPlastics; p++) {
         float2 inside = min(in_uv - kPlastic[p].xy, kPlastic[p].zw - in_uv);

@@ -23,6 +23,7 @@ struct Item {
     bool random = false;    // no weapon but Randomize (game/random_weapons.h): a pair of dice
     bool usable = false;   // has the ammo to be taken out
     bool current = false;  // in hand
+    bool phone = false;    // the gadget with the objectives (src/game/phone_gadget.cpp)
 };
 
 // game thread, each frame of play: the key, what the player carries, whether the gadget ring is shown and the mouse's

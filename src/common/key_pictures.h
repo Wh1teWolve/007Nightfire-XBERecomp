@@ -18,6 +18,14 @@ struct KeyPicture {
 };
 
 const KeyPicture& KeyPictureOf(const std::string& key);  // a name of key_art's
+
+// a picture as its texture holds it, all but the memory of the game's: any thread may make one
+struct ReadyPicture {
+    uint32_t width = 0, height = 0;
+    std::vector<uint32_t> texels;
+};
+ReadyPicture PreparePicture(int width, int height, std::vector<uint32_t> bgra);  // its sides powers of two
+KeyPicture PlacePicture(const ReadyPicture& ready);
 KeyPicture MakePicture(int width, int height, std::vector<uint32_t> bgra);  // of any picture, its sides powers of two
 
 }  // namespace game

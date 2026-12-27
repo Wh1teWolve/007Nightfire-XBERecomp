@@ -19,6 +19,8 @@ void ToView(const float (&world)[3], float w, float* out);
 
 // surfaces.cpp; late: after the additive list, over the water in it
 void ApplySurfaces(X86Context& ctx, bool late);
+inline constexpr uint32_t kNoSeaMesh = 0xFFFFFFFF;
+void SeaAfterSky(uint32_t mesh);  // before each mesh is drawn, and with kNoSeaMesh after a list of them
 void AddFootprint(const float place[3], float turn);
 void ForgetFootprints();  // the level is about to go
 

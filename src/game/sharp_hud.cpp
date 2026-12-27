@@ -1268,7 +1268,14 @@ void game::DrawWheelRim(X86Context& ctx, uint32_t item, float x, float y, float 
     constexpr float kRaise = 0.015f;  // of the radius
     Pixels p{std::round(x * screen.w / kFrameWidth) - float(side) / 2, std::round(y * down - r * kRaise) - float(side) / 2, float(side),
              float(side)};
-    Queue(ctx, p, screen, float(made->side), item, colour);
+    // the queue divides by the size of the texture bound last: the 007 a Bond Move shows goes after the wheel's own
+    constexpr uint32_t kBound = 0x2C6F84, kSizes = 0x2CC404, kSizesStride = 0x24;
+    float side_w = float(made->side), side_h = side_w;
+    if (int32_t bound = int32_t(R32(kBound)); bound >= 0) {
+        float w = G<uint16_t>(kSizes + uint32_t(bound) * kSizesStride), h = G<uint16_t>(kSizes + 2 + uint32_t(bound) * kSizesStride);
+        if (w > 0 && h > 0) side_w *= G<uint16_t>(item + kItemTextureW) / w, side_h *= G<uint16_t>(item + kItemTextureH) / h;
+    }
+    Queue(ctx, p, screen, side_w, item, colour, side_h);
     kernel::CallGuest(ctx, kFlush, {});
     kernel::CallGuest(ctx, kBlend, {blend});
     EndSharp();
@@ -1304,6 +1311,24 @@ bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
 }
 
 game::Screen game::HudScreen() { return TheScreen(); }
+
+void game::PaintGrapplePoint(X86Context& ctx, uint32_t like, float x, float y, uint32_t colour) {
+    constexpr uint32_t kAdd = 1;
+    Screen screen = TheScreen();
+    float scale = screen.h / kFrameHeight;
+    Made* made = Find({4, int(std::lround(scale * 100)), 0, 0, false}, [&] { return DrawGrapplePoint(scale); });
+    if (!made) return;
+    uint32_t blend = R32(kBlendNow);
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {kAdd});
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    float side = float(GrappleSide(scale));
+    Pixels p{std::round(x * screen.w / kFrameWidth - side / 2), std::round(y * scale - side / 2), side, side};
+    Queue(ctx, p, screen, float(made->side), like, colour);
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kBlend, {blend});
+    EndSharp();
+}
 
 void game::EndSharp() { kernel::W32(kTextureSet, kNone); }
 

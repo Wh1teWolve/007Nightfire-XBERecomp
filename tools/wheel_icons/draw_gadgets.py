@@ -2,7 +2,7 @@
 
     python tools/wheel_icons/draw_gadgets.py
 
-Drawn at 2048 px in a 512 unit box, then shrunk. The watch is game-icons.net's (delapouite, CC BY 3.0) with a beam.
+Drawn at 2048 px in a 512 unit box, then shrunk.
 """
 import math
 import os
@@ -141,17 +141,33 @@ def shaver():
 
 
 def decryptor():
-    im, d = canvas()
-    rrect(d, 120, 40, 392, 472, 40)
-    rrect(d, 150, 74, 362, 210, 16, fill=0)  # screen
-    for i, x in enumerate((180, 228, 276, 324)):  # code being found
-        if i < 3:
-            ellipse(d, x + 8, 142, 16)
-        else:
-            rrect(d, x - 6, 158, x + 22, 168, 4)
+    im,d=canvas()
+    # our decryptor: contacts on its head, shoulders, code on the screen, keys, its cord
+    for i in range(5): rrect(d,176+i*28,8,190+i*28,60,4)
+    rrect(d,164,48,316,100,12)
+    poly(d,[(128,84),(352,84),(378,110),(378,196),(362,212),(362,474),(334,502),(146,502),(118,474),(118,212),(102,196),(102,110)])
+    rrect(d,138,120,342,262,12,fill=0)
+    for r,row in enumerate(((44,24,60),(76,52),(24,44,34))):
+        x=158
+        for w in row: rrect(d,x,142+r*38,x+w,162+r*38,5); x+=w+18
     for r in range(3):
-        for c in range(3):
-            rrect(d, 160 + c * 70, 240 + r * 70, 212 + c * 70, 288 + r * 70, 12, fill=0)
+        for c in range(4): rrect(d,146+c*50,300+r*56,184+c*50,340+r*56,8,fill=0)
+    # cord
+    p=[(376,150),(404,150)]+[(404+13*math.sin(i*math.pi/2),162+i*9) for i in range(25)]+[(404,390),(362,390)]
+    line(d,p,13)
+    return im
+
+
+def phone():
+    im,d=canvas()
+    # open: the lid with its aerial, the hinge, the keys below; what it shows is left standing in the open screen
+    rrect(d,322,8,350,90,14)
+    rrect(d,150,48,362,262,30); rrect(d,176,74,336,234,12,fill=0)
+    for i,h in enumerate((26,48,72,98)): rrect(d,200+i*30,212-h,218+i*30,212,4)
+    rrect(d,136,272,376,300,14)
+    poly(d,[(150,310),(362,310),(362,474),(332,504),(180,504),(150,474)])
+    for r in range(3):
+        for c in range(3): rrect(d,176+c*58,334+r*52,220+c*58,368+r*52,8,fill=0)
     return im
 
 
@@ -232,29 +248,79 @@ def finish(im, size=256):
     return Image.merge("RGBA", (w, w, w, a))
 
 
+def star(d,cx,cy,r0,r1,n=8,turn=0):
+    poly(d,[(cx+(r0 if i%2==0 else r1)*math.cos(turn+i*math.pi/n),cy+(r0 if i%2==0 else r1)*math.sin(turn+i*math.pi/n)) for i in range(2*n)])
+
+
 def watch_laser():
-    import make_icons
-    import numpy as np
-    a = make_icons.raster(make_icons.load("delapouite/watch"), int(N * 0.62))
-    im = Image.new("L", (N, N), 0)
-    w = Image.fromarray((a * 255).astype("uint8"))
-    im.paste(w, (0, int(N * 0.19)))
-    d = ImageDraw.Draw(im)
-    y = 256 + 2
-    poly(d, [(306, y - 13), (462, y - 6), (462, y + 6), (306, y + 13)])  # the beam out of the crown
-    cx = 448
-    star = []
-    for i in range(12):
-        r = 58 if i % 2 == 0 else 20
-        a2 = i * math.pi / 6
-        star.append((cx + r * math.cos(a2), y + r * math.sin(a2)))
-    poly(d, star)
+    im,d=canvas(); cx,cy=166,256
+    # a heavier watch: strap links, toothed ring, hands, the beam from its crown
+    for s in(-1,1):
+        Y=lambda pts:[(cx+x,cy+s*y) for x,y in pts]
+        poly(d,Y([(-84,110),(84,110),(74,168),(-74,168)]))
+        poly(d,Y([(-72,178),(72,178),(64,212),(-64,212)])); poly(d,Y([(-62,222),(62,222),(56,246),(-56,246)]))
+    ellipse(d,cx,cy,160,fill=0); ellipse(d,cx,cy,150)
+    ellipse(d,cx,cy,112,fill=0)
+    def bar(a,r0,r1,w,w1=None):
+        w1=w if w1 is None else w1; u=(math.cos(a),math.sin(a)); n=(-u[1],u[0])
+        poly(d,[(cx+u[0]*r+n[0]*k,cy+u[1]*r+n[1]*k) for r,k in((r0,-w/2),(r1,-w1/2),(r1,w1/2),(r0,w/2))])
+    for k in range(12): bar(k*math.pi/6,74 if k%3==0 else 86,102,16 if k%3==0 else 9)
+    bar(math.radians(222),-18,62,22,16); bar(math.radians(-72),-22,80,14,10); ellipse(d,cx,cy,14)
+    rrect(d,cx+146,cy-26,cx+176,cy+26,8)
+    poly(d,[(cx+184,cy-13),(cx+262,cy-7),(cx+262,cy+7),(cx+184,cy+13)])
+    star(d,446,cy,64,20,8)
+    return im
+
+
+def grapple_gun():
+    im,d=canvas()
+    # our grapple gun from the side, as plain shapes: hook, barrel, body, sight, reel, grip
+    y=232
+    # the hook: two claws in one curve, their points swept back, and a short tip
+    poly(d,[(14,y),(52,y-20),(52,y+20)]); rrect(d,48,y-9,140,y+9,0)
+    outer=[(52+74*(1-math.cos(math.radians(a))),y+92*math.sin(math.radians(a))) for a in range(-90,91,3)]
+    inner=[(78+48*(1-math.cos(math.radians(a))),y+92*math.sin(math.radians(a))) for a in range(90,-91,-3)]
+    poly(d,outer+inner)
+    rrect(d,84,y-11,140,y+11,4)
+    rrect(d,132,y-30,178,y+30,8)                                                          # muzzle
+    rrect(d,186,y-21,262,y+21,4)                                                          # barrel
+    poly(d,[(270,y-38),(424,y-38),(424,y+44),(258,y+44),(258,y-26)])                      # body
+    rrect(d,196,y+30,250,y+44,4)                                                          # rail under
+    rrect(d,292,y-60,316,y-34,2); rrect(d,364,y-60,388,y-34,2)                            # sight's rings
+    poly(d,[(244,y-112),(280,y-104),(396,y-104),(422,y-114),(440,y-114),(440,y-56),(422,y-56),(396,y-66),(280,y-66),(244,y-58)])
+    poly(d,[(330,y+40),(402,y+40),(432,y+196),(424,y+206),(362,y+206),(352,y+196)])       # grip
+    line(d,[(330,y+52),(282,y+58),(276,y+92),(298,y+112),(342,y+112)],13)                 # trigger guard
+    poly(d,[(304,y+44),(318,y+44),(314,y+74),(304,y+88),(298,y+84),(304,y+70)])
+    c=(424,y+6)                                                                           # reel
+    ellipse(d,*c,88,fill=0); ellipse(d,*c,78); ellipse(d,*c,58,fill=0); ellipse(d,*c,48)
+    for k in range(5):
+        a=-math.pi/2+k*2*math.pi/5; ellipse(d,c[0]+29*math.cos(a),c[1]+29*math.sin(a),10.5,fill=0)
+    return im
+
+
+def camera():
+    im,d=canvas()
+    # a spy's camera, slim and pulled open, a shutter's blades in its lens
+    y0,y1=164,374
+    poly(d,[(34,y0),(302,y0),(302,y1),(34,y1),(16,y1-18),(16,y0+18)])
+    rrect(d,314,y0+8,358,y1-8,0)
+    poly(d,[(370,y0),(478,y0),(496,y0+18),(496,y1-18),(478,y1),(370,y1)])
+    poly(d,[(398,y0+42),(462,y0+42),(462,y0+72),(398,y0+72)],fill=0)
+    poly(d,[(66,128),(152,128),(152,152),(66,152)]); poly(d,[(206,118),(278,118),(278,152),(206,152)])
+    cx,cy=159,269
+    ellipse(d,cx,cy,92,fill=0); ellipse(d,cx,cy,78)
+    r=32; at=lambda k:(cx+r*math.cos(k*math.pi/3),cy+r*math.sin(k*math.pi/3))
+    for k in range(6):
+        p,q=at(k),at(k+1); u=(p[0]-q[0],p[1]-q[1]); L=math.hypot(*u)
+        t=(-(u[0]*(p[0]-cx)+u[1]*(p[1]-cy))/L+math.sqrt(84**2-r*r*3/4))
+        d.line(P([q,(p[0]+u[0]/L*t,p[1]+u[1]/L*t)]),fill=0,width=int(9*S))
+    poly(d,[at(k) for k in range(6)],fill=0)
     return im
 
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-GADGETS = {"Melee": open_hand, "Mine": mine, "Suitcase": suitcase, "Watch": watch_laser, "CarKey": stunner, "Grapple": grapple, "Shaver": shaver, "Card": decryptor, "Worm": qworm, "Pen": qpen,
+GADGETS = {"Melee": open_hand, "Mine": mine, "Suitcase": suitcase, "Watch": watch_laser, "CarKey": stunner, "Grapple": grapple, "GrappleGun": grapple_gun, "Camera": camera, "Shaver": shaver, "Card": decryptor, "Phone": phone, "Worm": qworm, "Pen": qpen,
            "Specs": qspecs}
 
 if __name__ == "__main__":

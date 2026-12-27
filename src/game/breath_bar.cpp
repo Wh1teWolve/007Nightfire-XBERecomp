@@ -12,6 +12,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "common/mission_notice.h"
 #include "common/save_keep.h"
 #include "game/hud_marks.h"
 #include "game/sharp_hud.h"
@@ -27,9 +28,10 @@ constexpr uint32_t kPlayerObjects = 0x1F6654, kPlayers = 4;
 constexpr uint32_t kData = 0xBC, kPosture = 0xD2;  // the object's
 constexpr int16_t kHanging = 6;
 constexpr uint32_t kHud = 0x770, kAir = 0x850, kGripUsed = 0x85C;  // the controller data's
-constexpr uint32_t kGoggles = 0x206;  // a view's lens: at 1 and 2 the goggles' battery shows (0xB3DA0, 0xB3EE0), not at 0 or 3
+constexpr uint32_t kGoggles = 0x206;  // a view's lens: from 1 to 3 the goggles' battery shows (0xB3DA0, 0xB3EE0)
 // the HUD's slots
 constexpr uint32_t kSlots = 8, kSlotSize = 32, kSlotCount = 22, kSlotItems = 0x08, kSlotItemCount = 0x18;
+constexpr uint32_t kBreathSlot = 5;
 constexpr uint32_t kDescribedBy = 8;  // words of a slot's description, the panel's among them
 constexpr uint32_t kFrame = 0, kLight = 1, kHand = 2;
 constexpr float kFull = 100;
@@ -55,6 +57,23 @@ bool IsPanel(uint32_t description) {
 }
 
 }  // namespace
+
+// The HUD is built (0xB6AA0) from a table of descriptions, by slot: this slot is empty in the matches', whose maps have
+// the panel's pictures all the same.
+void game::BreathBarInMatches() {
+    constexpr uint32_t kMissionPanels = 0x180EE0, kMatchPanels = 0x1812F0;
+    uint32_t panel = R32(kMissionPanels + kBreathSlot * 4), theirs = kMatchPanels + kBreathSlot * 4;
+    if (!R32(theirs) && IsPanel(panel)) kernel::W32(theirs, panel);
+}
+
+// The game shows the panel to who swims or hangs (0xACF80), not to who stands on the bottom and runs out of air as fast.
+void game::ShowBreathBar(uint32_t controller) {
+    constexpr uint32_t kMatch = 0x260018, kFlags = 0x858, kUnderWater = 0x10, kSlotShown = 0x1C, kSlotMade = 0x1F;
+    uint32_t hud = controller && R32(kMatch) ? R32(controller + kHud) : 0;
+    if (!hud || !(R32(controller + kFlags) & kUnderWater)) return;
+    uint32_t slot = hud + kSlots + kBreathSlot * kSlotSize;
+    if (G<uint8_t>(slot + kSlotMade)) G<uint8_t>(slot + kSlotShown) = 1;
+}
 
 void game::MarkBreathBar(uint32_t player) {
     uint32_t object = player < kPlayers ? R32(kPlayerObjects + player * 4) : 0;
@@ -101,12 +120,14 @@ bool game::DrawBreathBar(X86Context& ctx, SharpSprite& s) {
     p.UseMarks();
     // the goggles' battery shows where the bar is (the game draws the two there): under it, then
     constexpr float kBelowBattery = 18;  // of the 640x480 frame
-    float middle = s.y + s.h / 2 + (G<uint16_t>(view + kGoggles) - 1u < 2u ? kBelowBattery : 0);
+    float middle = s.y + s.h / 2 + (G<uint16_t>(view + kGoggles) - 1u < 3u ? kBelowBattery : 0);
     // units of the painter, as the goggles' battery (flight_view.cpp)
     constexpr int kCells = 36;
     constexpr float kApart = 0.01125f, kEnd = 0.0075f, kTall = 0.011f, kLip = 0.006f;
     constexpr float kDim = 0.2f, kLit = 0.75f, kBracket = 0.7f;
-    float x = p.X(s.x + s.w / 2), y = p.Y(middle), m = float(kCells - 1) / 2;
+    constexpr float kUnderBox = 0.055f, kUnderBattery = 0.075f;  // below a message's box
+    const float under = mission_notice::Reaches() * 2 - 1 + kUnderBox + (G<uint16_t>(view + kGoggles) - 1u < 3u ? kUnderBattery : 0);
+    float x = p.X(s.x + s.w / 2), y = std::max(p.Y(middle), under), m = float(kCells - 1) / 2;
     for (int i = 0; i < kCells; i++) {
         float lit = std::clamp(share * kCells / 2 - (std::abs(float(i) - m) - 0.5f), 0.0f, 1.0f);
         float at = x + (float(i) - m) * kApart;

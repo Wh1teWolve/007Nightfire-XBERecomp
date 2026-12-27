@@ -25,6 +25,8 @@ void HideSprite(uint32_t sprite);
 void HitFlash(bool making);
 // the smoke a rocket has left between two places (0xCD140's sprites without IMPROVED EXPLOSIONS); room: its object's
 void RocketSmoke(X86Context& ctx, uint32_t room, const float (&from)[3], const float (&to)[3]);
+// the puff of gas a barrel lets out with a hook or the like, its end at from
+void GunSmoke(const float (&from)[3], const float (&way)[3]);
 // a view's, in its camera: the particles after its additive list, the scorch marks after its opaque list
 void DrawExplosions();
 void DrawScorches();

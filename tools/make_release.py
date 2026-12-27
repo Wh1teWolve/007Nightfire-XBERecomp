@@ -34,8 +34,9 @@ RETROWARS_SIZE = 830167678  # of the installer, whatever it is called
 GAME_CODE = ("nightfire.dll", "driving.dll")
 BUNDLED = REPO / ".local/bundled"
 NOT_FOR_PLAYERS = ("tools/make_release.py", "tools/get_bundled.py", "tools/check_repo.py", "tools/build_info.cmake", "tools/patch_code/",
-                   "tools/exe_icon/make_placeholder.py", "tools/surfaces/", "tools/shader_seed.py",
+                   "tools/exe_icon/make_placeholder.py", "tools/surfaces/", "tools/shader_seed.py", "tools/gadgets/",
                    "tools/seed_tour.txt")
+FOR_ICONS = {"tools/gadgets/weapons/timed_charge.npz"}  # the weapon wheel's satchel charge is drawn from it
 OURS = {"tools/dossier/glock.cpp", "tools/subpen_screens/art_dump.cpp", "tools/realesrgan/models/realesrgan-x4plus.bin"}  # end as the game's files do, and are not
 PIANO = REPO / "third_party/salamander_piano"  # the library piano's notes (src/game/piano.cpp), CC BY 3.0: WAVs that are not the game's
 
@@ -78,6 +79,12 @@ def contents():
     files["models/knife.pcg"] = REPO / "third_party/m9_knife/knife.pcg"
     files["models/knife-licence.txt"] = REPO / "third_party/m9_knife/README.txt"
     OURS.add("models/knife.pcg")
+    # our own weapons and gadgets (tools/gadgets makes them): the game says nothing when one is missing
+    models = {f"models/{p.name}": p for p in sorted((REPO / "src/data").glob("*.pcg"))}
+    if len(models) != 14:
+        stop(f"src/data has {len(models)} models, not 14")
+    OURS.update(models)
+    files |= models
     # the hit sound (src/game/impacts.cpp), Pixabay's, beside the exe as the build has it
     files["hitmarker.wav"] = REPO / "third_party/hitmarker/hitmarker.wav"
     files["licenses/hitmarker.txt"] = REPO / "third_party/hitmarker/README.txt"
@@ -109,7 +116,7 @@ def setup_files():
     sys.path.insert(0, str(REPO / "tools/wheel_icons/game"))
     import game_icons
     os.makedirs(game_icons.CACHE, exist_ok=True)
-    files = {name: REPO / name for name in git("ls-files", "tools").splitlines() if not name.startswith(NOT_FOR_PLAYERS)}
+    files = {name: REPO / name for name in git("ls-files", "tools").splitlines() if not name.startswith(NOT_FOR_PLAYERS) or name in FOR_ICONS}
     files["setup.bat"] = files.pop("tools/setup/setup.bat")
     files["tools/wheel_icons/game/edl.exe"] = Path(game_icons.build_unpacker())
     files["tools/dossier/glock.cpp"] = REPO / "src/game/glock.cpp"  # the tools read the gun's shape from it

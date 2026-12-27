@@ -38,29 +38,34 @@ bool Feet(uint32_t object, float& y) {
 
 }  // namespace
 
-int game::RadarHeight(uint32_t view, uint32_t seen_by, uint32_t entry) {
-    if (seen_by >= slots::kAll || R32(entry + kEntryKind) != 0) return 0;
+int game::RadarSlot(uint32_t seen_by, uint32_t entry) {
+    if (seen_by >= slots::kAll || R32(entry + kEntryKind) != 0) return -1;
     uint32_t own = Object(seen_by);
-    // whose pip it is: the one standing where it is
+    // the one standing where it is
     for (uint32_t slot = 0; own && slot < slots::kAll; slot++) {
         uint32_t object = Object(slot);
-        if (!object || object == own || G<float>(object + kLast) != G<float>(entry) ||
-            G<float>(object + kLast + 4) != G<float>(entry + 4) || G<float>(object + kLast + 8) != G<float>(entry + 8))
-            continue;
-        if (!RadarEnemy(seen_by, slot)) return 0;
-        float theirs, mine;
-        if (!Feet(object, theirs) || !Feet(own, mine)) return 0;
-        float up = theirs - mine;
-        std::lock_guard<std::mutex> lock(g_lock);
-        int& was = g_heights[{view, object}];
-        float needs = was ? kRadarLevel : kRadarStorey;
-        int now = up > needs ? 1 : up < -needs ? -1 : 0;
-        // straight from above to below or back needs the whole storey
-        if (now && was && now != was && std::fabs(up) <= kRadarStorey) now = 0;
-        was = now;
-        return now;
+        if (object && object != own && G<float>(object + kLast) == G<float>(entry) &&
+            G<float>(object + kLast + 4) == G<float>(entry + 4) && G<float>(object + kLast + 8) == G<float>(entry + 8))
+            return int(slot);
     }
-    return 0;
+    return -1;
+}
+
+int game::RadarHeight(uint32_t view, uint32_t seen_by, uint32_t entry) {
+    int slot = RadarSlot(seen_by, entry);
+    if (slot < 0 || !RadarEnemy(seen_by, uint32_t(slot))) return 0;
+    uint32_t object = Object(uint32_t(slot));
+    float theirs, mine;
+    if (!Feet(object, theirs) || !Feet(Object(seen_by), mine)) return 0;
+    float up = theirs - mine;
+    std::lock_guard<std::mutex> lock(g_lock);
+    int& was = g_heights[{view, object}];
+    float needs = was ? kRadarLevel : kRadarStorey;
+    int now = up > needs ? 1 : up < -needs ? -1 : 0;
+    // straight from above to below or back needs the whole storey
+    if (now && was && now != was && std::fabs(up) <= kRadarStorey) now = 0;
+    was = now;
+    return now;
 }
 
 void game::ForgetRadarHeights(uint32_t view) {

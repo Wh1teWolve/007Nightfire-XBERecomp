@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 
+#include "common/mission_notice.h"
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "game/blood_texture.h"
@@ -707,12 +708,14 @@ bool game::DrawGlassesBattery(X86Context& ctx, const SharpSprite& s) {
     float now = std::chrono::duration<float>(Clock::now().time_since_epoch() % std::chrono::seconds(60)).count();
     bool low = charge < kLow, dim = low && std::fmod(now, 0.5f) < 0.2f;
     constexpr int kCells = 24;
-    constexpr float kApart = 0.0135f, kMiddle = -0.755f;  // between the camera's frame and its compass
-    float x = -kApart * float(kCells - 1) / 2, top = kMiddle - p.Small() / 2;
+    constexpr float kApart = 0.0135f, kHigh = -0.755f;  // between the camera's frame and its compass
+    constexpr float kUnderBox = 0.055f;                  // and below a message's box
+    const float middle = std::max(kHigh, mission_notice::Reaches() * 2 - 1 + kUnderBox);
+    float x = -kApart * float(kCells - 1) / 2, top = middle - p.Small() / 2;
     if (low) p.Colour(kAmber);
     for (int i = 0; i < kCells; i++) {
         float lit = std::clamp(charge * kCells - float(i), 0.0f, 1.0f);
-        p.Draw(kCell, x + float(i) * kApart, kMiddle, 0.2f + (dim ? 0.2f : 0.75f) * lit);
+        p.Draw(kCell, x + float(i) * kApart, middle, 0.2f + (dim ? 0.2f : 0.75f) * lit);
     }
     p.Text("BATTERY", x - 0.03f, top, 1, true, 0.9f);
     p.Text(Format("%d%%", int(std::ceil(charge * 100))), -x + 0.03f, top, -1, true, dim ? 0.4f : 0.9f);

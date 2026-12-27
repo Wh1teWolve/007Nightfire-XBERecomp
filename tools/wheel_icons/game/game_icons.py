@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ICONS_DIR = os.path.dirname(HERE)
@@ -54,7 +54,6 @@ MODELS = {
     "Torpedo": ("Launcher1", 1343, 3, (), 0),
     "Grenade": ("Frag", 1883, 4, (), 90),
     "Flash": ("Grenade", 349, 4, (), 90),
-    "Explosive": ("OBJECT_SatchelCharge", 1507, 1, (), 0),
     "Tripbomb": ("Tripbomb_3rd", 1794, 1, (), 0),
     "Hat": ("Hat", 479, 1, (), 0),
     "Lighter": ("Lighter_Case", 1030, 5, (), 0),
@@ -65,7 +64,7 @@ MODELS = {
 PLACES = {"Flash": {"Handle": (0, 0.138, 0.037), "Pin": (0, 0.1225, -0.0265), "Ringpull": (0.03, 0.1225, -0.0265)}}
 BOLD = {"Crossbow"}  # its bow is too thin to see at the wheel's size
 THIN_UP = {"Hat"}  # seen with the thinnest side up, not toward the viewer
-OTHER_SIDE = {"Explosive"}  # its keypad's side
+OTHER_SIDE = {"Tripbomb"}  # its eye's side
 UPRIGHT = {"Flash"}  # the file has it leaning a little: stood straight, or its underside shows
 # the PC version's guns, from the build's xray folder where it has them: the file, and the parts of the first-person
 # model that are the gun (the rest are its sight's glass, the sleeves and the hands), or None for all of the model in
@@ -371,14 +370,33 @@ def icon(v, t, turn, thin_up=False, size=256, other_side=False):
     rot = side_on(v, turn, thin_up)
     if other_side:
         rot = np.diag([-1.0, 1.0, -1.0]) @ rot
-    cover, shade = draw(v, t, rot, big)
-    a = np.zeros((big, big))
+    return shaded(*draw(v, t, rot, big), size)
+
+
+def shaded(cover, shade, size):
+    a = np.zeros(cover.shape)
     if cover.any():
         lo, hi = shade[cover].min(), shade[cover].max()
         a[cover] = 0.5 + 0.5 * (shade[cover] - lo) / max(1e-6, hi - lo)
     alpha = Image.fromarray((a * 255).astype(np.uint8)).resize((size, size), Image.BOX)
     white = Image.new("L", (size, size), 255)
     return Image.merge("RGBA", (white, white, white, alpha))
+
+
+def let_through(im, boxes=(), rounds=(), solid=(), left=0.22):
+    """The icon seen through in places, that they show at the wheel's size: boxes (x0, y0, x1, y1) and rounds (x, y, r) of
+    its width, but for the solid ones in them."""
+    n = im.width * 4
+    keep = Image.new("L", (n, n), 255)
+    d = ImageDraw.Draw(keep)
+    for fill, shapes in ((int(255 * left), boxes), (255, solid)):
+        for x0, y0, x1, y1 in shapes:
+            d.rectangle([x0 * n, y0 * n, x1 * n, y1 * n], fill=fill)
+    for x, y, r0, r1 in rounds:  # a ring from r0 to r1
+        for r, fill in ((r1, int(255 * left)), (r0, 255)):
+            d.ellipse([(x - r) * n, (y - r) * n, (x + r) * n, (y + r) * n], fill=fill)
+    im.putalpha(ImageChops.multiply(im.getchannel("A"), keep.resize(im.size, Image.LANCZOS)))
+    return im
 
 
 def main():
@@ -404,6 +422,8 @@ def main():
         im = icon(v, t, turn, name in THIN_UP, other_side=name in OTHER_SIDE)
         if name in BOLD:
             im.putalpha(im.getchannel("A").filter(ImageFilter.MaxFilter(5)))
+        if name == "Tripbomb":
+            let_through(im, rounds=[(0.4974, 0.5, 0.0977, 0.1328)])  # round its eye
         im.save(os.path.join(drawn, name + ".png"))
         print("drew", name)
     if "Glock" in found:  # drawn again with what src/game/glock.cpp gives it
@@ -412,6 +432,21 @@ def main():
         v, t = model(*found["Glock"][:2], 1, ())
         icon(*glock.given(v, t), 0).save(os.path.join(drawn, "Glock.png"))
         print("drew the Glock's own look")
+    # the charge is a model of our own: its face to the viewer
+    with np.load(os.path.join(REPO, "tools", "gadgets", "weapons", "timed_charge.npz")) as m:
+        p = m["P"].reshape(-1, 3) @ np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]]).T
+    # its keypad and screen larger and further apart than they are, or at the wheel's size they run together
+    charge = shaded(*draw(p, np.arange(len(p)).reshape(-1, 3), np.eye(3)), 256)
+    key, gap = 0.083, 0.03
+    side = 3 * key + 4 * gap
+    x, y, top, foot = (1 - side) / 2, 0.405, 0.235, 0.34  # the keypad's corner; the screen's rows
+    face = Image.new("RGBA", charge.size, (255, 255, 255, 0))
+    ImageDraw.Draw(face).rectangle([v * charge.width for v in (x, top, x + side, y + side)], fill=(255, 255, 255, 236))
+    charge.paste(face, (0, 0), face.getchannel("A").point(lambda a: 255 if a else 0))
+    keys = [(x + gap + c * (key + gap), y + gap + r * (key + gap)) for r in range(3) for c in range(3)]
+    let_through(charge, boxes=[(x, y, x + side, y + side), (x, top, x + side, foot)],
+                solid=[(a, b, a + key, b + key) for a, b in keys]).save(os.path.join(drawn, "Explosive.png"))
+    print("drew Explosive")
     for name, (file, parts) in PC_GUNS.items():
         path = os.path.join(args.pc_guns, file)
         if os.path.exists(path):

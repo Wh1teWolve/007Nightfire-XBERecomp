@@ -11,6 +11,8 @@ gpu::VisionKind VisionOf(uint32_t view);  // how the renderer shows it through t
 
 // the character whose mesh draws, 0 after: from the draw of a character's mesh (0xE0960, stains.cpp)
 void SetDrawnCharacter(uint32_t object);
+bool DrawnAsPc(uint32_t object);  // he has a body of the PC version, by the setting
+void ForgetDrawnAsPc(uint32_t object);  // as it is freed: another may get its address
 uint32_t SetFirstPersonFighter(uint32_t object);  // returns the previous owner of the view model
 
 // the alpha test's reference to set for the one asked (0xE5650, blood.cpp): a see-through body's hair would fail the

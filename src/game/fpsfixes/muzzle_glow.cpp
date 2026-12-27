@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <unordered_map>
 
 #include "common/save_keep.h"
@@ -47,10 +48,15 @@ void FlashSize(X86Context& ctx, uint8_t*) {
     constexpr int kMinigun = 2, kFamas = int(game::kFamas);  // of the PC's guns, which may have one of those records
     uint32_t flash = kernel::R32(ctx.esi + kFlash), weapon = (ctx.edi - kRecords) / kRecordSize;
     if (!flash) return;
+    // how opaque it is comes by chance from between these two (0xB8167): the fainter ones let the edges of its flat flames show
+    constexpr uint32_t kLeast = 0x51, kMost = 0x52;
+    uint8_t& least = G<uint8_t>(ctx.edi + kLeast);
+    least = std::max(least, uint8_t(G<uint8_t>(ctx.edi + kMost) * 9 / 10));
     int pc_gun = game::PcGunAt(weapon);
     bool rifle = pc_gun == kFamas || (pc_gun < 0 && weapon >= kSg552 && weapon <= kAimsGrenade);
     if (rifle) G<float>(flash + kScale) *= 0.88f;
     if (pc_gun == kMinigun) G<float>(flash + kScale) *= 0.85f;
+    if (pc_gun == 0) G<float>(flash + kScale) *= 0.42f;  // the P90's muzzle is right behind its sight: a whole one hid what was aimed at
     constexpr uint32_t kRecordFlash = 0x48, kCross = 0x2000291;
     if (game::IsRetroGun(pc_gun) && kernel::R32(ctx.edi + kRecordFlash) == kCross) G<float>(flash + kScale) *= game::PcGunFlash(size_t(pc_gun));
 }

@@ -14,11 +14,13 @@
 // view there a night sky in a little fog). The computer players, whose routes on the PC went through the water, keep
 // their heads over it; the characters another copy plays in a LAN match go where that copy puts them. Drowning is
 // gentler than the game's (100 air, 5 of it a second under water, then 2 health each half second, 0xACF50): the air
-// lasts kAirSeconds, and only every other of those half seconds hurts, the other kept back by air of kSpared, over what
-// the game drowns under (on the converted maps only).
+// lasts kAirSeconds, then each second hurts by kHurts. The air stays at kSpared, over what the game drowns under, and the
+// hurt is dealt here, as the game deals its own (on the converted maps only).
 #include "game/pc_water.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 
 #include "common/guest_call.h"
@@ -27,6 +29,7 @@
 #include "game/lan_match.h"
 #include "game/pc_maps.h"
 #include "game/sharp_hud.h"
+#include "game/vent_break.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -46,7 +49,7 @@ constexpr int16_t kStanding = 0, kJumping = 2, kFalling = 3, kCrouching = 4;
 // the controller's
 constexpr uint32_t kSpeedY = 0x40;
 constexpr uint32_t kRadius = 0x75C;
-constexpr float kCrouchedRadius = 0.47f;
+constexpr float kCrouchedRadius = 0.47f, kClimbRadius = 0.05f;
 constexpr uint32_t kEyes = 0x898, kEyesDrop = 0x89C;  // over the middle, and less as one crouches
 constexpr uint32_t kHealth = 0x824, kPlayer = 0x8DE;
 // the room's
@@ -64,9 +67,9 @@ constexpr float kEyesOut = 0.25f;              // treading water
 
 constexpr uint32_t kAir = 0x850;                   // the data's, 0 to kFullAir
 constexpr float kFullAir = 100, kAirLost = 5;       // the game's, a second
-constexpr float kAirSeconds = 60;
+constexpr float kAirSeconds = 50;
 constexpr float kSpared = 1.2f;                     // the game hurts under 1, after taking a frame's air
-constexpr uint32_t kFrames = 0x1F65B4, kRate = 0x17C0F8;  // it hurts when the frames counted are a multiple of half the rate
+constexpr float kHurts = 3;                          // health, each second without air
 
 constexpr uint32_t kShadeSide = 64;
 constexpr uint32_t kTint = 0x0A2C36, kDeep = 0x020C12;  // 0x7F is full
@@ -125,12 +128,28 @@ uint32_t g_shade = 0;
 float g_level = game::kNoPcWater;
 uint32_t g_level_of = 0;  // the map's number
 
-void Breathe(uint32_t data) {
+void Breathe(X86Context& ctx, uint32_t object, uint32_t data) {
+    constexpr uint32_t kFlags = 0x858, kUnder = 0x10, kHurt = 0xAC0A0, kPlaySound = 0xCB940, kGasp = 0x60B, kLevel = 0x42C80000;
+    constexpr uint32_t kNobody = 0xFFFFFFFF, kDrowning = 7;  // who did it and how, for the game's words on it
+    static std::array<float, kPlayers> since{};              // seconds without air, up to the next hurt
     float& air = G<float>(data + kAir);
-    if (air < kFullAir) air = std::min(kFullAir, air + (kAirLost - kFullAir / kAirSeconds) * G<float>(kFrameSeconds));
-    // every other half second, the frame it hurts on and the one before it (which comes first is not known here)
-    uint32_t every = uint32_t(G<float>(kRate) * 0.5f);
-    if (air < kSpared && every && (R32(kFrames) + 1) / every % 2 == 1) air = kSpared;
+    const float step = G<float>(kFrameSeconds);
+    if (air < kFullAir) air = std::min(kFullAir, air + (kAirLost - kFullAir / kAirSeconds) * step);
+    const uint8_t player = G<uint8_t>(data + kPlayer);
+    if (player >= kPlayers || game::LanPuppet(object)) return;
+    if (air >= kSpared || !(R32(data + kFlags) & kUnder)) {
+        if (air > 2 * kSpared) since[player] = 1;  // the first as the air runs out
+        return;
+    }
+    air = kSpared;
+    since[player] += step;
+    if (since[player] < 1) return;
+    since[player] -= std::floor(since[player]);
+    const X86Context before = ctx;
+    kernel::CallGuest(ctx, kPlaySound, {kGasp, kLevel, 0, 0});
+    ctx.esi = data, ctx.edi = kNobody, ctx.ebx = kDrowning;
+    kernel::CallGuest(ctx, kHurt, {object, std::bit_cast<uint32_t>(kHurts)});
+    ctx = before;
 }
 
 }  // namespace
@@ -140,16 +159,21 @@ void game::PcMapMoving(X86Context& ctx, uint32_t object) {
     if (!data || !Converted()) return;
     if (WaterOf(object) > kNoWater) g_level = WaterOf(object), g_level_of = game::PcMapNumber();
     Swim(ctx, object, data);
-    Breathe(data);
+    Breathe(ctx, object, data);
 }
 
 float game::PcMapWaterLevel() {
     return Converted() && g_level_of == game::PcMapNumber() ? g_level : kNoPcWater;
 }
 
-void game::PcMapMoved(uint32_t object) {
+void game::PcMapMoved(X86Context& ctx, uint32_t object) {
     uint32_t data = object ? R32(object + kData) : 0;
-    if (data && Converted() && G<int16_t>(object + kPosture) == kCrouching) G<float>(data + kRadius) = kCrouchedRadius;
+    if (!data || !Converted()) return;
+    const bool crouching = G<int16_t>(object + kPosture) == kCrouching;
+    if (crouching) G<float>(data + kRadius) = kCrouchedRadius;
+    if (LocalPlayer(object) >= 0 && !game::LanPuppet(object) &&
+        game::ClimbIntoVent(ctx, object, uint32_t(LocalPlayer(object)), crouching, G<float>(kFrameSeconds)))
+        G<float>(data + kRadius) = kClimbRadius;
 }
 
 // the drop the game eases toward is its own times a share

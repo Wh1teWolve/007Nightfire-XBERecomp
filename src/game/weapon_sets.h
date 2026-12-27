@@ -4,6 +4,7 @@
 #include <optional>
 #include <string_view>
 
+#include "game/radar_reveal.h"
 #include "xdk/hle.h"
 
 namespace game {
@@ -55,10 +56,10 @@ uint32_t MatchWeaponName(X86Context& ctx, uint32_t weapon);
 
 bool SetStartsRandom();  // the match's set has Randomize as its starting weapon
 
-// the radar, on or off for everyone in a match: chosen on the Player Mods page, or by a LAN match's host
-bool MatchRadar();                           // as chosen here
-void SetMatchRadar(std::optional<bool> on);  // the host's, none without
-bool RadarShown();
+// the radar, the same for everyone in a match (radar_reveal.h): chosen on the Game Rules page, or by a LAN match's host
+RadarMode OwnMatchRadar();                          // as chosen here
+void SetMatchRadar(std::optional<RadarMode> mode);  // the host's, none without
+RadarMode MatchRadar();
 
 // and whether they take out a better weapon as they pick it up (auto_switch.cpp), chosen the same way; off at first
 bool OwnMatchAutoSwitch();                        // as chosen here
@@ -69,6 +70,7 @@ bool MatchAutoSwitch();
 using MatchWeapons = std::array<uint32_t, 6>;  // the last 0 but for Custom
 uint32_t MatchWeaponSet();  // which of those the game keeps as Random
 void SetMatchWeaponSet(uint32_t set);
+void NewMatchWeaponSets();  // a match begins: the menus are made anew after it
 void DropPcWeaponSet();  // PC Weapons chosen where a match can't have them: Random again
 void DropRetroWeaponSet();  // the same for RetroWars's
 MatchWeapons PickMatchWeapons(X86Context& ctx);      // what Random would have for the next match

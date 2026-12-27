@@ -21,6 +21,8 @@ struct BarLevels {
 };
 void MarkModernBar(uint32_t item, const BarLevels& levels);
 
+void CenterItem(uint32_t item);  // it keeps to the middle of its view, not to its panel's side
+
 // the pixels of the target the HUD draws on
 struct Screen {
     float w, h;
@@ -41,6 +43,8 @@ void OwnScope(uint32_t item, uint32_t player);      // whose scope it is, whose 
 void OwnSight(uint32_t item, uint32_t player);      // whose view through the AIMS-20's sight the item covers
 // a thin sharp ring round the health wheel: its middle and radius on the 640x480 frame, after the widescreen's
 void DrawWheelRim(X86Context& ctx, uint32_t item, float x, float y, float radius, uint32_t colour);  // RGBA, 0x80 whole
+// the mark on a grapple point, its middle on the 640x480 frame; like: an item whose texture is the queue's
+void PaintGrapplePoint(X86Context& ctx, uint32_t like, float x, float y, uint32_t colour);
 void EndSharp();  // its sprites are drawn: the next sprite sets its texture again
 void AfterSharp(X86Context& ctx);  // the game drew a marked item itself: what goes over it
 

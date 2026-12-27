@@ -1,5 +1,5 @@
 // The network side of a LAN match, over the internet too (online.h): one UDP socket and its thread. Places go 30 times
-// a second and may be lost; hits, shots and deaths are sent again until they are acknowledged. Each place carries the
+// a second and may be lost, and so may shots; hits and deaths are sent again until they are acknowledged. Each place carries the
 // host's clock, which the guests keep from pings, and each player is drawn as far in the past as their packets need to
 // arrive in time.
 #ifndef WIN32_LEAN_AND_MEAN
@@ -37,7 +37,7 @@ namespace {
 
 using namespace lan;
 
-constexpr uint32_t kMagic = 0x4A4C464E;  // NFLJ: NFL and the version: copies of another do not meet
+constexpr uint32_t kMagic = 0x4C4C464E;  // NFLL: NFL and the version: copies of another do not meet
 constexpr uint16_t kPort = 27788;
 constexpr int64_t kThingsEvery = 50, kTouchKept = 250;  // ms
 constexpr int64_t kBodiesEvery = 33, kListsEvery = 400, kPingEvery = 500, kHelloEvery = 500, kQueryEvery = 1000;  // ms
@@ -55,7 +55,7 @@ constexpr uint8_t kCharacters = 0x1D + 2 + 3 + 6, kLastNumber = 250;  // the gam
 // the mission characters (game/pc_fighters.cpp)
 constexpr float kFar = 5000;  // metres
 constexpr size_t kMostArrived = 2048, kMostWaiting = 4096, kMostTracks = 64, kMostGames = 32;
-constexpr double kPacketsEachSecond = 600, kEventsEachSecond = 300;
+constexpr double kPacketsEachSecond = 1200, kEventsEachSecond = 300, kShotsEachSecond = 400;
 constexpr double kChatEachSecond = 1, kChatAtOnce = 4;  // of one copy's
 constexpr double kPassedEachSecond = 8, kPassedAtOnce = 24;  // of all the others', from the host
 constexpr size_t kMostChatWaiting = 8, kMostSaid = 64;
@@ -143,7 +143,7 @@ struct ChatWay {
 };
 struct Peer {
     sockaddr_in address{};
-    Allowance packets{kPacketsEachSecond}, events{kEventsEachSecond};
+    Allowance packets{kPacketsEachSecond}, events{kEventsEachSecond}, shots{kShotsEachSecond};
     ChatWay chat;
     int64_t heard = 0;
     std::vector<Player> players;
@@ -377,7 +377,11 @@ void KeepPlace(Session& s, const Entry& e) {
     if (e.peer == uint8_t(g_me.load()) || !Sound(e.body)) return;
     if (!s.tracks.count(Key(e.peer, e.local)) && s.tracks.size() >= kMostTracks) return;
     Track& t = s.tracks[Key(e.peer, e.local)];
-    if (!t.places.empty() && int64_t(e.time) <= t.places.back().time) return;
+    if (!t.places.empty() && int64_t(e.time) <= t.places.back().time) {
+        constexpr int64_t kClockSetBack = 1500;  // ms: its clock was put right, and it would stand still until it catches up
+        if (t.places.back().time - int64_t(e.time) < kClockSetBack) return;
+        t.places.clear();
+    }
     t.places.push_back({int64_t(e.time), e.body});
     if (t.places.size() > kKeptPlaces) t.places.pop_front();
     float lag = float(Now() + g_ahead - int64_t(e.time));
@@ -394,6 +398,9 @@ void Post(Session& s, const Event& e, const sockaddr_in& to) {
     Packet packet(Type::Event, Now());
     packet.Add(e);
     packet.SendTo(s.socket, to);
+    // A shot is only seen and heard, and there can be hundreds a second with computer players: sent again and again they
+    // would crowd out the hits and the places over a slow connection.
+    if (e.kind == Kind::Shot) return;
     if (s.waiting.size() >= kMostWaiting) s.waiting.erase(s.waiting.begin());
     s.waiting.push_back({e, to, Now() + Resend(), Now() + kGiveUp});
 }
@@ -426,10 +433,12 @@ bool Own(const Event& e) {
 }
 
 void TakeEvent(Session& s, const Event& e, const sockaddr_in& from) {
-    if (!Own(e) || s.arrived.size() >= kMostArrived) return;
-    Packet ack(Type::Ack, Now());
-    ack.Add(IdOf(e));
-    ack.SendTo(s.socket, from);
+    if (!Own(e) || s.arrived.size() >= (e.kind == Kind::Shot ? kMostArrived / 2 : kMostArrived)) return;
+    if (e.kind != Kind::Shot) {
+        Packet ack(Type::Ack, Now());
+        ack.Add(IdOf(e));
+        ack.SendTo(s.socket, from);
+    }
     if (!s.seen.insert(IdOf(e)).second) return;
     s.seen_order.push_back(IdOf(e));
     if (s.seen_order.size() > kMostSeen) {
@@ -686,7 +695,7 @@ void GuestTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from
         auto sound = [](float value) { return std::isfinite(value) && std::abs(value) < 1e6f; };
         bool fine = std::isfinite(head.played) && std::isfinite(head.limit);
         fine &= std::ranges::all_of(head.scores.team, sound) && std::ranges::all_of(head.scores.player, sound);
-        fine &= head.scores.round <= 5 && head.scores.phase <= 2 && head.scores.why <= 5;
+        fine &= head.scores.round <= 5 && head.scores.phase <= 2 && head.scores.why <= 5 && head.scores.over <= 2;
         fine &= head.scores.why_player < kMostPlayers || head.scores.why_player == kNobody;
         if (!in.Good() || players.size() != h.count || !fine) return;
         s.scores = head.scores;
@@ -733,7 +742,7 @@ void Take(Session& s, const char* data, size_t size, const sockaddr_in& from) {
         auto peer = s.peers.find(e.origin);
         bool known = g_hosting ? peer != s.peers.end() && Same(peer->second.address, from) : Same(from, s.host);
         // what comes too fast is not acknowledged, and comes again
-        if (in.Good() && known && (!g_hosting || peer->second.events.Take())) TakeEvent(s, e, from);
+        if (in.Good() && known && (!g_hosting || (e.kind == Kind::Shot ? peer->second.shots : peer->second.events).Take())) TakeEvent(s, e, from);
     } else if (h.type == Type::Ack) {
         uint32_t id = in.Take<uint32_t>();
         std::erase_if(s.waiting, [&](const Unacknowledged& w) { return IdOf(w.event) == id && Same(w.to, from); });

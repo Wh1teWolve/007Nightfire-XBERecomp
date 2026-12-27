@@ -13,8 +13,12 @@
 
 #include "game/auto_switch.h"
 #include "game/weapon_sway.h"
+#include "game/decryptor_model.h"
+#include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
+#include "game/phone_gadget.h"
 #include "game/reload_cancel.h"
+#include "game/shaver.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -60,6 +64,7 @@ bool OtherWeaponWanted(uint32_t weapon) {
 // next weapon or gadget, cdecl (player, step, 0 weapons or 1 gadgets)
 X86_EXTERN_FUNC(__imp__sub_000BA280);
 X86_FUNC(sub_000BA280) {
+    const game::PhoneStep phone(R32(ctx.esp + 4), int8_t(G<uint8_t>(ctx.esp + 8)), G<uint8_t>(ctx.esp + 12) == 1);
     uint32_t hand = ReloadingHand(R32(ctx.esp + 4));
     if (!hand) {
         __imp__sub_000BA280(ctx, base);
@@ -84,6 +89,10 @@ X86_FUNC(sub_000BCAA0) {
     }
     __imp__sub_000BCAA0(ctx, base);
     game::SlowPcGunReload(player);
+    game::Mp9Frame(ctx, player);
+    game::DecryptorFrame(player);
     game::SwayWeapon(player);
+    game::PhoneFrame(ctx, player);
     game::RanDryFrame(player);
+    game::DropShaver(player);
 }

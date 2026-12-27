@@ -644,9 +644,11 @@ void game::StopAiming(uint32_t controller) {
 void game::GiveScopes() {
     constexpr float kRocketZoom = 4;  // twice as near; the console's has none
     constexpr uint32_t kHeldForward[] = {0xE8, 0xF4};  // where the gun is before the eyes
+    constexpr uint32_t kRaising = 0xB8;  // the gun's way up to the eye: none, as the other scoped guns
     constexpr float kAimsForward = -0.49f;             // the console's, -0.552, has it close and large
     for (uint32_t weapon : kAims)
         for (uint32_t at : kHeldForward) G<float>(Record(weapon) + at) = kAimsForward;
+    for (uint32_t weapon : kAims) kernel::W32(Record(weapon) + kRaising, 0);
     for (uint32_t weapon : kGrenadeLaunchers) Flags(weapon) |= kAimsThroughScope;
     for (uint32_t weapon = kRocketFirst; weapon <= kRocketLast; weapon++) {
         if (PcGunAt(weapon) >= 0) continue;

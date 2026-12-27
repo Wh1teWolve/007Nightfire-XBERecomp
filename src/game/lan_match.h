@@ -22,6 +22,9 @@ bool LanPuppet(uint32_t object);   // a character another copy plays
 bool LanPerson(int slot);          // a person at another copy, in the match or its results
 uint32_t LanOthers();  // on the results of a match over the network: how many it had besides our own, else 0
 bool LanGone(int slot);            // the copy that played this place in the match has left
+// a person of another copy as they go: their legs turned to where they go, their upper body up or down
+bool LanPoses(uint32_t object);
+void LanPose(uint32_t object, uint32_t instance, uint32_t parents);
 float LanCrouch(uint32_t object);  // metres its body is lowered by
 
 // a round to be made by a shooter: false when it is another copy's to make. Then one that was made, for the others.
@@ -33,6 +36,21 @@ void LanShot(const LanRound& round);
 
 // a round, or 0 for a blast, about to hurt a character: false when that is settled on another copy
 bool LanMayHurt(uint32_t character, uint32_t round);
+
+// While the pause menu is open in a match over the network, which goes on behind it, its player's controls are the
+// menu's alone: held back from the game's objects for as long as one of these lives.
+class LanMenuHold {
+public:
+    LanMenuHold();
+    ~LanMenuHold();
+    LanMenuHold(const LanMenuHold&) = delete;
+    LanMenuHold& operator=(const LanMenuHold&) = delete;
+};
+bool LanMenuHolds(int player);
+
+// the match's seed over the network, that all copies have, for what each would draw by itself; 0 otherwise
+uint32_t LanSeed();
+bool LanHoldsEnd();  // a guest's match that would end now, by its own count, is to wait for the host's
 
 // one of the modes' things is brought home, Espionage's blueprint: false on a guest, where the host's decides it
 bool LanMayScore(uint32_t thing);

@@ -59,7 +59,15 @@ enum class Kind : uint8_t {
     LensTar21,
     LensRpg7,
     LensRwP90,  // RetroWars's P90, whose red dot shines as the PC one's (Add)
+    LensGrapple,  // the grapple gun's (Add), as the Lens ones
     SteelRwEagle,  // RetroWars's Desert Eagle, steel as the game's guns (Add)
+    SteelSg,  // the arctic SG 552 of our own (Add)
+    LensSg,   // and the one with a scope, as the Lens ones
+    LensBow,  // and the crossbow's and the grenade launcher's
+    LensMgl,
+    LensLauncher,  // and the two rocket launchers' (Add), a picture each
+    SteelOwn,  // the MP9 and the SPAS-12 of our own (Add), a picture each, their plastic told by its place (gold_hlsl.h)
+    LensXm,   // and the AIMS-20's red eyepiece
 };
 
 // a texture's, kept beside it and emptied with its new bytes
@@ -69,9 +77,9 @@ struct Found {
     uint8_t bound = 0;  // other on one level (surfaces.cpp): kSubPenTunnel's matte, the pens' water
 };
 
-// a gun's texture that one of our own files brings (game/pc_pistol.cpp), one of a kind, two of Gold: Gold, Steel, SteelHeldFamas,
+// a gun's texture that one of our own files brings (game/pc_pistol.cpp), one of a kind, two of Gold and four of Glow: Gold, Steel, SteelHeldFamas,
 // SteelSight, SteelPcP99
-// LensP90 or one of RetroWars's; or Glow. DXT1, the largest level first
+// LensP90, LensGrapple, SteelSg, LensSg, LensBow, LensMgl, LensXm, two of LensLauncher and of SteelOwn or one of RetroWars's; or Glow. DXT1, the largest level first
 void Add(Kind kind, uint32_t width, uint32_t height, const uint8_t* dxt);
 
 Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette);

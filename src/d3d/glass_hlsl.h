@@ -127,4 +127,20 @@ float3 Lens(VOut i, float3 drawn, float3 own, float3 lit, float4 place, float4 o
 }
 )";
 
+// after kLensHlsl: the middle of the AIMS-20's own sight (game/scope_pictures.cpp, DrawAims) in its eyepiece
+inline constexpr const char* kAimsSightHlsl = R"(float3 AimsSight(VOut i, float3 drawn, float4 place) {
+    float2 p = (i.tc0.xy / i.tc0.w - place.xy) / (place.zw * 0.8), q = abs(p);
+    float r = length(p), px = max(fwidth(p.x), fwidth(p.y)), fine = max(0.006, 0.5 * px), wide = max(0.014, 0.7 * px);
+    float disc = saturate((0.40 - r) / px + 0.5);
+    float dark = saturate((fine - abs(r - 0.25)) / px + 0.5);
+    dark = max(dark, saturate((fine - q.y) / px + 0.5) * step(q.x, 0.25));
+    dark = max(dark, saturate((fine - q.x) / px + 0.5) * max(step(q.y, 0.035), step(0.25, q.y) * step(q.y, 0.40)));
+    float across = min(q.x, q.y), along = max(q.x, q.y);
+    float cross_ = saturate((fine - across) / px + 0.5) * step(0.40, along) * step(along, 0.60) * 0.5;
+    cross_ = max(cross_, saturate((wide - across) / px + 0.5) * step(0.60, along) * step(along, 0.78));
+    drawn += float3(0.13, 0.021, 0.017) * disc + float3(0.30, 0.05, 0.04) * cross_;
+    return drawn * (1 - 0.8 * dark);
+}
+)";
+
 }  // namespace gpu::glass

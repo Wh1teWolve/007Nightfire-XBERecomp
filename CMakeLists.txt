@@ -23,6 +23,15 @@ include(${SDK}/cmake/XbeRecomp.cmake)
 
 include(cmake/image_module.cmake)
 
+# the number RetroWars's files are made as is in the import and in the game, which tells who in a match has old ones
+file(STRINGS tools/retrowars/import_retrowars.py MADE_THERE REGEX "^MADE_AS = [0-9]+")
+file(STRINGS src/game/pc_content.h MADE_HERE REGEX "kRetroMadeNow = [0-9]+")
+string(REGEX MATCH "[0-9]+" MADE_THERE "${MADE_THERE}")
+string(REGEX REPLACE ".*kRetroMadeNow = ([0-9]+).*" "\\1" MADE_HERE "${MADE_HERE}")
+if(NOT MADE_THERE STREQUAL MADE_HERE)
+    message(FATAL_ERROR "import_retrowars.py makes them as ${MADE_THERE}, pc_content.h has ${MADE_HERE}")
+endif()
+
 # changes the recompiled code where a hook would not do (src/common/code_patches.h)
 add_executable(patch_code tools/patch_code/main.cpp src/common/code_patches.cpp)
 target_include_directories(patch_code PRIVATE src)
@@ -110,6 +119,16 @@ endforeach()
 # the multiplayer knife (src/game/knife.cpp): M9 Bayonet by Michael Karel, CC BY 4.0
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/m9_knife/knife.pcg ${CMAKE_BINARY_DIR}/models/knife.pcg COPYONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/m9_knife/README.txt ${CMAKE_BINARY_DIR}/models/knife-licence.txt COPYONLY)
+# the grapple gun (src/game/pc_guns.cpp), made by tools/gadgets/make_grapple_gun.py
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/grapple.pcg ${CMAKE_BINARY_DIR}/models/grapple.pcg COPYONLY)
+# the phone gadget (src/game/phone_model.cpp), made by tools/gadgets/make_phone.py
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/phone.pcg ${CMAKE_BINARY_DIR}/models/phone.pcg COPYONLY)
+# the Decryptor (src/game/decryptor_model.cpp), made by tools/gadgets/make_decryptor.py
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/decryptor.pcg ${CMAKE_BINARY_DIR}/models/decryptor.pcg COPYONLY)
+# the SG 552s and the timed charge (src/game/weapon_models.cpp), made by tools/gadgets/make_weapons.py
+foreach(name sg552 sg552_arctic timed_charge delta_repeater spas12 mgl mp9 mp5k scorpion sentinel xm29)
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/${name}.pcg ${CMAKE_BINARY_DIR}/models/${name}.pcg COPYONLY)
+endforeach()
 # the starter shaders (src/d3d/shader_store.h): pipeline keys and templates from the seed tour, tools/shader_seed.py
 file(GLOB SHADER_SEEDS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaderseed/*.seed)
 foreach(file ${SHADER_SEEDS})

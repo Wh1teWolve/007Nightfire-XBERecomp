@@ -1072,6 +1072,7 @@ void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_
 }
 
 uint32_t MarkRef(bool character, uint32_t object, uint32_t surface) {
+    if (object & kSkyOfSea) surface = uint32_t(surfaces::Kind::Water);
     if (surface == uint32_t(surfaces::Kind::LakeIce)) surface = uint32_t(surfaces::Kind::Ice);
     // snow on what moves, as The Exchange's truck with the ground's own picture on its roof: the glints and prints lie
     // still in the world, and would swim over it

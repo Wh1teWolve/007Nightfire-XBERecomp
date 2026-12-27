@@ -66,6 +66,7 @@ M Load(uint32_t at);
 void Store(uint32_t at, const M& m);
 M Then(const M& a, const M& b);  // a, then b
 bool Inverse(const M& m, M& out);
+M Between(const M& a, const M& b, float part);  // the short way from a to b
 // the turn about pivot that takes unit a to unit b the short way
 M TurnAbout(V a, V b, V pivot);
 

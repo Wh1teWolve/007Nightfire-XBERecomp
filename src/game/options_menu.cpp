@@ -20,6 +20,7 @@
 #include "core/log.h"
 #include "game/achievements_screen.h"
 #include "game/checkpoints.h"
+#include "game/lan_match.h"
 #include "game/custom_layout.h"
 #include "game/options_menu.h"
 #include "kernel/memory.h"
@@ -210,6 +211,7 @@ struct Choices {
     bool added = false;       // RESTART SECTION is among them
     bool checkpoint = false;  // it is what the question asks about
     bool renamed = false;     // RESTART is called RESTART LEVEL
+    bool together = false;    // a network match's: without RESTART, which would only start this copy's again
     uint32_t stock_row = kNoRow;  // what the handlers are told is selected, while one takes a press
 };
 Choices g_choices;
@@ -570,6 +572,19 @@ void SetChoice(X86Context& ctx, uint32_t player, uint32_t row, const std::string
 void AddChoice(X86Context& ctx, uint32_t player) {
     g_choices = {};
     uint32_t list = PauseWidget(ctx, player, kChoices);
+    constexpr uint32_t kCentred = 3;
+    if (list && game::LanMatchOn() && R32(list + kListRowCount) == kStockChoices) {
+        std::vector<std::string> texts = ChoiceTexts(list);
+        if (texts.size() != kStockChoices) return;
+        SendToChoices(ctx, player, kClearRows);
+        SendToChoices(ctx, player, kColumnAlign, 0, kCentred);
+        for (uint32_t row = 0; row < 2; row++) {
+            SendToChoices(ctx, player, kAddRow, 0, 0);
+            SetChoice(ctx, player, row, texts[row * 2]);
+        }
+        g_choices.together = true;
+        return;
+    }
     if (!list || game::CheckpointLines(ctx).empty()) return;
     if (R32(list + kListRowCount) == kStockChoices) {
         std::vector<std::string> texts = ChoiceTexts(list);
@@ -589,6 +604,10 @@ void AddChoice(X86Context& ctx, uint32_t player) {
 // before the handlers take a press on the choices
 void LatchChoice(X86Context& ctx, uint32_t player) {
     uint32_t row = SendToChoices(ctx, player, kSelectedRow) & 0xFF;
+    if (g_choices.together) {
+        g_choices.stock_row = row * 2;
+        return;
+    }
     g_choices.checkpoint = row == kCheckpointChoice;
     g_choices.stock_row = row > kCheckpointChoice ? row - 1 : row;
 }
@@ -709,7 +728,7 @@ X86_FUNC(sub_00080590) {
         kernel::Return(ctx, 1, 0);
         return;
     }
-    bool chooses = message == kPressed && sub == kChoices && g_choices.added;
+    bool chooses = message == kPressed && sub == kChoices && (g_choices.added || g_choices.together);
     if (chooses) LatchChoice(ctx, player);
     bool custom = game::CustomLayoutChosen(player);
     __imp__sub_00080590(ctx, base);

@@ -1,4 +1,5 @@
 #include "game/fpsfixes/step.h"
+#include "game/vent_break.h"
 #include "xdk/hle.h"
 
 // A breakable (kind 0x20, its update 0x20460) of type 2, such as a window, breaks in 0x1FC90 into shards of its mesh
@@ -39,6 +40,7 @@ bool GlassShardTimes(X86Context& ctx, uint8_t*) {
 
 // at 0x1FDD9, in place of the spin, the fall and the life's count up to 0x1FE3F
 bool GlassShardStep(X86Context& ctx, uint8_t*) {
+    if (game::GrateStep(ctx, ctx.esi)) return true;
     float scale = G<float>(game::kStepScale);
     float gravity = kConsoleFrame * kConsoleFrame * G<float>(kGravityScale) * scale;
     AddScaled(ctx.esi + kRotation, ctx.esi + kSpin, scale);

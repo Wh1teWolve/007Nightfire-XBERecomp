@@ -53,7 +53,7 @@ constexpr uint32_t kOrder[] = {
     0x06,                           // Walther P99
     game::kKnife,                   // the fists where its file is missing
     0x0A,                           // Glock 17
-    0x12,                           // MAC-11
+    0x12,                           // Ruger MP9
     0x14,                           // MP5K
     game::kPcGun,                   // P90; the PC version's guns only where a match may have them
     game::kPcGun + game::kFamas,    // FAMAS
@@ -108,7 +108,7 @@ constexpr uint32_t kMixedOrder[] = {
     0x0A,                         // Glock 17
     0x10,                         // Desert Eagle .50
     kRetroGun + 5,                // TMP9
-    0x12,                         // MAC-11
+    0x12,                         // Ruger MP9
     kRetroGun + 4,                // MP7
     0x14,                         // MP5K
     kRetroGun + 3,                // MP5
@@ -345,7 +345,7 @@ constexpr uint32_t kTeamArena = 0x20000002;
 constexpr uint32_t kRowName = 4, kRowAbout = 8, kRowMode = 12, kRowUnlocked = 16;
 constexpr uint32_t kFirstText = 0x1000A00;  // past the game's texts and our others: its name, then what it is
 constexpr const char* kTexts[] = {"Gun Game", "Every kill gets you the next weapon. Win with the Golden Gun.",
-                                   "Sharpshooter", "Everyone has the same weapon. It changes to another every %d seconds."};
+                                   "Sharpshooter", "Everyone has the same weapon. It keeps changing to another."};
 constexpr uint32_t kSharpshooterText = kFirstText + 2;
 constexpr const char* kRetroAbout = "Every kill gets you the next weapon. Win with the knife.";
 constexpr uint32_t kTell = 0x72630, kGetRow = 0x40, kSetRange = 0x27;  // (list, message, a, b)
@@ -508,11 +508,6 @@ uint32_t game::GunGameHostPicture() { return R32(kModeRows + kArenaRow * kRowSiz
 
 uint32_t game::GunGameText(uint32_t id) {
     if (id == kFirstText + 1 && GunGameGuns() == GunGameSet::RetroWars) return Text(kRetroAbout);
-    if (id == kSharpshooterText + 1) {
-        char line[256];
-        std::snprintf(line, sizeof line, GameText(kTexts[3]).c_str(), int(SharpshooterTurn()));
-        return Text(line);
-    }
     return id - kFirstText < std::size(kTexts) ? Text(kTexts[id - kFirstText]) : 0;
 }
 

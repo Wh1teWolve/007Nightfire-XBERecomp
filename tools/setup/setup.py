@@ -83,7 +83,7 @@ def steps(args, assets):
     out += [
         Step("flashes", "extras", "Muzzle flashes", 1.5, "1", [tool("hd_textures", "flashes.py"), "--assets", assets]),
         Step("famas", "extras", "The FAMAS", 1, "1", [tool("famas", "make_famas.py"), "--assets", assets]),
-        Step("famas_hands", "extras", "The FAMAS in the missions", 0.2, "1", [tool("famas", "make_hands.py"), "--assets", assets]),
+        Step("famas_hands", "extras", "The FAMAS and the phone in the missions", 0.4, "2", [tool("famas", "make_hands.py"), "--assets", assets]),
         Step("pc", "pc", "The PC version's characters, guns and sounds", 3, "1",
              content + ["--only", "characters", "guns"] + (["--esrgan", ESRGAN] if os.path.isdir(ESRGAN) else [])),
         # apart from the characters, so that new ones don't make those again
@@ -92,7 +92,7 @@ def steps(args, assets):
         Step("mission_skins", "extras", "Pictures of the mission characters", 0.5, made_as(tool("mission_skins", "mission_pictures.py"), "1"),
              [tool("mission_skins", "mission_pictures.py"), "--assets", assets, "--out", xray]),
         Step("dossier", "extras", "Pictures for the dossier", 0.5, "3" + guns, [tool("dossier", "make_pictures.py"), "--assets", assets]),
-        Step("wheel", "extras", "Icons for the weapon wheel", 2, "3" + guns, [tool("wheel_icons", "game", "game_icons.py"), "--assets", assets]),
+        Step("wheel", "extras", "Icons for the weapon wheel", 2, "4" + guns, [tool("wheel_icons", "game", "game_icons.py"), "--assets", assets]),
         Step("custom", "pc", "What your own maps are made with", 1, "2", [tool("pc_maps", "custom.py"), "--setup", pc, "--assets", assets]),
         # convert.py's MADE_AS (2 was 1.6's first: props block, Caviar's water, armour and windows). Made before (done names an
         # older number), every map is made again; a first run cut short carries on with those still missing. The HD textures

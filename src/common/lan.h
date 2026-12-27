@@ -39,7 +39,7 @@ struct Rules {
     uint32_t pc_map;                // 0 none
     uint32_t weapon_set;
     std::array<uint32_t, 6> weapons;  // for the sets the game keeps as Random, the last 0 but for Custom
-    uint32_t radar;
+    uint32_t radar;  // game::RadarMode
     uint32_t auto_switch;
     uint32_t gun_game;    // the mode, which the options have as Arena: 1, 2 with RetroWars's weapons, 3 with all; 4 to 6 the same of Sharpshooter
     uint32_t turn;        // Sharpshooter's seconds a weapon
@@ -67,7 +67,10 @@ struct Scores {
     // players' order, why the last round ended, and who stood last in it (kNobody for none)
     uint8_t round, phase, why, why_player;
     uint32_t infected, out;
+    int16_t kills[kMostPlayers], deaths[kMostPlayers];  // kNotCounted: not there any more
+    uint8_t over;  // the match has ended for the host: 1 by points, 2 by time
 };
+constexpr int16_t kNotCounted = -32768;
 
 // The modes' things, flags, dishes, blueprints, targets and GoldenEye's halves, as the host has them: theirs go for all (game/lan_match.cpp).
 // By their place in the game's list of them, which every copy fills in the same order from the map.

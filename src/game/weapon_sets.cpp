@@ -38,6 +38,7 @@
 #include "game/lan_match.h"
 #include "game/loadouts.h"
 #include "game/menu_widgets.h"
+#include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
 #include "game/random_weapons.h"
 #include "game/pc_maps.h"
@@ -156,8 +157,8 @@ struct Editing {
 };
 std::optional<Editing> g_editing;                            // the set whose weapons the page shows, unless Custom
 bool g_pick_next = false;                                    // the next time it opens
-bool g_radar = true;                                         // the match has it
-std::optional<bool> g_given_radar;                           // a LAN host's
+game::RadarMode g_radar = game::RadarMode::Gunfire;          // the match's
+std::optional<game::RadarMode> g_given_radar;                // a LAN host's
 bool g_switch = false;                                       // a better weapon picked up is taken out
 std::optional<bool> g_given_switch;                          // a LAN host's
 uint32_t g_last_row = 0;  // of the two Weapons and Loadout shows, the one chosen last
@@ -223,7 +224,7 @@ bool RetroSetOffered(uint32_t set) {
 }
 
 uint32_t Choice(uint32_t place) {
-    uint32_t weapon = game::Opt().custom_weapons[place];
+    uint32_t weapon = game::WithoutPcMp9(game::Opt().custom_weapons[place]);
     if (!weapon && place == kGamePlaces) return 0;  // the sixth may be none (it fell back to the frag grenade)
     return IsOffered(weapon, place) ? weapon : game::Options{}.custom_weapons[place];
 }
@@ -254,12 +255,13 @@ std::string Edited(std::string_view name) { return std::string(name) + " (" + &G
 // as the page lists it
 uint32_t SetName(uint32_t set) {
     uint32_t name = IsRetroSet(set) ? Text(kRetroSets[set - kRetro].name)
-                    : Text(set == kRandomizeSet ? "Randomize" : set == kPc ? "PC Weapons" : set == kCustom ? "Custom" : g_set_names[set]);
+                    : Text(set == kRandomizeSet ? "Random (rotate)" : set == kRandom ? "Random (static)" : set == kPc ? "PC Weapons" : set == kCustom ? "Custom" : g_set_names[set]);
     return IsEdited(set) ? Text(Edited(&G<char>(name))) : name;
 }
 
 // the choice a set's weapon shows as: some sets have a weapon by its second mode
 uint32_t ChoiceLike(uint32_t weapon) {
+    weapon = game::WithoutPcMp9(weapon);
     if (!weapon || weapon >= game::kPcGun || std::ranges::find(kChoices, weapon) != std::end(kChoices)) return weapon;
     return G<uint16_t>(kRecords + weapon * kRecordSize + kRecordBase);
 }
@@ -461,13 +463,34 @@ void ShowModRows(X86Context& ctx, uint32_t player, uint32_t page) {
     }
 }
 
-bool RuleOn(const RuleRow& row) {
-    if (row.value) return R32(row.value) != 0;
-    return &row == &kRules[kRadarRule] ? g_radar : g_switch;
+bool RuleOn(const RuleRow& row) { return row.value ? R32(row.value) != 0 : g_switch; }
+
+void ShowRadarRow(X86Context& ctx, uint32_t player, uint32_t page) {
+    constexpr uint32_t kOn = 0x1B7, kOff = 0x1B6;  // the game's texts
+    const uint32_t id = kRules[kRadarRule].widget;
+    ShowOwnRow(ctx, page, id, true);
+    kernel::CallGuest(ctx, kTell, {Child(page, id, kLabel), kSetText, Text(kRules[kRadarRule].label), 0});
+    kernel::CallGuest(ctx, kTellWidget, {player, id, kClearRows, 0, 0});
+    for (game::RadarMode mode : {game::RadarMode::Off, game::RadarMode::Gunfire, game::RadarMode::On}) {
+        uint32_t text = mode == game::RadarMode::Gunfire ? Text("Gunfire")
+                                                         : kernel::CallGuest(ctx, kText, {mode == game::RadarMode::On ? kOn : kOff, 0});
+        kernel::CallGuest(ctx, kTellWidget, {player, id, kAddRow, text, uint32_t(mode)});
+    }
+    kernel::CallGuest(ctx, kTellWidget, {player, id, kSelect, uint32_t(g_radar), 0});
+}
+
+std::string_view RadarSays(uint32_t mode) {
+    return mode == uint32_t(game::RadarMode::Gunfire) ? "Enemies show as they fire, or when near and in sight."
+           : mode == uint32_t(game::RadarMode::On)    ? "The radar always shows everyone."
+                                                      : "Nobody has a radar in the match.";
 }
 
 void ShowRuleRows(X86Context& ctx, uint32_t player, uint32_t page) {
     for (const RuleRow& row : kRules) {
+        if (&row == &kRules[kRadarRule]) {
+            ShowRadarRow(ctx, player, page);
+            continue;
+        }
         uint32_t label = row.name ? kernel::CallGuest(ctx, kText, {row.name, 0}) : Text(row.label);
         ShowOnOffRow(ctx, player, page, row.widget, label, RuleOn(row));
     }
@@ -475,9 +498,10 @@ void ShowRuleRows(X86Context& ctx, uint32_t player, uint32_t page) {
 
 void KeepRuleRows(X86Context& ctx, uint32_t player) {
     for (const RuleRow& row : kRules) {
-        bool on = kernel::CallGuest(ctx, kTellWidget, {player, row.widget, kSelected, 0, 0}) != 0;
-        if (row.value) W32(row.value, on);
-        else (&row == &kRules[kRadarRule] ? g_radar : g_switch) = on;
+        uint32_t chosen = kernel::CallGuest(ctx, kTellWidget, {player, row.widget, kSelected, 0, 0});
+        if (row.value) W32(row.value, chosen != 0);
+        else if (&row == &kRules[kRadarRule]) g_radar = game::RadarMode(chosen);
+        else g_switch = chosen != 0;
     }
 }
 
@@ -558,7 +582,7 @@ void ShowPicks(X86Context& ctx, uint32_t player, uint32_t page) {
 
 // one of the game's sets or the PC's, unchanged
 game::MatchWeapons PresetWeapons(uint32_t set) {
-    if (set == kPc) return {kP99, game::kPcGun, game::kPcGun + 1, game::kPcGun + 2, kTacticalSniper, 0};
+    if (set == kPc) return {kP99, game::kPcGun, game::WithoutPcMp9(game::kPcGun + game::kSilencedMp9Gun), game::kPcGun + 2, kTacticalSniper, 0};
     if (IsRetroSet(set)) return kRetroSets[set - kRetro].weapons;
     if (set == kRandomizeSet) {
         game::MatchWeapons weapons;
@@ -900,12 +924,10 @@ X86_FUNC(sub_000A80B0) {
     if (g_laying_sixth) W32(ctx.esp + 0x0C, kSixthPlace);
     const uint32_t place = R32(ctx.esp + 0x0C) - kFirstPlace;
     uint32_t start = R32(kMultiplayer) && !place ? game::LoadoutStartWeapon() : 0;
-    // one of Randomize's: another each time it is there. The AIMS-20 would have its grenades laid beside it
-    constexpr uint32_t kAims = 0x1A;
+    // one of Randomize's: another each time it is there
     const bool random = R32(kMultiplayer) && place < kPlaces && (start ? start == game::kRandomize : RandomPlace(place));
     if (random) {
-        do start = game::RandomWeapon(false);
-        while (start == kAims);
+        start = game::NextRandomPickup();
         uint32_t set = R32(kWeaponSet), word = kRandomWeapons + place * 2;
         uint16_t own = G<uint16_t>(word);
         W32(kWeaponSet, kRandomSet);
@@ -944,12 +966,18 @@ X86_FUNC(sub_000A0EC0) {
     ctx = after;
 }
 
+// Whether the page's sets are listed: they are as it opens. As the menus' level loads its pages are made, and this one is
+// asked for its choice with no row in it yet; that answer, the first set, took the place of the one played with.
+static bool g_listed = false;
+void game::NewMatchWeaponSets() { g_listed = false; }
+
 void game::TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, uint8_t*)) {
     uint32_t page = R32(ctx.esp + 4), message = R32(ctx.esp + 12), value = R32(ctx.esp + 20);
     if (R32(ctx.esp + 8) != kSetWidget || g_picking) return tell(ctx, base);
+    if (message == kAddRow) g_listed = true;
     if (message == kAddRow && value <= kRandomSet) {
         if (uint32_t name = R32(ctx.esp + 16)) g_set_names[value] = &G<char>(name);
-        if (IsEdited(value)) W32(ctx.esp + 16, SetName(value));
+        if (IsEdited(value) || value == kRandomSet) W32(ctx.esp + 16, SetName(value));
     }
     if (message == kAddRow && value == kRandomSet) {
         const X86Context before = ctx;
@@ -962,7 +990,7 @@ void game::TellWeaponSets(X86Context& ctx, uint8_t* base, void (*tell)(X86Contex
     }
     if (message == kSelect && R32(ctx.esp + 16) == kRandomSet) W32(ctx.esp + 16, g_set);
     tell(ctx, base);
-    if (message != kSelected) return;
+    if (message != kSelected || !g_listed) return;
     bool own = ctx.eax <= kRandomizeSet && (ctx.eax > kRandomSet || IsEdited(ctx.eax));
     g_set = own ? ctx.eax : kRandom;
     if (own || ctx.eax > kRandomSet) ctx.eax = kRandomSet;
@@ -975,9 +1003,9 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
         for (const RuleRow& row : kRules) {
             if (R32(widget + kId) != row.widget) continue;
             const X86Context before = ctx;
-            bool on = kernel::CallGuest(ctx, kTell, {widget, kSelected, 0, 0}) != 0;
-            uint32_t text = row.said_on ? kernel::CallGuest(ctx, kText, {on ? row.said_on : row.said_off, 0})
-                            : Text(&row == &kRules[kRadarRule] ? "Choose whether the players have a radar in the match."
+            uint32_t chosen = kernel::CallGuest(ctx, kTell, {widget, kSelected, 0, 0});
+            uint32_t text = row.said_on ? kernel::CallGuest(ctx, kText, {chosen ? row.said_on : row.said_off, 0})
+                            : Text(&row == &kRules[kRadarRule] ? RadarSays(chosen)
                                                                : "Choose whether a better weapon is drawn when picked up.");
             if (text) kernel::CallGuest(ctx, kTell, {line, kSetText, text, 0});
             ctx = before;
@@ -1024,6 +1052,7 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
         if (chosen == kRandomSet) chosen = g_set;
         if (chosen == kPc) text = Text("Fight with guns from the PC version.");
         if (chosen == kCustom) text = Text("Six weapons of your choice.");
+        if (chosen == kRandom) text = Text("Weapons at random, the same ones for the whole match.");
         if (chosen == kRandomizeSet) text = Text("Every weapon is another one each time it appears.");
         if (IsRetroSet(chosen)) text = Text(kRetroSets[chosen - kRetro].about);
         if (IsEdited(chosen)) text = Text("The set you changed, kept until you close the game.");
@@ -1038,15 +1067,15 @@ uint32_t game::WeaponSetText(uint32_t id, uint32_t from) {
     if (from == kMatchPage && game::GunGame() && game::GunGameGuns() != game::GunGameSet::Nightfire)
         return Text(game::GunGameGuns() == game::GunGameSet::Mixed ? "Mixed Gun Game" : "RetroWars Gun Game");
     if (from == kMatchPage && game::ModeSpawnWeapons()) return Text(game::ModeWithWeapons()->name);
-    if (id != kRandomText || from != kMatchPage || (g_set == kRandom && !IsEdited(kRandom))) return 0;
+    if (id != kRandomText || from != kMatchPage) return 0;
     return SetName(g_set);
 }
 
 uint32_t game::MatchWeaponName(X86Context& ctx, uint32_t weapon) { return NameOf(ctx, weapon); }
 
-bool game::MatchRadar() { return g_radar; }
-void game::SetMatchRadar(std::optional<bool> on) { g_given_radar = on; }
-bool game::RadarShown() { return g_given_radar.value_or(g_radar); }
+game::RadarMode game::OwnMatchRadar() { return g_radar; }
+void game::SetMatchRadar(std::optional<RadarMode> mode) { g_given_radar = mode; }
+game::RadarMode game::MatchRadar() { return g_given_radar.value_or(g_radar); }
 
 bool game::OwnMatchAutoSwitch() { return g_switch; }
 void game::SetMatchAutoSwitch(std::optional<bool> on) { g_given_switch = on; }
@@ -1263,6 +1292,15 @@ wheel::Item PageItem(X86Context& ctx, uint32_t weapon) {
     return item;
 }
 
+// what Random draws once the match starts, as Randomize shows
+wheel::Item DiceItem() {
+    wheel::Item item;
+    item.name = game::GameText("Random");
+    item.record = int(game::kRandomize);
+    item.random = true;
+    return item;
+}
+
 uint64_t g_hovered_at = 0;
 
 // what the overlay draws over the page
@@ -1321,7 +1359,7 @@ void ShowOverlay(X86Context& ctx, uint32_t page, uint32_t set, uint32_t focus_id
     if (!game::ModeSpawnWeapons()) {
         for (uint32_t place = 0; place < CardsShown(); place++) {
             wheel::Item item = PageItem(ctx, weapons[place]);
-            if (random) item.name = "?";
+            if (random) item = DiceItem();
             p.cards.push_back(item);
         }
     }
@@ -1331,7 +1369,7 @@ void ShowOverlay(X86Context& ctx, uint32_t page, uint32_t set, uint32_t focus_id
         // the first loadout's first weapon, the set's own while the loadout has the set's
         bool random_start = !loadouts[0].first && set == kRandom && !IsEdited(set);
         p.cards[0] = PageItem(ctx, LoadoutWeapons(loadouts[0], now).first);
-        if (random_start) p.cards[0].name = "?";
+        if (random_start) p.cards[0] = DiceItem();
         p.start_locked = true;
     }
     p.start_text = game::GameText("START");
@@ -1350,7 +1388,7 @@ void ShowOverlay(X86Context& ctx, uint32_t page, uint32_t set, uint32_t focus_id
     for (size_t i = 0; i < loadouts.size(); i++) {
         game::Loadout l = LoadoutWeapons(loadouts[i], now);
         loadouts_ui::Loadout shown{PageItem(ctx, l.first), PageItem(ctx, l.second)};
-        if (!loadouts[i].first && random) shown = {{game::GameText("Random")}, {}};
+        if (!loadouts[i].first && random) shown = {DiceItem(), {}};
         p.loadouts.push_back(shown);
         if (focus_id == kBarWidgets + i) p.bar_focus = int(i);
     }
@@ -1359,7 +1397,7 @@ void ShowOverlay(X86Context& ctx, uint32_t page, uint32_t set, uint32_t focus_id
     p.first_from_set = !loadouts[0].first;
     p.add = loadouts.size() < game::kMostLoadouts;
     if (!game::OwnLoadoutsOn()) {  // everyone starts with the set's starting weapon alone, as the game has it
-        wheel::Item start = random ? wheel::Item{game::GameText("Random")} : PageItem(ctx, now[0] ? now[0] : kP99);
+        wheel::Item start = random ? DiceItem() : PageItem(ctx, now[0] ? now[0] : kP99);
         p.loadouts = {{start, {}}};
         p.bar_focus = -1;
         p.first_from_set = true;
@@ -1735,6 +1773,7 @@ void FillMatchWeapons(X86Context& ctx, uint8_t* base) {
     if (g_set == kPc && !IsEdited(g_set) && !g_given && !game::PcGunsOffered()) return;
     if (IsRetroSet(g_set) && !IsEdited(g_set) && !g_given && !RetroSetOffered(g_set)) return;
     game::MatchWeapons weapons = g_given ? *g_given : OwnWeapons();
+    std::ranges::transform(weapons, weapons.begin(), game::WithoutPcMp9);
     for (uint32_t& weapon : weapons)
         if (weapon >= game::kPcGun && weapon != game::kRandomize && !game::PcGunOffered(weapon - game::kPcGun)) weapon = kP99;
     game::LendPcGuns(weapons);

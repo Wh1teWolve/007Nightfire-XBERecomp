@@ -124,6 +124,16 @@ std::array<Burst, 16> g_bursts;
 size_t g_next_burst = 0;
 save::Keep g_keep{g_hits, g_blast, g_bursts, g_next_burst};
 
+// who was last hurt by a round that only knocks out: a fist, a sleeping dart, a stunner
+std::vector<uint32_t> g_struck;
+save::Keep g_keep_struck{g_struck};
+
+bool OnlyKnocksOut(int weapon) {
+    constexpr int kKorsakov[] = {0x43, 0x44};  // the second its upgrade
+    if (std::ranges::find(kKorsakov, weapon) != std::end(kKorsakov)) return game::PcGunAt(uint8_t(weapon)) < 0;
+    return weapon == kBareHands || (weapon >= kFirstStunner && weapon <= kLastStunner);
+}
+
 uint32_t g_kiko_seen = 0;  // the frame that last drew her in the picture
 
 uint32_t Record(int weapon) { return kRecords + uint32_t(weapon) * kRecordSize; }
@@ -258,6 +268,7 @@ X86_FUNC(sub_00031F80) {
     uint32_t who = R32(ctx.esp + 4), blast = R32(ctx.esp + 8), player = R32(kPlayer);
     if (who && blast) game::StatsBlast(R32(blast + kBlastShooter), who);
     if (!game::LanMayHurt(who, 0)) return kernel::Return(ctx, 0, 0);
+    std::erase(g_struck, who);
     if (blast && player && R32(blast + kBlastShooter) == player && Target(who)) {
         uint32_t frame = R32(game::kFrameCount);
         float at = G<float>(blast + kBlastPosition);
@@ -300,7 +311,11 @@ X86_FUNC(sub_0003D900) {
     uint32_t hit = R32(ctx.esp + 8);
     uint32_t round = hit ? R32(hit + kHitRound) : 0;
     if (who && !game::LanMayHurt(R32(who), round)) return kernel::Return(ctx, 0, 0);
-    if (who && round) SawHit(R32(who), round);
+    if (who && round) {
+        SawHit(R32(who), round);
+        std::erase(g_struck, R32(who));
+        if (!game::KnifeRound(round) && OnlyKnocksOut(WeaponOf(round))) g_struck.push_back(R32(who));
+    }
     if (hit && game::KnifeRound(round)) {
         G<float>(hit + kHitDamage) = game::kKnifeKills;
     }
@@ -333,6 +348,14 @@ X86_FUNC(sub_000D04C0) {
     bool clean = G<uint16_t>(computer + kState) == 0;
     __imp__sub_000D04C0(ctx, base);
     if (clean && G<uint16_t>(computer + kState)) game::Achieve("q_worm");
+}
+
+bool game::KnockedOut(uint32_t character) {
+    constexpr uint32_t kType = 0xDB, kTheirHealth = 0x90;
+    constexpr uint8_t kCharacter = 2;
+    if (!character || G<uint8_t>(character + kType) != kCharacter || std::ranges::find(g_struck, character) == g_struck.end()) return false;
+    const uint32_t data = R32(character + kObjectData);
+    return data && G<float>(data + kTheirHealth) <= 0;
 }
 
 void game::SawContact(uint32_t round) {
@@ -372,7 +395,7 @@ void game::FeatsFrame() {
     // as a level ends he is freed some frames before he is forgotten
     uint8_t type = player ? G<uint8_t>(player + kType) : 0;
     if (type != kAlive && type != kDead) player = 0;
-    if (!player) g_hits.clear();
+    if (!player) g_hits.clear(), g_struck.clear();
     uint32_t state = player ? R32(player + kPlayerState) : 0;
     WatchForDeath(state, state ? G<float>(state + kHealth) : 0);
     WatchHits(R32(game::kFrameCount));

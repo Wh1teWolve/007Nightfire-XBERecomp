@@ -11,6 +11,8 @@ namespace game {
 
 struct SharpSprite;
 
+void BreathBarInMatches();                // each frame: the matches' HUD has the panel too, which the game gives the missions' only
+void ShowBreathBar(uint32_t controller);  // before a player's panels: also while standing on the bottom
 void MarkBreathBar(uint32_t player);  // each frame, for a player's view: its panel's items are drawn as ours
 bool DrawBreathBar(X86Context& ctx, SharpSprite& sprite);
 bool PlaceBreathHand(SharpSprite& sprite);  // the game's hand beside our bar; false, as the game draws it

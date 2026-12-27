@@ -9,6 +9,7 @@ void SawContact(uint32_t round);                  // one of player 1's touched a
 void SawRoundMade(uint32_t round);
 void SawBurst(uint32_t what, uint32_t where);     // something went off there, a point
 void SawDrawn(uint32_t mesh, uint32_t object);    // a character's mesh is drawn
+bool KnockedOut(uint32_t character);               // out of health by a fist, a sleeping dart or a stunner, not dead
 void FeatsFrame();                                // once a frame
 
 }  // namespace game

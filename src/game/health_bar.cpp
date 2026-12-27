@@ -13,6 +13,7 @@
 #include "common/match_slots.h"
 #include "common/options.h"
 #include "game/bar_art.h"
+#include "game/breath_bar.h"
 #include "game/sharp_hud.h"
 #include "xdk/hle.h"
 
@@ -112,6 +113,7 @@ X86_EXTERN_FUNC(__imp__sub_000B6190);
 X86_FUNC(sub_000B6190) {
     uint32_t controller = R32(ctx.esp + 4);
     uint32_t hud = controller ? R32(controller + kPlayerHud) : 0;
+    game::ShowBreathBar(controller);
     if (hud && HasBar(hud)) {
         bool on = LineChosen() && (Modern() || game::LoadBarArt(ctx));
         bool shown = on && G<uint8_t>(SlotAt(hud, kWheelSlot) + kSlotShown);
@@ -125,6 +127,13 @@ X86_EXTERN_FUNC(__imp__sub_000B2B50);
 X86_FUNC(sub_000B2B50) {
     uint32_t slot = R32(ctx.esp + 8);
     __imp__sub_000B2B50(ctx, base);
+    // the 007 a Bond Move shows is one of its pieces: in the middle and below the objectives' box, not at the box's height
+    constexpr uint32_t kBondMove = 16;
+    constexpr int16_t kBondMoveY = 152;  // its middle, of 480
+    if (uint32_t mark = Single() && R32(slot) == kWheelPanel ? Item(slot, kBondMove) : 0) {
+        G<int16_t>(mark + kItemY) = kBondMoveY;
+        game::CenterItem(mark);
+    }
     bool on = LineChosen() && (Modern() || game::BarTexture(game::BarPart::Frame));
     if (Single() && R32(slot) == kWheelPanel) {
         std::lock_guard<std::mutex> lock(g_wheels_lock);
