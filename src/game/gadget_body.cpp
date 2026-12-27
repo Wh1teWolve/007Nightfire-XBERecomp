@@ -4,6 +4,7 @@
 
 #include "game/gadget_body.h"
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -37,6 +38,18 @@ bool ScreenSlot(uint32_t record, const char* texture, uint16_t& slot) {
     return false;
 }
 
+bones::Box ExtentOf(const pcmodel::Model& m) {
+    bones::Box box;
+    for (uint32_t i = 0, count = pcmodel::Word(m, 8); i < count; i++) {
+        bones::V p;
+        std::memcpy(&p, m.mesh.data() + pcmodel::kHeader + size_t(i) * pcmodel::kVertexSize, sizeof p);
+        if (!i) box = {p, p};
+        box.low = {std::min(box.low.x, p.x), std::min(box.low.y, p.y), std::min(box.low.z, p.z)};
+        box.high = {std::max(box.high.x, p.x), std::max(box.high.y, p.y), std::max(box.high.z, p.z)};
+    }
+    return box;
+}
+
 }  // namespace
 
 uint32_t game::MeshRecord(uint32_t mesh) { return mesh && mesh < kMeshCount ? R32(kMeshes + mesh * 4) : 0; }
@@ -55,6 +68,7 @@ bool game::GadgetBody::Here() {
     bool good = r.Word() == magic_;
     for (size_t i = 0; i < parts_.size(); i++) good = good && pcmodel::ReadModel(r, models_[i]);
     for (size_t i = 0; good && i < parts_.size(); i++) {
+        extents_[i] = ExtentOf(models_[i]);
         using gpu::surfaces::Kind;
         const Kind kind = parts_[i].shines ? Kind::Glow : parts_[i].surface;
         if (kind == Kind::None) continue;

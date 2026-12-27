@@ -80,7 +80,7 @@ int Slots(const std::vector<Item>& items, bool gadget) {
     return std::max(gadget ? kGadgetSlots : kWeaponSlots, int(Ring(items, gadget).size()));
 }
 
-// more than its slots: their names only where each can be read whole
+// more than its slots
 bool Crowded(const std::vector<Item>& items, bool gadget) {
     return int(Ring(items, gadget).size()) > (gadget ? kGadgetSlots : kWeaponSlots);
 }
@@ -213,30 +213,34 @@ std::string Cut(const std::string& text, float width, float scale) {
 struct Label {
     std::vector<std::string> lines;
     float scale = 1.0f;
-    bool cut = false;
 };
+
+// the text parted at the space or behind the hyphen nearest its middle, the second part empty without either
+std::pair<std::string, std::string> Halves(const std::string& text) {
+    size_t best = std::string::npos;
+    const auto off = [&](size_t i) { return std::abs(int(i) - int(text.size() / 2)); };
+    for (size_t i = text.find_first_of(" -"); i != std::string::npos; i = text.find_first_of(" -", i + 1))
+        if (i > 0 && i + 1 < text.size() && (best == std::string::npos || off(i) < off(best))) best = i;
+    if (best == std::string::npos) return {text, {}};
+    return {text.substr(0, best + (text[best] == '-')), text.substr(best + 1)};
+}
 
 // A name inside a width: on two lines at the space nearest the middle where one is too long, then smaller down to
 // kMinScale, then cut
 constexpr float kMinScale = 0.62f;
 Label FitName(const std::string& name, float width, float scale) {
     if (TextWidth(name, scale) <= width) return {{name}, scale};
-    size_t best = std::string::npos;
-    for (size_t i = name.find(' '); i != std::string::npos; i = name.find(' ', i + 1)) {
-        if (best == std::string::npos || std::abs(int(i) - int(name.size() / 2)) < std::abs(int(best) - int(name.size() / 2))) best = i;
-    }
-    if (best != std::string::npos) {
-        std::string first = name.substr(0, best);
-        std::string second = name.substr(best + 1);
+    const auto [first, second] = Halves(name);
+    if (!second.empty()) {
         for (float s = scale; s >= kMinScale - 0.001f; s -= 0.04f) {
             if (TextWidth(first, s) <= width && TextWidth(second, s) <= width) return {{first, second}, s};
         }
-        return {{Cut(first, width, kMinScale), Cut(second, width, kMinScale)}, kMinScale, true};
+        return {{Cut(first, width, kMinScale), Cut(second, width, kMinScale)}, kMinScale};
     }
     for (float s = scale; s >= kMinScale - 0.001f; s -= 0.04f) {
         if (TextWidth(name, s) <= width) return {{name}, s};
     }
-    return {{Cut(name, width, kMinScale)}, kMinScale, true};
+    return {{Cut(name, width, kMinScale)}, kMinScale};
 }
 const ImU32 kBack = IM_COL32(16, 14, 12, 150);
 const ImU32 kEmpty = IM_COL32(26, 22, 18, 170);
@@ -380,20 +384,108 @@ void DrawIcon(ImDrawList* dl, ImVec2 at, float size, const Item& item, ImU32 col
     DrawIcon(dl, at, size, IconFor(item), colour);
 }
 
+// a slot's shape, for the text in it
+struct Room {
+    ImVec2 c;
+    float r0, r1, mid, half;  // the angle of its middle, and from there to its sides
+    float edge;               // kept free, in pixels
+
+    // whether a line of text centred at a place is inside it whole
+    bool Holds(ImVec2 at, float wide, float high) const {
+        const float x = at.x - c.x, y = at.y - c.y, dx = wide / 2, dy = high / 2;
+        for (float sx : {-dx, dx}) for (float sy : {-dy, dy}) {
+            const float px = x + sx, py = y + sy, r = std::hypot(px, py);
+            if (r > r1 - edge) return false;
+            const float along = px * std::sin(mid) - py * std::cos(mid), across = px * std::cos(mid) + py * std::sin(mid);
+            // how far inside the slot's sides, which run from the hub's middle
+            if (along * std::sin(half) - std::abs(across) * std::cos(half) < edge) return false;
+        }
+        return std::hypot(std::max(std::abs(x) - dx, 0.0f), std::max(std::abs(y) - dy, 0.0f)) >= r0 + edge;
+    }
+};
+
+// what an item's slot has under its icon
+struct Texts {
+    Label name;
+    std::string ammo;
+    float ammo_scale = 0;
+    bool fits = false;
+    ImVec2 moved{};  // the icon and the text, from the slot's middle
+};
+
+// how far an icon and its text may be moved in the slot, the shortest way first
+std::vector<ImVec2> Moves(float most) {
+    constexpr int kSteps = 5;
+    std::vector<ImVec2> moves;
+    for (int y = -kSteps; y <= kSteps; y++)
+        for (int x = -kSteps; x <= kSteps; x++) moves.push_back({most * float(x) / kSteps, most * float(y) / kSteps});
+    std::ranges::stable_sort(moves, {}, [](const ImVec2& m) { return m.x * m.x + m.y * m.y; });
+    return moves;
+}
+
+// The icon with the text under it, in the slot's middle or a little beside it; the text as large as it is whole there: the
+// name on one line, or two where that would be much smaller, the ammo without what is spare where both don't fit.
+Texts FitTexts(const Room& room, ImVec2 middle, float icon, float space, const Item& item, bool with_name, float scale, float move) {
+    constexpr float kSmallest = 0.5f, kReadable = 0.7f, kOneLine = 0.85f, kStep = 0.04f, kAmmo = 0.78f, kLetters = 0.8f;  // a line's height without its leading
+    std::vector<std::vector<std::string>> ways{{}};
+    if (with_name) {
+        const auto [first, second] = Halves(item.name);
+        ways = {{item.name}};
+        if (!second.empty()) ways.push_back({first, second});
+    }
+    const std::string loaded = item.ammo.substr(0, item.ammo.find(' '));
+    const std::vector<ImVec2> moves = move > 0 ? Moves(move) : std::vector<ImVec2>{{}};
+    Texts last;
+    std::vector<std::pair<float, std::vector<std::string>>> tries;
+    if (ways.size() > 1)
+        for (float s = scale; s >= scale * kOneLine; s -= kStep) tries.push_back({s, ways[0]});
+    for (float s = scale; s >= kSmallest; s -= kStep)
+        for (const auto& lines : ways) tries.push_back({s, lines});
+    for (const std::string& ammo : {item.ammo, loaded})
+        for (const auto& [s, lines] : tries) {
+            if (ammo.size() > loaded.size() && s < kReadable) continue;
+            const float line = LetterSize() * s, ammo_line = ammo.empty() ? 0.0f : line * kAmmo;
+            const float top = icon + space - (icon + space + line * float(lines.size()) + ammo_line) / 2;
+            const float ammo_wide = ammo.empty() ? 0.0f : TextWidth(ammo, s * kAmmo);
+            std::vector<float> wide;
+            for (const std::string& l : lines) wide.push_back(TextWidth(l, s));
+            for (const ImVec2& by : moves) {
+                const float x = middle.x + by.x;
+                float y = middle.y + by.y + top;
+                bool fits = true;
+                for (float w : wide) {
+                    fits = fits && room.Holds({x, y + line / 2}, w, line * kLetters);
+                    y += line;
+                }
+                if (!ammo.empty()) fits = fits && room.Holds({x, y + ammo_line / 2}, ammo_wide, ammo_line * kLetters);
+                last = {{lines, s}, ammo, s * kAmmo, fits, fits ? by : ImVec2{}};
+                if (fits) return last;
+            }
+        }
+    return last;
+}
+
 void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool gadget, float h) {
     std::vector<int> ring = Ring(s.items, gadget);
     int slots = Slots(s.items, gadget);
     float slice = kTwoPi / float(slots);
     float gap = h * kGap;
     float thick = r1 - r0;
-    // the text keeps to the slot's narrowest width, its inner chord, and an icon above it
-    float width = std::min(thick * 1.45f, 2.0f * r0 * std::sin(slice / 2.0f) - gap * 3.0f) * (gadget ? 0.9f : 0.8f);
-    float scale = gadget ? 0.82f : 0.9f;
-    // a crowded one keeps its icons and ammo, and the hub has the pointed one's name
-    const bool names = !g_icons || !Crowded(s.items, gadget) ||
-                       std::ranges::none_of(ring, [&](int i) { return FitName(s.items[size_t(i)].name, width, scale).cut; });
+    // an icon with the text under it; the narrowest width of the slot, its inner chord, measures the icon
+    const float width = std::min(thick * 1.45f, 2.0f * r0 * std::sin(slice / 2.0f) - gap * 3.0f) * (gadget ? 0.9f : 0.8f);
+    const float scale = gadget ? 0.82f : 0.9f, space = thick * 0.06f;
     constexpr float kWide = float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
-    float across = (r0 + r1) * std::sin(slice / 2.0f) - gap * 3.0f;
+    const float across = (r0 + r1) * std::sin(slice / 2.0f) - gap * 3.0f;
+    const bool crowded = Crowded(s.items, gadget);
+    const auto room = [&](int k) { return Room{c, r0, r1, slice * float(k), slice / 2.0f, gap * 1.2f}; };
+    const auto middle = [&](int k) { return At(c, (r0 + r1) / 2.0f, slice * float(k)); };
+    const float small_icon = std::min(thick * 0.4f, width * 0.55f);
+    // a gadget always has its name; a crowded ring of weapons keeps its icons and ammo where a name can't be read whole,
+    // and the hub has the pointed one's
+    bool names = true;
+    for (int k = 0; g_icons && !gadget && crowded && k < int(ring.size()); k++)
+        names = names && FitTexts(room(k), middle(k), small_icon, space, s.items[size_t(ring[size_t(k)])], true, scale, 0).fits;
+    const float icon = !names ? std::min(thick * 0.5f, across / kWide) : gadget && crowded ? std::min(thick * 0.36f, across * 0.5f) : small_icon;
     for (int k = 0; k < slots; k++) {
         float a0 = slice * float(k) - slice / 2.0f;
         float a1 = a0 + slice;
@@ -404,27 +496,18 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
         if (hovered) OuterEdge(dl, c, r1, a0, a1, gap, std::max(3.0f, h * 0.0036f), kRimStroke);
         if (index < 0) continue;
         const Item& item = s.items[size_t(index)];
-        float mid = (a0 + a1) / 2.0f;
-        ImVec2 centre = At(c, (r0 + r1) / 2.0f, mid);
-        ImU32 colour = item.usable ? kText : kDim;
-        const Label name = names ? FitName(item.name, width, scale) : Label{};
-        float line = LetterSize() * name.scale;
-        bool ammo = !item.ammo.empty();
-        float ammo_line = LetterSize() * scale * 0.78f;
-        float icon = names ? std::min(thick * 0.4f, width * 0.55f) : std::min(thick * 0.5f, across / kWide);
-        float text_height = line * float(name.lines.size()) + (ammo ? ammo_line : 0.0f);
-        float total = icon + thick * 0.06f + text_height;
-        float top = centre.y - total / 2.0f;
-        DrawIcon(dl, {centre.x, top + icon / 2.0f}, icon, item, colour);
-        float y = top + icon + thick * 0.06f + line / 2.0f;
-        for (const std::string& l : name.lines) {
-            CentredText(dl, {centre.x, y}, colour, l, name.scale);
+        const ImU32 colour = item.usable ? kText : kDim;
+        const Texts text = FitTexts(room(k), middle(k), icon, space, item, names, scale, gadget || !crowded ? thick * 0.22f : 0);
+        const ImVec2 centre{middle(k).x + text.moved.x, middle(k).y + text.moved.y};
+        const float line = LetterSize() * text.name.scale, ammo_line = text.ammo.empty() ? 0.0f : LetterSize() * text.ammo_scale;
+        float y = centre.y - (icon + space + line * float(text.name.lines.size()) + ammo_line) / 2.0f;
+        DrawIcon(dl, {centre.x, y + icon / 2.0f}, icon, item, colour);
+        y += icon + space;
+        for (const std::string& l : text.name.lines) {
+            CentredText(dl, {centre.x, y + line / 2.0f}, colour, l, text.name.scale);
             y += line;
         }
-        if (ammo) {
-            std::string count = Cut(item.ammo, width, scale * 0.78f);
-            CentredText(dl, {centre.x, y - line / 2.0f + ammo_line / 2.0f}, item.usable ? kSoft : kDim, count, scale * 0.78f);
-        }
+        if (ammo_line > 0) CentredText(dl, {centre.x, y + ammo_line / 2.0f}, item.usable ? kSoft : kDim, text.ammo, text.ammo_scale);
     }
 }
 }  // namespace

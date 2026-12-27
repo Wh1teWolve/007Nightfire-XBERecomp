@@ -2128,6 +2128,7 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     // stage textures, then the pixel shader made for them
     DrawTextures stages;
     if (!BindStageTexturesAndTargets(s, stages)) return;
+    if (bound_rt_ && bound_rt_->gw == guest_w_ && bound_rt_->gh == guest_h_ && surfaces::UnderSea(stages.surface)) return;
     if (DrawTextures before; bound_rt_ && gold_.StartsGun(s, presents_) && !BindRoom(s, before)) return;
     sh.metal = bound_rt_ ? gold_.Metal(s, a, stages.surface, count, presents_) : 0;
     sh.glass = bound_rt_ && glass::Glass(s, stages.surface);

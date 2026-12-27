@@ -165,7 +165,7 @@ constexpr Target kActions[] = {
     {{"car_fire", "FIRE", "LMB", "DRIVING"}, kImageKey, 0},
     {{"car_gadget", "USE GADGET", "RMB", "DRIVING"}, kImageKey, 0},
     {{"car_prev_weapon", "PREVIOUS WEAPON", "Q", "DRIVING"}, kImageKey, 0},
-    {{"car_next_weapon", "NEXT WEAPON", "E", "DRIVING"}, kImageKey, 0},
+    {{"car_next_weapon", "NEXT WEAPON", "E,F", "DRIVING"}, kImageKey, 0},
     {{"car_camera", "CAMERA VIEW", "C", "DRIVING"}, kImageKey, 0},
     {{"car_look_back", "LOOK BACK", "Tab", "DRIVING"}, kImageKey, 0},
     {{"car_pause", "PAUSE MENU", "Escape", "DRIVING"}, kImageKey, 0},

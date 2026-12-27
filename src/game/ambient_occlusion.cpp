@@ -17,6 +17,7 @@
 #include "game/explosive_rounds.h"
 #include "game/pc_maps.h"
 #include "game/scene_pass.h"
+#include "game/screen_breaks.h"
 #include "game/space_suit.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -353,6 +354,7 @@ X86_FUNC(sub_000690A0) {
         float place[3] = {G<float>(at), G<float>(at + 4), G<float>(at + 8)};
         game::AddHeat(place, radius);
         game::BlastBodies(ctx, place, radius);
+        game::ScreensBlasted(ctx, place, radius);
         // one under water lights nothing round it: the water thrown up is all that shows of it
         AddExplosion(at, radius, game::Explode(ctx, R32(ctx.esp + 4), place, radius, game::Popping()));
     }

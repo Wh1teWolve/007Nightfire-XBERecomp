@@ -3,7 +3,7 @@
 // The surface pass, after kAoHlsl: waves, reflections, snow and bumps on what the stencil marks (surfaces.h). The
 // water's waves and shading, the snow's sparkle, prints and flakes come from 007 Nightfire Remastered (MIT,
 // third_party/nightfire_remastered).
-// more[0..2]: the view to the world, rows; [3]: seconds, then water (1.05 for Double Cross's pond, 1.25 for Missile Silo's, 2 for Caviar's pods, 1000 and its level once its level is known, 3 for Phoenix Base's pool and Sub Pen's pens, 5000 and its level for Beringia's sea), reflections' strength (0 for none) and bumps on or off; [4]: none
+// more[0..2]: the view to the world, rows; [3]: seconds, then water (1.05 for Double Cross's pond, 1.25 for Missile Silo's, 2 for Caviar's pods, 1000 and its level once its level is known, 3 for Phoenix Base's pool and Sub Pen's pens, 5000 and its level for Beringia's sea, 20000 and its level for Island Infiltration's, whose part, 0 to 2, is next), reflections' strength (0 for none) and bumps on or off; [4]: none
 // without snow, else 1 and how far off the flakes start, then flakes, wetness, prints; [5]: how far the flakes have come (metres), their brightness; [6] on: kSurfaceLights
 // lights, two each (place in the view and reach, colour). prints: the footprints as occlusion.h has them
 // Each quality (SURFACE QUALITY, kSurfaceEntries) is an entry of its own, so that its loops are as short as they can be.
@@ -45,6 +45,7 @@ float Dither(float2 px) { return frac(52.9829189 * frac(dot(px, float2(0.0671105
 
 // the scene where a ray from c along r meets it, and how surely: 0 missed, 1 met. most: the steps at high quality; with
 // fewer, longer ones each pixel starts its own way along the first, else the steps show as bands
+static bool march_ends = false;  // set: at the sky, which else is met where the far plane is
 float March(float3 c, float3 r, float2 px, int q, int most, out float3 hit) {
     static const int kShare[3] = {4, 2, 1}, kHalvings[3] = {4, 4, 5};
     hit = 0;
@@ -70,6 +71,7 @@ float March(float3 c, float3 r, float2 px, int q, int most, out float3 hit) {
             float there = View(p).z;
             // the gun and hands are not in the room
             if (there < 0.7) return 0;
+            if (march_ends && Raw(Within(p)) <= 0) return 0;
             // the edge of something the ray goes on behind
             if ((c + r * b).z - there > 0.02 * there) {
                 t += len;
@@ -532,12 +534,145 @@ bool AtSea(float2 px, float3 c, inout float3 col, int quality) {
     return true;
 }
 
+// Island Infiltration's sea (driving/ambient_occlusion.cpp), Beringia's for a warm one: open water out to the horizon in
+// place of the sheet with a tiled picture that goes along with the sky, and over the rivers' mouths at its level. The
+// far sea and the sky's foot both go over into one haze, the mean colour of that sky's lowest degrees each way round.
+// For each part: the drive, the flight and the last.
+static const float3 kIslandHaze[3] = {float3(0.777, 0.725, 0.665), float3(0.809, 0.486, 0.245), float3(0.806, 0.486, 0.245)};
+static const float3 kIslandHazeX[3] = {float3(-0.010, -0.007, -0.003), float3(-0.027, -0.018, 0.003), float3(-0.027, -0.019, 0.002)};
+static const float3 kIslandHazeZ[3] = {float3(-0.024, -0.017, -0.012), float3(-0.150, -0.115, -0.002), float3(-0.150, -0.118, -0.004)};
+static const float3 kIslandHigh[3] = {float3(0.52, 0.65, 0.78), float3(0.46, 0.41, 0.44), float3(0.46, 0.41, 0.44)};
+static const float3 kIslandDeep[3] = {float3(0.115, 0.215, 0.250), float3(0.130, 0.148, 0.160), float3(0.130, 0.148, 0.160)};
+static const float3 kIslandSunWay[3] = {float3(-0.9023, 0.3162, -0.2932), float3(-0.5226, 0.2211, -0.8234), float3(-0.4570, 0.3162, -0.8313)};
+static const float3 kIslandSunLit[3] = {float3(0.95, 0.86, 0.70), float3(1.2, 0.78, 0.38), float3(1.2, 0.78, 0.38)};
+float3 IslandHaze(float3 d, int part) {
+    float2 round = d.xz / max(length(d.xz), 1e-4);
+    return kIslandHaze[part] + kIslandHazeX[part] * round.x + kIslandHazeZ[part] * round.y;
+}
+// the share of the light from w that reaches the water at px, by what the scene shows where the way to it ends or leaves
+// the view: a cliff there goes on above it
+float OpenTo(float2 px, float3 w) {
+    float open = 0;
+    for (int k = 0; k < 4; k++) {
+        float3 r = ToView(w + float3(w.z, 0, -w.x) * ((k + Dither(px)) * 0.02 - 0.04));
+        if (r.z < 0.05) return 1;
+        float2 to = ToPixel(r) - px, room = (to > 0 ? vp.xy + vp.zw - 1 - px : vp.xy - px) / (abs(to) < 1e-3 ? 1e-3 : to);
+        open += Raw(Within(px + to * saturate(min(room.x, room.y)))) <= 0;
+    }
+    return open / 4;
+}
+// shore: metres of water over what lies under it, along the view and down
+float3 IslandSea(float2 px, float3 eye, float3 d, float3 v, float t, float2 shore, float3 col, int quality, int part) {
+    // each size of wave turned its own way, and gone into a mean before it is smaller than a pixel
+    static const float kOften[7] = {0.013, 0.045, 0.16, 0.45, 1.3, 3.4, 8};
+    static const float kSteep[7] = {0.05, 0.08, 0.10, 0.13, 0.13, 0.14, 0.13};
+    static const float kRounds[7] = {6, 9, 14, 18, 24, 31, 40};
+    static const float2 kTurned[7] = {float2(0.90, 0.43), float2(0.17, 0.98), float2(-0.62, 0.78), float2(0.98, -0.21),
+                                      float2(0.53, 0.85), float2(-0.29, 0.96), float2(0.76, -0.65)};
+    float3 at = eye + d * t;
+    float away = t * length(d.xz), time = more[3].x * kTurn;
+    float dot_wide = 2 * proj.y / vp.w * t, dot_long = dot_wide / max(-d.y, 1e-4);
+    float dot_size = sqrt(dot_wide * dot_long);
+    // gusts: darker, rougher water in patches of no fixed size
+    float gust = saturate(0.5 + 0.45 * Cloudy(at.xz / 210, quality == kLow ? 2 : 3) * saturate(2 - dot_size / 60));
+    float2 slope = 0;
+    float lost = 0;
+    for (int k = 0; k < (quality == kLow ? 5 : 7); k++) {
+        float seen = saturate(1.5 - dot_size * kOften[k] * 3), steep = kSteep[k] * lerp(0.75, 1.25, gust);
+        lost += steep * steep * (1 - seen * seen) * 0.7;
+        if (seen <= 0) continue;
+        float2 go = float2(cos(time * kRounds[k] + k), sin(time * kRounds[k] + k)) * 1.6, w = kTurned[k];
+        float2 p = float2(dot(at.xz, w), dot(at.xz, float2(-w.y, w.x)) * 1.7) * kOften[k];
+        float2 s = (NoiseSlope(p + go).xy + NoiseSlope(p.yx * 0.83 - go + 31.7).yx) * steep * seen;
+        slope += w * s.x + float2(-w.y, w.x) * s.y;
+    }
+    float3 n = normalize(float3(-slope.x, 1, -slope.y)), haze = IslandHaze(d, part), hit = 0;
+    float rough = sqrt(lost), facing = saturate(max(dot(-d, n), 0) + rough * 0.65);
+    float fresnel = 0.03 + 0.85 * pow(1 - facing, 5);
+    float3 deep = kIslandDeep[part] * (1 + 0.10 * Cloudy(at.xz * 0.03, 2) * saturate(2 - dot_size / 10));
+    // the side towards the light is the brighter
+    deep *= clamp(1 - 1.6 * dot(slope, kIslandSunWay[part].xz), 0.6, 1.6);
+    float3 r = reflect(d, n);
+    float up = max(r.y, 0) + rough * 0.8;
+    float3 mirrored = lerp(IslandHaze(r, part), kIslandHigh[part], 1 - exp(-up * 5)) * 0.92;
+    // a crest's far side shows the next wave, not the sky
+    mirrored = lerp(mirrored, deep + 0.10, saturate(-r.y * 5));
+    float met = 0;
+    if (quality != kLow && away < 420) {
+        float3 calm = normalize(float3(n.x * 0.7, n.y, n.z * 0.7));
+        march_ends = true;
+        met = March(v * t, ToView(reflect(d, calm)), px, quality, 32, hit) * saturate(3 - away / 140);
+        mirrored = lerp(mirrored, hit * 0.9, met);
+    }
+    float3 sea = lerp(deep, mirrored, fresnel);
+    // light through the crests
+    sea += saturate(length(slope) - 0.18) * 0.09 * kIslandHigh[part];
+    // the sun's path: the share of the waves that lean the way that mirrors it, in the ones seen and in those lost
+    float3 h = normalize(kIslandSunWay[part] - d);
+    float2 lean = h.xz / h.y + slope;
+    float spread = lost + 0.004;
+    float glitter = exp(-dot(lean, lean) / (2 * spread)) * min(0.030 / spread, 5) * (0.35 + 0.65 * fresnel);
+    // none where a rock stands before the sun
+    float3 sun = normalize(kIslandSunWay[part] + float3(slope.x, 0, slope.y) * 0.5);  // so that the waves break the edge
+    if (glitter > 0.02 && away < 900) {
+        march_ends = true;
+        glitter *= 1 - min(March(v * t, ToView(sun), px, quality, 32, hit) * 2, 1);
+        glitter *= OpenTo(px, sun);
+    }
+    sea = 1 - (1 - sea) * exp(-kIslandSunLit[part] * glitter);
+    // what lies just under it: the foot of a rock, the sand; and the foam round them
+    sea = lerp(sea, col * float3(0.55, 0.80, 0.80), 0.75 * exp(-shore.x * 0.45) * (1 - fresnel));
+    float foam = Noise(at.xz * 1.7 + float2(cos(time * 21), sin(time * 21)) * 1.2) * 0.6 + Noise(at.xz * 5.3 - time * 40) * 0.4;
+    float wash = shore.y * 1.6 + 0.35 * sin(time * 60 + Noise(at.xz * 0.12) * 9);
+    sea = lerp(sea, float3(0.74, 0.76, 0.75), smoothstep(0.35, 0.75, foam) * saturate(1 - wash) * 0.6);
+    // the haze, by how far off, and by how near the horizon for an eye low over the water
+    float dim = max(1 - exp(-away / 2600), exp(d.y / 0.016));
+    return lerp(sea, haze, dim);
+}
+bool AtIsland(float2 px, float3 c, inout float3 col, int quality) {
+    static const float kFoot = 0.028;  // of the sky, that the haze rises over
+    int part = int(more[3].z);
+    float3 v = normalize(ViewOf(px, 0.5) * sign(ViewOf(px, 0.5).z));
+    float3 eye = float3(more[0].w, more[1].w, more[2].w), d = World(v) - eye;
+    float level = more[3].y - 20000;
+    if (eye.y <= level) return false;
+    // the sky leaves no depth: what has none is sky or the sheet of sea under it
+    bool open = Raw(Within(px)) <= 0;
+    float t = d.y < -1e-5 ? min((eye.y - level) / -d.y, 1e5) : 1e6, ground = open ? 1e6 : length(c), share = 1;
+    float2 shore = (ground - t) * float2(1, -d.y);
+    if (!open && KindAt(int2(px)) == kWater) {
+        // a river's mouth, lying level: the falls and what is above them stay the game's
+        float over = World(c).y - level;
+        share = saturate((4 - over) / 3) * saturate((over + 9) / 3) * smoothstep(0.86, 0.96, abs(dot(Normal(px, c), more[1].xyz)));
+        if (share <= 0) return false;
+        t = min(t, ground);
+        shore = 1e6;
+    }
+    float3 was = col;
+    if (t < ground || shore.x >= 1e6) {
+        if (t > 1e5) return false;
+        col = lerp(was, IslandSea(px, eye, d, v, t, shore, col, quality, part), share);
+    } else {
+        if (!open) return false;
+        col = lerp(col, IslandHaze(d, part), min(exp((0.006 - d.y) / kFoot), 1));
+    }
+    col += (Dither(px) - 0.5) / 255;  // or the haze shows in steps
+    return true;
+}
+
 float4 Surface(float4 pos, int q) {
     float4 was = scene.Load(int3(pos.xy, 0));
     int kind = KindAt(int2(pos.xy));
     float3 c = View(pos.xy), up = more[1].xyz, col = was.rgb;
     float fogged = fog.z * saturate(fog.x * c.z + fog.y);
-    if (more[3].y > 4000 && AtSea(pos.xy, c, col, q)) return float4(col, was.a);
+    if (more[3].y > 10000) {
+        if (!AtIsland(pos.xy, c, col, q)) discard;
+        return float4(col, was.a);
+    }
+    // not in one condition: HLSL works out both sides of &&, and AtSea would leave its sea in col on every level's water
+    if (more[3].y > 4000) {
+        if (AtSea(pos.xy, c, col, q)) return float4(col, was.a);
+    }
     if (fogged >= 1) kind = 0;
     bool near_view = c.z < 0.75;
     bool late = fog.w > 0;  // only the water drawn since

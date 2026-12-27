@@ -50,6 +50,9 @@ void Puff(const float (&at)[3], float size, bool smoke);
 // gas let out of a barrel, whose end is at at and which points along way: a short jet of it and the smoke it leaves,
 // drifting on a little. Drawn whatever IMPROVED EXPLOSIONS is
 void GunSmoke(const float (&at)[3], const float (&way)[3]);
+// a screen or the like that dies: a short burst of sparks out of its glass (normal its way out) and a wisp of smoke. Drawn
+// whatever IMPROVED EXPLOSIONS is
+void Sparks(const float (&at)[3], const float (&normal)[3]);
 // the flash of a rifle fired far off, at its muzzle: seen from any distance, not from near by. Drawn whatever
 // IMPROVED EXPLOSIONS is
 void FarFlash(const float (&at)[3]);

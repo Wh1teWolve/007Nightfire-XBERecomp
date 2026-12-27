@@ -293,9 +293,28 @@ bool DrawFaceMiddle(ImDrawList* list, uint32_t character, float x, float y, floa
     return true;
 }
 
+// Windows' signs of 0x80 to 0x9F, which the game's texts have too (its subtitles' apostrophes are 0x92), are not
+// Latin-1's: plain ones instead, which all the faces have
+std::string PlainSigns(std::string_view text) {
+    std::string out;
+    for (char ch : text) switch (uint8_t(ch)) {
+        case 0x82: out += ','; break;
+        case 0x84: case 0x93: case 0x94: out += '"'; break;
+        case 0x85: out += "..."; break;
+        case 0x8B: case 0x91: case 0x92: case 0x9B: out += '\''; break;
+        case 0x8C: out += "OE"; break;
+        case 0x95: out += '\xB7'; break;
+        case 0x96: case 0x97: out += '-'; break;
+        case 0x9C: out += "oe"; break;
+        default:
+            if (uint8_t(ch) < 0x80 || uint8_t(ch) >= 0xA0) out += ch;
+    }
+    return out;
+}
+
 std::string Utf8(std::string_view latin1) {
     std::string out;
-    for (char ch : latin1) {
+    for (char ch : PlainSigns(latin1)) {
         auto c = uint8_t(ch);
         if (c < 0x80) {
             out += ch;

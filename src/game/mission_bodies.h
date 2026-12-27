@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <vector>
 
 #include "xdk/hle.h"
 
@@ -26,6 +27,15 @@ bool CharacterWorn(uint32_t number);           // someone in the match is the ch
 // character they play; 0 after it
 void DrawingFigure(uint32_t object);
 int FirstPersonCharacter();  // whose first-person figure is drawn now, by the character's number: -1 for none
+
+// a mission's character for a level that has him not: his skinned mesh as its file has it, from its head to its palette, and
+// the slots of its textures in turn, made here if the level has none of that name. False without them.
+struct MissionFigure {
+    std::vector<uint8_t> mesh;
+    std::vector<uint16_t> slots;
+};
+void FetchMissionFigure(X86Context& ctx, const char* file, const char* item);  // read while the level loads, for later
+bool ReadMissionFigure(X86Context& ctx, const char* file, const char* item, const char* mesh, uint32_t vertices, MissionFigure& out);
 
 void ForgetMissionBuffers();                // every buffer and texture let go by the game (0xE7370)
 void FreeMissionBodies(X86Context& ctx);     // the mesh and texture tables emptied for a level (0xE02E0)

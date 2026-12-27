@@ -19,6 +19,8 @@
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "game/code_page.h"
+#include "game/control_room.h"
+#include "game/countdown_screens.h"
 #include "game/drawn_texture.h"
 #include "game/terminal_art.h"
 #include "game/turned_screens.h"
@@ -66,12 +68,13 @@ constexpr uint32_t kSubPen = 0x07000025;
 constexpr int kPenBlue = 14, kPenRed = 15;  // below
 constexpr uint32_t kEquinox = 0x0700001B;
 constexpr uint32_t kChainReaction = 0x0700000C, kChainReactionEnd = 0x07000010;
+constexpr uint32_t kIceScreen = 0x0700000B, kIceScreenEnd = 0x07000011;
 constexpr uint32_t kDoubleCross = 0x07000001, kDoubleCrossEnd = 0x07000004;  // its four parts
 constexpr Kind kKinds[] = {
     {"ICE_compdesktop", game::terminal_art::Desktop, kSide, kSide, 33},
     {"glass_EMAIL_mock2", game::terminal_art::Mail, kSide, kSide, 50},
     {"glass_phoenix_compscreen", game::terminal_art::Phoenix, kSide, kSide, 50},
-    {"ICE_screen", game::terminal_art::Maker, kSide, kSide, 66},
+    {"ICE_screen", game::terminal_art::Maker, kSide, kSide, 66, kIceScreen, kIceScreenEnd},  // Countdown's: countdown_screens.h
     {"ICE_ScreenCamera", game::terminal_art::Cameras, kSide, kSide, 50},
     {"ice_terminal_screenanim", game::terminal_art::Console, kSide, kSide, 33},
     {"Keypad", game::terminal_art::Keys, 128, 256, 0},
@@ -371,6 +374,8 @@ void game::UpdateTerminalScreens() {
     static Clock::time_point last = now;
     float dt = std::min(std::chrono::duration<float>(now - std::exchange(last, now)).count(), 0.1f);
     CountTextureFrame();
+    UpdateControlRoom();
+    UpdateCountdownScreens();
     bool look = FindAll(now);
     static bool drawn[kScreens];
     if (!Opt().modern_terminals) {

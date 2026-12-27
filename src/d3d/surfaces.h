@@ -71,6 +71,11 @@ enum class Kind : uint8_t {
     LensMinigun,  // the PC version's minigun, steel with a red dot as its P90's
     SunsetLeft,  // Phoenix Fire's sky either side of its sun (sky.h)
     SunsetRight,
+    IslandSkyA,  // the layers of the sky in Island Infiltration's three parts, each with its sun (sky.h)
+    IslandSkyB,
+    IslandSkyC,
+    IslandSea,  // its rivers and the sea that goes along with its sky: water to the passes
+    IslandSeaFar,  // the flat sheet past its coast, drawn after the sea pass, which takes its place
 };
 
 // a texture's, kept beside it and emptied with its new bytes
@@ -108,6 +113,8 @@ private:
 bool OnlySheen(uint32_t kind, const Assembled& a);
 // whether a draw of this kind is counted for WaterSight
 bool CountsWater(uint32_t kind);
+// whether the sea pass has painted where this draw goes, which would cover it
+bool UnderSea(uint32_t kind);
 
 // Whether any of the water a level draws can be seen, from a count of its pixels a few frames old: a level draws the
 // water behind its walls too, and its passes cost the same for none of it.

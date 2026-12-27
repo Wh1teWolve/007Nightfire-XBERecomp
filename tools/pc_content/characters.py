@@ -731,12 +731,47 @@ def make(disc, xbox, out):
         write(os.path.join(out, name + ".xray.xrm"), XBOX_XRAY, box, v, groups, pictures, textures)
 
 
+NECK = frozenset(range(48, 62))  # the vertices round the back and the sides of Kiko's neck, in her combat model
+
+
+def neck_with_head(groups):
+    """The PC model gives those of the neck the eyes' picture, which shows as a seam under the head: the head's instead."""
+    def faces(strip):
+        each = [(b, a, c) if i & 1 else (a, b, c) for i, (a, b, c) in enumerate(zip(strip, strip[1:], strip[2:]))]
+        return [f for f in each if len(set(f)) == 3]
+
+    def strip_of(some):
+        strip = []
+        for a, b, c in some:
+            if strip:
+                strip += [strip[-1], a]
+                if len(strip) & 1:
+                    strip.append(a)
+            strip += [a, b, c]
+        return strip
+
+    eyes, head = 0, 2
+    neck = [f for f in faces(groups[eyes][1]) if set(f) <= NECK]
+    if len(neck) != 12:
+        raise ValueError(f"Kiko's neck has {len(neck)} faces, not 12")
+    now = {eyes: strip_of([f for f in faces(groups[eyes][1]) if f not in neck]), head: strip_of(faces(groups[head][1]) + neck)}
+    fixed = []
+    for i, (entry, strip) in enumerate(groups):
+        if i in now:
+            strip, entry = now[i], bytearray(entry)
+            struct.pack_into("<I", entry, 4, len(strip) - 2)
+        fixed.append((bytes(entry), strip))
+    return fixed
+
+
 def make_one(disc, box, pc, c, base, bare):
     long = c.name in GOWNS
     off = dict(gown="off", bare=bare) if long else {}
 
     def save(kind, use, wanted, change=lambda i: i, **how):
         v, groups, names = convert(disc, box, pc, c.dressed, wanted, **how)
+        if c.name.startswith("kiko_combat") and kind == "pcxray":
+            groups = neck_with_head(groups)
         write(f"{base}.{kind}.xrm", use, box, v, groups, [change(picture(disc, n)) for n in names])
 
     save("pc", PC_BODY, c.dressed, gown="worn" if long else None)
@@ -749,6 +784,25 @@ def make_one(disc, box, pc, c, base, bare):
     if c.name in KIKO_GOWN:
         v, groups, names, textures = without_gown(disc, box, pc, KIKO_GOWN[c.name], c.dressed, [("skeleton", c.underwear)], bare)
         write(base + ".xray.xrm", XBOX_XRAY, box, v, groups, [picture(disc, n) for n in names], textures)
+
+
+def fit_combat(out):
+    """Kiko's x-ray model in Countdown fitted to her outfit's own proportions, and joined at the neck and the ankles."""
+    import fit_countdown_model as fitting  # in tools/xray, as make_xray is
+
+    fitted = {}
+    try:
+        for name in fitting.NAMES:
+            with open(os.path.join(out, name), "rb") as f:
+                body = fitting.Mesh.read(fitting.match_proportions(fitting.repair(f.read())))
+            with open(os.path.join(out, name.replace(".pcxray.", ".pc.")), "rb") as f:
+                fitted[name] = fitting.fit(body, fitting.Mesh.read(f.read())).write()
+    except (ValueError, AssertionError, OSError) as e:  # another edition's models: they stay as they are
+        print("Kiko's x-ray model stays as made:", e)
+        return
+    for name, data in fitted.items():
+        with open(os.path.join(out, name), "wb") as f:
+            f.write(data)
 
 
 def make_fighters(disc, xbox, out):

@@ -47,6 +47,13 @@ SEEN = {
     "SkyEarth": ["d6f6fffc006de896", "8a3883156ce27215", "895514c103cc431f", "d452f47fd17f517a"],
     "SunsetLeft": ["ed964d22094d45f2"],  # Phoenix Fire's: newsky0004 and newsky0001
     "SunsetRight": ["703adc3bf42d269a"],
+    # Island Infiltration's: jsky, jsk1 and jcld of its first part, jbg2 and jbcl of the flight and of the last
+    "IslandSkyA": ["dd06085e7feb4b22", "f7a56c9ac0256582", "c4aa6ec2083209d0"],
+    "IslandSkyB": ["bdb639c7b67955db", "2a87cb3f32fb1525"],
+    "IslandSkyC": ["670bbaa595864fe0", "c1918c9ca61134e7"],
+    # its water: ocnt of the first part, ocn1 of the others; and ocn2 of the flight, ocn3 of the last, the sheet far out
+    "IslandSea": ["70d0ee511b0004a3"],
+    "IslandSeaFar": ["31da2c45fe997a86"],
     "Flake": ["208fcfac771226ee"],
     "Ripple": ["12854673e9ae28b0"],
     "Water": ["824fd8ca75d37652", "fb34094321cecdea", "e94f4b70be101793", "54cb548072182992", "51ae978aa9e5a8fa",

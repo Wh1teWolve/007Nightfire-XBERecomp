@@ -1,4 +1,4 @@
-// Reflections on ice, ambient occlusion and contact shadows go in once a view's opaque passes are drawn (0x8CFA0): the
+// Reflections on ice, a sea, ambient occlusion and contact shadows go in once a view's opaque passes are drawn (0x8CFA0): the
 // sky, the world's opaque lists, the cars and the people are lit and in the depth buffer, and the world's alpha list
 // (0xC8370), the effects and the HUD land on top.
 #include <algorithm>
@@ -244,11 +244,8 @@ void ApplyExplosions(uint32_t camera) {
     fx::Draw(EitherParams(camera), ToViewW);
 }
 
-// the lakes' and rivers' ice mirrors the scene
-void ApplyIce(uint32_t camera) {
-    Params p = EitherParams(camera);
-    p[9] = gpu::kAoIce;
-    // the view to the world: each row a world axis in the view, then the eye's place along it
+// the view to the world: each row a world axis in the view, then the eye's place along it
+void AddWorld(uint32_t camera, Params& p) {
     float ahead = LooksBack(camera) ? -1.0f : 1.0f;
     for (uint32_t axis = 0; axis < 3; axis++) {
         float* row = &p[gpu::kOcclusionParams + axis * 4];
@@ -259,7 +256,40 @@ void ApplyIce(uint32_t camera) {
             row[3] -= turn * G<float>(camera + kCameraView + (12 + c) * 4);
         }
     }
+}
+
+// the lakes' and rivers' ice mirrors the scene
+void ApplyIce(uint32_t camera) {
+    Params p = EitherParams(camera);
+    p[9] = gpu::kAoIce;
+    AddWorld(camera, p);
     d3d::Occlusion(p.data(), gpu::kOcclusionRects + 3);
+}
+
+// Island Infiltration's sea: the shader of Beringia's (game/surfaces.cpp), out to the horizon in place of the game's,
+// a sheet some 600 m across that goes along with the sky, its picture repeating. What is see-through at the shore (surf,
+// splashes) goes over it. The three parts: the drive, the flight and the last.
+struct Sea {
+    const char* mission;
+    float level;  // metres, of the beaches' surf and of the rivers' mouths
+};
+constexpr Sea kSeas[] = {{"junglea_mis13a", -31}, {"jungleb_mis13b", -594.1f}, {"junglec_mis13c", -594.1f}};
+
+void ApplySea(uint32_t camera) {
+    constexpr double kClock = 600;       // surface_hlsl.h's kTurn: a whole number of the waves' rounds
+    constexpr float kIslandSea = 20000;  // to the shader, with the level
+    for (const Sea& sea : kSeas) {
+        if (std::strcmp(&G<char>(kMissionName), sea.mission)) continue;
+        Params p = EitherParams(camera);
+        p[9] = gpu::kAoSurface;
+        AddWorld(camera, p);
+        float* more = &p[gpu::kOcclusionParams];
+        more[12] = float(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), kClock));
+        more[13] = kIslandSea + sea.level;
+        more[14] = float(&sea - kSeas);
+        d3d::Occlusion(p.data(), uint32_t(p.size() / 4));
+        return;
+    }
 }
 
 // a beam from a vehicle's front, where it is in the game's list of bodies
@@ -399,6 +429,7 @@ void DrivingAmbientOcclusion(X86Context& ctx, uint8_t*) {
     uint32_t camera = R32(ctx.esi + kViewCamera);
     if (!camera) return;
     if (LooksBack(camera) || Perspective(camera)) {
+        if (game::Opt().water) ApplySea(camera);
         if (game::Opt().shiny_cars) ApplyIce(camera);
         ApplyExplosions(camera);
         if (game::Opt().heat_haze) ApplyHeat(camera);

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstring>
 #include <iterator>
+#include <optional>
 #include <random>
 
 #include "common/match_slots.h"
@@ -60,7 +61,8 @@ constexpr int kReactions[] = {50, 75, 100, 125, 150, 175, 200};
 constexpr int kRecoveries[] = {200, 175, 150, 125, 100, 75, 50};
 constexpr int kHealths[] = {50, 75, 100, 125, 150, 175, 200, 250, 300};
 constexpr int kPersonalities[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
-constexpr int kPlayerSpeed = 1, kPlayerHealth = 100;  // a player's, without a handicap
+constexpr uint8_t kPlayerSpeed = 1;  // a player's, without a handicap
+constexpr uint16_t kPlayerHealth = 100;
 
 struct Ladder {
     uint32_t at;
@@ -81,7 +83,16 @@ constexpr Ladder kLadders[game::bots::kSkills] = {
 Sides g_sides = Sides::Even;
 std::array<bool, kMost> g_mi6{};
 Level g_new_level = Level::Default;  // the last one chosen for all, which those added later get too
-std::array<bool, kMost> g_mixed{};   // set up as one of the mixed: with a player's speed and health, whoever it is
+std::array<bool, kMost> g_mixed{};   // set up as one of the mixed
+
+// While all have a player's speed and health, the records have those, and here are the bots' own for when they are wanted
+// again. Until it is chosen by hand, the mixed have a player's and others their own.
+struct Body {
+    uint8_t speed = 0;
+    uint16_t health = 0;
+};
+std::array<std::optional<Body>, kMost> g_own{};
+std::optional<bool> g_as_player;
 
 std::mt19937& Dice() {
     static std::mt19937 dice{std::random_device{}()};
@@ -97,12 +108,13 @@ void Write(uint32_t traits, const Ladder& l, int step) {
     if (l.word) G<uint16_t>(traits + l.at) = uint16_t(value);
     else G<uint8_t>(traits + l.at) = uint8_t(value);
 }
-int StepIn(uint32_t traits, const Ladder& l) {
-    int value = Read(traits, l), best = 0;
+int StepOf(int value, const Ladder& l) {
+    int best = 0;
     for (int i = 1; i < l.count; i++)
         if (std::abs(l.steps[i] - value) < std::abs(l.steps[best] - value)) best = i;
     return best;
 }
+int StepIn(uint32_t traits, const Ladder& l) { return StepOf(Read(traits, l), l); }
 
 uint32_t Traits(X86Context& ctx, uint32_t character) { return kernel::CallGuest(ctx, kTraitsOf, {character}); }
 bool OwnSideMi6(X86Context& ctx, uint32_t character) { return !G<uint8_t>(Traits(ctx, character) + kPhoenixAt); }
@@ -110,9 +122,36 @@ bool OwnSideMi6(X86Context& ctx, uint32_t character) { return !G<uint8_t>(Traits
 // not one the game has set up anew since, as its quick start does
 bool Mixed(int bot) { return g_mixed[size_t(bot)] && G<uint8_t>(Record(bot) + kEdited); }
 
-int StepAt(int bot, uint32_t traits, const Ladder& l, Level level) {
-    if (Mixed(bot) && (l.at == kSpeedAt || l.at == kHealthAt))
-        return int(std::ranges::find(l.steps, l.steps + l.count, l.at == kSpeedAt ? kPlayerSpeed : kPlayerHealth) - l.steps);
+// a bot's own speed and health are in its record, for them to be read or changed
+void ShowOwn(int bot) {
+    std::optional<Body>& own = g_own[size_t(bot)];
+    const uint32_t record = Record(bot);
+    if (own && G<uint8_t>(record + kEdited)) G<uint8_t>(record + kSpeedAt) = own->speed, G<uint16_t>(record + kHealthAt) = own->health;
+    own.reset();
+}
+
+// and what it is to play with, after any change
+void Fit() {
+    const bool as_player = game::bots::AsPlayer();
+    for (int i = 0; i < kMost; i++) {
+        const uint32_t record = Record(i);
+        ShowOwn(i);
+        uint8_t& edited = G<uint8_t>(record + kEdited);
+        if (!as_player || (!edited && i >= game::bots::Count())) continue;
+        if (!edited) edited = 1, g_mixed[size_t(i)] = false;  // the game's quick start's
+        g_own[size_t(i)] = Body{G<uint8_t>(record + kSpeedAt), G<uint16_t>(record + kHealthAt)};
+        G<uint8_t>(record + kSpeedAt) = kPlayerSpeed, G<uint16_t>(record + kHealthAt) = kPlayerHealth;
+    }
+}
+
+int OwnStep(int bot, const Ladder& l) {
+    const std::optional<Body>& own = g_own[size_t(bot)];
+    if (own && l.at == kSpeedAt) return StepOf(own->speed, l);
+    if (own && l.at == kHealthAt) return StepOf(own->health, l);
+    return StepIn(Record(bot), l);
+}
+
+int StepAt(uint32_t traits, const Ladder& l, Level level) {
     int by = level == Level::Easy ? l.easier : level == Level::Hard ? l.harder : 0;
     return std::clamp(StepIn(traits, l) + by, 0, l.count - 1);
 }
@@ -179,6 +218,7 @@ void Become(X86Context& ctx, int bot, uint32_t character, Level level) {
     uint32_t record = Record(bot);
     std::memcpy(&G<uint8_t>(record), &G<uint8_t>(Traits(ctx, character)), kTraitsSize);
     G<uint8_t>(record + kWho) = uint8_t(character);
+    g_own[size_t(bot)].reset();
     if (!G<uint8_t>(record + kEdited)) g_mixed[size_t(bot)] = g_new_level == Level::Other;
     G<uint8_t>(record + kEdited) = 1;
     game::bots::SetLevel(ctx, bot, level);
@@ -240,6 +280,7 @@ void Remove(X86Context& ctx, int bot) {
     std::memcpy(&G<uint8_t>(Record(count - 1)), gone, sizeof gone);
     std::rotate(g_mi6.begin() + bot, g_mi6.begin() + bot + 1, g_mi6.begin() + count);  // and their sides
     std::rotate(g_mixed.begin() + bot, g_mixed.begin() + bot + 1, g_mixed.begin() + count);
+    std::rotate(g_own.begin() + bot, g_own.begin() + bot + 1, g_own.begin() + count);
     SetCount(ctx, count - 1);
     for (int i = bot; i < count - 1; i++) Name(ctx, i);
 }
@@ -276,10 +317,10 @@ void Shuffle(X86Context& ctx) {
 }
 
 Level LevelOf(X86Context& ctx, int bot) {
-    uint32_t traits = Traits(ctx, Character(bot)), record = Record(bot);
+    uint32_t traits = Traits(ctx, Character(bot));
     for (Level level : {Level::Default, Level::Easy, Level::Hard}) {
         bool same = true;
-        for (int s = kAccuracy; s < kSkills; s++) same &= StepIn(record, kLadders[s]) == StepAt(bot, traits, kLadders[s], level);
+        for (int s = kAccuracy; s < kSkills; s++) same &= OwnStep(bot, kLadders[s]) == StepAt(traits, kLadders[s], level);
         if (same) return level;
     }
     return Level::Other;
@@ -287,7 +328,9 @@ Level LevelOf(X86Context& ctx, int bot) {
 
 void SetLevel(X86Context& ctx, int bot, Level level) {
     uint32_t traits = Traits(ctx, Character(bot)), record = Record(bot);
-    for (int s = kAccuracy; s < kSkills; s++) Write(record, kLadders[s], StepAt(bot, traits, kLadders[s], level));
+    ShowOwn(bot);
+    for (int s = kAccuracy; s < kSkills; s++) Write(record, kLadders[s], StepAt(traits, kLadders[s], level));
+    Fit();
 }
 
 Level LevelOfAll(X86Context& ctx) {
@@ -301,8 +344,20 @@ Level LevelOfAll(X86Context& ctx) {
     return first;
 }
 
-// mixed, each level comes as often as the others, and speed and health are a player's, not the characters'; those taken
-// out get it too, for when they are back
+bool AsPlayer() {
+    if (g_as_player) return *g_as_player;
+    const int count = Count();
+    for (int i = 0; i < count; i++)
+        if (Mixed(i)) return true;
+    return !count && g_new_level == Level::Other;
+}
+
+void SetAsPlayer(bool as_player) {
+    g_as_player = as_player;
+    Fit();
+}
+
+// mixed, each level comes as often as the others; those taken out get it too, for when they are back
 void SetLevelOfAll(X86Context& ctx, Level level) {
     g_new_level = level;
     int levels[kMost], first = Roll(kLevels);
@@ -321,16 +376,18 @@ int SkillStep(int bot, Skill skill) { return StepIn(Record(bot), kLadders[skill]
 int SkillSteps(Skill skill) { return kLadders[skill].count; }
 
 void ChangeSkill(X86Context& ctx, int bot, Skill skill, int step) {
-    if (Fixed(ctx, bot)) return;
+    if (Fixed(ctx, bot) || (AsPlayer() && OfBody(skill))) return;
     const Ladder& l = kLadders[skill];
     Write(Record(bot), l, (SkillStep(bot, skill) + step + l.count) % l.count);
 }
 
 void GiveSkillsToAll(X86Context& ctx, int bot) {
+    for (int i = 0; i < Count(); i++) ShowOwn(i);
     for (int i = 0; i < Count(); i++) {
         if (i == bot || Fixed(ctx, i)) continue;
         for (int s = kAccuracy; s < kSkills; s++) Write(Record(i), kLadders[s], SkillStep(bot, Skill(s)));
     }
+    Fit();
 }
 
 bool TeamGame() { return R32(kMode) & kTeamMode; }
@@ -382,6 +439,7 @@ void Settle(X86Context& ctx) {
         }
     }
     for (int i = 0; i < count; i++) G<uint8_t>(Record(i) + kTeam) = TeamGame() && g_mi6[size_t(i)];
+    Fit();
 }
 
 std::string CharacterName(X86Context& ctx, uint32_t character) {

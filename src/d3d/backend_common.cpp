@@ -620,7 +620,7 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
     if (sh.sprite) vkey ^= kSpriteSalt;
     if (sh.output == SceneOutput::Motion) vkey ^= kMotionSalt;
     if (sh.metal || sh.lens) vkey ^= kGoldSalt;
-    if (sh.sky) vkey ^= kSkySalt * (sky::Sunset(sh.sky) ? 3 : 1);
+    if (sh.sky) vkey ^= kSkySalt * (sky::Sunset(sh.sky) ? 3 : sky::Island(sh.sky) ? 5 : 1);
     if (sh.lights) vkey ^= kLightsSalt;
     if (sh.paint == paint::kWallLight) vkey ^= paint::kWallLight * kPaintSalt;
     if (!sh.prog) vkey = Hash(&sh.fk, sizeof(sh.fk), vkey);
@@ -1074,6 +1074,7 @@ void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_
 uint32_t MarkRef(bool character, uint32_t object, uint32_t surface) {
     if (object & kSkyOfSea) surface = uint32_t(surfaces::Kind::Water);
     if (surface == uint32_t(surfaces::Kind::LakeIce)) surface = uint32_t(surfaces::Kind::Ice);
+    if (surface == uint32_t(surfaces::Kind::IslandSea)) surface = uint32_t(surfaces::Kind::Water);
     // snow on what moves, as The Exchange's truck with the ground's own picture on its roof: the glints and prints lie
     // still in the world, and would swim over it
     if ((object & kMovingObject) && surface == uint32_t(surfaces::Kind::Snow)) surface = 0;

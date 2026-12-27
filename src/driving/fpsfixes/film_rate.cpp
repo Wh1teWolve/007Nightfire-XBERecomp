@@ -1,4 +1,6 @@
 #include "common/guest_call.h"
+#include "kernel/memory.h"
+#include "xdk/hle.h"
 
 // A mission's film plays in its own loop (0x1308A0): it draws the picture and presents it, then waits for the film's
 // next one (0x14CD00), running the timers (0x10AC40) and sleeping (0x10A7E0) between looks, so the whole frame rate
@@ -34,4 +36,15 @@ bool DrivingFilmPicture(X86Context& ctx, uint8_t*) {
     if (!g_again) return false;
     game::CallThis(ctx, R32(R32(ctx.edi) + kDrawAgain), ctx.edi);
     return true;
+}
+
+// The next piece of the stream a film or a sound is read from, cdecl (its queue), 0 for none yet. The thread that loads
+// it counts a piece's bytes before it says where the piece is, and one asked for in between was read at address 4: a
+// crash as a mission began.
+X86_EXTERN_FUNC(__imp__sub_0014B520);
+X86_FUNC(sub_0014B520) {
+    constexpr uint32_t kBytes = 0x08, kPiece = 0x0C;
+    const uint32_t queue = R32(ctx.esp + 4);
+    if (queue && R32(queue + kBytes) && !R32(queue + kPiece)) return kernel::Return(ctx, 0, 0);
+    __imp__sub_0014B520(ctx, base);
 }

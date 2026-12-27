@@ -17,11 +17,15 @@ struct WeaponDraw {
     uint32_t mesh = 0;  // the record to draw in the mesh's place
     bones::M at;
 };
-// what to draw in place of a mesh with its matrix (0xDDE50, xray.cpp); false for what is not theirs
-bool WeaponModel(X86Context& ctx, uint32_t mesh, uint32_t matrix, std::span<const WeaponDraw>& draws);
+// what to draw in place of a mesh with its matrix (0xDDE50, xray.cpp), item what the game has it loaded as; false for what
+// is not theirs. One that lies about has its lowest point where the game's has it, or on the floor if that is under it.
+bool WeaponModel(X86Context& ctx, uint32_t item, uint32_t mesh, uint32_t matrix, std::span<const WeaponDraw>& draws);
 bool LauncherModelsHere();  // else a band tells the two apart (gun_look.h)
 bool Mp9ModelHere();  // mp9.pcg's, whose silencer is mp9_silencer.h's
 bool OwnAims();  // the AIMS-20 is ours
+// a character with the MP5K, whose left hand the aiming pose, a rifle's, holds out past the end of the gun
+bool HoldsMp5k(uint32_t object);
+void GripMp5k(uint32_t instance);  // the arm is bent back to the grip the hand has at the hip (bones.cpp)
 void FreeWeaponModels(X86Context& ctx);  // the level's meshes go
 void ForgetWeaponBuffers();              // the game let go of all buffers
 

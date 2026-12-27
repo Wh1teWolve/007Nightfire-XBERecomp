@@ -31,6 +31,12 @@ void SetLevel(X86Context& ctx, int bot, Level level);
 Level LevelOfAll(X86Context& ctx);
 void SetLevelOfAll(X86Context& ctx, Level level);  // Other mixes them
 
+// All bots with a player's speed and health, in place of their characters' or those set for them, which are kept. The
+// personality and the other skills are theirs either way.
+bool AsPlayer();
+void SetAsPlayer(bool as_player);
+constexpr bool OfBody(int skill) { return skill == kSpeed || skill == kHealth; }
+
 int SkillStep(int bot, Skill skill);  // the worst or least is 0
 int SkillSteps(Skill skill);
 void ChangeSkill(X86Context& ctx, int bot, Skill skill, int step);

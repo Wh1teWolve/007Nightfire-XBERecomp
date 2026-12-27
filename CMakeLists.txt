@@ -125,6 +125,12 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/grapple.pcg ${CMAKE_BINARY_D
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/phone.pcg ${CMAKE_BINARY_DIR}/models/phone.pcg COPYONLY)
 # Phoenix Base's chart table (src/game/chart_table.cpp), made by tools/chart_table/make_table.py
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/chart_table.pcg ${CMAKE_BINARY_DIR}/models/chart_table.pcg COPYONLY)
+# its control room and its jetties' stripes (src/game/control_room.cpp), made by tools/control_room/make_room.py
+foreach(name control_room control_room_screens jetty_stripes)
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/${name}.pcg ${CMAKE_BINARY_DIR}/models/${name}.pcg COPYONLY)
+endforeach()
+# Countdown's screens (src/game/countdown_screens.cpp), made by tools/countdown_screens/make_screens.py
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/countdown_screens.pcg ${CMAKE_BINARY_DIR}/models/countdown_screens.pcg COPYONLY)
 # the Decryptor (src/game/decryptor_model.cpp), made by tools/gadgets/make_decryptor.py
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/decryptor.pcg ${CMAKE_BINARY_DIR}/models/decryptor.pcg COPYONLY)
 # the SG 552s and the timed charge (src/game/weapon_models.cpp), made by tools/gadgets/make_weapons.py

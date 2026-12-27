@@ -28,7 +28,7 @@ constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C, kRecordChange = 0xC
 // of the view, and both come back. What it does to that gun's bones moves this one's, from how the hands hold it at rest.
 // A level without that animation has the gun go down and come up again.
 constexpr uint32_t kMp5kOn = 0x600056D, kMp5kOff = 0x600056E;
-constexpr uint32_t kLeftFirst = 1, kLeftWrist = 3, kLeftLast = 18, kLeftSleeve = 37, kGunBone = 38;
+constexpr uint32_t kLeftFirst = 1, kLeftForearm = 2, kLeftWrist = 3, kLeftLast = 18, kLeftSleeve = 37, kGunBone = 38;
 constexpr float kDips = 1.1f, kDip = 0.5f;  // seconds, metres
 constexpr float kSwaps = 0.5f;              // of the animation: the silencer is on the gun from here on, or no longer
 constexpr float kBrings = 0.27f, kTakes = 0.70f;  // the hand has it from here, or up to here
@@ -169,6 +169,11 @@ void game::PoseMp9Hand(uint32_t instance) {
     float free = 0;
     constexpr uint32_t kFirstFinger = 4, kLastFinger = 18;
     bones::V palm;
+    // The left sleeve's bone, which only the missions' arms use, is hinged nine metres off the forearm: turned and moved
+    // part of the way by itself, it leaves the arm by up to 0.7 m. It stays on the forearm, as the animations have it.
+    M sleeve, forearm = bones::kSame;
+    if (!bones::Inverse(c->rest[kLeftForearm], sleeve)) return;
+    sleeve = bones::Then(c->rest[kLeftSleeve], sleeve);
     if (c->console) {
         if (!bones::Inverse(c->first[kGunBone], from) || !bones::Inverse(c->first[kLeftWrist], wrist)) return;
         gun = bones::Then(from, now(kGunBone));
@@ -181,7 +186,9 @@ void game::PoseMp9Hand(uint32_t instance) {
     for (uint32_t b = 0; b < count; b++) {
         const bool left = (b >= kLeftFirst && b <= kLeftLast) || b == kLeftSleeve;
         M m = bones::Then(c->rest[b], gun);
-        if (left && free > 0) m = bones::Between(m, bones::Then(now(b), hand), free);
+        if (b == kLeftSleeve) m = bones::Then(sleeve, forearm);
+        else if (left && free > 0) m = bones::Between(m, bones::Then(now(b), hand), free);
+        if (b == kLeftForearm) forearm = m;
         bones::Store(world + b * bones::kMatrixSize, bones::Then(m, to));
         if (b >= kFirstFinger && b <= kLastFinger) palm = palm + m.t * (1.0f / float(kLastFinger - kFirstFinger + 1));
     }

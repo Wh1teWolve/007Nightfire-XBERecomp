@@ -1,5 +1,6 @@
 #include "d3d/sky.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -25,14 +26,48 @@ bool Insert(std::string& s, const char* at, const std::string& text, bool after)
 
 constexpr const char* kOuts = "    float fogamt : TEXCOORD4;\n";
 
+using Clock = std::chrono::steady_clock;
+std::atomic<int64_t> g_island{0};  // when its sky was last drawn, in milliseconds
+
+int64_t Now() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+}
+
+// Where the sun stands, 1500 m away at the level's Light1AngleY and Sunheight, and its colour in the haze.
+struct IslandSun {
+    const char* way;
+    const char* haze;
+};
+constexpr IslandSun kIslandSuns[] = {
+    {"float3(-1426.6, 500, -463.5)", "float3(1, 0.92, 0.80)"},   // the drive: 252 degrees
+    {"float3(-803.7, 340, -1266.5)", "float3(1, 0.52, 0.16)"},   // the flight: 212.4
+    {"float3(-722.6, 500, -1314.5)", "float3(1, 0.52, 0.16)"},   // the last part: 208.8
+};
+
 }  // namespace
 
 bool Sunset(uint32_t part) {
     return part == uint32_t(surfaces::Kind::SunsetLeft) || part == uint32_t(surfaces::Kind::SunsetRight);
 }
 
+bool Island(uint32_t part) {
+    part &= ~kClouds;
+    return part >= uint32_t(surfaces::Kind::IslandSkyA) && part <= uint32_t(surfaces::Kind::IslandSkyC);
+}
+
+bool IslandLately() { return Now() - g_island.load(std::memory_order_relaxed) < 500; }
+
 uint32_t Part(const State& s, const Assembled& a, uint32_t surface) {
     if (tv::Static(s, a)) return kTvStatic;
+    if (Island(surface)) {
+        if (!(s.vs_handle & 1) || !s.vs || s.vs->program.empty() || !(a.regs & 1)) return 0;
+        // a flat picture drawn with the clouds' still set on a stage it doesn't use; the sky leaves no depth
+        if (SimpleState(s, kMZWriteEnable)) return 0;
+        const bool clouds = SimpleState(s, kMBlendEnable);
+        if (clouds && SimpleState(s, kMDestBlend) == kBlendOne) return 0;  // over a sky that has the sun
+        g_island.store(Now(), std::memory_order_relaxed);
+        return clouds ? surface | kClouds : surface;
+    }
     const bool sunset = Sunset(surface);
     if (!sunset && (surface < uint32_t(surfaces::Kind::SkyStars) || surface > uint32_t(surfaces::Kind::SkyEarth))) return 0;
     if (!sunset && !game::Opt().space_sky) return 0;
@@ -45,12 +80,25 @@ uint32_t Part(const State& s, const Assembled& a, uint32_t surface) {
 
 float Seconds() {
     constexpr float kClock = 3600;
-    using Clock = std::chrono::steady_clock;
     static const Clock::time_point start = Clock::now();
     return std::fmod(std::chrono::duration<float>(Clock::now() - start).count(), kClock);
 }
 
 std::string VertexHlsl(std::string s, uint32_t part) {
+    if (Island(part)) {
+        // the driving game's programs: the model's rows to the world and to the view, then the projection's, whose last
+        // tells where they start
+        const bool later = s.find("clip_wr = ((c[15])") != std::string::npos;
+        const bool sky = later || s.find("clip_wr = ((c[11])") != std::string::npos;
+        // a flat picture's program, drawn with the sky's texture still set: no way to look, and IslandSun leaves it
+        const std::string way = sky ? std::string("    {\n        const int first = ") + (later ? "4" : "0") + ";\n" + kIslandVertexHlsl
+                                    : "    o.sky_at = 0;\n";
+        const bool placed = Insert(s, "    o.pos = q;\n", way, true);
+        if (!Insert(s, kOuts, kSkyOutHlsl, true) || !placed) {
+            LOGE("renderer: a vertex shader no longer fits sky::VertexHlsl");
+        }
+        return s;
+    }
     // a program's, or the fixed function's (only the static's screens)
     const char* place = Sunset(part) ? kSunsetVertexHlsl : kSkyVertexHlsl;
     bool placed = Insert(s, "    o.pos = q;\n", place, true) || Insert(s, "    o.pos = cp;\n", place, true);
@@ -62,6 +110,18 @@ std::string VertexHlsl(std::string s, uint32_t part) {
 
 std::string PixelHlsl(std::string s, uint32_t part) {
     if (part == kTvStatic) return tv::PixelHlsl(std::move(s));
+    if (Island(part)) {
+        const IslandSun& sun = kIslandSuns[(part & ~kClouds) - uint32_t(surfaces::Kind::IslandSkyA)];
+        const std::string call = std::string("outc.rgb = IslandSun(outc.rgb, i.pos.xy, i.sky_at, ") + sun.way + ", " +
+                                 sun.haze + ", " + (part & kClouds ? "true" : "false") + ");\n";
+        const size_t end = s.rfind("outc.rgb = saturate(outc.rgb);\n");
+        if (end != std::string::npos) s.insert(end, call);
+        if (end == std::string::npos || !Insert(s, kOuts, kSkyOutHlsl, true) ||
+            !Insert(s, "float4 main(VOut i, bool front", kIslandHlsl, false)) {
+            LOGE("renderer: a pixel shader no longer fits sky::PixelHlsl");
+        }
+        return s;
+    }
     if (Sunset(part)) {
         const size_t fetched = s.find("float4 t0 = "), end = fetched == std::string::npos ? fetched : s.find('\n', fetched);
         if (end == std::string::npos) {

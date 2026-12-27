@@ -62,6 +62,16 @@ struct M {
 inline constexpr M kSame{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {}};
 inline V Turned(V v, const M& m) { return m.r[0] * v.x + m.r[1] * v.y + m.r[2] * v.z; }
 
+// what a shape takes up in its own space
+struct Box {
+    V low, high;
+};
+// how far below its place its lowest corner is with a matrix, as a height
+inline float Lowest(const Box& b, const M& m) {
+    return (std::min)(b.low.x * m.r[0].y, b.high.x * m.r[0].y) + (std::min)(b.low.y * m.r[1].y, b.high.y * m.r[1].y) +
+           (std::min)(b.low.z * m.r[2].y, b.high.z * m.r[2].y);
+}
+
 M Load(uint32_t at);
 void Store(uint32_t at, const M& m);
 M Then(const M& a, const M& b);  // a, then b

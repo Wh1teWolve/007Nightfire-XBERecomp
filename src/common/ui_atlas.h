@@ -63,6 +63,7 @@ bool DrawPicture(ImDrawList* list, const std::string& name, float x, float y, fl
 bool DrawFaceMiddle(ImDrawList* list, uint32_t character, float x, float y, float wide, float tall, uint32_t tint,
                     float part = 0.72f);
 
+std::string PlainSigns(std::string_view text);  // Windows' curly quotes, dashes and the like in plain ones, still Latin-1
 std::string Utf8(std::string_view latin1);
 
 }  // namespace ui

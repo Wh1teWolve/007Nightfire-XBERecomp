@@ -758,6 +758,22 @@ void game::DrawingFigure(uint32_t object) {
 
 int game::FirstPersonCharacter() { return g_outfit; }
 
+void game::FetchMissionFigure(X86Context& ctx, const char* file, const char* item) { ItemBytes(ctx, file, item); }
+
+bool game::ReadMissionFigure(X86Context& ctx, const char* file, const char* item, const char* mesh, uint32_t vertices, MissionFigure& out) {
+    const Character c{mesh, 0, file, item, mesh, vertices, nullptr, {}};
+    const std::vector<uint8_t>& b = ItemBytes(ctx, file, item);
+    std::vector<Use> uses;
+    const size_t at = b.empty() ? 0 : FindMesh(b, c, uses);
+    if (!at || Word(b, at + kPaletteCount) != 1) return false;
+    const size_t size = kHead + size_t(vertices) * kVertexSize + 3 + size_t(Word(b, at + kIndexCount)) * 2 + 3 +
+                        size_t(Word(b, at + kGroupCount)) * kGroupSize + kPaletteSize;
+    if (at + size > b.size()) return false;
+    out.mesh.assign(b.begin() + std::ptrdiff_t(at), b.begin() + std::ptrdiff_t(at + size));
+    out.slots.clear();
+    return Slots(ctx, c, b, uses, out.slots);
+}
+
 uint32_t game::MissionBody(X86Context& ctx, uint32_t mesh) {
     Body* b = mesh < kTableSize ? Find(mesh) : nullptr;
     if (!b) return 0;

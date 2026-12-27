@@ -30,7 +30,7 @@ const std::unordered_map<uint64_t, Kind> kListed = {
 // the chrome walls of Sub Pen's lit tunnel to bays 12 and 13 (METALTHIN_chromeflat, of its own there): a glare of
 // mirrors under its lamps (his ask)
 constexpr uint32_t kLevel = 0x1F658C;
-constexpr uint32_t kCountdown = 0x07000014;  // its first part
+constexpr uint32_t kCountdown = 0x07000014, kCountdownEnd = 0x07000016;  // its first and last part
 constexpr uint32_t kSubPen = 0x07000025;
 constexpr uint64_t kSubPenTunnel = 0xce179724a7672b0c;
 // Chain Reaction's old power station: grime all over, so nothing of it mirrors the scene (their ask); water still does
@@ -96,6 +96,12 @@ Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette) {
         const uint32_t level = kernel::R32(kLevel);
         if (level == kChainReaction || level == kChainReactionTwo) return Kind::None;
     }
+    // the walls of Phoenix Base and of Countdown are metal and painted panels from end to end, Countdown's doors too:
+    // none mirrors the room (their ask)
+    if (found.kind == Kind::Polished || found.kind == Kind::Metal) {
+        const uint32_t level = kernel::R32(kLevel);
+        if (level == kPhoenixBase || (level >= kCountdown && level <= kCountdownEnd)) return Kind::None;
+    }
     if (found.bound == kSubPenMatte && kernel::R32(kLevel) == kSubPen) return Kind::None;
     if (found.bound == kPenWaterBound) {
         uint32_t level = kernel::R32(kLevel);
@@ -104,8 +110,11 @@ Kind Of(Found& found, const TextureDesc& d, const uint32_t* palette) {
     return found.kind;
 }
 
+// none for the kinds past the last bit, which nobody asks after
+static constexpr uint64_t SeenBit(Kind kind) { return uint32_t(kind) < 64 ? 1ull << uint32_t(kind) : 0; }
+
 void Seen::Saw(Kind kind, uint64_t present) {
-    kinds_ |= 1ull << uint32_t(kind);
+    kinds_ |= SeenBit(kind);
     if (kind == Kind::Flake) seen_[0] = present;
     if (kind == Kind::Ripple) seen_[1] = present;
 }
@@ -133,7 +142,7 @@ bool Seen::Work(float* more, uint64_t present) {
 }
 
 bool Seen::Drew(Kind kind) {
-    uint64_t bit = 1ull << uint32_t(kind);
+    uint64_t bit = SeenBit(kind);
     bool drawn = kinds_ & bit;
     kinds_ &= ~bit;
     return drawn;
@@ -167,6 +176,8 @@ bool OnlySheen(uint32_t kind, const Assembled& a) {
 bool CountsWater(uint32_t kind) {
     return kind == uint32_t(Kind::Water) && game::Opt().water && game::SurfaceQuality() != game::kSurfaceHigh;
 }
+
+bool UnderSea(uint32_t kind) { return kind == uint32_t(Kind::IslandSeaFar) && game::Opt().water; }
 
 bool WaterSight::Drawn(uint64_t present) {
     constexpr uint64_t kGap = 2;    // frames without any: water that comes back is taken as seen until it is counted

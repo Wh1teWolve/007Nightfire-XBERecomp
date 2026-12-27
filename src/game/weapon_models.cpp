@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <unordered_map>
 
 #include "d3d/surfaces.h"
 #include "game/gadget_body.h"
@@ -264,9 +265,49 @@ bool ThrownInShaft() {
 }
 constexpr int kThrownSeconds = 15;
 
+// The floor under each thing that lies about, looked for once where it lies
+struct Floor {
+    bones::V under;
+    float height = 0;
+    bool met = false;
+};
+std::unordered_map<uint32_t, Floor> g_floors;  // by its object
+
+// how high the floor is over the lowest point of one that lies upright, 0 where that is clear of it
+float OutOfFloor(X86Context& ctx, uint32_t object, const bones::V& at, float lowest) {
+    constexpr float kFromOver = 0.02f, kReach = 0.4f, kLevel = 0.7f;  // the launcher's goes deepest, 0.29 m
+    auto [it, added] = g_floors.try_emplace(object);
+    Floor& floor = it->second;
+    if (added || bones::Length(floor.under - at) > 1e-3f) {
+        const X86Context before = ctx;
+        const bones::Hit hit = bones::Ray(ctx, object, at + bones::kUp * kFromOver, at - bones::kUp * kReach);
+        ctx = before;
+        const uint8_t type = hit.met && hit.on ? bones::G<uint8_t>(hit.on + bones::kObjectType) : 0;
+        if (type == bones::kCharacter || type == bones::kPlayer) return g_floors.erase(it), 0.0f;  // once they are gone
+        floor = {at, hit.at.y, hit.met && hit.normal.y > kLevel};
+    }
+    return floor.met ? std::max(0.0f, floor.height - (at.y + lowest)) : 0.0f;
+}
+
+// How far up one of ours that lies about is drawn. The game drops a pickup till its own mesh's lowest point is on the
+// floor, and ours may reach lower. Most of a match's places are 0.1 m over the floor, whatever lies there, which the taller
+// guns sank into with the game's meshes too.
+float LyingLift(X86Context& ctx, uint32_t item, const bones::Box& ours, const M& at) {
+    constexpr uint32_t kItemBox = 0x1C, kState = 0x18;  // in the pickup's data: 0 while it falls
+    constexpr uint8_t kLies = 47;
+    constexpr float kUpright = 0.98f;
+    const uint32_t object = game::DrawnObject();
+    if (!object || bones::G<uint8_t>(object + bones::kObjectType) != kLies) return 0;
+    const float lowest = bones::Lowest(ours, at), lift = bones::Lowest(bones::G<bones::Box>(item + kItemBox), at) - lowest;
+    const uint32_t data = R32(object + bones::kObjectData);
+    // those a mission leans on something or lays on their side stay as they were laid
+    if (!data || !bones::G<uint16_t>(data + kState) || !R32(object + bones::kRoom) || at.r[1].y < kUpright * bones::Length(at.r[1])) return lift;
+    return lift + OutOfFloor(ctx, object, at.t, lowest + lift);
+}
+
 }  // namespace
 
-bool game::WeaponModel(X86Context& ctx, uint32_t mesh, uint32_t matrix, std::span<const WeaponDraw>& draws) {
+bool game::WeaponModel(X86Context& ctx, uint32_t item, uint32_t mesh, uint32_t matrix, std::span<const WeaponDraw>& draws) {
     const uint32_t record = MeshRecord(mesh);
     if (!record || !matrix) return false;
     const uint32_t id = R32(record + kId);
@@ -294,6 +335,7 @@ bool game::WeaponModel(X86Context& ctx, uint32_t mesh, uint32_t matrix, std::spa
     if (!own->part) g_gun = at;
     if (own->body == &g_bow && own->part == kBowMagazine) g_magazine = at;
     MendJoint(*own, at);
+    at.t.y += LyingLift(ctx, item, own->body->Extent(own->part), at);
     if (own->body == &g_charge && own->part <= kPlaced) SawCharge(at, own->part == kHeld);
     g_out[0] = {ours, at};
     size_t count = 1;
@@ -329,9 +371,60 @@ bool game::LauncherModelsHere() { return g_scorpion.Here() && g_sentinel.Here();
 bool game::OwnAims() { return g_aims.Here(); }
 bool game::Mp9ModelHere() { return g_mp9.Here(); }
 
+bool game::HoldsMp5k(uint32_t object) {
+    constexpr uint32_t kInHand = 0x52;
+    constexpr int8_t kSilencedMp5k = 0x14, kMp5k = 0x15;
+    if (!object) return false;
+    const uint8_t type = kernel::G<uint8_t>(object + bones::kObjectType);
+    const uint32_t holder = type == bones::kPlayer || type == bones::kCharacter ? R32(object + bones::kHolder) : 0;
+    const int8_t weapon = holder ? kernel::G<int8_t>(holder + kInHand) : 0;
+    return weapon == kSilencedMp5k || weapon == kMp5k;
+}
+
+void game::GripMp5k(uint32_t instance) {
+    using bones::V;
+    constexpr uint32_t kUpper = 19, kFore = 20, kWrist = 21, kPalm = 23, kEnd = 31, kRightPalm = 35;  // of the 73
+    // the left palm in the right one's space with the gun at the hip, and how much further ahead the aiming pose has it
+    constexpr M kGrip{{{0.159f, 0.986f, -0.045f}, {-0.977f, 0.164f, 0.138f}, {0.143f, 0.021f, 0.990f}},
+                      {-0.270f, 0.004f, 0.011f}};
+    constexpr float kFurther = 0.2f;
+    constexpr float kBeside = 0.12f, kFree = 0.27f;  // from the line ahead: still at the gun, busy elsewhere
+    const uint32_t world = R32(instance + bones::kWorld);
+    if (!world) return;
+    auto bone = [&](uint32_t i) { return world + i * bones::kMatrixSize; };
+    const M right = bones::Load(bone(kRightPalm)), palm = bones::Load(bone(kPalm));
+    M back, from_palm;
+    if (!bones::Inverse(right, back) || !bones::Inverse(palm, from_palm)) return;
+    const M held = bones::Then(palm, back);
+    const float ahead = std::clamp((kGrip.t.x - held.t.x) / kFurther, 0.0f, 1.0f);
+    const float off = std::hypot(held.t.y - kGrip.t.y, held.t.z - kGrip.t.z);
+    const float part = ahead * (1 - std::clamp((off - kBeside) / (kFree - kBeside), 0.0f, 1.0f));
+    if (!(part > 0)) return;  // also bones that are not numbers
+    const M moved = bones::Then(from_palm, bones::Then(bones::Between(held, kGrip, part), right));
+
+    M upper = bones::Load(bone(kUpper)), fore = bones::Load(bone(kFore));
+    const V shoulder = upper.t, elbow = fore.t, wrist = bones::Load(bone(kWrist)).t;
+    const V to = bones::Turned(wrist, moved) + moved.t, way = to - shoulder;
+    const float a = bones::Length(elbow - shoulder), b = bones::Length(wrist - elbow), reach = bones::Length(way);
+    if (!(a > 0.01f && b > 0.01f && reach > std::abs(a - b) && reach < a + b)) return;
+    // the elbow stays on the side it is on, which is down for one nearly straight
+    const V line = bones::Unit(way);
+    V side = (elbow - shoulder) - line * bones::Dot(elbow - shoulder, line) - bones::kUp * 0.05f;
+    side = bones::Unit(side - line * bones::Dot(side, line));
+    const float along = (a * a - b * b + reach * reach) / (2 * reach);
+    const V bent = shoulder + line * along + side * std::sqrt((std::max)(a * a - along * along, 0.0f));
+    upper = bones::Then(upper, bones::TurnAbout(bones::Unit(elbow - shoulder), bones::Unit(bent - shoulder), shoulder));
+    fore = bones::Then(fore, bones::TurnAbout(bones::Unit(wrist - elbow), bones::Unit(to - bent), elbow));
+    fore.t = bent;
+    if (!bones::Finite(upper.r[0]) || !bones::Finite(fore.r[0]) || !bones::Finite(bent)) return;
+    bones::Store(bone(kUpper), upper), bones::Store(bone(kFore), fore);
+    for (uint32_t i = kWrist; i < kEnd; i++) bones::Store(bone(i), bones::Then(bones::Load(bone(i)), moved));
+}
+
 void game::FreeWeaponModels(X86Context& ctx) {
     for (GadgetBody* body : kBodies) body->Free(ctx);
     for (Charge& c : g_charges) c = {};
+    g_floors.clear();
     ForgetMp9Changes();
 }
 

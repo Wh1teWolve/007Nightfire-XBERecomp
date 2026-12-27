@@ -114,8 +114,17 @@ void game::PoseDecryptor(uint32_t instance) {
         if (next) s.step = s.count == count ? s.passed : 0, s.passed = 0, s.seen = frame;
         // the hands go on as they moved before the shake, and slow down: a pose that stands still would stop them
         const float on = s.step > 0 ? 1 + s.passed * (1 - part) / s.step : 1;
+        // the left sleeve's bone is hinged far off the forearm and stays on it (mp9_silencer.cpp)
+        constexpr uint32_t kLeftForearm = 2, kLeftSleeve = 37;
+        bones::M sleeve = bones::kSame;
+        if (count > kLeftSleeve && !bones::Inverse(bones::Load(world + kLeftForearm * bones::kMatrixSize), sleeve)) return;
+        if (count > kLeftSleeve) sleeve = bones::Then(bones::Load(world + kLeftSleeve * bones::kMatrixSize), sleeve);
         for (uint32_t b = 0; b < count; b++) {
             const uint32_t at = world + b * bones::kMatrixSize;
+            if (s.over && b == kLeftSleeve) {
+                bones::Store(at, bones::Then(sleeve, bones::Load(world + kLeftForearm * bones::kMatrixSize)));
+                continue;
+            }
             const bones::M now = bones::Then(bones::Load(at), back);
             if (s.over) {
                 const bones::M from = s.step > 0 ? bones::Between(s.before[b], s.last[b], on) : s.last[b];

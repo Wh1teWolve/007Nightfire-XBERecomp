@@ -58,10 +58,6 @@ inline constexpr TurnedScreen kTurnedScreens[] = {
     {"Office_D", 2144, "GLASS_greenscreen", {1766, 1767, 1768, 1769}, {{0, 0.9982f}, {0, 0}, {1, 1}, {0.9877f, 0.0018f}}},
     {"OfficeG_obj8_computer", 242, "glass_phoenix_compscreen", {200, 201, 202, 203}, {{0.997f, 0.9986f}, {0, 1}, {1, 0}, {0.0022f, 0.0069f}}},
     {"OfficeG_obj9_computer", 240, "glass_phoenix_compscreen", {198, 199, 200, 201}, {{0.997f, 0.9986f}, {0, 1}, {1, 0}, {0.0022f, 0.0069f}}},
-    {"ComputerRoom1", 1974, "ICE_screen", {1576, 1577, 1578, 1579}, {{0.9983f, 1}, {0, 0.9978f}, {1, 0.0022f}, {0.0017f, 0}}},
-    {"SecurityCheckpointA15", 2054, "ICE_screen", {1908, 1909, 1910, 1911}, {{0.9983f, 1}, {0, 0.9978f}, {1, 0.0022f}, {0.0017f, 0}}},
-    {"SecurityCheckpointA15", 2054, "ICE_screen", {1904, 1905, 1906, 1907}, {{0.9983f, 1}, {0, 0.9978f}, {1, 0.0022f}, {0.0017f, 0}}},
-    {"SecurityCheckpointA15", 2054, "ICE_screen", {1900, 1901, 1902, 1903}, {{0.9983f, 1}, {0, 0.9978f}, {1, 0.0022f}, {0.0017f, 0}}},
     {"screenc", 310, "GENERIC_screentwo", {300, 301, 302, 303}, {{0.7323f, 0.7111f}, {0.0126f, 0.7129f}, {0.7311f, -0.0077f}, {0.0116f, -0.0053f}}},
 };
 

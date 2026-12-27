@@ -10,19 +10,24 @@
 //
 // A hit makes a spray, its pictures (blood_pictures.cpp) played through once, loose drops, and splats where rays from
 // the wound (the game's own, 0x2C4E0) meet the floor and walls. The splats are particles too, lying on the surface;
-// the oldest fade as new ones come, sooner where many land together.
+// the oldest fade as new ones come, sooner where many land together. One that reaches past its surface's edge has a
+// picture of its own, cut along it.
 #include "game/blood.h"
 #include "game/cold_breath.h"
+#include "game/control_room.h"
+#include "game/countdown_screens.h"
 #include "game/drawn_texture.h"
 #include "game/explosions.h"
 #include "game/pc_maps.h"
 #include "game/smoke_volume.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <chrono>
 #include <future>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -120,11 +125,22 @@ float Between(float a, float b) { return a + (b - a) * Unit(); }
 constexpr float kGravity = 9.8f;
 constexpr Vec kRed{150.0f, 8.0f, 6.0f};  // in full light
 constexpr float kLeastLight = 0.32f;     // of it, so blood in a dark room still shows against black
-constexpr float kMeshHalf = 1.0f;        // the sprite's mesh, from its middle to its edge
+// the sprite's mesh, from its middle to its sides and top: a size is this much larger when seen
+constexpr float kMeshAcross = 2.86f, kMeshAlong = 2.99f;
 constexpr float kForever = 1e9f;
 constexpr float kLeaves = 80.0f;        // how long an old splat takes to go
 
 enum class Kind { kBurst, kJet, kDrop, kSplat };
+
+// How much of a splat has its surface under it, on a lattice over its picture; the edge runs between the points that
+// have and those that have not, through where it was found on the lines that join them.
+struct Cut {
+    static constexpr int kCells = 10, kPoints = kCells + 1;
+    std::array<bool, kPoints * kPoints> on{};
+    std::array<float, kPoints * kPoints> across{}, down{};  // from a point to the next: how far along the edge is
+    uint32_t number = 0;                                    // none has another's
+    static size_t At(int x, int y) { return size_t(y * kPoints + x); }
+};
 
 struct Blood {
     Kind kind;
@@ -139,6 +155,7 @@ struct Blood {
     Vec normal;        // a splat's surface; a jet's way
     int picture;       // which splat
     uint32_t of = 0;   // whose
+    std::shared_ptr<const Cut> cut;  // none for a splat that lies whole
 };
 std::unordered_map<uint32_t, Blood> g_blood;  // by particle
 std::deque<uint32_t> g_splats;                // oldest first
@@ -164,7 +181,10 @@ struct Textures {
     std::vector<uint32_t> burst, jet, splat;
     uint32_t drop = 0;
     std::vector<game::Picture> splat_pictures;
+    std::vector<uint32_t> cut;  // for the splats that are cut, taken in turns
 };
+constexpr size_t kMostSplats = 36;
+constexpr size_t kCutTextures = kMostSplats + 12;  // and for those that fade
 
 Textures MakeTextures() {
     game::BloodPictures pictures = game::MakeBloodPictures();
@@ -172,6 +192,10 @@ Textures MakeTextures() {
     for (game::Picture& p : pictures.burst) out.burst.push_back(game::MakeGreyTexture(std::move(p)));
     for (game::Picture& p : pictures.jet) out.jet.push_back(game::MakeGreyTexture(std::move(p)));
     for (game::Picture& p : pictures.splat) out.splat.push_back(game::MakeGreyTexture(p));
+    for (size_t i = 0; i < kCutTextures; i++) {
+        const uint32_t texture = game::KeepOutOfSaves(game::MakeGreyTexture(pictures.splat.front()));
+        if (texture) out.cut.push_back(texture);
+    }
     out.splat_pictures = std::move(pictures.splat);
     out.drop = game::MakeGreyTexture(std::move(pictures.drop));
     return out;
@@ -206,7 +230,7 @@ uint32_t Spawn(X86Context& ctx, uint32_t room, Vec at, const Blood& blood) {
     static const uint32_t scratch = mem::AllocSystem(sizeof(Vec) * 2);
     G<Vec>(scratch) = at;
     G<Vec>(scratch + uint32_t(sizeof(Vec))) = {0.0f, 0.0f, 0.0f};
-    uint32_t size = game::Bits(blood.size / kMeshHalf);
+    uint32_t size = game::Bits(blood.size);
     uint32_t particle =
         kernel::CallGuest(ctx, kMakeParticle,
                           {room, scratch, scratch + uint32_t(sizeof(Vec)), 0, size, size, kSprite, kStill, kWhite,
@@ -265,18 +289,148 @@ bool Ray(X86Context& ctx, uint32_t room, Vec from, Vec to, Contact& out) {
     return true;
 }
 
-// whether the surface goes on under all of a splat: none hangs over a step's edge
-bool Lies(X86Context& ctx, const Contact& c, float size) {
-    Vec side = Unit(Cross(c.normal, std::abs(c.normal.y) < 0.9f ? Vec{0.0f, 1.0f, 0.0f} : Vec{1.0f, 0.0f, 0.0f}));
-    Vec other = Cross(c.normal, side);
-    float r = size * 0.6f;
-    for (Vec off : {side * r, side * -r, other * r, other * -r}) {
-        Contact under;
-        Vec above = c.at + off + c.normal * 0.08f;
-        if (!Ray(ctx, c.room, above, above - c.normal * 0.16f, under)) return false;
-        if (Dot(under.normal, c.normal) < 0.97f || std::abs(Dot(under.at - c.at, c.normal)) > 0.02f) return false;
+// how a splat lies: the ways its picture's right and top go, and into the surface
+struct Laid {
+    Vec across, along, into;
+};
+Laid LaidOn(uint32_t view, Vec normal, float roll) {
+    // turned as the view's axes are, so the mesh's face is towards the eye
+    const Vec right = G<Vec>(view + kViewAxes), up = G<Vec>(view + kViewAxes + 0x10), forward = G<Vec>(view + kViewAxes + 0x20);
+    const float hand = Dot(Cross(right, up), forward) < 0.0f ? -1.0f : 1.0f, c = std::cos(roll), s = std::sin(roll);
+    const Vec into = normal * -1.0f;
+    const Vec side = Unit(Cross(into, std::abs(into.y) < 0.9f ? Vec{0.0f, 1.0f, 0.0f} : Vec{1.0f, 0.0f, 0.0f}));
+    const Vec other = Cross(into, side) * hand;
+    return {side * c + other * s, other * c + side * -s, into};
+}
+
+// whether the surface met at c is there too as far as off from it, and whether something stands between
+enum class Under { kSurface, kNothing, kBehind };
+Under UnderAt(X86Context& ctx, const Contact& c, Vec off, bool look_between = true) {
+    constexpr float kOver = 0.08f, kLevel = 0.03f, kSameWay = 0.97f;
+    Contact other;
+    const Vec over = c.at + c.normal * kOver;
+    if (!Ray(ctx, c.room, over + off, over + off - c.normal * (2.0f * kOver), other) || Dot(other.normal, c.normal) < kSameWay ||
+        std::abs(Dot(other.at - c.at, c.normal)) > kLevel)
+        return Under::kNothing;
+    return look_between && Ray(ctx, c.room, over, over + off, other) ? Under::kBehind : Under::kSurface;
+}
+
+// where a splat is to be cut; none where the surface goes on under all of it. Some 200 rays, 2 ms
+std::shared_ptr<const Cut> CutOf(X86Context& ctx, const Contact& c, const Laid& laid, float size) {
+    const auto off = [&](float x, float y) { return laid.across * (x * size * kMeshAcross) + laid.along * (y * size * kMeshAlong); };
+    constexpr float kRim = 0.92f;  // its drops lie within
+    bool whole = true, walls = false;  // walls: something stands on the surface, which no other ray need look for
+    for (int i = 0; i < 12; i++) {
+        const float a = float(i) * 6.2831853f / 12.0f, reach = kRim * (i % 2 ? 0.6f : 1.0f);
+        const Under there = UnderAt(ctx, c, off(std::cos(a) * reach, std::sin(a) * reach));
+        whole = whole && there == Under::kSurface;
+        walls = walls || there == Under::kBehind;
     }
-    return true;
+    if (whole) return nullptr;
+    static uint32_t cuts = 0;
+    auto cut = std::make_shared<Cut>();
+    cut->number = ++cuts;
+    std::array<Under, Cut::kPoints * Cut::kPoints> under{};
+    std::array<bool, Cut::kPoints * Cut::kPoints> looked{};
+    const auto place = [](float i) { return i * 2.0f / float(Cut::kCells) - 1.0f; };
+    const auto cell = 2.0f / float(Cut::kCells);
+    for (int y = 0; y < Cut::kPoints; y++) {
+        for (int x = 0; x < Cut::kPoints; x++) {
+            const float px = place(float(x)), py = -place(float(y));
+            const size_t at = Cut::At(x, y);
+            looked[at] = std::hypot(px, py) < kRim + cell;  // nothing is drawn in the corners
+            under[at] = looked[at] ? UnderAt(ctx, c, off(px, py), walls) : Under::kNothing;
+            cut->on[at] = under[at] == Under::kSurface;
+        }
+    }
+    const auto edge = [&](int x, int y, int dx, int dy) {
+        const size_t a = Cut::At(x, y), b = Cut::At(x + dx, y + dy);
+        if (cut->on[a] == cut->on[b]) return 0.0f;
+        if (!looked[a] || !looked[b]) return looked[a] ? 1.0f : 0.0f;
+        const bool between = under[a] == Under::kBehind || under[b] == Under::kBehind;
+        float low = 0.0f, high = 1.0f;
+        for (int i = 0; i < 5; i++) {
+            const float t = (low + high) / 2.0f;
+            const Vec there = off(place(float(x) + t * float(dx)), -place(float(y) + t * float(dy)));
+            ((UnderAt(ctx, c, there, between) == Under::kSurface) == cut->on[a] ? low : high) = t;
+        }
+        return (low + high) / 2.0f;
+    };
+    for (int y = 0; y < Cut::kPoints; y++) {
+        for (int x = 0; x < Cut::kPoints; x++) {
+            if (x < Cut::kCells) cut->across[Cut::At(x, y)] = edge(x, y, 1, 0);
+            if (y < Cut::kCells) cut->down[Cut::At(x, y)] = edge(x, y, 0, 1);
+        }
+    }
+    return cut;
+}
+
+// takes what has nothing under it out of a picture
+void Trim(game::Picture& picture, const Cut& cut) {
+    struct Point {
+        float x, y;
+    };
+    for (int cy = 0; cy < Cut::kCells; cy++) {
+        for (int cx = 0; cx < Cut::kCells; cx++) {
+            const bool on[4] = {cut.on[Cut::At(cx, cy)], cut.on[Cut::At(cx + 1, cy)], cut.on[Cut::At(cx + 1, cy + 1)],
+                                cut.on[Cut::At(cx, cy + 1)]};
+            if (on[0] && on[1] && on[2] && on[3]) continue;
+            const Point corners[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+            const Point edges[4] = {{cut.across[Cut::At(cx, cy)], 0}, {1, cut.down[Cut::At(cx + 1, cy)]},
+                                    {cut.across[Cut::At(cx, cy + 1)], 1}, {0, cut.down[Cut::At(cx, cy)]}};
+            Point shape[8];
+            int count = 0;
+            for (int i = 0; i < 4; i++) {
+                if (on[i]) shape[count++] = corners[i];
+                if (on[i] != on[(i + 1) % 4]) shape[count++] = edges[i];
+            }
+            const auto inside = [&](float x, float y) {
+                bool in = false;
+                for (int i = 0, j = count - 1; i < count; j = i++) {
+                    const Point a = shape[i], b = shape[j];
+                    if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) in = !in;
+                }
+                return in;
+            };
+            const uint32_t x0 = uint32_t(cx) * picture.width / Cut::kCells, x1 = uint32_t(cx + 1) * picture.width / Cut::kCells;
+            const uint32_t y0 = uint32_t(cy) * picture.height / Cut::kCells, y1 = uint32_t(cy + 1) * picture.height / Cut::kCells;
+            for (uint32_t y = y0; y < y1; y++) {
+                for (uint32_t x = x0; x < x1; x++) {
+                    const float px = (float(x) + 0.5f) * float(Cut::kCells) / float(picture.width) - float(cx);
+                    const float py = (float(y) + 0.5f) * float(Cut::kCells) / float(picture.height) - float(cy);
+                    if (!inside(px, py)) picture.alpha[size_t(y) * picture.width + x] = 0;
+                }
+            }
+        }
+    }
+}
+
+// The texture of a splat that is cut, made anew where another's took its place or a quick load brought the splat back.
+// 0 when every one of them is another's in this same frame.
+uint32_t CutTexture(const Blood& b) {
+    struct Use {
+        uint32_t cut = 0, frame = 0;
+    };
+    static std::array<Use, kCutTextures> uses{};  // textures are never lost, so neither is what is in them
+    constexpr uint32_t kFrameCount = 0x1F65B4;
+    const Textures& textures = TheTextures();
+    const uint32_t now = R32(kFrameCount);
+    size_t oldest = 0;
+    uint32_t unused = 0;
+    for (size_t i = 0; i < textures.cut.size(); i++) {
+        if (uses[i].cut == b.cut->number) {
+            uses[i].frame = now;
+            return textures.cut[i];
+        }
+        const uint32_t since = uses[i].cut ? now - uses[i].frame : ~0u;
+        if (since > unused) oldest = i, unused = since;
+    }
+    if (!unused) return 0;
+    game::Picture picture = textures.splat_pictures[size_t(b.picture)];
+    Trim(picture, *b.cut);
+    game::FillGreyTexture(textures.cut[oldest], std::move(picture));
+    uses[oldest] = {b.cut->number, now};
+    return textures.cut[oldest];
 }
 
 void Leave(uint32_t splat) {
@@ -284,27 +438,27 @@ void Leave(uint32_t splat) {
     if (it != g_blood.end()) it->second.life = std::max(it->second.age, 0.0f) + kLeaves;
 }
 
-void SpawnSplat(X86Context& ctx, const Throw& t) {
-    constexpr size_t kMostSplats = 36;
+// true for one that was cut, which takes a while
+bool SpawnSplat(X86Context& ctx, const Throw& t) {
     constexpr int kMostTogether = 5;  // splats this near one another: more would run into a pool
     constexpr float kNear = 0.65f;
     g_of = t.of;
     Contact c;
     bool met = Ray(ctx, t.room, t.from, t.to, c);
-    if (!met || !c.room || c.material == kDeepWater || c.material == kShallowWater) return;
-    constexpr float kLeastSplat = 0.04f;
-    float size = t.size;
-    while (!Lies(ctx, c, size)) {
-        size *= 0.6f;
-        if (size < kLeastSplat) return;
-    }
+    if (!met || !c.room || c.material == kDeepWater || c.material == kShallowWater) return false;
+    const uint32_t view = R32(kPlayer1View);
+    if (!view) return false;
+    const float roll = Unit() * 6.2831853f;
+    std::shared_ptr<const Cut> cut = CutOf(ctx, c, LaidOn(view, c.normal, roll), t.size);
     float flight = Length(c.at - t.from) / std::max(t.speed, 0.5f) * 60.0f;
-    uint32_t splat = Spawn(ctx, c.room, c.at + c.normal * 0.014f,
-                           {.kind = Kind::kSplat, .velocity = {}, .drag = 0.0f, .gravity = 0.0f, .size = size,
-                            .life = kForever, .age = -flight, .roll = Unit() * 6.2831853f,
+    uint32_t splat = Spawn(ctx, c.room, c.at + c.normal * 0.006f,
+                           {.kind = Kind::kSplat, .velocity = {}, .drag = 0.0f, .gravity = 0.0f, .size = t.size,
+                            .life = kForever, .age = -flight, .roll = roll,
                             .shade = Between(0.62f, 0.8f), .normal = c.normal,
                             .picture = int(Unit() * float(game::kSplats) * 0.999f)});
-    if (!splat) return;
+    if (!splat) return false;
+    const bool was_cut = cut != nullptr;
+    g_blood[splat].cut = std::move(cut);
     g_splats.push_back(splat);
     int together = 0;
     for (size_t i = g_splats.size(); i-- > 0;) {
@@ -316,6 +470,7 @@ void SpawnSplat(X86Context& ctx, const Throw& t) {
         Leave(g_splats.front());
         g_splats.pop_front();
     }
+    return was_cut;
 }
 
 void DrawBlood(X86Context& ctx, uint32_t object, uint32_t view, const Blood& b) {
@@ -357,16 +512,13 @@ void DrawBlood(X86Context& ctx, uint32_t object, uint32_t view, const Blood& b) 
         break;
     }
     case Kind::kSplat: {
-        texture = textures.splat[size_t(b.picture)];
-        // turned as the view's axes are, so the mesh's face is towards the eye
-        float hand = Dot(Cross(right, up), forward) < 0.0f ? -1.0f : 1.0f;
-        Vec into = b.normal * -1.0f;
-        Vec side = Unit(Cross(into, std::abs(into.y) < 0.9f ? Vec{0.0f, 1.0f, 0.0f} : Vec{1.0f, 0.0f, 0.0f}));
-        Vec other = Cross(into, side) * hand;
-        across = side * c + other * s;
-        along = other * c + side * -s;
-        forward = into;
-        width = length = b.size * (0.55f + 0.45f * Smooth(0.0f, 7.0f, b.age));  // it spreads as it lands
+        texture = b.cut ? CutTexture(b) : textures.splat[size_t(b.picture)];
+        const Laid laid = LaidOn(view, b.normal, b.roll);
+        across = laid.across;
+        along = laid.along;
+        forward = laid.into;
+        // it spreads as it lands, but for one whose edge has its place
+        width = length = b.cut ? b.size : b.size * (0.55f + 0.45f * Smooth(0.0f, 7.0f, b.age));
         alpha = Smooth(0.0f, 2.0f, b.age) * (1.0f - Smooth(b.life - kLeaves, b.life, b.age)) * 0.96f;
         // and stays over the surface at a distance, where depths run together
         at = at + (G<Vec>(view + kViewPosition) - at) * 0.008f;
@@ -375,9 +527,9 @@ void DrawBlood(X86Context& ctx, uint32_t object, uint32_t view, const Blood& b) 
     }
     if (!texture || alpha < 0.004f) return;
     static const uint32_t matrix = mem::AllocSystem(0x40);
-    G<Vec>(matrix) = across * (width / kMeshHalf);
-    G<Vec>(matrix + 0x10) = along * (length / kMeshHalf);
-    G<Vec>(matrix + 0x20) = forward * (width / kMeshHalf);
+    G<Vec>(matrix) = across * width;
+    G<Vec>(matrix + 0x10) = along * length;
+    G<Vec>(matrix + 0x20) = forward * width;
     G<Vec>(matrix + 0x30) = at;
 
     // how bright the room is, not its tint: a blue night would leave the red black
@@ -574,13 +726,15 @@ void game::UpdateBlood(X86Context& ctx) {
     if (!Ready()) return;  // the splats wait for their pictures
     UpdateStains(ctx);
     if (g_throws.empty()) return;
-    // each takes up to some twenty rays, and a shotgun throws dozens: a few a frame, the rest wait for the next
+    // each takes a dozen rays or more, and a shotgun throws dozens: a few a frame, the rest wait for the next
     constexpr size_t kMostAFrame = 3, kMostWaiting = 60;
     std::vector<Throw> throws = std::move(g_throws);
-    size_t now = std::min(throws.size(), std::max(kMostAFrame, throws.size() > kMostWaiting ? throws.size() - kMostWaiting : 0));
-    g_throws.assign(throws.begin() + std::ptrdiff_t(now), throws.end());
-    throws.resize(now);
-    for (const Throw& t : throws) SpawnSplat(ctx, t);
+    g_throws.clear();
+    if (throws.size() > kMostWaiting) throws.erase(throws.begin(), throws.end() - std::ptrdiff_t(kMostWaiting));
+    size_t done = 0;
+    while (done < std::min(throws.size(), kMostAFrame))
+        if (SpawnSplat(ctx, throws[done++])) break;
+    g_throws.insert(g_throws.begin(), throws.begin() + std::ptrdiff_t(done), throws.end());
 }
 
 // makes a particle: whatever was at its address is gone
@@ -662,6 +816,11 @@ X86_FUNC(sub_000E5650) {
 X86_EXTERN_FUNC(__imp__sub_000E4B80);
 X86_FUNC(sub_000E4B80) {
     if (!g_drawing.groups) {
+        const uint32_t first = R32(ctx.esp + 4), triangles = R32(ctx.esp + 8);
+        if (game::ControlRoomLeavesOut(first, triangles) || game::CountdownLeavesOut(first, triangles)) {
+            kernel::Return(ctx, ctx.eax, 0);
+            return;
+        }
         __imp__sub_000E4B80(ctx, base);
         return;
     }

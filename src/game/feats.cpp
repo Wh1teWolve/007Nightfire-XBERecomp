@@ -125,14 +125,23 @@ std::array<Burst, 16> g_bursts;
 size_t g_next_burst = 0;
 save::Keep g_keep{g_hits, g_blast, g_bursts, g_next_burst};
 
-// who was last hurt by a round that only knocks out: a fist, a sleeping dart, a stunner
+// Who was last hurt by a round that only knocks out: a fist, a sleeping dart, a stunner. What put them down decides: a
+// stray bullet or another guard's fist that finds them on the floor kills nobody.
 std::vector<uint32_t> g_struck;
-save::Keep g_keep_struck{g_struck};
+uint32_t g_struck_level = 0;  // LevelStarts() then: a quick save brings both back, or its load would seem another level
+save::Keep g_keep_struck{g_struck, g_struck_level};
 
 bool OnlyKnocksOut(int weapon) {
     constexpr int kKorsakov[] = {0x43, 0x44};  // the second its upgrade
     if (std::ranges::find(kKorsakov, weapon) != std::end(kKorsakov)) return game::PcGunAt(uint8_t(weapon)) < 0;
     return weapon == kBareHands || (weapon >= kFirstStunner && weapon <= kLastStunner);
+}
+
+// a character out of health already
+bool Down(uint32_t character) {
+    constexpr uint32_t kTheirHealth = 0x90;
+    const uint32_t data = character && game::IsCharacter(character) ? R32(character + kObjectData) : 0;
+    return data && G<float>(data + kTheirHealth) <= 0;
 }
 
 uint32_t g_kiko_seen = 0;  // the frame that last drew her in the picture
@@ -269,7 +278,7 @@ X86_FUNC(sub_00031F80) {
     uint32_t who = R32(ctx.esp + 4), blast = R32(ctx.esp + 8), player = R32(kPlayer);
     if (who && blast) game::StatsBlast(R32(blast + kBlastShooter), who);
     if (!game::LanMayHurt(who, 0)) return kernel::Return(ctx, 0, 0);
-    std::erase(g_struck, who);
+    if (!Down(who)) std::erase(g_struck, who);
     if (blast && player && R32(blast + kBlastShooter) == player && Target(who)) {
         uint32_t frame = R32(game::kFrameCount);
         float at = G<float>(blast + kBlastPosition);
@@ -314,8 +323,10 @@ X86_FUNC(sub_0003D900) {
     if (who && !game::LanMayHurt(R32(who), round)) return kernel::Return(ctx, 0, 0);
     if (who && round) {
         SawHit(R32(who), round);
-        std::erase(g_struck, R32(who));
-        if (!game::KnifeRound(round) && OnlyKnocksOut(WeaponOf(round))) g_struck.push_back(R32(who));
+        if (!Down(R32(who))) {
+            std::erase(g_struck, R32(who));
+            if (!game::KnifeRound(round) && OnlyKnocksOut(WeaponOf(round))) g_struck.push_back(R32(who));
+        }
     }
     if (hit && game::KnifeRound(round)) {
         G<float>(hit + kHitDamage) = game::kKnifeKills;
@@ -398,8 +409,7 @@ void game::FeatsFrame() {
     if (type != kAlive && type != kDead) player = 0;
     if (!player) g_hits.clear();
     // not as he is away for a while, as in a cutscene: who lies there stays warm
-    static uint32_t level = 0;
-    if (level != LevelStarts()) level = LevelStarts(), g_struck.clear();
+    if (g_struck_level != LevelStarts()) g_struck_level = LevelStarts(), g_struck.clear();
     uint32_t state = player ? R32(player + kPlayerState) : 0;
     WatchForDeath(state, state ? G<float>(state + kHealth) : 0);
     WatchHits(R32(game::kFrameCount));

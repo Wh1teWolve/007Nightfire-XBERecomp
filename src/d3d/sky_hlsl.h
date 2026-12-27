@@ -176,4 +176,36 @@ float3 Sunset(float3 drawn, float2 uv, float side, float3 sight, float3 sun) {
 }
 )";
 
+// The island's: the way one looks in the world, from the place in the view turned back. first: of the model's rows to
+// the world, and four on of those to the view
+inline constexpr const char* kIslandVertexHlsl = R"(        float4 at = float4(i.v0.xyz, 1);
+        float3 seen = float3(dot(c[first + 4], at), dot(c[first + 5], at), dot(c[first + 6], at));
+        float3 way = c[first + 4].xyz * seen.x + c[first + 5].xyz * seen.y + c[first + 6].xyz * seen.z;
+        // the model is stretched, more upwards: by its rows the way comes with that stretch twice over
+        way /= c[first].xyz * c[first].xyz + c[first + 1].xyz * c[first + 1].xyz + c[first + 2].xyz * c[first + 2].xyz;
+        o.sky_at = float3(dot(c[first].xyz, way), dot(c[first + 1].xyz, way), dot(c[first + 2].xyz, way));
+    }
+)";
+
+// Its sun, brighter than a screen goes: white in the middle, and its light in the haze wide and warm. Every layer takes
+// the same share of the light that is left, so what they come to is the same however the clouds lie; they cover the disc.
+inline constexpr const char* kIslandHlsl = R"(
+float3 IslandSun(float3 drawn, float2 pixel, float3 sight, float3 sun, float3 haze, bool clouds) {
+    static const float kSize = 0.0125;
+    const bool sky = dot(sight, sight) > 0;  // or a flat picture: sky::VertexHlsl
+    sight = normalize(sight), sun = normalize(sun);
+    float from = 2 * asin(min(length(sight - sun) * 0.5, 1));
+    float edge = max(fwidth(from), 0.0022);
+    float disc = smoothstep(kSize + edge, kSize - edge, from) * (clouds ? 1.2 : 7);
+    float away = max(from - kSize, 0);
+    float3 near = lerp(haze, float3(1, 0.93, 0.78), 0.4);
+    float3 light = float3(1, 0.93, 0.78) * disc + near * (2.6 * exp(-away * 62) + 0.85 * exp(-away * 17)) +
+                   haze * 0.30 * exp(-away * 5);
+    // the haze takes the blue out of what is behind it
+    float3 c = 1 - (1 - saturate(drawn) * exp((haze - 1) * 1.1 * exp(-away * 7))) * exp(-light);
+    // the glow is wide and faint: half a step of noise, or it shows in rings
+    return sky ? c + (frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715)))) - 0.5) / 255 : drawn;
+}
+)";
+
 }  // namespace gpu::sky

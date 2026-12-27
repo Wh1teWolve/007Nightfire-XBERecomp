@@ -46,7 +46,8 @@ GUNS = {
     "spas12": dict(
         magic=b"SPS1", slant=(-.05498, 0), far=((.6618, .6738, .6711), (-.0007, -.0004, -.0001), .0473, .03),
         parts=((0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0), (-.003, .036, -.126)),
-        pickups=((SIDEWAYS, (.0331, -.0079, .0024)), (1.1545 * np.eye(3), (-.0061, -.0255, .0019))), glasses=()),
+        pickups=((SIDEWAYS, (.0331, -.0079, .0024)), (1.1545 * np.eye(3), (-.0061, -.0255, .0019))), glasses=(),
+        others=.9),  # the game's is a little large for a person
     "mgl": dict(
         magic=b"MGL1", slant=(-.17715, 0), far=((.5989, .5985, .5991), (0, .0001, .0012), .1727, 0),
         parts=((0, 0, 0), (0, -.1002, .0779), (.0023, .0268, .0194), (.1182, -.0417, .0313)),
@@ -276,7 +277,7 @@ def aims():
     return out
 
 
-def level_gun(name, magic, slant, parts, far, pickups, glasses, silencer=None, frame=None):
+def level_gun(name, magic, slant, parts, far, pickups, glasses, silencer=None, frame=None, others=1):
     p, n, uv, part = shape(name)
     look = picture(name, uv)
     uv = matte(name, uv)
@@ -328,7 +329,7 @@ def level_gun(name, magic, slant, parts, far, pickups, glasses, silencer=None, f
     to_far = np.array([[1, 0, 0], [0, b, a], [0, -a, b]]) @ np.array([[f, 0, e], [0, 1, 0], [-e, 0, f]]) @ np.diag(sizes)
     q, m, w = with_rings(p[without], n[without], uv[without])
     q, m = moved(*moved(q, m, turn), to_far, at)
-    add("far", q, m, w)
+    add("far", q * others, m, w)  # about the grip
     for i, way in enumerate(pickups):
         add(f"pickup {i}", *moved(q, m, *way), w)
     if silencer:

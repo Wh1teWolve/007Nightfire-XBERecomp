@@ -2,6 +2,33 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.8.3
+
+### New
+- **Countdown's screens**: the monitors of the control and security rooms are drawn anew, with moving radar, launch, camera and plan pages. They crack and flicker when shot, and go out in sparks after a few hits or an explosion. The game's own snow stays.
+- **Phoenix Base's control room** is remade to match its chart table, with a different picture on every screen, painted hazard stripes on the jetties and sharper wall lights.
+- **Island Infiltration's sea and sun**: real waves, a soft horizon, surf at the beach and the sun's glitter on the water, in the drive and both flights.
+- The Exchange's lorry has its driver in the first part, the man you meet in the second.
+
+### Changed
+- Driving: F is a second key for the next weapon.
+- The AI Bots page has a Speed and health row: every bot with its own, or all with the same as players. Their skills and personalities stay either way, and what is their own comes back when you switch.
+- The weapon wheel always shows the gadgets' names, and no longer counts gadgets you have one of, such as the camera. With many weapons, their ammo is no longer cut short.
+- The SPAS-12 is smaller in other characters' hands.
+- Phoenix Base's metal walls and Countdown's walls and doors no longer mirror the room.
+- Blood is cut to the surface it lands on, so none hangs past an edge or into a doorway.
+
+### Fixed
+- Subtitles showed question marks in place of apostrophes, quotation marks and dashes.
+- Bond's sleeve came off his arm as he put on or took off the MP9's silencer in the missions, and could as he took out the Decryptor.
+- The SG 552 and other weapons lying about sank into the floor.
+- Leaving a mission could leave the menus with missing text.
+- The walls of Night Shift's last room were white, and some water was too pale.
+- Knocked-out enemies went cold in the infrared view after a quick load, or when something hit them on the floor.
+- Characters aiming the MP5K held their left hand far in front of it.
+- The Micro-Camera's name took two lines in the weapon wheel.
+- A rare crash as a driving mission's film began.
+
 ## 1.8.2
 
 ### Changed

@@ -87,7 +87,7 @@ ImU32 Faded(ImU32 colour, float by) {
 // letters, figures and signs only: lines become spaces, buttons' marks go
 std::string Plain(std::string_view text) {
     std::string out;
-    for (char c : text.substr(0, kMostText)) {
+    for (char c : ui::PlainSigns(text.substr(0, kMostText))) {
         if (uint8_t(c) < ' ') c = ' ';
         if ((c == ' ' && (out.empty() || out.back() == ' ')) || uint8_t(c) == 0x7F) continue;
         out += c;

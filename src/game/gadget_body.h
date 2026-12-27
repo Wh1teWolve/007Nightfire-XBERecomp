@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "common/save_keep.h"
+#include "game/bones.h"
 #include "game/pc_model.h"
 #include "xdk/hle.h"
 
@@ -25,7 +26,7 @@ struct GadgetPart {
 
 class GadgetBody {
 public:
-    static constexpr size_t kMost = 16;
+    static constexpr size_t kMost = 72;
     struct Part {
         const char* mesh;     // the game's that it stands in for, null for one that is drawn over another
         bool screen = false;  // wears the game's texture of the screen
@@ -40,6 +41,11 @@ public:
     // the model of a part, made for the game's record of the mesh it stands in for; 0 if it could not be
     uint32_t Made(X86Context& ctx, size_t part, uint32_t record);
     uint32_t MadeAlready(size_t part) const { return level_.parts[part].ours; }
+    const pcmodel::Model& Shape(size_t part) const { return models_[part]; }  // once Here
+    // the slot of its own texture: made if it is not yet, or 0 if it is not
+    uint16_t PictureSlot(X86Context& ctx, size_t part) { return Slot(ctx, part); }
+    uint16_t PictureSlot(size_t part) const { return level_.parts[part].slot; }
+    const bones::Box& Extent(size_t part) const { return extents_[part]; }  // of its shape, once Here
     void Free(X86Context& ctx);  // the level's meshes go
     void ForgetBuffers();        // the game let go of all buffers
 
@@ -62,6 +68,7 @@ private:
     std::span<const Part> parts_;
     bool read_ = false, good_ = false;
     pcmodel::Model models_[kMost];
+    bones::Box extents_[kMost];
     Level level_;
     save::Keep keep_{level_};
 };

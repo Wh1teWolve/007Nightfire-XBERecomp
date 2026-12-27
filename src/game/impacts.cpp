@@ -48,6 +48,7 @@
 #include "game/blood.h"
 #include "game/bones.h"
 #include "game/character_hit.h"
+#include "game/control_room.h"
 #include "game/explosions.h"
 #include "game/feats.h"
 #include "game/impacts.h"
@@ -56,6 +57,7 @@
 #include "game/match_stats.h"
 #include "game/pc_guns.h"
 #include "game/pc_maps.h"
+#include "game/screen_breaks.h"
 #include "game/stains.h"
 #include "common/options.h"
 #include "common/resources.h"
@@ -400,6 +402,18 @@ uint32_t RecordOf(uint32_t shot) {
 
 bool GadgetShot(uint32_t shot) { return GadgetRecord(RecordOf(shot)); }
 
+// a shot that breaks glass: a gun's, not a gadget's, a fist or a blade, nor what a launcher or a hand throws, which bursts
+constexpr uint32_t kRecordDamage = 0x0C;  // float
+constexpr float kHeavy = 30;  // the sniper rifles, the crossbow and up; a pistol has 2 to 10
+constexpr uint8_t kGlass = 16;
+bool Breaks(uint32_t shot) {
+    constexpr uint8_t kUnarmed = 0x01, kFirstThrown = 0x2A, kLastThrown = 0x3B, kMinigun = 0x33;
+    const uint32_t record = RecordOf(shot);
+    const uint8_t base = record ? G<uint8_t>(record + kRecordBase) : 0;
+    if (!record || base <= kUnarmed || game::KnifeRound(shot) || GadgetRecord(record)) return false;
+    return base < kFirstThrown || base > kLastThrown || base == kMinigun;
+}
+
 // A grenade touches whoever it lies against frame after frame: one hit, until it has been off them a while. The bullets
 // have objects that are used again at once, and each is a hit of its own.
 bool TouchesStill(uint32_t shot, uint32_t struck) {
@@ -580,6 +594,31 @@ X86_FUNC(sub_00070430) {
         G<uint8_t>(contact + kContactMaterial) = uint8_t((material & ~kMaterialBits) | kBlood);
         kernel::W32(ctx.esp + 12, flags & ~(kDebrisAndSound | kMaterialSound));
     }
+    // Phoenix Base's control room has surfaces of ours a little over the level's own: the mark goes on them
+    bool raised = false;
+    if (contact && !character && !through && (flags & kBullet)) {
+        bones::V at, facing;
+        float from[3], way[3], length;
+        raised = game::ShotLine(shot, contact, from, way, length) &&
+                 game::OnControlRoom(R32(contact + kContactObject), {from[0], from[1], from[2]}, {way[0], way[1], way[2]}, length, at, facing);
+        if (raised) {
+            position = G<Vec>(contact + kContactPosition);
+            normal = G<Vec>(contact + kContactNormal);
+            G<Vec>(contact + kContactPosition) = {at.x, at.y, at.z};
+            G<Vec>(contact + kContactNormal) = {facing.x, facing.y, facing.z};
+        }
+    }
+    // a screen of ours that breaks: hit as glass, whatever the level's own is made of
+    bool screen = false;
+    if (contact && !character && !through && (flags & kBullet) && Breaks(shot)) {
+        const Vec at = G<Vec>(contact + kContactPosition), facing = G<Vec>(contact + kContactNormal);
+        const uint32_t record = RecordOf(shot);
+        const X86Context before = ctx;
+        screen = game::ScreenShot(ctx, {at.x, at.y, at.z}, {facing.x, facing.y, facing.z}, R32(contact + kContactRoom),
+                                  record && G<float>(record + kRecordDamage) >= kHeavy);
+        ctx = before;
+        if (screen) G<uint8_t>(contact + kContactMaterial) = uint8_t((material & ~kMaterialBits) | kGlass);
+    }
     // the snow's own prints (feet.cpp) are in place of the game's
     if (o.snow && (flags & kFootstep) && (material & kMaterialBits) == kSnow) {
         kernel::W32(ctx.esp + 12, flags & ~kFootprint);
@@ -589,6 +628,7 @@ X86_FUNC(sub_00070430) {
     if (o.impact_effects || IsWater(material)) kernel::W32(kMultiplayer, 0);
     __imp__sub_00070430(ctx, base);
     kernel::W32(kMultiplayer, multiplayer);
+    if (screen) G<uint8_t>(contact + kContactMaterial) = material;
     if (bleeds || through) {
         uint32_t eax = ctx.eax;
         if (bleeds) wound = game::WoundOf(ctx, shot, contact, struck);
@@ -604,7 +644,7 @@ X86_FUNC(sub_00070430) {
         game::KnifeCut(ctx, shot, contact, struck);
         ctx = after;
     }
-    if (through) {
+    if (through || raised) {
         G<Vec>(contact + kContactPosition) = position;
         G<Vec>(contact + kContactNormal) = normal;
     }

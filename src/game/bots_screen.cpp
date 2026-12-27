@@ -76,13 +76,13 @@ constexpr uint32_t kLogo = 0x0300016D;
 constexpr uint32_t kBotsPicture = 0x03000137;
 
 // layout, 640x480
-constexpr int kRows = 13;
+constexpr int kRows = 14;
 // as tall as fit with eight bots in a team mode, and the same with fewer
-constexpr int kTop = 82, kRowTall = 23;
+constexpr int kTop = 82, kRowTall = 21;
 constexpr int kHeadingTall = 20, kHeadingGap = 4;
 constexpr int kX = 50, kY = 78, kWide = 392, kTall = 4 + kRows * kRowTall + 5;
 constexpr int kTextTall = 17;
-constexpr int kFace = 19;
+constexpr int kFace = 17;
 // a row's texts, from kX
 constexpr int kBotNameX = 34, kTeamX = 136, kPersonalityX = 184, kTeamPersonalityX = 208;
 constexpr int kValueX = 212, kValueWide = 168;  // a setting's value between its arrows
@@ -97,7 +97,7 @@ constexpr uint32_t kBlue = 0x4A667FFF, kRed = 0x7F4030FF, kGreen = 0x58704CFF, k
 
 enum class Row {
     Blank, Heading,
-    Number, LevelOfAll, TeamOfAll, Shuffle, Bot,         // everyone's
+    Number, LevelOfAll, Bodies, TeamOfAll, Shuffle, Bot,         // everyone's
     Which, Character, Team, OwnLevel, Skill, GiveToAll,  // one's
 };
 struct Line {
@@ -260,7 +260,7 @@ void ArrangeRows() {
     Screen& s = g_screen;
     std::vector<Line> lines;
     if (s.bot < 0) {
-        lines = {{Row::Number}, {Row::LevelOfAll}};
+        lines = {{Row::Number}, {Row::LevelOfAll}, {Row::Bodies}};
         if (bots::TeamGame()) lines.push_back({Row::TeamOfAll});
         lines.push_back({Row::Shuffle});
         if (bots::Count()) lines.push_back({Row::Heading});
@@ -290,6 +290,11 @@ bool Valued(const Line& line) {
     return kind != Row::Bot && kind != Row::Shuffle && kind != Row::GiveToAll && kind != Row::Blank && kind != Row::Heading;
 }
 
+// one bot's speed or health while all have a player's, or any skill of one whose skills are fixed
+bool Set(X86Context& ctx, const Line& line) {
+    return bots::Fixed(ctx, g_screen.bot) || (bots::AsPlayer() && bots::OfBody(line.which));
+}
+
 // left and right do something to it
 bool Changes(X86Context& ctx, const Line& line) {
     switch (line.row) {
@@ -302,7 +307,7 @@ bool Changes(X86Context& ctx, const Line& line) {
         case Row::TeamOfAll:
             return bots::Count() > 0;
         case Row::Skill:
-            return !bots::Fixed(ctx, g_screen.bot);
+            return !Set(ctx, line);
         default:
             return true;
     }
@@ -351,6 +356,10 @@ void ShowRow(X86Context& ctx, int row) {
             cells[kName] = Own("Difficulty for all");
             cells[kValue] = bots::Count() ? Own(LevelName(bots::LevelOfAll(ctx), true)) : "-";
             break;
+        case Row::Bodies:
+            cells[kName] = Own("Speed and health");
+            cells[kValue] = Own(bots::AsPlayer() ? "Same as players" : "Their own");
+            break;
         case Row::TeamOfAll:
             cells[kName] = Own("Teams");
             cells[kValue] = bots::Count() ? Own(SidesName(bots::SidesNow())) : "-";
@@ -391,7 +400,7 @@ void ShowRow(X86Context& ctx, int row) {
         case Row::Skill:
             cells[kName] = SkillName(ctx, bots::Skill(line.which));
             cells[kValue] = SkillValue(ctx, s.bot, bots::Skill(line.which));
-            if (bots::Fixed(ctx, s.bot)) colours[kValue] = kDim;
+            if (Set(ctx, line)) colours[kValue] = kDim;
             break;
         case Row::GiveToAll:
             cells[kName] = Own("Give these skills to all bots");
@@ -432,7 +441,9 @@ void ShowRow(X86Context& ctx, int row) {
 
 const char* AboutLevel(Level level) {
     switch (level) {
-        case Level::Easy: return "Bots aim worse, react and recover more slowly, and have less health.";
+        case Level::Easy:
+            if (bots::AsPlayer()) return "Bots aim worse, and react and recover more slowly.";
+            return "Bots aim worse, react and recover more slowly, and have less health.";
         case Level::Default: return "Every bot keeps the skills its character came with.";
         case Level::Hard: return "Bots aim better, react and recover faster, and are bolder.";
         case Level::Other: return "The bots differ in how good they are.";
@@ -470,6 +481,10 @@ void ShowSide(X86Context& ctx) {
             who = Own(LevelName(bots::LevelOfAll(ctx), true));
             note = Own(AboutLevel(bots::LevelOfAll(ctx)));
             break;
+        case Row::Bodies:
+            who = Own(bots::AsPlayer() ? "Same as players" : "Their own");
+            note = Own(bots::AsPlayer() ? "All bots move as fast as a player and have a player's health." : "Every bot has the speed and health of its character.");
+            break;
         case Row::TeamOfAll: {
             int mi6 = bots::PeopleOn(true), phoenix = bots::PeopleOn(false);
             for (int i = 0; i < bots::Count(); i++) (bots::OnMi6(i) ? mi6 : phoenix)++;
@@ -485,7 +500,9 @@ void ShowSide(X86Context& ctx) {
             note = Own("Starts from the character's own skills. The personality stays.");
             break;
         case Row::Skill:
-            note = GuestText(ctx, bots::Fixed(ctx, bot) ? kFixedText : WordsOf(bot, bots::Skill(line.which)).about);
+            note = bots::AsPlayer() && bots::OfBody(line.which)
+                       ? Own("As a player's. Change it for all bots under Speed and health.")
+                       : GuestText(ctx, bots::Fixed(ctx, bot) ? kFixedText : WordsOf(bot, bots::Skill(line.which)).about);
             break;
         case Row::GiveToAll:
             note = Own("Not the personality, and not to characters whose skills are fixed.");
@@ -545,6 +562,9 @@ void Change(X86Context& ctx, int step) {
             break;
         case Row::LevelOfAll:
             bots::SetLevelOfAll(ctx, Level(Turn(int(bots::LevelOfAll(ctx)), step, bots::kLevels + 1)));
+            break;
+        case Row::Bodies:
+            bots::SetAsPlayer(!bots::AsPlayer());
             break;
         case Row::TeamOfAll: {
             constexpr int kSides = 3;  // to choose from

@@ -31,10 +31,13 @@
 #include "game/pc_fighters.h"
 #include "game/covert_silencer.h"
 #include "game/chart_table.h"
+#include "game/control_room.h"
+#include "game/countdown_screens.h"
 #include "game/data_drive.h"
 #include "game/drawn_texture.h"
 #include "game/glock.h"
 #include "game/ground_guns.h"
+#include "game/lorry_driver.h"
 #include "game/pc_guns.h"
 #include "game/phone_gadget.h"
 #include "game/phone_model.h"
@@ -892,7 +895,7 @@ X86_FUNC(sub_000DE220) {
     const Model* m = g_models.empty() ? nullptr : MatchMesh(record);
     __imp__sub_000DE220(ctx, base);
     uint32_t mesh = item ? R32(item + 4) : 0;
-    if (mesh && R32(kMeshes + mesh * 4) == record) game::NoteMissionMesh(ctx, mesh, record);
+    if (mesh && R32(kMeshes + mesh * 4) == record) game::NoteMissionMesh(ctx, mesh, record), game::NoteLorry(ctx, record);
     if (!m && mesh && HasFiles() && R32(kMeshes + mesh * 4) == record && R32(record) == kMeshMagic) {
         // a character without bodies stays as it is under x-ray: which ones, for the x-ray maker
         constexpr uint32_t kSkinned = 0x1C, kFewest = 500;
@@ -1105,6 +1108,52 @@ X86_FUNC(sub_000DDE50) {
         W32(kMeshes + mesh * 4, own);
         return;
     }
+    std::span<const uint32_t> room = game::ControlRoom(ctx, mesh);
+    if (room.empty()) room = game::CountdownScreens(ctx, item, R32(ctx.esp + 8));
+    if (!room.empty()) {
+        const uint32_t own = R32(kMeshes + mesh * 4);
+        const X86Context before = ctx;
+        const uint32_t back = R32(before.esp), at = R32(before.esp + 8);
+        for (size_t i = 0; i < room.size(); i++) {
+            const uint32_t part = room[i];
+            ctx = before;
+            game::CountdownPart(i);
+            W32(before.esp, back);
+            W32(before.esp + 4, item);
+            W32(before.esp + 8, at);
+            W32(kMeshes + mesh * 4, part);
+            __imp__sub_000DDE50(ctx, base);
+        }
+        W32(kMeshes + mesh * 4, own);
+        game::ControlRoomDrawn();
+        game::CountdownScreensDrawn();
+        return;
+    }
+    // the lorry's driver over it, as warm as a guard
+    if (const bool infrared = R32(kViews) && G<uint16_t>(R32(kViews) + kVisionMode) == kInfrared; const uint32_t driver = game::LorryDriver(ctx, mesh, infrared)) {
+        const uint32_t own = R32(kMeshes + mesh * 4);
+        const X86Context before = ctx;
+        const uint32_t back = R32(before.esp), at = R32(before.esp + 8);
+        __imp__sub_000DDE50(ctx, base);
+        const X86Context after = ctx;
+        float away = 0;
+        for (uint32_t i = 0; infrared && i < 3; i++) {
+            const float d = G<float>(R32(kViews) + kViewPosition + i * 4) - G<float>(at + 0x30 + i * 4);
+            away += d * d;
+        }
+        {
+            ctx = before;
+            WarmColour warm(ctx, infrared ? Heat(1, std::sqrt(away)) : 0);
+            W32(before.esp, back);
+            W32(before.esp + 4, item);
+            W32(before.esp + 8, at);
+            W32(kMeshes + mesh * 4, driver);
+            __imp__sub_000DDE50(ctx, base);
+            W32(kMeshes + mesh * 4, own);
+        }
+        ctx = after;
+        return;
+    }
     W32(ctx.esp + 8, game::GunLightMatrix(item, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::FlashMatrix(mesh, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::VestMatrix(mesh, R32(ctx.esp + 8)));
@@ -1200,7 +1249,7 @@ X86_FUNC(sub_000DDE50) {
         W32(kMeshes + mesh * 4, own);
         return;
     }
-    if (std::span<const game::WeaponDraw> draws; game::WeaponModel(ctx, mesh, R32(ctx.esp + 8), draws)) {
+    if (std::span<const game::WeaponDraw> draws; game::WeaponModel(ctx, item, mesh, R32(ctx.esp + 8), draws)) {
         const uint32_t own = R32(kMeshes + mesh * 4);
         const X86Context before = ctx;
         const uint32_t back = R32(before.esp), at = R32(before.esp + 8);
@@ -1328,6 +1377,9 @@ X86_FUNC(sub_000E7370) {
     game::ForgetDataDriveBuffers();
     game::ForgetPhoneBuffers();
     game::ForgetChartTableBuffers();
+    game::ForgetControlRoomBuffers();
+    game::ForgetCountdownScreenBuffers();
+    game::ForgetLorryDriverBuffers();
     game::ForgetDecryptorBuffers();
     game::ForgetWeaponBuffers();
 }
@@ -1344,6 +1396,9 @@ X86_FUNC(sub_000E02E0) {
     game::FreeDataDrive(ctx);
     game::FreePhoneBody(ctx);
     game::FreeChartTable(ctx);
+    game::FreeControlRoom(ctx);
+    game::FreeCountdownScreens(ctx);
+    game::FreeLorryDriver(ctx);
     game::FreeDecryptorBody(ctx);
     game::FreeWeaponModels(ctx);
     game::StartGlock(ctx);

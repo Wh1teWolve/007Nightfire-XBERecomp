@@ -144,10 +144,7 @@ std::string Ammo(uint32_t controller, int base, int r) {
         uint16_t most = G<uint16_t>(Record(r) + kRecordAmmoMost);
         return most ? std::to_string(clip * 100 / most) + "%" : std::string();
     }
-    if (r >= kFirstGadget) {
-        if (spare) return std::to_string(spare);
-        return clip ? std::to_string(clip) : std::string();
-    }
+    if (r >= kFirstGadget) return {};  // there is one of each, not worth a number
     if (!clip && !spare) return {};
     return std::to_string(clip) + " / " + std::to_string(spare);
 }

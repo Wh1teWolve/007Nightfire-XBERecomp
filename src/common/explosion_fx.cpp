@@ -464,6 +464,15 @@ void fx::GunSmoke(const float (&at)[3], const float (&way)[3]) {
     Throw(c + w * 0.06f, w, kPale, {kSmokePuff, 9, 5.0f, 0.45f, 0.06f, 0.14f, 0.03f, 0.8f, 0.4f, 0}, -1);
 }
 
+void fx::Sparks(const float (&at)[3], const float (&normal)[3]) {
+    const V c{at[0], at[1], at[2]}, n = Unit({normal[0], normal[1], normal[2]});
+    if (!Finite(c) || !Finite(n)) return;
+    constexpr float kElectric[3] = {0.72f, 0.88f, 1.0f}, kPale[3] = {0.55f, 0.57f, 0.60f};
+    Throw(c + n * 0.03f, n, kSparkColour, {kSpark, 34, 3.6f, 0.75f, 0.006f, 0.55f, 0.03f, 0.8f, 0.4f, 0.10f}, -1);
+    Throw(c + n * 0.03f, n, kElectric, {kSpark, 16, 4.6f, 0.9f, 0.007f, 0.22f, 0.04f, 0.7f, 0.4f, 0.16f}, -1);
+    Throw(c + n * 0.05f, Unit(n + V{0, 0.8f, 0}), kPale, {kSmokePuff, 5, 0.45f, 0.4f, 0.07f, 0.9f, 0.04f, 0.6f, 0.4f, 0.15f}, -1);
+}
+
 void fx::FarFlash(const float (&at)[3]) {
     Particle p;
     p.kind = kFlare;

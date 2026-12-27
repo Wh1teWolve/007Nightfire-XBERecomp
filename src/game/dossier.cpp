@@ -975,6 +975,14 @@ struct WonPage {
 };
 WonPage g_wonpage;
 
+// The Rewards page after a mission is in front. Its age stands still once it is not, at 0 when the menus pass it on the
+// way back from a mission quit: gone by alone, it kept the letters of every other page unseen where its rows come in.
+bool WonInFront() {
+    constexpr uint32_t kPageInFront = 0x25F1D0 + 0x1BC;  // of player 1's menus
+    uint32_t page = R32(kPageInFront);
+    return page && page == g_wonpage.page && R32(page + kId) == kWonPage;
+}
+
 float EaseOut(float t, float p) {
     t = std::clamp(t, 0.0f, 1.0f);
     return 1 - std::pow(1 - t, p);
@@ -1153,7 +1161,7 @@ bool game::DrawRewardCard(X86Context& ctx) {
     // on the Rewards page after a mission a new card comes in turning: where it is in that, and the box's foot below
     // which it is hidden
     constexpr float kPi = std::numbers::pi_v<float>;
-    bool coming = g_card.page && g_card.page == g_wonpage.page && g_wonpage.reveal && g_wonpage.age < kRevealEnd;
+    bool coming = WonInFront() && g_card.page == g_wonpage.page && g_wonpage.reveal && g_wonpage.age < kRevealEnd;
     float age = coming ? std::max(g_wonpage.age, 0.0f) : 99;
     float unit = H / kCardH;
     float show = 1, turn = 0, sweep = -1, boost = 0, shadow = 1, foot = 1e9f;
@@ -1954,7 +1962,7 @@ uint32_t Faded(uint32_t colour, float by) {
 bool game::AnimateWonRewards(X86Context& ctx) {
     using namespace pages;
     const WonPage& w = g_wonpage;
-    if (g_won_own || !w.page || w.age < 0 || w.age > kRowFrom + 4 * kRowEvery + kRowTakes + 1) return false;
+    if (g_won_own || w.age < 0 || w.age > kRowFrom + 4 * kRowEvery + kRowTakes + 1 || !WonInFront()) return false;
     float* s = &G<float>(ctx.esp + 4);  // x, y, w, h, u, v, uw, vh, then the colour
     if (s[0] < kWonX - 8 || s[1] < kWonRowsTop - 14) return false;
     int i = int(std::floor((s[1] - (kWonRowsTop - 14)) / float(w.step)));
