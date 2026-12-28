@@ -203,6 +203,7 @@ struct Options {
     uint32_t match_music = 0;
     uint32_t match_music_volume = 101;  // percent, in place of the game's music volume in a match; past 100, the same as that
     std::string match_song;
+    uint32_t match_supplies = 0;  // what lies on a match's places for armor (src/game/medic_box.h): 0 armor, 1 medic boxes, 2 both
     // explosions throw fire, smoke, sparks and debris that each view draws; the game's fire and smoke stand aside
     // (src/game/explosions.cpp, from 007 Nightfire Remastered)
     bool explosions = false;

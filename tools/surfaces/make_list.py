@@ -94,6 +94,14 @@ RULES = [(kind, re.compile(names, re.I)) for kind, names in (
     # sea as a patch of water, and stopped short where the concrete starts
     ("Stone", r"stone|concrete|conc\d|conc_|concfloor|brick|cobble|rock|plaster|^wall_|ground_|cliff|pavement"),
 )]
+# the painted shadows the levels lay over a floor or wall as sheets of their own; and the other such sheets that lie on
+# a mirroring floor: painted rails and letters, the lines in The Exchange's marble, light of a lamp
+SHADE = re.compile(r"shadow|^(alpha_(longrail|railend|blockblue|type)|stone_(type|logoupdate)|marbledetail[13]_stone_?|"
+                   r"phoenixalphablack|lightmap_(round2|circular))$", re.I)
+# painted shadows too, though their names do not tell: nothing but black, soft at its edges, and laid on a floor, wall or
+# desk wherever it stands. Behind and before the monitors of Night Shift's offices, a plant's shadow, a ladder's, a fence's
+BLACK_SHEET = re.compile(r"^(07410|alpha-square|generic-sharpcurve1|generic_(capsule1|plantabove)|ladders|brokenf3ence)$",
+                         re.I)
 SOLID = 250
 MOST_CLEAR = 1 / 50
 SMALLEST = 32
@@ -107,6 +115,10 @@ def steel(name):
 
 
 def kind_of(t):
+    if SHADE.search(t.name):
+        return "Shade"
+    if BLACK_SHEET.search(t.name) and not textures.picture(t)[..., :3].any():
+        return "Shade"
     if t.flat or min(t.width, t.height) < SMALLEST:
         return None
     if GOLD.search(t.name) and "lens" not in t.name.lower():

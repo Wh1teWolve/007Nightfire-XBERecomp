@@ -22,6 +22,7 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "d3d/button_art.h"
+#include "d3d/flare_art.h"
 #include "d3d/icon_art.h"
 #include "d3d/mode_art.h"
 #include "d3d/menu_font.h"
@@ -716,11 +717,27 @@ constexpr uint64_t kSoftPictures[] = {
 };
 static_assert(std::ranges::is_sorted(kSoftPictures));
 
-bool SoftPicture(const Job& job) {
+uint64_t PackKey(const Job& job) {
     uint32_t shape[] = {job.d.format, job.d.width, job.d.height};
     uint64_t key = Hash(job.bytes.data(), job.bytes.size(), Hash(shape, sizeof(shape)));
     if (!job.palette.empty()) key = Hash(job.palette.data(), job.palette.size() * sizeof(uint32_t), key);
-    return std::ranges::binary_search(kSoftPictures, key ? key : 1);
+    return key ? key : 1;
+}
+
+void PutLevels(Picture p, uint32_t scale, Image& out) {
+    out.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    out.width = p.w;
+    out.height = p.h;
+    // down to the texture's own size: a smaller screen draws it between the two
+    for (uint32_t s = scale;; s /= 2) {
+        texturedumper::Level level;
+        level.pitch = p.w * 4;
+        level.px.resize(p.px.size() * 4);
+        std::memcpy(level.px.data(), p.px.data(), level.px.size());
+        out.levels.push_back(std::move(level));
+        if (s <= 1) break;
+        p = Half(p);
+    }
 }
 
 Image Make(const Job& job) {
@@ -730,7 +747,16 @@ Image Make(const Job& job) {
     bool frame = job.enlarge && !job.menus && FrameSize(job.d);
     bool join = job.enlarge && JoinBox(job);
     if (!frame && !join && MenuPicture(job.d, job.menus) && !ButtonAtlas(job.d, job.bytes)) return out;
-    if (SoftPicture(job)) return out;
+    const uint64_t pack_key = PackKey(job);
+    const bool soft = std::ranges::binary_search(kSoftPictures, pack_key);
+    if (soft) {
+        Picture flare;
+        uint32_t scale = 0;
+        if (!job.enlarge || job.d.width != job.d.height || !Decode(job, texels) || !DrawFlare(pack_key, texels.px, texels.w, scale, flare.px)) return out;
+        flare.w = texels.w * scale, flare.h = texels.h * scale;
+        PutLevels(std::move(flare), scale, out);
+        return out;
+    }
     if (AmmoSheet(job) || WheelSheet(job) || ActionPicture(job) || BarPicture(job) || !Decode(job, texels)) return out;
     bool titles = Letters(job.d) && TitleLetters(texels.px);
     uint32_t scale = titles ? kFontScale : frame || join ? kPictureScale : Scale(job.d);
@@ -760,19 +786,7 @@ Image Make(const Job& job) {
     bool buttons = job.buttons && DrawButtons(job.d, job.bytes, texels.px, scale, p.px);
     if (buttons) LOGR("sharp art: the button pictures are drawn as an Xbox controller's");
     if (!job.enlarge && !buttons) return out;
-    out.format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    out.width = p.w;
-    out.height = p.h;
-    // down to the texture's own size: a smaller screen draws it between the two
-    for (uint32_t s = scale;; s /= 2) {
-        texturedumper::Level level;
-        level.pitch = p.w * 4;
-        level.px.resize(p.px.size() * 4);
-        std::memcpy(level.px.data(), p.px.data(), level.px.size());
-        out.levels.push_back(std::move(level));
-        if (s <= 1) break;
-        p = Half(p);
-    }
+    PutLevels(std::move(p), scale, out);
     return out;
 }
 

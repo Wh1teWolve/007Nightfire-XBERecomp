@@ -17,6 +17,7 @@
 #include "game/explosive_rounds.h"
 #include "game/pc_maps.h"
 #include "game/scene_pass.h"
+#include "game/space_laser.h"
 #include "game/screen_breaks.h"
 #include "game/space_suit.h"
 #include "kernel/memory.h"
@@ -375,6 +376,7 @@ X86_FUNC(sub_000DA890) {
     game::SeaAfterSky(game::kNoSeaMesh);
     if (list == kOpaqueList) game::DrawPcMapMarks(ctx, view);
     if (list == kAdditiveList && game::Opt().water && Perspective()) game::ApplySurfaces(ctx, true);
+    if (list == kAdditiveList && Perspective()) game::DrawSpaceLasers(ctx);
     if (list == kAdditiveList && Perspective()) game::DrawExplosions();
     if (list == kAdditiveList && game::Opt().heat_haze && Perspective()) ApplyHeat();
     if (list != kOpaqueList || !Perspective()) return;

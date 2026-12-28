@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include "common/options.h"
+#include "game/bomb_draw.h"
 #include "game/cold_breath.h"
 #include "game/fpsfixes/step.h"
 #include "game/knife.h"
@@ -15,6 +16,7 @@
 #include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
 #include "game/phone_gadget.h"
+#include "game/twin_glocks.h"
 #include "game/weapon_holds.h"
 #include "game/weapon_models.h"
 
@@ -218,20 +220,24 @@ X86_FUNC(sub_000DD290) {
     uint32_t object = R32(ctx.esp + 4);
     uint32_t instance = R32(ctx.esp + 8);
     const game::Options& o = game::Opt();
+    if (!inner && instance) game::PoseTwinGlocks(ctx, object, instance);
     uint32_t parents = 0;
     bool cold = game::Cold();
     const bool fist = !inner && game::HoldsKnife(object);
     const bool mp5k = !inner && game::HoldsMp5k(object);
     const bool hold = !inner && game::HasHold(object);
+    if (!inner && object && instance && G<uint32_t>(instance + bones::kMade) & bones::kWorldMade && game::BodyMoves(object))
+        G<uint32_t>(instance + bones::kMade) &= ~bones::kWorldMade;
     bool changes = !inner && (o.feet_on_ground || game::CutsceneFloor(object) || o.snow || o.ragdolls || cold || fist || mp5k || hold || game::LanCrouch(object) ||
                               game::LanPoses(object) || game::PosedInMatch(object)) && object && instance &&
                    !(G<uint32_t>(instance + bones::kMade) & bones::kWorldMade) && bones::Human(instance, parents);
-    bool arms = !inner && instance && game::PosesHeldArms(object);
-    bool knife = !inner && instance && !arms && game::PosesKnifeArms(object);
-    bool phone = !inner && instance && !arms && !knife && game::PosesPhoneHand(object);
-    bool mp9 = !inner && instance && !arms && !knife && !phone && game::PosesMp9Hand(object);
-    bool slides = !inner && instance && !arms && !knife && !phone && !mp9 && game::PosesDecryptor(object);
-    if (arms || knife || phone || mp9 || slides) {
+    const bool bomb = !inner && instance && game::PosesBombHands(object);
+    bool arms = !inner && instance && !bomb && game::PosesHeldArms(object);
+    bool knife = !inner && instance && !bomb && !arms && game::PosesKnifeArms(object);
+    bool phone = !inner && instance && !bomb && !arms && !knife && game::PosesPhoneHand(object);
+    bool mp9 = !inner && instance && !bomb && !arms && !knife && !phone && game::PosesMp9Hand(object);
+    bool slides = !inner && instance && !bomb && !arms && !knife && !phone && !mp9 && game::PosesDecryptor(object);
+    if (bomb || arms || knife || phone || mp9 || slides) {
         // Paused, the game keeps the bones it made: the arms' pose is on them still, and not put on again. The game
         // may make them earlier in the frame without drawing them (the gun's points), so bones made already that are
         // not as the arms' pose left them are the game's own, and posed.
@@ -249,6 +255,7 @@ X86_FUNC(sub_000DD290) {
             auto same = [](bones::V a, bones::V b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
             const bool posed = was != left.end() && same(was->second.t, now.t) && same(was->second.r[0], now.r[0]) &&
                                same(was->second.r[1], now.r[1]) && same(was->second.r[2], now.r[2]);
+            if (!posed && bomb) game::PoseBombHands(instance);
             if (!posed && arms) game::PoseHeldArms(instance);
             if (!posed && knife) game::PoseKnifeArms(instance);
             if (!posed && phone) game::PosePhoneHand(instance);
@@ -273,6 +280,7 @@ X86_FUNC(sub_000DD290) {
             if (fist) game::CloseFist(object, instance);
             if (mp5k) game::GripMp5k(instance);
             if (hold) game::HoldWeapon(object, instance);
+            game::LeanOverBomb(object, instance, parents);
         } else if (hold) {
             game::ForgetHold(object);
         }

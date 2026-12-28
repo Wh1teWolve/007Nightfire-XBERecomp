@@ -55,6 +55,7 @@ constexpr uint32_t kMatrixFloats = 16;
 // rooms and rays, as photo_mode.cpp has them
 constexpr uint32_t kRoomAt = 0x20C30, kScene = 0x1F6674;
 constexpr uint32_t kRay = 0x2C4E0, kFreeContacts = 0x294D0, kContactPosition = 0x38;
+constexpr uint32_t kSolid = 0x725;  // what stops a player; asked for in any other way a converted map has no floor
 
 // objects
 constexpr uint32_t kRoom = 0x20, kPosition = 0x24, kYaw = 0x40, kType = 0xDB;
@@ -139,7 +140,7 @@ float Clear(X86Context& ctx, uint32_t room, uint32_t pass, V from, V way, float 
     G<V>(scratch + kTo) = from + way * (far + kFromWall);
     kernel::W32(scratch + kOut, 0);
     const X86Context before = ctx;
-    kernel::CallGuest(ctx, kRay, {scratch, scratch + kTo, room, pass, 0, scratch + kOut, 1, 0, 0});
+    kernel::CallGuest(ctx, kRay, {scratch, scratch + kTo, room, pass, 0, scratch + kOut, 0, kSolid, 0x10});
     float clear = far;
     if (uint32_t contact = R32(scratch + kOut)) {
         clear = std::clamp(Dot(G<V>(contact + kContactPosition) - from, way) - kFromWall, 0.0f, far);
@@ -150,12 +151,12 @@ float Clear(X86Context& ctx, uint32_t room, uint32_t pass, V from, V way, float 
 }
 
 // the next one standing after the one watched, or before it
-int NextTarget(X86Context& ctx, int from, int step) {
+int NextTarget(X86Context& ctx, uint32_t by, int from, int step) {
     const int all = int(slots::kAll);
     const int start = from >= 0 ? from : step > 0 ? all - 1 : 0;
     for (int i = 1; i <= all; i++) {
         int slot = ((start + step * i) % all + all) % all;
-        if (game::RoundModeWatchable(ctx, uint32_t(slot))) return slot;
+        if (game::RoundModeWatchable(ctx, uint32_t(slot), by)) return slot;
     }
     return -1;
 }
@@ -188,8 +189,8 @@ void game::SpectateFrame(X86Context& ctx) {
             G<uint8_t>(controller + kRedEdges) = 0;
             G<uint8_t>(controller + kRedLeft) = 0;
         }
-        if (w.step || w.target < 0 || !RoundModeWatchable(ctx, uint32_t(w.target))) {
-            int next = NextTarget(ctx, w.target, w.step ? w.step : 1);
+        if (w.step || w.target < 0 || !RoundModeWatchable(ctx, uint32_t(w.target), i)) {
+            int next = NextTarget(ctx, i, w.target, w.step ? w.step : 1);
             if (next != w.target) w.placed = false;
             w.target = next;
             w.step = 0;

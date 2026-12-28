@@ -1054,6 +1054,8 @@ void KeyDepthStencil(const State& s, const Assembled& a, const TargetBase* ds, P
 void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_h, uint32_t surface) {
     if (!(game::MarksCharacters() || game::MarksSurfaces()) || k.sten || !k.zen) return;
     if (!ds || ds->gw != guest_w || ds->gh != guest_h) return;
+    // a shadow's sheet wrote its own depth and mark over the floor, whose mirror then stopped at the sheet's edge
+    if (k.blend && surface == uint32_t(surfaces::Kind::Shade)) k.zwrite = 0;
     // water added over what is under it leaves no depth of its own
     if (game::Opt().water && surface == uint32_t(surfaces::Kind::Water)) k.zwrite = 1;
     if (!k.zwrite) return;

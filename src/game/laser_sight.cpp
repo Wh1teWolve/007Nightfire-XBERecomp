@@ -1,4 +1,5 @@
 #include "common/save_keep.h"
+#include "game/bomb_draw.h"
 #include "game/laser_sight.h"
 
 #include <algorithm>
@@ -142,7 +143,7 @@ void game::AimLaserSight(uint32_t matrix) {
 X86_EXTERN_FUNC(__imp__sub_000B8940);
 X86_FUNC(sub_000B8940) {
     uint32_t player = R32(ctx.esp + 4);
-    if (game::LooksThroughScope(player)) return kernel::Return(ctx, ctx.eax, 0);  // the gun is hidden, its beam too
+    if (game::LooksThroughScope(player) || game::BombBusies(player)) return kernel::Return(ctx, ctx.eax, 0);  // the gun is hidden, its beam too
     uint32_t controller = R32(player + kPlayerController);
     if (R32(controller + kControllerModel)) {
         static const uint32_t eye = mem::AllocSystem(sizeof(Vec));

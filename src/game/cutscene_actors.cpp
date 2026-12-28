@@ -25,7 +25,7 @@ struct Waiting {
 
 constexpr Waiting kWaiting[] = {
     {0x06000073, 1, 930},      // The Exchange: the library, the woman in red at the door
-    {0x06000073, 2, 0, 3100},  // and Dominique once she has walked off to the right and stands still at its edge
+    {0x06000073, 2, 0, 2702},  // and Dominique as soon as her walk away is over
     {0x06000072, 1, 657},  // The Exchange: the party, the two on the balcony
     {0x06000072, 2, 657},
     {0x06000077, 3, 327},  // The Exchange: the castle meeting

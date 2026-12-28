@@ -549,7 +549,8 @@ void game::LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, ui
         if (g_mapless && !g_told && InLobby()) {
             g_mapless = false;
             if (lan::Rules rules; lan::HostRules(rules)) g_told_map = rules.pc_map;
-            Tell(ctx, "You are missing the PC maps. Add the PC version's files to play them.");
+            Tell(ctx, g_told_map & lan::kOwnMap ? "The host's custom map is not here, or its files are not the same."
+                                                : "You are missing the PC maps. Add the PC version's files to play them.");
             ctx = before;
         }
         HostPicks(ctx);

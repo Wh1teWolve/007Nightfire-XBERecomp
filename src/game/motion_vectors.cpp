@@ -8,6 +8,7 @@
 #include "d3d/d3d8.h"
 #include "game/explosions.h"
 #include "game/match_end.h"
+#include "game/overview_camera.h"
 #include "game/photo_mode.h"
 #include "game/scope_light.h"
 #include "game/scope_pictures.h"
@@ -95,10 +96,12 @@ X86_EXTERN_FUNC(__imp__sub_000DAC20);
 X86_FUNC(sub_000DAC20) {
     game::PhotoBeforeViews(ctx);
     game::SpectateBeforeViews(ctx);
+    game::OverviewBeforeViews(ctx);
     // the free camera and the one at a match's end get where rooms are not drawn: the HUD last there would stay, and
     // bloom grow on it
-    if (game::PhotoActive() || game::MatchEndCamera()) d3d::ClearPicture();
+    if (game::PhotoActive() || game::OverviewOn() || game::MatchEndCamera()) d3d::ClearPicture();
     __imp__sub_000DAC20(ctx, base);
+    game::OverviewAfterViews();
     game::SpectateAfterViews();
     game::PhotoAfterViews();
     game::DrawVisor();

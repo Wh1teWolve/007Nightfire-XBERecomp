@@ -31,10 +31,13 @@
 #include "game/pc_fighters.h"
 #include "game/covert_silencer.h"
 #include "game/chart_table.h"
+#include "game/bomb_draw.h"
 #include "game/broken_draws.h"
 #include "game/control_room.h"
 #include "game/countdown_screens.h"
+#include "game/holo_table.h"
 #include "game/map_monitors.h"
+#include "game/office_desk.h"
 #include "game/pc_props.h"
 #include "game/data_drive.h"
 #include "game/drawn_texture.h"
@@ -49,10 +52,12 @@
 #include "game/pc_pistol.h"
 #include "game/scene_pass.h"
 #include "game/space_suit.h"
+#include "game/sub_pen.h"
 #include "game/weapon_fixes.h"
 #include "game/weapon_holds.h"
 #include "game/weapon_models.h"
 #include "game/xray.h"
+#include "game/space_laser.h"
 #include "game/vest_size.h"
 #include "gpu/texture.h"
 #include "kernel/memory.h"
@@ -929,6 +934,44 @@ static void SmoothNeck(uint32_t record) {
     }
 }
 
+// Dominique's blue dress hands over from the chest's bone to the back's within four centimetres, right under the breast,
+// and shears there when she leans or turns (the party on the stairs at The Exchange). Here it does so along the whole of
+// the ribs, as in her x-ray body, which the setup makes (tools/pc_content/bodies/ribs.py). Before the game makes the
+// mesh's vertex buffer.
+static void EaseRibs(uint32_t record) {
+    constexpr uint32_t kShares = 28;  // two bones, a byte each, and the first one's share in the upper 16 bits
+    constexpr uint32_t kBelly = 6, kBack = 9, kChest = 12, kUpper = 21;
+    constexpr float kLow = 0.18f, kFront = 0.31f, kBehind = 0.39f;  // where the chest takes over, and has taken over
+    constexpr float kJoined = 0.78f;  // how far the belly's own way from bone to bone has got at kLow
+    auto smooth = [](float t) { t = std::clamp(t, 0.0f, 1.0f); return t * t * (3 - 2 * t); };
+    uint32_t vertices = R32(record + 8);
+    for (uint32_t i = 0; i < vertices; i++) {
+        uint32_t at = record + 0x60 + i * uint32_t(kVertexSize);
+        float x = G<float>(at), y = G<float>(at + 4), z = G<float>(at + 8);
+        if (y <= kLow - 0.01f || y >= kBehind) continue;
+        uint32_t packed = R32(at + kShares);
+        float first = float(packed >> 16) / 65535.0f;
+        auto share = [&](uint32_t bone) {
+            return ((packed & 0xFF) == bone ? first : 0) + ((packed >> 8 & 0xFF) == bone ? 1 - first : 0);
+        };
+        float upper = share(kUpper);
+        if (share(kBelly) + share(kBack) + share(kChest) + upper < 0.995f) continue;
+        float old = share(kBack) + 2 * (share(kChest) + upper);  // 0 the belly, 1 the back, 2 the chest
+        float behind = smooth((std::atan2(std::abs(x), z) * 57.29578f - 70) / 40);
+        float high = kFront + (kBehind - kFront) * behind;
+        float along = std::clamp((y - kLow) / (high - kLow), 0.0f, 1.0f);
+        float way = old + (kJoined + (2 - kJoined) * along - old) * smooth((y - kLow + 0.01f) / 0.025f);
+        upper *= smooth((y - high) / 0.025f);
+        uint32_t a = kChest, b = kUpper;
+        float part = 1 - upper;
+        if (way < 1)
+            a = kBack, b = kBelly, part = way;
+        else if (way < 1.999f || upper <= 0)
+            b = kBack, part = way - 1;
+        W32(at + kShares, uint32_t(std::lround(std::clamp(part, 0.0f, 1.0f) * 65535)) << 16 | b << 8 | a);
+    }
+}
+
 // a mesh record loaded (cdecl, a load item whose +4 holds the record, and on return the mesh's number)
 X86_EXTERN_FUNC(__imp__sub_000DE220);
 X86_FUNC(sub_000DE220) {
@@ -938,6 +981,10 @@ X86_FUNC(sub_000DE220) {
     const Model* m = g_models.empty() ? nullptr : MatchMesh(record);
     // the bath girl's stays as it is
     if (m && !m->files[kXboxXray].empty() && m->files[kXboxXray].find(L"bathgirl") == std::wstring::npos) SmoothNeck(record);
+    if (m) {
+        std::wstring name = m->files[kXboxXray].substr(m->files[kXboxXray].find_last_of(L'\\') + 1);
+        if (name == L"dominique.xray.xrm" || name == L"dominique_b.xray.xrm") EaseRibs(record);
+    }
     __imp__sub_000DE220(ctx, base);
     uint32_t mesh = item ? R32(item + 4) : 0;
     if (mesh && R32(kMeshes + mesh * 4) == record) game::NoteMissionMesh(ctx, mesh, record), game::NoteLorry(ctx, record);
@@ -1133,30 +1180,27 @@ void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint
 
 // a mesh drawn (cdecl: an item with the mesh's number at +4, its matrix): what the settings and x-ray make of it
 X86_FUNC(sub_000DDE50) {
+    if (game::DrawingBombPart()) return __imp__sub_000DDE50(ctx, base);
+    const game::BombParts bomb(ctx, R32(ctx.esp + 4));
+    if (bomb.Instead()) return kernel::Return(ctx, ctx.eax, 0);
     game::SawModel(kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8));
     game::SeePhone(kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8));
     uint32_t item = R32(ctx.esp + 4), mesh = item ? R32(item + 4) : 0;
     if (item) game::SeaAfterSky(mesh);
     if (item && game::PcMapHides(mesh)) return kernel::Return(ctx, ctx.eax, 0);
+    if (game::HoldSpaceLaser(item, R32(ctx.esp + 8))) return kernel::Return(ctx, ctx.eax, 0);
     game::PosePcProp(ctx, item);
-    if (const auto table = game::ChartTable(ctx, mesh); table[0]) {
-        const uint32_t own = R32(kMeshes + mesh * 4);
-        const X86Context before = ctx;
-        const uint32_t back = R32(before.esp), at = R32(before.esp + 8);
-        for (const uint32_t part : table) {
-            ctx = before;
-            W32(before.esp, back);
-            W32(before.esp + 4, item);
-            W32(before.esp + 8, at);
-            W32(kMeshes + mesh * 4, part);
-            __imp__sub_000DDE50(ctx, base);
-        }
-        W32(kMeshes + mesh * 4, own);
-        return;
-    }
     std::span<const uint32_t> room = game::ControlRoom(ctx, item, R32(ctx.esp + 8));
+    if (room.empty()) room = game::ChartTable(ctx, item, R32(ctx.esp + 8));
+    if (room.empty()) room = game::HoloTable(ctx, item, R32(ctx.esp + 8));
     if (room.empty()) room = game::CountdownScreens(ctx, item, R32(ctx.esp + 8));
-    if (room.empty()) room = game::MapMonitors(ctx, item, R32(ctx.esp + 8));
+    if (room.empty()) room = game::SpaceLaser(ctx, item, R32(ctx.esp + 8));
+    if (room.empty()) {
+        const std::span<const uint32_t> consoles = game::SubPen(ctx, item);
+        room = game::MapMonitors(ctx, item, R32(ctx.esp + 8), consoles);
+        if (room.empty()) room = consoles;
+    }
+    room = game::OfficeDesk(ctx, item, room);
     if (!room.empty()) {
         const uint32_t own = R32(kMeshes + mesh * 4);
         const X86Context before = ctx;
@@ -1434,12 +1478,17 @@ X86_FUNC(sub_000E7370) {
     game::ForgetDataDriveBuffers();
     game::ForgetPhoneBuffers();
     game::ForgetChartTableBuffers();
+    game::ForgetHoloTableBuffers();
+    game::ForgetOfficeDeskBuffers();
+    game::ForgetSubPenBuffers();
     game::ForgetControlRoomBuffers();
+    game::ForgetSpaceLaserBuffers();
     game::ForgetCountdownScreenBuffers();
     game::ForgetBrokenBuffers();
     game::ForgetLorryDriverBuffers();
     game::ForgetDecryptorBuffers();
     game::ForgetWeaponBuffers();
+    game::ForgetBombBuffers();
 }
 
 // the mesh and texture tables emptied for a level
@@ -1454,13 +1503,18 @@ X86_FUNC(sub_000E02E0) {
     game::FreeDataDrive(ctx);
     game::FreePhoneBody(ctx);
     game::FreeChartTable(ctx);
+    game::FreeHoloTable(ctx);
+    game::FreeOfficeDesks(ctx);
+    game::FreeSubPen(ctx);
     game::FreeControlRoom(ctx);
+    game::FreeSpaceLaser(ctx);
     game::FreeCountdownScreens(ctx);
     game::FreeBroken(ctx);
     game::ForgetMapMonitors();
     game::FreeLorryDriver(ctx);
     game::FreeDecryptorBody(ctx);
     game::FreeWeaponModels(ctx);
+    game::FreeBombModels(ctx);
     game::StartGlock(ctx);
     game::ForgetFootprints();
     FreeBodies(ctx);

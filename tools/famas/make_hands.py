@@ -31,8 +31,10 @@ MODEL = "010001a3"  # its parts in the player's hands
 
 PHONE_LEVEL = "07000005.bin"  # Phoenix Rising's first part, which has the grapple
 PHONE_MODEL = "01000101"
-PHONE_FIGURE = {"060004a7", "060004a9", "060004a8", "05000044"}  # held, taken out and put away, and the skeleton
-PHONE_BANK, PHONE_SOUNDS = 3, (0x5CA, 0x5CB)  # opening and closing it
+# held, taken out and put away, and the skeleton; then the grapple's shot and the end of it, for The Exchange's hall
+# (src/game/wall_hook.cpp)
+PHONE_FIGURE = {"060004a7", "060004a9", "060004a8", "05000044", "060004a6", "060004a5"}
+PHONE_BANK, PHONE_SOUNDS = 3, (0x5CA, 0x5CB, 0x1F5, 0x28D)  # opening and closing it; the grapple's shot, and its hook on a wall
 
 SILENCER_LEVEL = "07000004.bin"  # one with the MP5K
 SILENCER_FIGURE = {"0600056d", "0600056e"}  # its silencer goes on, and off

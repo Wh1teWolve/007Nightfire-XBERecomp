@@ -344,6 +344,41 @@ Picture DrawRadarDot(uint32_t side) {
     return p;
 }
 
+// Bomb Defusal's marks: a disc with a site's letter cut out of it, or the bomb's, a disc with a ring round it; to its
+// right the dark behind, which shows round it and through the letter
+Picture DrawRadarMark(uint32_t side, int what) {
+    Picture p = Blank(side * 2);
+    const float middle = float(side) / 2, edge = std::max(1.0f, float(side) / 14), disc = middle - edge, unit = disc / 10;
+    struct Line { float x1, y1, x2, y2; };
+    static constexpr Line kA[] = {{-3.7f, 5, 0, -5.4f}, {0, -5.4f, 3.7f, 5}, {-2.4f, 1.7f, 2.4f, 1.7f}};
+    static constexpr Line kStem[] = {{-2.8f, -5, -2.8f, 5}, {-2.8f, -5, 0.4f, -5}, {-2.8f, -0.2f, 0.7f, -0.2f}, {-2.8f, 5, 0.7f, 5}};
+    auto line = [](float x, float y, const Line& l) {
+        const float dx = l.x2 - l.x1, dy = l.y2 - l.y1;
+        const float t = std::clamp(((x - l.x1) * dx + (y - l.y1) * dy) / (dx * dx + dy * dy), 0.0f, 1.0f);
+        return std::hypot(x - l.x1 - dx * t, y - l.y1 - dy * t);
+    };
+    auto letter = [&](float x, float y) {  // how far from its lines
+        float far = 1e9f;
+        if (what == 0) {
+            for (const Line& l : kA) far = std::min(far, line(x, y, l));
+            return far;
+        }
+        for (const Line& l : kStem) far = std::min(far, line(x, y, l));
+        if (x >= 0.4f) far = std::min({far, std::abs(std::hypot(x - 0.4f, y + 2.6f) - 2.4f), std::abs(std::hypot(x - 0.7f, y - 2.4f) - 2.6f)});
+        return far;
+    };
+    for (uint32_t y = 0; y < side; y++) {
+        for (uint32_t x = 0; x < side; x++) {
+            const float dx = float(x) + 0.5f - middle, dy = float(y) + 0.5f - middle, r = std::hypot(dx, dy);
+            const float whole = In(disc - r);
+            const float cut = what < 2 ? In(1.25f * unit - letter(dx / unit, dy / unit) * unit) : In(1.4f * unit - std::abs(r - 6.6f * unit));
+            p.alpha[size_t(y) * p.width + x] = Byte(whole * (1 - cut));
+            p.alpha[size_t(y) * p.width + side + x] = Byte(std::max(0.7f * In(middle - r), whole));
+        }
+    }
+    return p;
+}
+
 // The modern health bar, the armour's over the health's, each in four pieces. Lengths are pixels, all from the left and
 // the top.
 struct BarShape {
@@ -1207,6 +1242,24 @@ bool DrawRadarDotSprite(X86Context& ctx, const game::SharpSprite& s) {
     return true;
 }
 
+bool DrawRadarMarkSprite(X86Context& ctx, const game::SharpSprite& s, int what) {
+    constexpr float kSize = 1.5f;  // of the game's icon
+    constexpr uint32_t kEdge = 0xFF080706, kSite = 0xFFF0B838, kBomb = 0xFFFF4030;
+    Screen screen = TheScreen();
+    const float down = screen.h / kFrameHeight;
+    const uint32_t side = std::max(9u, uint32_t(std::lround(s.h * (what == 2 ? kSize * 0.8f : kSize) * down)));
+    Made* made = Find({40, int(side), what, 0, false}, [&] { return DrawRadarMark(side, what); });
+    if (!made) return false;
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    kernel::CallGuest(ctx, kBlend, {0});
+    const float q = float(side);
+    Pixels p{std::round((s.x + s.w / 2) * screen.w / kFrameWidth - q / 2), std::round((s.y + s.h / 2) * down - q / 2), q, q, false, false, q};
+    Queue(ctx, p, screen, float(made->side), s.item, kEdge);
+    p.from = 0;
+    Queue(ctx, p, screen, float(made->side), s.item, what == 2 ? kBomb : kSite);
+    return true;
+}
+
 // the game's own pip on its red radar, drawn as it is, then the chevron of one above or below over it (AfterSharp):
 // the dot's, made as large as fills the pip
 game::SharpSprite g_square;
@@ -1383,6 +1436,9 @@ bool game::DrawSharp(X86Context& ctx, Sharp what, SharpSprite& sprite) {
         case Sharp::RadarTinted: return DrawRadarTinted(ctx, sprite);
         case Sharp::RadarDot: return DrawRadarDotSprite(ctx, sprite);
         case Sharp::RadarSquare: return DrawRadarSquare(sprite);
+        case Sharp::RadarSiteA:
+        case Sharp::RadarSiteB:
+        case Sharp::RadarBomb: return DrawRadarMarkSprite(ctx, sprite, int(what) - int(Sharp::RadarSiteA));
         case Sharp::ModernBar: return DrawModernBar(ctx, sprite);
         case Sharp::Flight: return DrawFlightView(ctx, sprite);
         case Sharp::FlightTarget: return DrawFlightTarget(ctx, sprite);

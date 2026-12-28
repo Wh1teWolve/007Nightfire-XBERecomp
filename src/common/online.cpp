@@ -934,7 +934,8 @@ void online::Announce(const lan::About& a, const std::string& host) {
     std::lock_guard lock(r.lock);
     if (!r.listed || !r.socket || r.state != State::Ready) return;
     std::ostringstream text;
-    text << "list " << a.players << ' ' << a.mode << ' ' << a.level << ' ' << a.pc_map << ' ' << a.pc_content << ' ' << a.playing << ' '
+    const uint32_t map = a.pc_map & lan::kOwnMap ? lan::kSomeOwnMap : a.pc_map;  // the server takes no longer number
+    text << "list " << a.players << ' ' << a.mode << ' ' << a.level << ' ' << map << ' ' << a.pc_content << ' ' << a.playing << ' '
          << FromLatin1(host);
     int64_t since = Clock() - r.announced_at;
     if (since < kAnnounceAgain || (text.str() == r.announced && since < kAnnounceEvery)) return;

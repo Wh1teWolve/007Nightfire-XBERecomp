@@ -10,7 +10,7 @@
 
 namespace game {
 
-// Screens that shots break (countdown_screens.cpp, control_room.cpp and map_monitors.cpp have them so, broken_draws.h draws them):
+// Screens that shots break (countdown_screens.cpp, control_room.cpp, chart_table.cpp, holo_table.cpp and map_monitors.cpp have them so, broken_draws.h draws them):
 // cracks where one was hit and a picture that tears, flickers and dims, then dark glass, with sparks and the sound of a window. Only what is seen of them: the level's things
 // never know. Each is told by the place of its glass in the level, so those that share a mesh break one by one, and one
 // that the level gives another state stays as broken as it was. Game thread.

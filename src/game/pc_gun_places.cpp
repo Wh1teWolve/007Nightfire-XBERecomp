@@ -3,6 +3,7 @@
 
 #include "core/log.h"
 #include "game/level_additions.h"
+#include "game/medic_box.h"
 #include "game/pc_guns.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
@@ -128,9 +129,11 @@ X86_FUNC(sub_000A66F0) {
     for (const Place& place : kPlaces)
         if (here(place) && place.guards_with && size > 4) ArmGuards(place, list + 4, size - 4);
     if (size > 4) game::ShareWeaponPlaces(list + 4, size - 4);
+    if (loaded && size > 4) game::PlanMedicBoxes(ctx, list + 4, size - 4);
     __imp__sub_000A66F0(ctx, base);
     game::PutBackWeaponPlaces();
     game::LayMoreWeapons(ctx);
+    if (loaded) game::LayMedicBox(ctx);
     const X86Context after = ctx;
     for (const Place& place : kPlaces)
         if (here(place) && place.rounds) Lay(ctx, place);

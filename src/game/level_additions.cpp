@@ -1,7 +1,8 @@
 // Two pallets in Chain Reaction's warehouse, from the shelf with a 007 token out towards the stacked crates: Tighter
 // Movement's quicker jumps carry the player a fifth less far, and the console's jump from those crates no longer reached
 // it. They are copies of the pallet on that shelf, the room's own: its boards, picture and light, as the room's mesh
-// has them, made into a model of the level's while it loads, with a box to stand on.
+// has them, made into a model of the level's while it loads, with a box to stand on. And the hook on the wall of The
+// Exchange's hall (wall_hook.h).
 #include "game/level_additions.h"
 
 #include <algorithm>
@@ -14,6 +15,8 @@
 #include "common/save_keep.h"
 #include "core/log.h"
 #include "game/jetties.h"
+#include "game/level_chunks.h"
+#include "game/wall_hook.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -22,6 +25,7 @@ namespace {
 using kernel::G;
 using kernel::R32;
 using kernel::W32;
+using namespace game::chunks;
 
 constexpr uint32_t kLevel = 0x1F6588;
 constexpr uint32_t kMultiplayer = 0x260018;
@@ -103,58 +107,6 @@ bool Named(uint32_t at, const char* name) {
     return std::memcmp(&G<char>(at), name, std::strlen(name) + 1) == 0;
 }
 
-void Put32(std::vector<uint8_t>& out, uint32_t v) { out.insert(out.end(), {uint8_t(v), uint8_t(v >> 8), uint8_t(v >> 16), uint8_t(v >> 24)}); }
-void Put16(std::vector<uint8_t>& out, uint16_t v) { out.insert(out.end(), {uint8_t(v), uint8_t(v >> 8)}); }
-void PutF(std::vector<uint8_t>& out, float v) { uint32_t u; std::memcpy(&u, &v, 4); Put32(out, u); }
-void Chunk(std::vector<uint8_t>& out, size_t start, uint8_t type) {
-    while ((out.size() - start) & 3) out.push_back(0xFF);
-    const uint32_t word = (uint32_t(type) << 24) | uint32_t(out.size() - start);
-    std::memcpy(out.data() + start, &word, 4);
-}
-
-// a box to stand on, as the level's collision chunks are: one leaf, its corners and faces' planes in 16-bit steps of
-// 1/16384 m from its middle, a triangle's corners and plane given as where in those they start
-void Collision(std::vector<uint8_t>& out, const float lo[3], const float hi[3]) {
-    const size_t start = out.size();
-    Put32(out, 0);
-    float mid[3];
-    for (int i = 0; i < 3; i++) mid[i] = (lo[i] + hi[i]) / 2;
-    std::vector<int16_t> shorts;
-    for (int c = 0; c < 8; c++)  // corner c: x from bit 0, y bit 1, z bit 2
-        for (int i = 0; i < 3; i++) shorts.push_back(int16_t(std::lround(((c >> i & 1 ? hi : lo)[i] - mid[i]) * 16384)));
-    // faces: normal axis and side, corners going round so that the turn of the first three faces out
-    struct Face { int axis, side, c[4]; };
-    constexpr Face kFaces[] = {{0, -1, {0, 4, 6, 2}}, {0, 1, {1, 3, 7, 5}}, {1, -1, {0, 1, 5, 4}},
-                               {1, 1, {2, 6, 7, 3}}, {2, -1, {0, 2, 3, 1}}, {2, 1, {4, 5, 7, 6}}};
-    std::vector<uint16_t> rows;
-    for (const Face& f : kFaces) {
-        const uint16_t plane = uint16_t(shorts.size());
-        for (int i = 0; i < 3; i++) shorts.push_back(i == f.axis ? int16_t(16384 * f.side) : 0);
-        const float d = -(f.side > 0 ? hi : lo)[f.axis] * f.side;
-        uint32_t bits;
-        std::memcpy(&bits, &d, 4);
-        shorts.push_back(int16_t(bits & 0xFFFF)), shorts.push_back(int16_t(bits >> 16));
-        for (const int* t : {&f.c[0], &f.c[1]}) {
-            const int a = f.c[0], b = t == &f.c[0] ? f.c[1] : f.c[2], c = t == &f.c[0] ? f.c[2] : f.c[3];
-            rows.insert(rows.end(), {uint16_t(a * 3), uint16_t(b * 3), uint16_t(c * 3), plane});
-        }
-    }
-    const uint32_t triangles = uint32_t(rows.size() / 4), blocks = uint32_t((shorts.size() * 2 + 63) / 64);
-    shorts.resize(blocks * 32, 0);
-    Put32(out, 5), Put16(out, 1), Put16(out, uint16_t(triangles)), Put32(out, blocks);
-    Put32(out, blocks * 64 + 48 + triangles * 8 + 16), Put32(out, 0), Put32(out, 0), Put32(out, 0);
-    for (int16_t s : shorts) Put16(out, uint16_t(s));
-    for (int i = 0; i < 3; i++) PutF(out, lo[i]);
-    Put16(out, uint16_t(0x8000 | blocks)), Put16(out, 0);
-    for (int i = 0; i < 3; i++) PutF(out, hi[i]);
-    Put16(out, uint16_t(triangles)), Put16(out, 0);
-    for (int i = 0; i < 3; i++) PutF(out, mid[i]);
-    PutF(out, 1.0f / 16384);
-    for (uint16_t r : rows) Put16(out, r);
-    for (uint32_t i = 0; i < triangles; i++) out.push_back(3);  // what each is made of: wood, as the level's pallet
-    Chunk(out, start, 0x2E);
-}
-
 // from the room's mesh as it lies in the level's file, before the loader has made it its own
 void Build(uint32_t mesh) {
     const uint32_t vertices = R32(mesh + kMeshVertices), indices = R32(mesh + kMeshIndices), parts = R32(mesh + kMeshParts);
@@ -214,7 +166,7 @@ void Build(uint32_t mesh) {
             const float n[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
             return n[0] * n[0] + n[1] * n[1] + n[2] * n[2] < 1e-10f;
         };
-        Collision(out, box_lo, box_hi);
+        Collision(out, box_lo, box_hi, kWood);
 
         const size_t start = out.size();
         Put32(out, 0);
@@ -261,7 +213,7 @@ void Build(uint32_t mesh) {
             // object see-through
             Put16(out, G<uint16_t>(r + 8)), Put16(out, p ? G<uint16_t>(r + 10) : kObjectPart);
         }
-        Chunk(out, start, 0x0D);
+        Chunk(out, start, kMesh);
 
         // the closing chunk: its name for things to find it by, its middle and reach, its box, a name of its own
         const size_t close = out.size();
@@ -275,7 +227,7 @@ void Build(uint32_t mesh) {
         char own[16] = "OBJECT_ShelfPal";
         if (model) std::strcpy(own, "OBJECT_ShortPal");
         out.insert(out.end(), own, own + 16);
-        Chunk(out, close, 0x04);
+        Chunk(out, close, kClosing);
         LOGR("level additions: the shelf's pallet%s, %zu vertices, %zu parts, %zu indices, %.2f x %.2f x %.2f m",
              model ? " cut short" : "", order.size(), runs.size(), strip.size(), box_hi[0] - box_lo[0],
              box_hi[1] - box_lo[1], box_hi[2] - box_lo[2]);
@@ -332,42 +284,67 @@ void game::AddLevelThings(uint32_t& list, uint32_t& size) {
         G<float>(to + kQuaternion + 8) = 0, G<float>(to + kQuaternion + 12) = std::cos(a.turn / 2);
         end += bytes;
     }
+    if (const std::vector<uint8_t> hook = game::WallHookRecord(level); !hook.empty() && end + hook.size() <= kRoom) {
+        if (end == length) std::memcpy(&G<uint8_t>(copy), &G<uint8_t>(list), length);
+        std::memcpy(&G<uint8_t>(copy + end), hook.data(), hook.size());
+        end += uint32_t(hook.size());
+    }
     if (end == length) return;
     W32(copy, (R32(copy) & 0xFF000000u) | ((R32(copy) & 0xFFFFFFu) + end - length));  // the chunk's own header
     LOGR("level additions: %u bytes more in level %08X (list %08X, %u bytes)", end - length, level, list, length);
     list = copy, size = end;
 }
 
+// puts a model of ours, its chunks, through the loader's steps into one of the level's
+static void Load(X86Context& ctx, uint32_t step, uint32_t model, uint32_t chunk, uint32_t end) {
+    std::memset(&G<uint8_t>(model), 0, kModelSize);
+    W32(kModelAt, model);
+    for (uint32_t c = chunk; c < end; c += R32(c) & 0xFFFFFF) {
+        W32(kChunk, c);
+        kernel::CallGuest(ctx, kStep, {step});
+    }
+}
+
+// The Exchange's hook on the wall (wall_hook.h), made of nothing of the level's but a picture
+static void LoadWallHook(X86Context& ctx, uint32_t step) {
+    constexpr uint32_t kRoomFor = 0x20000;
+    static const uint32_t memory = mem::AllocContiguous(kRoomFor, 0, 0xFFFFFFFF, 16), model = mem::AllocSystem(kModelSize);
+    const std::vector<uint8_t> made = game::WallHookModel();
+    if (!memory || made.size() > kRoomFor) return;
+    std::memcpy(&G<uint8_t>(memory), made.data(), made.size());
+    Load(ctx, step, model, memory, memory + uint32_t(made.size()));
+    LOGR("level additions: the hook on the wall made (model %08X, mesh %08X, %zu bytes)", model, R32(model + 4), made.size());
+}
+
 // a step of the level's loader: the room's mesh read for the shelf's pallet before the loader makes it its own, and
-// after the level's pallet model ours is put through the same steps into a model of its own
+// after the level's pallet model ours is put through the same steps into a model of its own; the hook after another
 X86_EXTERN_FUNC(__imp__sub_000A6A80);
 X86_FUNC(sub_000A6A80) {
     static bool inside = false;
     const uint32_t chunk = R32(kChunk);
-    bool after = false;
+    bool after = false, hook = false;
     if (!inside && R32(kChunkMode) != 1 && chunk) game::LengthenJetties(chunk);
-    if (!inside && R32(kChunkMode) != 1 && chunk && !R32(kMultiplayer) && Ours(R32(kLevel))) {
+    if (!inside && R32(kChunkMode) != 1 && chunk && !R32(kMultiplayer)) {
         const uint32_t type = R32(chunk) >> 24;
-        if (type == 0x0D && R32(chunk + 4) == kMeshMagic && Named(chunk + 4 + kMeshName, kRoom)) {
-            g_built = {};
-            Build(chunk + 4);
+        if (Ours(R32(kLevel))) {
+            if (type == kMesh && R32(chunk + 4) == kMeshMagic && Named(chunk + 4 + kMeshName, kRoom)) {
+                g_built = {};
+                Build(chunk + 4);
+            }
+            after = type == kClosing && g_built.level == R32(kLevel) && Named(chunk + 0x34, kAfter);
         }
-        after = type == 0x04 && g_built.level == R32(kLevel) && Named(chunk + 0x34, kAfter);
+        hook = type == kClosing && R32(kLevel) == game::kWallHookLevel && Named(chunk + 0x34, game::kWallHookAfter);
     }
     const uint32_t step = R32(ctx.esp + 4);
     __imp__sub_000A6A80(ctx, base);
-    if (!after) return;
+    if (!after && !hook) return;
     const X86Context before = ctx;
     const uint32_t next = R32(kChunk), model = R32(kModelAt), last = R32(kLastChunk);
     inside = true;
-    for (int m = 0; m < kModels; m++) {
+    if (hook) LoadWallHook(ctx, step);
+    for (int m = 0; after && m < kModels; m++) {
         if (!g_models[m]) g_models[m] = mem::AllocSystem(kModelSize);
-        std::memset(&G<uint8_t>(g_models[m]), 0, kModelSize);
-        W32(kModelAt, g_models[m]);
-        for (uint32_t c = g_built.chunks[m]; c < g_built.end[m]; c += R32(c) & 0xFFFFFF) {
-            W32(kChunk, c);
-            kernel::CallGuest(ctx, kStep, {step});
-        }
+        Load(ctx, step, g_models[m], g_built.chunks[m], g_built.end[m]);
         LOGR("level additions: the shelf's pallet %d made (model %08X, mesh %08X)", m, g_models[m], R32(g_models[m] + 4));
     }
     inside = false;

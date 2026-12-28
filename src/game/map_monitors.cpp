@@ -443,7 +443,7 @@ struct Draws {
 
 }  // namespace
 
-std::span<const uint32_t> game::MapMonitors(X86Context& ctx, uint32_t item, uint32_t matrix) {
+std::span<const uint32_t> game::MapMonitors(X86Context& ctx, uint32_t item, uint32_t matrix, std::span<const uint32_t> before) {
     if (!item || !Opt().modern_terminals) return {};
     const uint32_t mesh = R32(item + kItemMesh);
     if (mesh >= kMeshCount) return {};
@@ -460,6 +460,7 @@ std::span<const uint32_t> game::MapMonitors(X86Context& ctx, uint32_t item, uint
     constexpr float kDarkOver = 0.004f, kLightOver = 0.005f;
     static std::vector<uint32_t> records;
     records.assign(1, m.record);
+    if (!before.empty()) records.assign(before.begin(), before.end());
     StartBroken(m.record);
     Draws draws{ctx, records};
     for (const Glass& g : m.glasses) {

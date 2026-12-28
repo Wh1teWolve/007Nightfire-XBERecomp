@@ -1,12 +1,15 @@
 """Phoenix Base's control room, ours in place of the level's: its six consoles, three chairs, the lamps and covers of its
-desk and the recesses in its wall, all in one picture (kit.py), and the pages on its eight large screens (pages.py).
+desk, the map's other lamps in the same housing and the recesses in the wall, all in one picture (kit.py), and the pages on its eight large screens (pages.py).
+And the same for Countdown's third part (countdown.py): its control room and the two rooms under the shuttles.
 
     python tools/control_room/make_room.py --assets <your copy of the game, unpacked>
 
 The level's own meshes give the places and the light at them; nothing of them goes into the files. --assets is needed once.
-Writes src/data/control_room.pcg, control_room_screens.pcg and jetty_stripes.pcg, which src/game/control_room.cpp draws. Needs numpy, Pillow,
+Writes src/data/control_room.pcg, control_room_screens.pcg and jetty_stripes.pcg, which src/game/control_room.cpp draws, and
+src/game/countdown_room.inc, which corners of Countdown's meshes ours are there instead of. Needs numpy, Pillow,
 moderngl and Windows's Bahnschrift."""
 import argparse
+import concurrent.futures
 import os
 import struct
 import sys
@@ -19,8 +22,10 @@ REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
 sys.path[:0] = [HERE, os.path.join(REPO, "tools", "chart_table")]
 import level  # noqa: E402
 
-BODIES = "screena", "screenb", "screenc", "screenc right", "screend", "screene", "screenf", "room", "chair", "chair1", "chair2"
+BODIES = "screena", "screenb", "screenc", "screenc right", "screend", "screene", "screenf", "room", "lamps", "chair", "chair1", "chair2"
 SHOWS = ("screena", "sonar"), ("screenb", "target"), ("screenc", "alone"), ("screend", "bay"), ("screene", "code"), ("screenf", "power"), ("screenf", "weather"), ("screenf", "sea")
+# Countdown's: how many bodies each place has in the file, and the pages of its screens
+PLACES = ("control room", ("sonar", "target", "alone", "bay", "code", "power", "weather", "sea")), ("under the first shuttle", ("target", "code")), ("under the second", ("target", "code"))
 BLUE = np.array([40, 92, 170.])
 MIDDLE = 16.747
 GLASS = 100, 101, 106       # how bright a page is: 128 is as it was drawn
@@ -77,9 +82,16 @@ def consoles():
     top = bake.finish(parts.desk_top().arrays(), same, near((5, .75, -27), (28, 1.02, -18.6), ("METALTHIN_silvershine", "METALTHIN_chromeflat")), [], most=.6, extra=over, reach=.35)
     wall = bake.finish(parts.recesses().arrays(), same, near((8, 1.4, -27.3), (25.5, 4, -23), ("GENERIC_blueshine",)), [], reach=.3, gain=2.0, most=.8)
     bodies["room"] = [np.concatenate(v) for v in zip(under, top, wall)]
+    rows = []
+    for row in parts.ROWS:
+        body, places, out, area = parts.wall_lamps(row)
+        o, along, length, high, _ = (np.array(v, float) for v in row)
+        ends = np.array([o, o + along * length + (0, high, 0)])
+        lamps = [(p[None], out, area, np.array([60, 82, 200.])) for p in places]
+        rows.append(bake.finish(body.arrays(), same, near(ends.min(0) - .5, ends.max(0) + .5, ("METALTHICK_plain",)), lamps, reach=.6, most=1.2))
+    bodies["lamps"] = [np.concatenate(v) for v in zip(*rows)]
     for name in ("chair", "chair1", "chair2"):
-        body, frame = parts.chair(name)
-        bodies[name] = bake.finish(body.arrays(), world(frame), bake.source([name], gap=.06), [], most=1, gain=2.1, reach=.1)
+        bodies[name] = bake.finish(parts.chair().arrays(), world(parts.chair_place(name)), bake.source([name], gap=.06), [], most=1, gain=2.1, reach=.1)
     return bodies, screens
 
 
@@ -122,6 +134,40 @@ def stripes():
     return p, np.tile((0., 1, 0), (len(p), 3, 1)), uv, colour
 
 
+def place(number):
+    """Phoenix Base's room, or one of Countdown's: a process each."""
+    if number < 0:
+        return consoles()
+    import countdown
+    bodies, screens = countdown.control_room() if number == 0 else countdown.under_shuttle((countdown.FIRST, countdown.SECOND)[number - 1])
+    return packed(bodies), screens
+
+
+def packed(bodies, most=64500):
+    """As few as they fit in: the game counts a strip's corners with 16 bits."""
+    from make_table import strip_of
+    def corners(b):
+        key = np.c_[tuple(np.asarray(v, float).reshape(len(b[0]), -1).round(5) for v in b)]
+        return len(strip_of(np.unique(key, axis=0, return_inverse=True)[1].reshape(-1, 3))) + 4
+    out = []
+    for size, i in sorted(((corners(b), i) for i, b in enumerate(bodies)), reverse=True):
+        room = next((x for x in out if x[0] + size <= most), None)
+        if room is None: out.append(room := [0, []])
+        room[0] += size
+        room[1].append(bodies[i])
+    return [[np.concatenate(v) for v in zip(*x)] for _, x in out]
+
+
+def hidden(counts):
+    """Countdown's corners that ours are there instead of, for control_room.cpp."""
+    import countdown
+    lines = ["// made by tools/control_room/make_room.py: the first of a run of corners and the one after its last"]
+    lines.append("constexpr size_t kPlaceBodies[] = {%s};" % ", ".join(map(str, counts)))
+    for name, mesh in ("kControlRoomGone", countdown.SHIP), ("kChairsGone", countdown.CHAIRS), ("kFirstGone", countdown.FIRST), ("kSecondGone", countdown.SECOND):
+        lines.append("constexpr Run %s[] = {%s};" % (name, ", ".join("{%d, %d}" % tuple(r) for r in countdown.replaced(mesh))))
+    with open(os.path.join(REPO, "src", "game", "countdown_room.inc"), "w", newline="\n") as f: f.write("\n".join(lines) + "\n")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--assets", help="your copy of the game, unpacked: the level is read out of it")
@@ -132,31 +178,31 @@ def main():
     import pages
     from make_table import record
 
-    bodies, screens = consoles()
-    atlas, data, total = kit.atlas().convert("RGB"), b"CRM1", 0
+    with concurrent.futures.ProcessPoolExecutor(4) as pool:
+        (bodies, screens), *others = pool.map(place, range(-1, len(PLACES)))
+    hidden([len(parts) for parts, _ in others])
+    atlas, data, total = kit.atlas().convert("RGB"), b"CRM3", 0
     middle = bodies["screenc"]       # more corners than one strip can have: its left and its right
     right = np.repeat(middle[0].reshape(-1, 3, 3)[..., 0].mean(1) > MIDDLE, 3)
     bodies["screenc"], bodies["screenc right"] = [v[~right] for v in middle], [v[right] for v in middle]
-    for i, name in enumerate(BODIES):
-        p, n, uv, colour = bodies[name]
+    all_ = [(name, bodies[name]) for name in BODIES] + [(name, b) for (name, _), (parts, _) in zip(PLACES, others) for b in parts]
+    for i, (name, (p, n, uv, colour)) in enumerate(all_):
         made, count = record(p.reshape(-1, 3, 3), n.reshape(-1, 3, 3), uv / kit.A, colour, atlas if not i else Image.new("RGB", (4, 4)))
         data += made
         total += len(p) // 3
-        print("%-14s %6d triangles, %6d vertices" % (name, len(p) // 3, count))
+        print("%-24s %6d triangles, %6d vertices" % (name, len(p) // 3, count))
     print(total, "triangles in all")
-    # the wall lamps' picture, on a speck that no one sees
-    speck = np.array([(0, -100, 0), (.01, -100, 0), (0, -99.99, 0)])
-    data += record(speck[None], np.tile((0., 0, 1), (1, 3, 1)), np.zeros((1, 3, 2)), np.zeros((1, 3, 3)), kit.wall_lamp())[0]
     with open(os.path.join(args.out, "control_room.pcg"), "wb") as f: f.write(data)
 
     left = {name: list(q) for name, q in screens.items()}
-    data = b"CRS1"
-    for i, (name, page) in enumerate(SHOWS):
-        corners = left[name].pop(0)
-        data += quad(corners, GLASS, pages.PAGES[page]())
+    data = b"CRS2"
+    glasses = [(left[name].pop(0), page) for name, page in SHOWS] + [x for (_, shows), (_, q) in zip(PLACES, others) for x in zip(q, shows, strict=True)]
+    for i, (corners, page) in enumerate(glasses):
+        first = i < len(SHOWS)      # the others wear theirs
+        data += quad(corners, GLASS, pages.PAGES[page]() if first else Image.new("RGB", (4, 4)))
         # over it, what the game draws on it: a picture each of its own to begin with, black but for a dot
-        black = Image.new("RGB", (32, 32))
-        black.putpixel((i * 4, 0), (0, 0, 8))
+        black = Image.new("RGB", (32, 32) if first else (4, 4))
+        if first: black.putpixel((i * 4, 0), (0, 0, 8))
         made = quad(corners, LIVE, black)
         states = struct.pack("<I", 0x007B01E0)
         size, = struct.unpack_from("<I", made)

@@ -83,8 +83,8 @@ def steps(args, assets):
     out += [
         Step("flashes", "extras", "Muzzle flashes", 1.5, "1", [tool("hd_textures", "flashes.py"), "--assets", assets]),
         Step("famas", "extras", "The FAMAS", 1, "1", [tool("famas", "make_famas.py"), "--assets", assets]),
-        Step("famas_hands", "extras", "The FAMAS and the phone in the missions", 0.4, "3", [tool("famas", "make_hands.py"), "--assets", assets]),
-        Step("pc", "pc", "The PC version's characters, guns and sounds", 5, "3",
+        Step("famas_hands", "extras", "The FAMAS and the phone in the missions", 0.4, "4", [tool("famas", "make_hands.py"), "--assets", assets]),
+        Step("pc", "pc", "The PC version's characters, guns and sounds", 5, "4",
              content + ["--only", "characters", "guns"] + (["--esrgan", ESRGAN] if os.path.isdir(ESRGAN) else [])),
         # apart from the characters, so that new ones don't make those again
         Step("pc_portraits", "pc", "Q's and Zoe's portraits", 0.3, "2", content + ["--only", "portraits"]),

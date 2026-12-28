@@ -33,7 +33,7 @@ bool WeaponSetButton(uint32_t id);  // a choice row of the page with no arrows o
 // the multiplayer options name the Player Mods page Weapons and Loadout: its name and description, 0 for other texts
 uint32_t LoadoutText(uint32_t id);
 
-// the Game Rules page has Friendly Fire, Location Damage, Team ID, the radar and the weapon auto switch as rows of
+// the Game Rules page has Friendly Fire, Location Damage, Team ID, the radar, the weapon auto switch and Health and Armor as rows of
 // ours: a record's message (0x92C40), before it for a page gone back from, after it for one opened; from is its caller
 void RulesPageMessage(X86Context& ctx, uint32_t record, uint32_t message, uint32_t a, uint32_t from);
 

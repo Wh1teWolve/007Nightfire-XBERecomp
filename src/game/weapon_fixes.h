@@ -25,6 +25,7 @@ void PrimeFrags(float* actions, uint32_t block_bytes);
 
 // a mesh is drawn: the matrix to draw it with, smaller for the frag grenade's world model
 uint32_t FragMatrix(X86Context& ctx, uint32_t item, uint32_t matrix);
+bool LyingFrag(uint32_t mesh);  // the one that lies in a mission, a mesh of the level's own
 void ForgetFragMesh();  // the mesh table is emptied for a level
 void ForgetKnifeFights();  // and the lunges and rests: their objects are gone with the level
 

@@ -43,6 +43,7 @@
 #include "common/photo_mode.h"
 #include "common/save_state.h"
 #include "common/scoreboard.h"
+#include "common/bomb_ui.h"
 #include "common/spectate_line.h"
 #include "common/screenshot.h"
 #include "common/translations.h"
@@ -2364,6 +2365,7 @@ void DrawUi(double fps) {
         scoreboard::Draw();
         killfeed::Draw();
         spectate_line::Draw();
+        bomb_ui::Draw();
         loadouts_ui::Draw();
         chat::Draw();
         wheel::Draw(input::FirstKey("weapon_wheel"));

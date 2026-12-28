@@ -1,4 +1,4 @@
-"""Phoenix Base out of your own copy of the game: its meshes, with their light, and how bright its textures are on the whole."""
+"""Phoenix Base, Countdown's third part and Sub Pen out of your own copy of the game: their meshes, with their light, and how bright its textures are on the whole."""
 import glob
 import os
 import struct
@@ -9,7 +9,10 @@ REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
 sys.path[:0] = [os.path.join(REPO, 'tools', 'hd_textures'), os.path.join(REPO, 'tools', 'wheel_icons', 'game')]
 import textures as T
 import game_icons
-FILE = os.path.join(REPO, '.local', 'control_room', 'level.bin')
+KEPT = os.path.join(REPO, '.local', 'control_room')
+# each level's file and the meshes that tell it
+PHOENIX, COUNTDOWN = ('level.bin', b'stealthship', b'screenc'), ('countdown.bin', b'stealthship', b'Controlroom_chairs')
+SUB_PEN = ('sub_pen.bin', b'b4comdesk2', b'Clongsilverpanel1')
 
 def start(M):
     for i in range(0, 64, 4):
@@ -91,24 +94,28 @@ def section(M):
     return s
 
 def unpack(assets):
-    """The level as the game's own code unpacks it, kept in .local."""
+    """The levels as the game's own code unpacks them, kept in .local."""
     os.makedirs(T.CACHE, exist_ok=True)
+    os.makedirs(KEPT, exist_ok=True)
     game_icons.CACHE = T.CACHE
     game_icons.make_blob(os.path.join(assets, 'default.xbe'))
     exe = game_icons.build_unpacker()
+    left = [PHOENIX, COUNTDOWN, SUB_PEN]
     for archive in sorted(glob.glob(os.path.join(assets, 'eurocom', 'filesys.d[0-9][0-9]'))):
         for b in T.unpacked(archive, exe):
-            if b'stealthship' in b and b'screenc' in b:
-                os.makedirs(os.path.dirname(FILE), exist_ok=True)
-                with open(FILE, 'wb') as f:
+            for one in [x for x in left if x[1] in b and x[2] in b]:
+                with open(os.path.join(KEPT, one[0]), 'wb') as f:
                     f.write(b)
+                left.remove(one)
+            if not left:
                 return
-    sys.exit('no Phoenix Base in ' + assets)
+    sys.exit('not in %s: %s' % (assets, ', '.join(x[0] for x in left)))
 
-def load():
-    if not os.path.exists(FILE):
+def load(which=PHOENIX):
+    file = os.path.join(KEPT, which[0])
+    if not os.path.exists(file):
         sys.exit('first: make_room.py --assets <your copy of the game, unpacked>')
-    with open(FILE, 'rb') as f:
+    with open(file, 'rb') as f:
         b = f.read()
     # the mean colour of each texture
     means = {t.name: T.picture(t)[..., :3].reshape(-1, 3).mean(0) for t in map(lambda parts: T.Texture(*parts), T.in_file(b))}
@@ -116,7 +123,7 @@ def load():
     at, count = struct.unpack_from('<II', b)
     for i in range(count):
         size, = struct.unpack_from('<I', b, 32 + 14 * i)
-        if size > 65536 and b.find(b'stealthship', at, at + size) >= 0 and (start(b[at:at + 64]) is not None):
+        if size > 65536 and b.find(which[1], at, at + size) >= 0 and (start(b[at:at + 64]) is not None):
             return (section(b[at:at + size]), means)
         at += size
-    sys.exit('not the level: ' + FILE)
+    sys.exit('not the level: ' + file)

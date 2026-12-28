@@ -116,8 +116,10 @@ void FeetOnGround(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t 
 // the height of the floor a cutscene walks this character on where the level has a step it forgot (cutscene_actors.cpp)
 std::optional<float> CutsceneFloor(uint32_t object);
 bool BodyFalls(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents);
+// whether a body has to be posed again this frame: the game stops making the bones of one that has lain for a while
+bool BodyMoves(uint32_t object);
 // a bullet that went into a body at a place, its way (unit)
-void ShoveBody(uint32_t object, const float at[3], const float way[3]);
+void ShoveBody(uint32_t object, const float at[3], const float way[3], float strength = 1);
 // an explosion, for the bodies lying in its reach and those who die of it
 void BlastBodies(X86Context& ctx, const float at[3], float radius);
 void ForgetRagdoll(uint32_t object);  // the game frees it

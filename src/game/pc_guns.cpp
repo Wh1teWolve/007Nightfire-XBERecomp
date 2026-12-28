@@ -38,6 +38,7 @@
 #include "game/pc_model.h"
 #include "game/scope_pictures.h"
 #include "game/shaver.h"
+#include "game/weapon_fixes.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -102,6 +103,7 @@ constexpr uint32_t kRecords = 0x18CFA0;
 constexpr uint32_t kRecordSize = 0x10C;
 
 constexpr uint32_t kRecordWorldMesh = 0x80;
+constexpr uint32_t kRecordRange = 0x1C;  // float, metres
 constexpr uint32_t kRecordStand = 0xE0;  // where its figure stands from the eyes
 constexpr uint32_t kHandState = 0xD0;    // word, in the first-person figure
 constexpr int16_t kThrowing = 12;        // a grenade leaves the hand
@@ -1005,6 +1007,7 @@ bool InGrenadeHand(const Gun& gun) { return &gun >= &g_guns[kGuns + kLookK400] &
 // level now and then until it has them.
 Gun* LookOfMesh(X86Context& ctx, uint32_t mesh) {
     if (!mesh || !game::RetroLooksWanted() || !LooksHere()) return nullptr;
+    if (game::LyingFrag(mesh)) return &g_guns[kGuns + kLookK400];
     constexpr uint32_t kWeapons[] = {0x10, 0x1E, 0x34, 0x35, 0x36};
     static struct {
         uint32_t mesh = 0;
@@ -2131,14 +2134,18 @@ X86_FUNC(sub_0001EDB0) {
     W32(arg, weapon);
 }
 
-// The grapple has nothing in others' hands, which aimed empty: it is our gun there in a match.
+// The grapple has nothing in others' hands, which aimed empty: it is our gun there in a match. It reaches less far there
+// than the game's 50 m, half a map: every point has ground to stand on within 17 m.
 void game::LendGrapple() {
     constexpr uint32_t kGrapple = 0x50;  // and the longer one after it
-    if (std::ranges::find(g_lent, kGrapple, &Lent::record) != g_lent.end() || !LookFor(kGrapple, -1)) return;
+    constexpr float kGrappleReach = 30;
+    if (std::ranges::find(g_lent, kGrapple, &Lent::record) != g_lent.end()) return;
+    const bool ours = LookFor(kGrapple, -1) != nullptr;
     for (const uint32_t record : {kGrapple, kGrapple + 1}) {
         const uint8_t* at = &G<uint8_t>(Record(record));
         g_lent.push_back({record, {at, at + kRecordSize}});
-        W32(Record(record) + kRecordWorldMesh, kSpareMesh + uint32_t(kGuns) + kLookGrapple);
+        if (ours) W32(Record(record) + kRecordWorldMesh, kSpareMesh + uint32_t(kGuns) + kLookGrapple);
+        if (R32(kMultiplayer)) G<float>(Record(record) + kRecordRange) = kGrappleReach;
     }
 }
 

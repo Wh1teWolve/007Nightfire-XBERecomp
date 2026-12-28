@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -18,6 +19,7 @@
 #include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
 #include "game/phone_gadget.h"
+#include "game/wall_hook.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -100,7 +102,7 @@ struct FamasSample {
 };
 std::vector<FamasSample> g_famas;  // its own shot (mission_hands.h)
 Sample g_silenced{};  // the MP9's silenced shot in the missions, the MP5K's (mission_hands.h)
-std::vector<FamasSample> g_phone;  // its opening and closing (mission_hands.h)
+std::vector<FamasSample> g_phone;  // its opening and closing, and the grapple's (mission_hands.h)
 std::vector<FamasSample> g_parts;  // those of a level's further parts (mission_hands.h)
 // the match knife's own, from sounds\knife beside the exe, which the build copies from
 // third_party/knife_sounds (Pixabay's). Any missing leaves the game's own sound where it would play.
@@ -163,28 +165,9 @@ bool ReadGuns(const wchar_t* file, std::span<std::vector<Sample>[size_t(game::Gu
     return ok;
 }
 
-// mono 16 bit RIFF WAVE as the console's ADPCM: blocks of 65 samples, the first whole, 4 bits for each of the others
+// samples as the console's ADPCM: blocks of 65, the first whole, 4 bits for each of the others
 // (tools/retrowars/retro_gun_sounds.py encode)
-Sample ReadWav(const std::wstring& file) {
-    std::ifstream in(file, std::ios::binary);
-    std::vector<uint8_t> w((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (w.size() < 12 || std::memcmp(w.data(), "RIFF", 4) || std::memcmp(w.data() + 8, "WAVE", 4)) return {};
-    uint32_t rate = 0, channels = 0, bits = 0;
-    std::vector<int> x;
-    for (size_t p = 12; p + 8 <= w.size();) {
-        uint32_t size = 0;
-        std::memcpy(&size, w.data() + p + 4, 4);
-        const uint8_t* body = w.data() + p + 8;
-        if (size > w.size() - p - 8) break;
-        if (!std::memcmp(w.data() + p, "fmt ", 4) && size >= 16) {
-            channels = body[2] | body[3] << 8;
-            std::memcpy(&rate, body + 4, 4);
-            bits = body[14] | body[15] << 8;
-        } else if (!std::memcmp(w.data() + p, "data", 4) && channels == 1 && bits == 16) {
-            for (uint32_t i = 0; i + 1 < size; i += 2) x.push_back(int16_t(body[i] | body[i + 1] << 8));
-        }
-        p += 8 + size + (size & 1);
-    }
+Sample Encode(std::vector<int> x, uint32_t rate) {
     if (x.empty() || !rate) return {};
     static constexpr int kIndex[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
     static constexpr int kSteps[89] = {
@@ -213,6 +196,30 @@ Sample ReadWav(const std::wstring& file) {
     }
     const uint32_t data = Keep(out.data(), uint32_t(out.size()));
     return data ? Sample{data, uint32_t(out.size()), rate} : Sample{};
+}
+
+// mono 16 bit RIFF WAVE
+Sample ReadWav(const std::wstring& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::vector<uint8_t> w((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (w.size() < 12 || std::memcmp(w.data(), "RIFF", 4) || std::memcmp(w.data() + 8, "WAVE", 4)) return {};
+    uint32_t rate = 0, channels = 0, bits = 0;
+    std::vector<int> x;
+    for (size_t p = 12; p + 8 <= w.size();) {
+        uint32_t size = 0;
+        std::memcpy(&size, w.data() + p + 4, 4);
+        const uint8_t* body = w.data() + p + 8;
+        if (size > w.size() - p - 8) break;
+        if (!std::memcmp(w.data() + p, "fmt ", 4) && size >= 16) {
+            channels = body[2] | body[3] << 8;
+            std::memcpy(&rate, body + 4, 4);
+            bits = body[14] | body[15] << 8;
+        } else if (!std::memcmp(w.data() + p, "data", 4) && channels == 1 && bits == 16) {
+            for (uint32_t i = 0; i + 1 < size; i += 2) x.push_back(int16_t(body[i] | body[i + 1] << 8));
+        }
+        p += 8 + size + (size & 1);
+    }
+    return Encode(std::move(x), rate);
 }
 
 void ReadKnife() {
@@ -400,6 +407,39 @@ void game::PlayOthersGunSound(X86Context& ctx, size_t gun, GunSound kind, uint32
     const X86Context before = ctx;
     g_ours = true;
     kernel::CallGuest(ctx, kPlayAt, {id, place, kLevel, kLevel, 0, 0, 0, 0});
+    g_ours = false;
+    ctx = before;
+}
+
+void game::PlayBombSound(X86Context& ctx, BombSound sound, uint32_t place) {
+    static Sample made[3];
+    static save::Keep keep{made};
+    Sample& sample = made[size_t(sound)];
+    if (!sample.data) {
+        constexpr uint32_t kHz = 22050;
+        const float seconds = sound == BombSound::Beep ? 0.11f : sound == BombSound::Key ? 0.05f : 0.09f;
+        std::vector<int> x(size_t(seconds * kHz));
+        uint32_t noise = 0x1234567;
+        for (size_t i = 0; i < x.size(); i++) {
+            const float t = float(i) / kHz, fade = (std::min)({t * 400, (seconds - t) * 90, 1.0f});
+            float v = 0;
+            if (sound == BombSound::Cut) {  // two blades meet
+                noise = noise * 1664525 + 1013904223;
+                v = (float(noise >> 16) / 32768 - 1) * std::exp(-t * 70) + 0.5f * std::sin(t * 6.2831853f * 3400) * std::exp(-t * 45);
+            } else {  // a small piezo: its tone and the odd ones above it
+                const float w = t * 6.2831853f * (sound == BombSound::Beep ? 2350.0f : 1500.0f);
+                v = 0.75f * std::sin(w) + 0.2f * std::sin(w * 3);
+            }
+            x[i] = int(std::clamp(v * fade, -1.0f, 1.0f) * 26000);
+        }
+        sample = Encode(std::move(x), kHz);
+    }
+    if (!sample.data) return;
+    // played as the fists' swing, which every match has loaded
+    g_waiting.push_back({kOthers, kSwing, &sample, GetTickCount64()});
+    const X86Context before = ctx;
+    g_ours = true;
+    kernel::CallGuest(ctx, kPlayAt, {kSwing, place, kLevel, kLevel, 0, 0, 0, 0});
     g_ours = false;
     ctx = before;
 }
@@ -602,6 +642,18 @@ bool PhoneSound(uint32_t object, uint32_t& id) {
     return false;
 }
 
+// the grapple's shot and its hook where it hits, which The Exchange lacks as its grapple point is ours (wall_hook.h)
+bool GrappleSound(uint32_t& id) {
+    constexpr uint32_t kShot = 0x1F5, kHits = 0x28D, kLevelNow = 0x1F6588;
+    if ((id != kShot && id != kHits) || R32(kLevelNow) != game::kWallHookLevel || R32(kMultiplayer)) return false;
+    Read();
+    const auto own = std::ranges::find(g_phone, id, &FamasSample::id);
+    if (own == g_phone.end()) return false;
+    id = kRaise;
+    g_waiting.push_back({kOthers, kRaise, &own->sample, GetTickCount64()});
+    return true;
+}
+
 // what the animations of a level's further parts ask for, which that level lacks as it lacked them: played as the phone's
 bool PartSound(uint32_t object, uint32_t& id) {
     const std::span<const game::FamasSound> sounds = game::LevelPartSounds();
@@ -638,6 +690,7 @@ void AskFor(X86Context& ctx, uint8_t* base) {
     }
     const uint32_t from = R32(ctx.esp);
     if (from == kOfAnimation && (PhoneSound(ctx.esi, G<uint32_t>(ctx.esp + 4)) || PartSound(ctx.esi, G<uint32_t>(ctx.esp + 4)))) return __imp__sub_000CB8C0(ctx, base);
+    if (!g_ours && GrappleSound(G<uint32_t>(ctx.esp + 4))) return __imp__sub_000CB8C0(ctx, base);
     if (!g_ours && KnifeSound(ctx, from, R32(ctx.esp + 4), R32(ctx.esp + 8))) return __imp__sub_000CB8C0(ctx, base);
     if (g_ours || (!game::PcGunsInPlay() && !game::MissionGuns())) return __imp__sub_000CB8C0(ctx, base);
     uint32_t id = R32(ctx.esp + 4);

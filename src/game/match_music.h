@@ -7,6 +7,7 @@
 // and the player's own files in custom_music\ beside the exe. The Game Rules page has its rows, and a page lists them.
 namespace game {
 
+void FadeMatchMusic(bool out);  // out as a round ends, in as the next begins
 void MatchMusicFrame();  // each frame: the player's own song follows the music volume, and stops out of the match
 
 // the Game Rules page: our rows kept up each frame, and their line in the description box

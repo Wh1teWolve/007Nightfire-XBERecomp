@@ -12,8 +12,10 @@
 
 #include "common/match_slots.h"
 #include "core/log.h"
+#include "game/bomb_mode.h"
 #include "game/bot_setup.h"
 #include "game/pc_maps.h"
+#include "game/round_modes.h"
 #include "kernel/memory.h"
 
 #include <windows.h>
@@ -217,6 +219,12 @@ X86_FUNC(sub_00088E00) {
 // the computer's players get the others.
 X86_EXTERN_FUNC(__imp__sub_0009D3D0);
 X86_FUNC(sub_0009D3D0) {
+    if (game::BombDefusal()) {
+        const X86Context before = ctx;
+        const int start = game::BombStart(ctx, R32(ctx.esp + 4) & 0xFFFF, R32(ctx.esp + 8));
+        ctx = before;
+        if (start >= 0) return kernel::Return(ctx, uint32_t(start), 0);
+    }
     if (!There() || (R32(ctx.esp) != kBotStarts && !IsBot(R32(ctx.esp + 8)))) {
         __imp__sub_0009D3D0(ctx, base);
         return;

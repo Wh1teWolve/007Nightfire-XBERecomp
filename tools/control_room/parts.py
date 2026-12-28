@@ -297,7 +297,7 @@ def flat_panel(B, a, b, c, scr, n, seed):
     B.face(pl(rbox(*scr), 0.001), picture(SMALL[n], pl, scr), 1, (118, 118, 118))
     m = w / 2
     y = scr[1] * 0.34
-    label(B, pl, WORDS.index('0732-' + 'AB'[n]), 0.085, y, 0.014, 0.0068)
+    label(B, pl, WORDS.index('0732-' + 'ABCD'[n]), 0.085, y, 0.014, 0.0068)
     lamp(B, pl, w - 0.035, y, 0.003, LAMPB, 0.0062)
     for i in range(4):
         key(B, pl, w - 0.062 - i * 0.021, y, 0.016, 0.008, 0.0022, cell(DARKCAP), 0.0062)
@@ -309,7 +309,7 @@ def flat_panel(B, a, b, c, scr, n, seed):
     vent(B, bk, 0.16, h - 0.16, w - 0.16, h - 0.1, 5, 0.026, 0.7)
     return (pl, w, h)
 
-def centre_console():
+def centre_console(desk_back=0.0):
     B = Body(31)
     Z = lambda y: -0.345 + (y - 0.985) / 1.349 * 0.2 if y <= 2.334 else -0.145 - (y - 2.334) / 0.986 * 0.08
     P = lambda q: [V([x, y, Z(y)]) for x, y in q]
@@ -414,7 +414,14 @@ def centre_console():
     H = np.linalg.norm(c - a)
     monitor(B, pl, (-0.135, -0.125, 1.985, H + 0.165), (0, 0, 1.85, H), 0.1, 3)
     scr = ([a, b, V([0.925, 3.144, -0.231]), c], pl, (0, 0, 1.85, H))
-    # the sloping desk, in three lengths, and what lies on it
+    i0 = B.count()
+    desk(B)
+    for i in range(i0, B.count()):
+        B.p[i] = B.p[i] - V([0, 0, desk_back])
+    return (B, scr)
+
+def desk(B):
+    """The sloping desk, in three lengths, and what lies and stands on it."""
     F = [V([-2.074, 0.999, 0.867]), V([-0.666, 0.997, 0.611]), V([0.604, 0.998, 0.609]), V([2.361, 0.999, 0.868])]
     K = [V([-2.147, 1.207, 0.478]), V([-0.664, 1.204, 0.222]), V([0.604, 1.206, 0.219]), V([2.361, 1.207, 0.477])]
     for i in range(3):
@@ -472,20 +479,70 @@ def centre_console():
             a, b, c = (V([1.2, 1.343, 0.336]), V([1.848, 1.345, 0.417]), V([1.213, 1.864, 0.232]))
         else:
             a, b, c = (V([-1.909, 1.345, 0.417]), V([-1.262, 1.343, 0.336]), V([-1.923, 1.865, 0.313]))
-        pl, w, h = flat_panel(B, a, b, c, (0.052, 0.062, 0.6, 0.468), n, n)
-        m = pl([(w / 2, 0.1)], -0.046)[0]
-        y = 1.198
-        r, nn = (pl.r, np.cross(pl.r, [0, 1, 0]))
-        nn /= np.linalg.norm(nn)
-        nn = nn if nn[2] > 0 else -nn
-        foot = m + nn * 0.055
-        foot[1] = y - 0.025
-        hw = 0.045
-        neck = lambda p, wd, dp: [p - r * wd + nn * dp, p + r * wd + nn * dp, p + r * wd - nn * dp, p - r * wd - nn * dp]
-        B.band(neck(foot, 0.038, 0.014), neck(m, 0.034, 0.014), 0.85)
-        base = Plane(V([foot[0], 1.186, foot[2] - 0.0]), r, -nn)
-        slab(B, base, rbox(-0.12, -0.06, 0.12, 0.05, 0.02, 3), 0.03, 0.006, 0, 0.85)
-    return (B, scr)
+        small_screen(B, a, b, c, n, 1.186)
+
+def small_screen(B, a, b, c, n, top):
+    """One of them on its foot, which stands at that height: its left foot, its right one and its left top."""
+    pl, w, h = flat_panel(B, a, b, c, (0.052, 0.062, 0.6, 0.468), n, n)
+    m = pl([(w / 2, 0.1)], -0.046)[0]
+    r, nn = (pl.r, np.cross(pl.r, [0, 1, 0]))
+    nn /= np.linalg.norm(nn)
+    nn = nn if nn @ pl.n > 0 else -nn
+    foot = m + nn * 0.055
+    foot[1] = top - 0.013
+    neck = lambda p, wd, dp: [p - r * wd + nn * dp, p + r * wd + nn * dp, p + r * wd - nn * dp, p - r * wd - nn * dp]
+    B.band(neck(foot, 0.038, 0.014), neck(m, 0.034, 0.014), 0.85)
+    base = Plane(V([foot[0], top, foot[2]]), r, -nn)
+    slab(B, base, rbox(-0.12, -0.06, 0.12, 0.05, 0.02, 3), 0.03, 0.006, 0, 0.85)
+
+def hanging_screen(B, a, b, c, high, n, ceiling):
+    """A flat one that hangs from the ceiling: its glass's left foot, right foot and left top, and how high the glass is."""
+    g = through(a, b, c)
+    w = np.linalg.norm(V(b) - V(a))
+    a, b, c = g([(-0.045, -0.062), (w + 0.045, -0.062), (-0.045, high + 0.045)])
+    pl, w, h = flat_panel(B, a, b, c, (0.045, 0.062, w + 0.045, high + 0.062), n, n)
+    # a hinge on its back, an arm up from it and a plate on the ceiling
+    out = V([pl.n[0], 0, pl.n[2]]) / math.hypot(pl.n[0], pl.n[2])
+    bk = Plane(pl([(w / 2, h * 0.55)], -0.046)[0], -pl.r, pl.u)
+    slab(B, bk, rbox(-0.06, -0.05, 0.06, 0.05, 0.01, 2), 0.02, 0.005, 0, 0.8)
+    j = bk([(0, 0)], 0.035)[0]
+    square = lambda p, s, t: [p - pl.r * s + out * t, p + pl.r * s + out * t, p + pl.r * s - out * t, p - pl.r * s - out * t]
+    top = V([j[0], ceiling, j[2]])
+    B.band(square(j - V([0, 0.03, 0]), 0.02, 0.02), square(top, 0.02, 0.02), 0.9)
+    B.face(square(j - V([0, 0.03, 0]), 0.02, 0.02)[::-1], tint=0.6)
+    for y in (0.0, 0.05):
+        B.band(square(j + V([0, y - 0.008, 0]), 0.026, 0.026), square(j + V([0, y + 0.008, 0]), 0.026, 0.026), 0.7)
+    up = Plane(top, pl.r, out)
+    down = Plane(top - V([0, 0.001, 0]), pl.r, -out)
+    down = down if down.n[1] < 0 else up
+    slab(B, down, rbox(-0.09, -0.07, 0.09, 0.07, 0.01, 2), 0.012, 0.004, 0, 0.85)
+    for x in (-0.07, 0.07):
+        for y in (-0.05, 0.05):
+            screw(B, down, x, y, 0.006, 0.012)
+
+def side_desk(B, left, right, back, n):
+    """A sloping top for one, as long and as deep as its front's corners and its back's left one say."""
+    left, right, back = map(V, (left, right, back))
+    pl = through(left, right, back)
+    L = np.linalg.norm(right - left)
+    D = pl.to(back)[0][1]
+    q = pl([(0, 0), (L, 0), (L, D), (0, D)])
+    B.face([p - pl.n * 0.03 for p in q], plain(BLACK), 0.7)
+    slab(B, pl, rbox(0, 0, L, D), 0.008, 0.005, -0.004, 0.96)
+    down = V([0, 1.0, 0])
+    B.face([q[0] - down * 0.017, q[1] - down * 0.017, q[1], q[0]], tint=0.7)
+    B.face([q[2] - down * 0.22, q[3] - down * 0.22, q[3], q[2]], tint=0.7)
+    B.face([q[0] - down * 0.017, q[0], q[3], q[3] - down * 0.22], tint=0.8)
+    B.face([q[1], q[1] - down * 0.017, q[2] - down * 0.22, q[2]], tint=0.8)
+    pl = Plane(pl.o + pl.n * 0.004, pl.r, pl.u)
+    t = L - 0.38 if n else 0.38
+    z = plate(B, pl, t - 0.31, 0.04, t + 0.31, 0.255, tint=0.82, screws=False)
+    keyboard(B, pl, t, 0.148, 0.56, 0.19, 9 + n)
+    x0, x1 = (0.05, L - 0.72) if n else (0.72, L - 0.05)
+    z = plate(B, pl, x0, 0.04, x1, D - 0.04, tint=0.8)
+    pad(B, pl, x0 + 0.05, D - 0.085, 8, 3, {1: 0, 5: 3, 9: 1, 14: 0, 18: 2} if n else {0: 0, 4: 3, 8: 2, 10: 0, 19: 1}, z, 0.036, 0.029, n)
+    readout(B, pl, x0 + 0.03, 0.075, 0.17, 0.07, n, z)
+    dial(B, pl, x0 + 0.27, 0.11, 0.024, z, n + 0.6)
 
 def upper_screens():
     """The three over the windows, in the level's own place."""
@@ -606,6 +663,69 @@ def under_desk():
                 for x in (-0.07, 0.07):
                     screw(B, pl, x, y, 0.0065)
     return B
+# The map's other lamps: where the wall shows each row of them, its left foot as one faces it, the way along, how long and
+# how high it is, and how many are in it. The level paints two strips for each of them on the bare wall, one over the other.
+ROWS = [((21.003, 0.69, 20.879), (-1, 0, 0), 5.569, 0.879, 2), ((9.713, 0.69, 20.879), (-1, 0, 0), 5.517, 0.879, 2),
+        ((-3.753, 0.655, 13.274), (0, 0, -1), 15.679, 0.718, 4), ((37.166, 0.655, -2.405), (0, 0, 1), 15.679, 1.281, 4),
+        ((7.479, -3.79, -12.347), (1, 0, 0), 15.881, 1.279, 4)]
+
+def wall_lamps(row):
+    """A row of the desk's lamps in their housing, as high as the wall's own strips; and its lamps' middles for their light."""
+    o, along, length, high, count = row
+    B = Body(91)
+    wall = Plane(o, along, (0, 1, 0))
+    s = high / 0.668  # of the desk's
+    wide = s ** 0.4
+    each, post = (length / count, 0.264 * wide)
+    at = lambda x, y, d: wall([(x, y * s)], d)[0]
+
+    def run(a, b, prof, tints, uv=None, fixed=None):
+        n = max(1, round((b - a) / 0.8))
+        for i in range(n):
+            x0, x1 = (a + (b - a) * i / n, a + (b - a) * (i + 1) / n)
+            for (((y0, d0), (y1, d1)), tn) in zip(zip(prof, prof[1:]), tints):
+                q = [at(x0, y0, d0), at(x1, y0, d0), at(x1, y1, d1), at(x0, y1, d1)]
+                B.face(q, None if uv is None else uv(x0, x1), tn, fixed)
+    g = 0.0045  # half a groove
+    # the wall behind, dark in the grooves
+    run(0, length, [(0, 0.008), (0.668, 0.008)], (0.35,), uv=lambda *a: [spot(BLACK)] * 4)
+    for k in range(count):
+        left, right = (k * each, (k + 1) * each)
+        a, b = (left + post, right - post)
+        for x0, x1 in ((left, a), (a, b), (b, right)):
+            run(x0 + g, x1 - g, [(0, 0), (0, 0.04), (0.118, 0.046), (0.124, 0.043)], (0.5, 0.85, 0.9))
+            run(x0 + g, x1 - g, [(0.556, 0.046), (0.562, 0.05), (0.655, 0.05), (0.668, 0.04), (0.668, 0)], (0.8, 0.95, 0.9, 0.8))
+        run(a, b, [(0.124, 0.043), (0.15, 0.043), (0.156, 0.018)], (0.9, 0.55))
+        run(a, b, [(0.529, 0.018), (0.535, 0.043), (0.556, 0.046)], (0.5, 0.9))
+        x0, y0, x1, y1 = LAMP
+
+        def uv(p, q):
+            f = lambda x: x0 + 4 + (x - a) / (b - a) * (x1 - x0 - 8)
+            return [(f(p), y1 - 6), (f(q), y1 - 6), (f(q), y0 + 6), (f(p), y0 + 6)]
+        run(a, b, [(0.15, 0.02), (0.535, 0.02)], (1,), uv, (126, 126, 126))
+        for x, e in ((a, 0.011), (b, -0.011)):
+            q = [at(x, 0.124, 0.043), at(x + e, 0.15, 0.02), at(x + e, 0.535, 0.02), at(x, 0.556, 0.046)]
+            B.face(q if e > 0 else q[::-1], tint=0.6)
+        for d in (1, 2, 3):
+            x, r = (a + (b - a) * d / 4, 0.0068)
+            B.face([at(x - r, 0.15, 0.026), at(x + r, 0.15, 0.026), at(x + r, 0.535, 0.026), at(x - r, 0.535, 0.026)], plain(DARK), 0.7)
+            B.face([at(x + r, 0.15, 0.026), at(x + r, 0.15, 0.02), at(x + r, 0.535, 0.02), at(x + r, 0.535, 0.026)], plain(DARK), 0.5)
+            B.face([at(x - r, 0.15, 0.02), at(x - r, 0.15, 0.026), at(x - r, 0.535, 0.026), at(x - r, 0.535, 0.02)], plain(DARK), 0.5)
+        for x0, x1 in ((left, a), (b, right)):
+            run(x0 + g, x1 - g, [(0.128, 0.04), (0.132, 0.046), (0.548, 0.046), (0.552, 0.04)], (0.8, 0.95, 0.8))
+            pl = Plane(at((x0 + x1) / 2, 0.34, 0.046), along, (0, 1, 0))
+            w, h = (0.062 * wide, 0.085 * s)
+            vent(B, pl, -w, -h, w, h, 7, 0, 0.85)
+            for y in (-0.175 * s, 0.175 * s):
+                for x in (-0.09 * wide, 0.09 * wide):
+                    screw(B, pl, x, y, 0.0065 * wide)
+    # the ends, where the wall goes on
+    side = [(0, 0), (0, 0.04), (0.118, 0.046), (0.548, 0.046), (0.562, 0.05), (0.655, 0.05), (0.668, 0.04), (0.668, 0)]
+    for x, flip in ((g, True), (length - g, False)):
+        q = [at(x, y, d) for y, d in side]
+        B.face(q[::-1] if flip else q, tint=0.6)
+    return B, [at((k + 0.5) * each, 0.34, 0.03) + wall.r * (each - 2 * post) * t for k in range(count) for t in (-0.375, -0.125, 0.125, 0.375)], wall.n, \
+            (each - 2 * post) / 4 * 0.385 * s
 E_ = V([(7.94, -18.82), (8.99, -20.86), (10.87, -22.52), (12.51, -23.67), (16.07, -24.31), (17.39, -24.32), (20.89, -23.92), (22.41, -22.74),
         (24.28, -20.86), (25.46, -18.82)])
 
@@ -660,13 +780,16 @@ def recesses():
                 screw(B, pl, max(-W / 2 + 0.06, min(W / 2 - 0.06, (i - 2) * W / 4 + (0.045 if i < 4 else 0))), y, 0.008, 0.012)
     return B
 
-def chair(name):
-    """In its own place: +z of its frame is the way its back is."""
+def chair_place(name):
+    """Of one of Phoenix Base's: +z of its frame is the way its back is."""
     me = plans.M[name]
     pole = np.concatenate(plans.group(name, 'METALTHIN_chromeflat'))
     c = (pole.min(0) + pole.max(0)) / 2
     d = me.P[me.P[:, 1] > 1.45].mean(0) - c
-    F = plans.Frame(c, math.atan2(-d[0], d[2]))
+    return plans.Frame(c, math.atan2(-d[0], d[2]))
+
+def chair():
+    """In its own place: +z is the way its back is, the floor at 0."""
     B = Body(81)
     up = Plane((0, 0, 0), (1, 0, 0), (0, 0, -1))
 
@@ -746,7 +869,7 @@ def chair(name):
             cap=False)
     B.face(hd((oh - oh.mean(0)) * 0.7 + oh.mean(0), -0.04)[::-1], region=LEATHER, per=900)
     soft_(hd, oh, [(0.026, 0.036), (0.03, 0.04), (0.05, 0.046)], FABRIC, tint=1.05)
-    return (B, F)
+    return B
 
 def rounded(p, n=2, k=0.25):
     """Corners cut round, n times."""

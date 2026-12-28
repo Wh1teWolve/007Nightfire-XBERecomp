@@ -18,7 +18,7 @@ enum Skill { kPersonality, kAccuracy, kAggression, kSpeed, kReaction, kRecovery,
 
 int Count();
 void SetCount(X86Context& ctx, int count);
-void Remove(X86Context& ctx, int bot);  // those after it move up; it waits past the last, to come back as it was
+void Remove(X86Context& ctx, int bot);  // those after it move up
 int Most();
 
 uint32_t Character(int bot);

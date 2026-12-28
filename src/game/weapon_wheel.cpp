@@ -8,7 +8,9 @@
 // bytes a record from +0x15C: the rounds in the clip (u16), whether he has it (byte, +2) and the mode in use (byte,
 // +4, added to the record). Its ammo by kind is at +0x114 (u16 each, the kind the record's +0x90).
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -223,6 +225,53 @@ bool game::WeaponWheel(X86Context& ctx, uint32_t player, uint32_t controller) {
     int pick = wheel::TakePick();
     if (pick >= 0 && CanSwitch(player, controller)) Switch(player, controller, pick);
     return held;
+}
+
+void game::GadgetKeys(X86Context& ctx, uint32_t player) {
+    constexpr uint32_t kPlayerController = 0xBC, kZone = 0x8EF;
+    constexpr uint8_t kGrappleZone = 2;  // the grapple's card shows (0xB2B50)
+    constexpr int kGrapple = 0x50;
+    constexpr uint32_t kReadAction = 0x6C9A0, kAction = 14, kIsHeld = 1;  // cdecl (player, action, state bits)
+    constexpr auto kHold = std::chrono::seconds(1);
+    using Clock = std::chrono::steady_clock;
+    static std::optional<Clock::time_point> since;  // the action button is held and the card shows
+    static bool taken = false, key_was_down = false;
+    static int before_phone = 0;
+
+    if (R32(kMultiplayer)) return void(since.reset());
+    const uint32_t controller = player ? R32(player + kPlayerController) : 0, weapon = player ? R32(player + kPlayerWeapon) : 0;
+    if (!controller || !weapon) return;
+    const X86Context keep = ctx;
+    const int in_hand = G<int8_t>(weapon + kWeaponInHand), wanted = G<int8_t>(weapon + kWeaponWanted);
+    auto base_of = [](int r) { return r > 0 && r <= kLastGadget ? int(G<uint8_t>(Record(r) + kRecordBase)) : 0; };
+    auto has = [&](int r) { return G<uint8_t>(Slot(controller, r) + kSlotHas) && Usable(ctx, controller, r); };
+
+    const bool menu = app::MenuOpen() || WeaponWheelOpen();
+    const uint32_t number = uint32_t(G<int8_t>(controller + kPlayerView));
+    const bool held = !menu && (kernel::CallGuest(ctx, kReadAction, {number, kAction, kIsHeld}) & 0xFFFF);
+    if (!held) taken = false;
+    if (!held || taken || G<uint8_t>(controller + kZone) != kGrappleZone || base_of(wanted) == kGrapple) {
+        since.reset();
+    } else if (!since) {
+        since = Clock::now();
+    } else if (Clock::now() - *since >= kHold && CanSwitch(player, controller)) {
+        since.reset();
+        taken = true;  // not again until it is let go
+        if (has(kGrapple)) Switch(player, controller, kGrapple);
+    }
+
+    const bool key = !menu && input::Held("scoreboard");
+    if (key && !std::exchange(key_was_down, key) && in_hand == wanted && CanSwitch(player, controller)) {
+        constexpr int kPhone = int(kPhoneRecord);
+        if (in_hand != kPhone) {
+            if (has(kPhone)) before_phone = in_hand, Switch(player, controller, kPhone);
+        } else {
+            const int last = before_phone > 0 && has(base_of(before_phone)) ? before_phone : int(G<uint16_t>(controller + kControllerLastWeapon));
+            if (last >= kFirstWeapon && last <= kLastGadget && last != kPhone) Switch(player, controller, last);
+        }
+    }
+    key_was_down = key;
+    ctx = keep;
 }
 
 bool game::WeaponWheelOpen() { return wheel::IsOpen(); }

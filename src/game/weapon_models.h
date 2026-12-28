@@ -6,12 +6,14 @@
 
 namespace game {
 
-// Eleven of the game's weapons in shapes of our own (models\sg552.pcg, sg552_arctic.pcg, delta_repeater.pcg, spas12.pcg,
-// mgl.pcg, mp9.pcg, mp5k.pcg, scorpion.pcg, sentinel.pcg, xm29.pcg, timed_charge.pcg; tools/gadgets/make_weapons.py): the SG 552 with its scope, the white silenced one,
+// Twelve of the game's weapons in shapes of our own (models\sg552.pcg, sg552_arctic.pcg, delta_repeater.pcg, spas12.pcg,
+// mgl.pcg, mp9.pcg, mp5k.pcg, scorpion.pcg, sentinel.pcg, xm29.pcg, timed_charge.pcg; tools/gadgets/make_weapons.py; proximity_grenade.pcg,
+// make_proximity_grenade.py): the SG 552 with its scope, the white silenced one,
 // the crossbow, the shotgun, the grenade launcher, the Ruger MP9, the MP5K, the two rocket
-// launchers (one plain, one with a guidance computer), the AIMS-20 and the satchel charge, in the player's hands, others'
+// launchers (one plain, one with a guidance computer), the AIMS-20, the satchel charge and the proximity grenade, in the player's hands, others'
 // and on the ground, in missions and matches. The game's hands, movements and play stay, but for the MP9's second mode
 // (mp9_silencer.h). The charge's figures and row of lights show the seconds left, the AIMS-20's six lights its grenades. A copy without a file keeps the game's.
+// The missions' wall keypads (keypad_model.h) are drawn from here too.
 // The crossbow's exploding arrows (exploding_arrows.h) have a head of their own over it, delta_repeater_exp.pcg.
 
 struct WeaponDraw {

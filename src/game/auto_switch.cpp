@@ -15,6 +15,7 @@
 #include "common/options.h"
 #include "game/exploding_arrows.h"
 #include "game/knife.h"
+#include "game/medic_box.h"
 #include "game/spawn_weapons.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
@@ -106,6 +107,7 @@ X86_EXTERN_FUNC(__imp__sub_000A7710);
 X86_FUNC(sub_000A7710) {
     constexpr uint32_t kTakeOutBest = 0xBA1F0, kUsable = 0xB9EB0;  // (player), (their own, weapon)
     const uint32_t who = kernel::R32(ctx.esp + 8);
+    if (game::TouchMedicBox(ctx, kernel::R32(ctx.esp + 4), ctx.edi, who)) return kernel::Return(ctx, 0, 0);
     const game::BowFound bow(ctx.edi, who);
     const int i = Player(who);
     const uint32_t own = i >= 0 ? kernel::R32(who + kOwn) : 0;

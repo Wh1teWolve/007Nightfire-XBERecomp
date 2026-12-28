@@ -17,6 +17,7 @@
 #include "game/phone_gadget.h"
 #include "game/spectate.h"
 #include "game/ammo_rounds.h"
+#include "game/bomb_mode.h"
 #include "game/bones.h"
 #include "game/breath_bar.h"
 #include "game/damage_marker.h"
@@ -38,9 +39,11 @@
 #include "game/pc_water.h"
 #include "game/radar_arrows.h"
 #include "game/radar_reveal.h"
+#include "game/overview_camera.h"
 #include "game/photo_mode.h"
 #include "game/flight_view.h"
 #include "game/results_screen.h"
+#include "game/round_modes.h"
 #include "game/scope_pictures.h"
 #include "game/sharp_hud.h"
 #include "game/space_suit.h"
@@ -772,6 +775,10 @@ void MarkRadar(X86Context& ctx, uint32_t slot, uint32_t added, uint32_t count, u
         game::MarkRadarArrow(item, height);
         mark(item, modern && someone, game::Sharp::RadarDot);
         mark(item, !modern && height, game::Sharp::RadarSquare);
+        const game::BombMark place = someone ? game::BombMark::None : game::BombRadarMark(entry);
+        mark(item, place == game::BombMark::SiteA, game::Sharp::RadarSiteA);
+        mark(item, place == game::BombMark::SiteB, game::Sharp::RadarSiteB);
+        mark(item, place == game::BombMark::Bomb, game::Sharp::RadarBomb);
         if (someone) game::ColourBlip(seen_by, item);
     }
 }
@@ -803,7 +810,10 @@ X86_FUNC(sub_0009DA80) {
             set(8, bones::Cross(right, {0, 1, 0}) * hand);
         }
     }
+    const bool by_radar = kernel::R32(ctx.esp) == kByRadar;
+    const uint32_t seen_by = kernel::R32(ctx.esp + 4);
     __imp__sub_0009DA80(ctx, base);
+    if (by_radar && game::BombDefusal()) game::BombRadar(ctx, seen_by);
 }
 
 // a player's multiplayer names and radar, cdecl (player, slot, descriptor)
@@ -1007,7 +1017,7 @@ X86_FUNC(sub_000D9410) {
     for (uint32_t i = 0; i < kLayerArgs; i++) args[i] = kernel::R32(ctx.esp + 4 + i * 4);
     uint32_t index = 0;
     while (index < kViewCount && kernel::R32(kViews + index * 4) != args[kArgView]) index++;
-    if (game::PhotoActive() || (index == kHudView && game::g_hud_hidden)) {
+    if (game::PhotoActive() || (game::OverviewOn() && index != kMenuView && index != kLoadingView) || (index == kHudView && game::g_hud_hidden)) {
         kernel::Return(ctx, 0, 0);
         return;
     }

@@ -60,6 +60,7 @@
 #include "game/pc_maps.h"
 #include "game/screen_breaks.h"
 #include "game/stains.h"
+#include "game/sub_pen.h"
 #include "common/options.h"
 #include "common/resources.h"
 #include "core/log.h"
@@ -396,6 +397,14 @@ bool Bloodless(uint32_t record) {
     return GadgetRecord(record);
 }
 
+// How hard a laser's shot shoves a body, of a bullet's push; 0 for any other weapon. Their hits don't come as a bullet's:
+// the Phoenix Samurai's, plain and overcharged, and those of the laser guns on a mount, a round of theirs each 60th of a second.
+float LaserShove(uint32_t record) {
+    constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C, kSamurai[] = {0x32, 0x33}, kMounted[] = {0x67, 0x70};
+    const auto one_of = [&](const auto& lasers) { return std::ranges::any_of(lasers, [&](uint32_t laser) { return record == kRecords + laser * kRecordSize; }); };
+    return one_of(kSamurai) ? 2.0f : one_of(kMounted) ? 1.0f : 0.0f;
+}
+
 uint32_t RecordOf(uint32_t shot) {
     uint32_t data = shot ? R32(shot + kObjectData) : 0;
     return data ? R32(data + kShotRecord) : 0;
@@ -568,9 +577,10 @@ X86_FUNC(sub_00070430) {
     game::Wound wound{};
     uint32_t struck = character ? R32(contact + kContactObject) : 0;
     bool ragdolls = o.ragdolls != 0;
-    bool through = !character && contact && (blood || ragdolls) && (flags & kBullet) &&
+    const float laser = ragdolls ? LaserShove(RecordOf(shot)) : 0;
+    bool through = !character && contact && (blood || ragdolls) && ((flags & kBullet) || laser > 0) &&
                    game::ShotThroughBody(ctx, shot, contact, wound, struck);
-    if (through && ragdolls) game::ShoveBody(struck, wound.at, wound.shot);
+    if (through && ragdolls) game::ShoveBody(struck, wound.at, wound.shot, laser > 0 ? laser : 1);
     through = through && blood;
     Vec position{}, normal{};
     if (through) {
@@ -595,14 +605,15 @@ X86_FUNC(sub_00070430) {
         G<uint8_t>(contact + kContactMaterial) = uint8_t((material & ~kMaterialBits) | kBlood);
         kernel::W32(ctx.esp + 12, flags & ~(kDebrisAndSound | kMaterialSound));
     }
-    // Phoenix Base's control room has surfaces of ours a little over the level's own: the mark goes on them. So it does on a
+    // Phoenix Base's control room and Sub Pen's have surfaces of ours a little over the level's own: the mark goes on them. So it does on a
     // monitor that a map stops shots a little before or past.
     bool raised = false;
     if (contact && !character && !through && (flags & kBullet)) {
         bones::V at, facing;
         float from[3], way[3], length;
         raised = game::ShotLine(shot, contact, from, way, length) &&
-                 game::OnControlRoom(R32(contact + kContactObject), {from[0], from[1], from[2]}, {way[0], way[1], way[2]}, length, at, facing);
+                 (game::OnControlRoom(R32(contact + kContactObject), {from[0], from[1], from[2]}, {way[0], way[1], way[2]}, length, at, facing) ||
+                  game::OnSubPen(R32(contact + kContactObject), {from[0], from[1], from[2]}, {way[0], way[1], way[2]}, length, at, facing));
         if (!raised && Breaks(shot))
             raised = game::ShotLine(shot, contact, from, way, length) &&
                      game::ScreenOnLine({from[0], from[1], from[2]}, {way[0], way[1], way[2]}, length, at, facing);

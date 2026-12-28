@@ -52,6 +52,7 @@ constexpr Swap kGunNames[] = {
     {"Frinesi Auto 12", "SPAS-12"},          {"Frinesi auto 12", "SPAS-12"},
     {"Frinesi Automatic 12", "SPAS-12"},     {"Frinesi Automatic-12", "SPAS-12"},
     {"Frinesi Automatique 12", "SPAS-12"},   {"Frinesi Automatik 12", "SPAS-12"},
+    {"Fragmentation Grenade", "Frag Grenade"},  // as the HUD has it, short enough for the lists
     {"Frinesi automatico 12", "SPAS-12"},    {"Frinesi Autom\xE1tica 12", "SPAS-12"},
 };
 constexpr Swap kShortGunNames[] = {

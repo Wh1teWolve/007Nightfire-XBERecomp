@@ -24,6 +24,7 @@
 #include "common/translations.h"
 #include "common/ui_atlas.h"
 #include "core/log.h"
+#include "game/bomb_mode.h"
 #include "game/exploding_arrows.h"
 #include "game/hud_corner.h"
 #include "game/knife.h"
@@ -31,6 +32,7 @@
 #include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
 #include "game/random_weapons.h"
+#include "game/round_modes.h"
 #include "game/spawn_weapons.h"
 #include "kernel/memory.h"
 
@@ -89,8 +91,21 @@ struct Two {
 };
 std::vector<Two> g_match;
 bool g_active = false;
+bool g_bomb = false;  // Bomb Defusal's: each player has some of them in each round
 std::vector<loadouts_ui::Loadout> g_items;  // as the list shows them, named once in the match
 bool g_named = false;
+
+// which of the match's a player may have now
+struct Offer {
+    int first = 0, count = 0;
+    const Two& operator[](int i) const { return g_match[size_t(first + i)]; }
+};
+Offer OfferOf(uint32_t slot) {
+    const int all = int(g_match.size());
+    if (!g_bomb) return {0, all};
+    const game::BombOffer offer = game::BombOffered(slot);
+    return {offer.first, (std::min)(offer.count, all - offer.first)};
+}
 
 // what a loadout gives this time
 Two Drawn(const Two& of) {
@@ -114,7 +129,8 @@ struct Player {
     int highlight = 0;
     // the buttons and keys as they were last frame
     bool toggle = false, up = false, down = false, take = false, close = false;
-    std::array<bool, game::kMostLoadouts> digits{};
+    std::array<bool, game::kMostOffered> digits{};
+    bool offered = false;  // Bomb Defusal: the list was opened by itself in this round
 };
 std::array<Player, slots::kAll> g_players;
 bool g_views_shown = false;
@@ -235,13 +251,14 @@ void TakeInput(X86Context& ctx, uint32_t p, Player& pl, float prompt) {
     bool down = (pad.buttons & kDownBit) || (keyboard && input::KeyHeld(VK_DOWN));
     bool take = pad.analog[0] > kPressed || (keyboard && (input::KeyHeld(VK_RETURN) || input::Held("action")));
     bool close = pad.analog[1] > kPressed || (keyboard && input::KeyHeld(VK_ESCAPE));
-    std::array<bool, game::kMostLoadouts> digits{};
+    std::array<bool, game::kMostOffered> digits{};
+    const Offer offer = OfferOf(p);
     for (size_t i = 0; keyboard && i < digits.size(); i++) digits[i] = input::KeyHeld(int('1' + i));
     bool toggled = Edge(toggle, pl.toggle), upped = Edge(up, pl.up), downed = Edge(down, pl.down);
     bool taken = Edge(take, pl.take), closed = Edge(close, pl.close);
     int direct = -1;
     for (size_t i = 0; i < digits.size(); i++)
-        if (Edge(digits[i], pl.digits[i]) && i < g_match.size()) direct = int(i);
+        if (Edge(digits[i], pl.digits[i]) && int(i) < offer.count) direct = int(i);
     uint32_t actions = kPlayer1Actions + p * kPlayerBlock;
     auto hold_back = [&] {
         for (uint32_t v = kFirstHeldBack; v < input::kActionValues; v++) G<float>(actions + v * 4) = 0.0f;
@@ -268,9 +285,9 @@ void TakeInput(X86Context& ctx, uint32_t p, Player& pl, float prompt) {
     }
     // while it is open the player moves and looks but does nothing else, and the list's keys do neither
     hold_back();
-    if (keyboard) input::KeepKeys({VK_UP, VK_DOWN, VK_RETURN, VK_ESCAPE, '1', '2', '3', '4', '5'}, {"action", "loadout"});
+    if (keyboard) input::KeepKeys({VK_UP, VK_DOWN, VK_RETURN, VK_ESCAPE, '1', '2', '3', '4', '5', '6', '7'}, {"action", "loadout"});
     pl.letting_go = true;
-    int count = int(g_match.size());
+    int count = offer.count;
     if (upped) pl.highlight = (pl.highlight + count - 1) % count;
     if (downed) pl.highlight = (pl.highlight + 1) % count;
     if (direct >= 0) {
@@ -283,7 +300,7 @@ void TakeInput(X86Context& ctx, uint32_t p, Player& pl, float prompt) {
     pl.choice = pl.highlight;
     uint32_t who = ObjectIn(p);
     if (pl.armed != pl.choice) {
-        const Two next = Drawn(g_match[size_t(pl.choice)]);
+        const Two next = Drawn(offer[pl.choice]);
         Rearm(ctx, who, pl.has, next);
         pl.has = next;
         pl.hold = next.first;
@@ -294,11 +311,33 @@ void TakeInput(X86Context& ctx, uint32_t p, Player& pl, float prompt) {
 
 // the loadout a player comes in with: its own, a computer player's at random each time
 void Choose(uint32_t slot, Player& pl) {
+    const int count = OfferOf(slot).count;
     if (slot >= slots::kPeople) {
         static std::mt19937 random{std::random_device{}()};
-        pl.choice = int(std::uniform_int_distribution<size_t>(0, g_match.size() - 1)(random));
+        pl.choice = int(std::uniform_int_distribution<int>(0, count - 1)(random));
     }
-    pl.choice = std::clamp(pl.choice, 0, int(g_match.size()) - 1);
+    pl.choice = std::clamp(pl.choice, 0, count - 1);
+}
+
+// Bomb Defusal: what a round before left in the pack, all but the hands, the knife and the grapple
+void Empty(uint32_t who, const Two& next) {
+    constexpr uint32_t kLastRecord = 0x60, kGrapple = 0x50, kWatch = 0x45;
+    const Pack pack = PackOf(who, G<uint8_t>(who + kType) == kPlayer);
+    for (uint32_t w = kUnarmed + 1; w < kLastRecord; w++) {
+        if (w == game::kKnife || w == kGrapple || w == kWatch || !G<uint8_t>(pack.weapons + w * 12 + 2)) continue;
+        if (BaseOf(w) != BaseOf(next.first) && (!next.second || BaseOf(w) != BaseOf(next.second))) pack.Take(w);
+    }
+}
+
+// Bomb Defusal: everyone has the knife in place of the fists, and what a loadout gave stays in hand
+void AddKnife(X86Context& ctx, uint32_t who, bool player, uint32_t first) {
+    constexpr uint32_t kDraw = 0x1F320;  // a computer player's (its own, weapon): that one, at once
+    if (!game::KnifeInPlay() || game::HasKnife(who)) return;
+    uint8_t& wanted = G<uint8_t>(R32(who + kHandWeapon) + kWanted);
+    const uint8_t was = wanted;
+    game::GiveKnife(ctx, who);
+    if (player) wanted = was;
+    else if (PackOf(who, player).Has(first)) kernel::CallGuest(ctx, kDraw, {R32(who + kOwn), first});
 }
 
 void Name(X86Context& ctx) {
@@ -351,14 +390,27 @@ bool game::LoadoutsRandomize() {
     return g_active && std::ranges::any_of(g_match, [](const Two& two) { return two.first == kRandomize || two.second == kRandomize; });
 }
 
+void game::LoadoutsNewRound() {
+    for (Player& pl : g_players) {
+        pl.alive = pl.open = pl.from_spawn = pl.offered = false;
+        pl.armed = -1;
+        pl.hold = 0;
+    }
+}
+
 void game::PrepareLoadouts(const MatchWeapons& set) {
     LoadoutRules rules = g_given.value_or(OwnLoadoutRules());
+    g_bomb = BombDefusal() && R32(kMultiplayer);
+    if (g_bomb) {
+        rules = {true, false, {}};
+        for (const BombLoadout& l : BombLoadouts()) rules.loadouts.push_back({l.first, l.second});
+    }
     g_match.clear();
     g_items.clear();
     g_named = false;
     g_players = {};
     g_lay_start = 0;
-    g_active = rules.on && !ModeSpawnWeapons() && R32(kMultiplayer);
+    g_active = rules.on && (g_bomb || !ModeSpawnWeapons()) && R32(kMultiplayer);
     if (!g_active) return;
     // the PC guns among them, by their numbers, become records lent them; the set's and the console weapons the
     // loadouts have keep theirs
@@ -371,6 +423,7 @@ void game::PrepareLoadouts(const MatchWeapons& set) {
         }
     }
     weapons.insert(weapons.end(), wanted.begin(), wanted.end());
+    if (g_bomb) weapons.push_back(kKnife);  // everyone's, though no loadout lists it
     // the knife's record is empty unless lent: the stock sets never lend it, so a loadout with it lends it here
     bool knife = std::ranges::find(weapons, kKnife) != weapons.end();
     if (!wanted.empty()) LendPcGuns(weapons);  // the knife with them; none of the others' records is lent
@@ -386,7 +439,7 @@ void game::PrepareLoadouts(const MatchWeapons& set) {
         Two two = l.first ? Two{record(l.first), record(l.second)} : Two{set[0], 0};
         if (!two.first) two.first = 0x06;
         g_match.push_back(two);
-        if (g_match.size() == kMostLoadouts) break;
+        if (!g_bomb && g_match.size() == kMostLoadouts) break;
     }
     if (g_match.empty()) g_match.push_back({set[0], 0});
     g_set_start = set[0];
@@ -404,7 +457,7 @@ uint32_t game::SpawnFirstWeapon(uint32_t slot) {
     Player& pl = g_players[slot];
     Choose(slot, pl);
     pl.from_spawn = true;
-    pl.has = Drawn(g_match[size_t(pl.choice)]);
+    pl.has = Drawn(OfferOf(slot)[pl.choice]);
     return pl.has.first;
 }
 
@@ -430,12 +483,14 @@ void game::LoadoutsFrame(X86Context& ctx) {
         bool player = G<uint8_t>(who + kType) == kPlayer;
         if (!pl.alive) {  // a new life: the spawn hook may have given the first weapon, or the set's start is there
             pl.alive = true;
+            if (g_bomb && pl.from_spawn) Empty(who, pl.has);
             if (pl.from_spawn) {
                 Give(ctx, who, player, pl.has.second);
             } else {
                 Choose(slot, pl);
-                pl.has = Drawn(g_match[size_t(pl.choice)]);
+                pl.has = Drawn(OfferOf(slot)[pl.choice]);
                 Rearm(ctx, who, {g_set_start, 0}, pl.has);
+                if (g_bomb) Empty(who, pl.has);
             }
             pl.from_spawn = false;
             pl.hold = 0;
@@ -444,6 +499,7 @@ void game::LoadoutsFrame(X86Context& ctx) {
             pl.open = false;
             LOGR("loadouts: slot %u comes in with loadout %d", slot, pl.choice + 1);
         }
+        if (g_bomb) AddKnife(ctx, who, player, pl.has.first);
         // the game takes out what it had in mind for a frame or so after the pack changes: ask again
         if (pl.hold && player) {
             uint32_t hand = R32(who + kHandWeapon);
@@ -453,6 +509,12 @@ void game::LoadoutsFrame(X86Context& ctx) {
         if (slot >= humans || !player || app::MenuOpen() || input::InMenu()) continue;  // not over a menu
         float since = std::chrono::duration<float>(now - pl.spawned).count();
         float prompt = since < kPromptSeconds ? 1.0f - since / kPromptSeconds : 0.0f;
+        if (g_bomb) {  // only while everyone chooses, when the list is there by itself
+            const bool choosing = BombChoosing();
+            if (!choosing) pl.open = false;
+            if (choosing && !std::exchange(pl.offered, true)) pl.open = true, pl.highlight = pl.choice;
+            prompt = choosing && !pl.open ? 1.0f : 0.0f;
+        }
         TakeInput(ctx, slot, pl, prompt);
         if (prompt <= 0 && !pl.open) continue;
         uint32_t view = R32(kViews + slot * 4);
@@ -477,7 +539,8 @@ void game::LoadoutsFrame(X86Context& ctx) {
         if (keyboard) v.keys = {{"UP DOWN", GameText("Choose")}, {"ENTER", GameText("Take")}, {v.key, GameText("Close")}};
         else v.keys = {{"D-PAD UP DOWN", GameText("Choose")}, {"A", GameText("Take")}, {"B", GameText("Close")}};
         v.pad = !keyboard;
-        v.loadouts = g_items;
+        const Offer offer = OfferOf(slot);
+        v.loadouts.assign(g_items.begin() + offer.first, g_items.begin() + offer.first + offer.count);
         views.push_back(std::move(v));
     }
     ctx = before;

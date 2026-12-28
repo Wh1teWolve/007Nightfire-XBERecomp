@@ -44,6 +44,7 @@ private:
     bool on_;
     std::array<float, match_slots::kAll> before_{};
 };
+bool GrappleOut(uint32_t player);  // a person's grapple is in hand, or on its way there
 float GunGameLost(int slot);  // the points its last death by its own doing took
 
 // the points to win, in place of those chosen for the other modes, while it lasts

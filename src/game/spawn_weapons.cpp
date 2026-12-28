@@ -10,7 +10,9 @@ const game::WeaponsMode* game::ModeWithWeapons() {
     static constexpr WeaponsMode kInfection{"Infection", "Infection gives everyone its own weapons: a few start with knives, the rest a SPAS and a P99 with two spare clips."};
     static constexpr WeaponsMode kChamber{"One in the Chamber", "One in the Chamber gives everyone its own weapons: the Golden Gun with one round and a knife; each kill adds a round."};
     static constexpr WeaponsMode kSharpshooter{"Sharpshooter", "The same weapon for everyone, which keeps changing to another."};
+    static constexpr WeaponsMode kBomb{"Bomb Defusal", "Before each round everyone picks a loadout: pistols, then submachine guns, then rifles."};
     if (GunGame()) return &kGunGame;
+    if (BombDefusal()) return &kBomb;
     if (Sharpshooter()) return &kSharpshooter;
     if (Infection()) return &kInfection;
     if (OneInTheChamber()) return &kChamber;

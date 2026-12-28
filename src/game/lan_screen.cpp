@@ -209,7 +209,8 @@ bool SameGame(const lan::Game& a, const lan::Game& b) { return a.code == b.code 
 
 bool HasPcContent(const lan::Game& g) { return g.about.pc_content & game::kAllOfPc; }
 bool HasRetroWars(const lan::Game& g) { return g.about.pc_content & game::kRetroParts; }
-bool CanPlay(const lan::Game& g) { return !game::MissingOf(g.about.pc_content).Any(); }
+bool LacksOwnMap(uint32_t map) { return (map & lan::kOwnMap) && !game::PcMapHere(map); }  // the online list does not tell which
+bool CanPlay(const lan::Game& g) { return !game::MissingOf(g.about.pc_content).Any() && !LacksOwnMap(g.about.pc_map); }
 
 // The extra content the games hosted here have: a bit for the PC version's and one for RetroWars's, and the row's words
 // for each sum of them. Only what is here is offered.
@@ -241,6 +242,7 @@ uint32_t TableRow(uint32_t rows, uint32_t count, uint32_t value) {
 std::string MapOf(X86Context& ctx, const lan::Game& g) {
     uint32_t row = TableRow(kMapRows, kMapCount, g.about.level);
     uint32_t text = g.about.pc_map ? game::PcMapOf(g.about.pc_map).name : row ? R32(row + 4) : 0;
+    if (g.about.pc_map == lan::kSomeOwnMap || LacksOwnMap(g.about.pc_map)) return g.map.empty() ? game::GameText("Custom map") : g.map;
     if (text) return GuestText(ctx, text);
     return g.about.level || !g.map.empty() ? g.map : game::GameText("Not chosen yet");
 }
@@ -260,7 +262,8 @@ const game::KeyPicture* OurMapPicture(uint32_t number) {
 void ShowMap(X86Context& ctx, uint32_t widget, const lan::Game& g) {
     uint32_t row = TableRow(kMapRows, kMapCount, g.about.level);
     uint32_t pc = game::PcMapOf(g.about.pc_map).picture;
-    uint32_t own = pc ? game::PcMapHostPicture() : row ? R32(row) : kHostPicture;
+    const bool unknown = !pc && g.about.pc_map;  // the level is only what it is played in
+    uint32_t own = pc ? game::PcMapHostPicture() : row && !unknown ? R32(row) : kHostPicture;
     game::LoadMenuImages(ctx, {own});
     const game::KeyPicture* ours = pc ? OurMapPicture(g.about.pc_map) : nullptr;
     ShowPicture(ctx, widget, ours ? ours : game::MenuImage(own));
@@ -425,7 +428,9 @@ void ShowBox(X86Context& ctx, const lan::Game* g) {
     bool pc = g && HasPcContent(*g), retro = g && HasRetroWars(*g), uses = pc || retro;
     game::Missing missing = game::MissingOf(g ? g->about.pc_content : 0);
     const char* what = pc && retro ? "PC, RetroWars" : pc ? "PC content" : retro ? "RetroWars content" : "No extra content";
-    const char* state = !missing.Any()                ? (uses ? "You have it" : "Everyone can join.")
+    const bool map = g && LacksOwnMap(g->about.pc_map);
+    const char* state = !missing.Any() && map         ? "Map missing"
+                        : !missing.Any()              ? (uses ? "You have it" : "Everyone can join.")
                         : missing.pc && missing.retro ? "Not installed"
                         : missing.pc                  ? "PC content missing"
                         : missing.retro               ? "RetroWars missing"
@@ -434,13 +439,15 @@ void ShowBox(X86Context& ctx, const lan::Game* g) {
     ShowPicture(ctx, s.box, g ? game::RowCard(kBoxW, kBoxTall, false) : nullptr);
     Colour(ctx, s.box_title, uses ? kOrange : kSand);
     Label(ctx, s.box_title, kBoxTitle, !g ? " " : game::GameText(what));
-    Colour(ctx, s.box_state, missing.Any() ? kRed : uses ? kGreen : kSand);
+    Colour(ctx, s.box_state, missing.Any() || map ? kRed : uses ? kGreen : kSand);
     Label(ctx, s.box_state, kBoxState, !g ? " " : game::GameText(state));
 }
 
 // why a game that asks for that cannot be joined
-void SayMissing(X86Context& ctx, uint32_t asked) {
+void SayMissing(X86Context& ctx, uint32_t asked, uint32_t map) {
     game::Missing missing = game::MissingOf(asked);
+    if (!missing.Any() && LacksOwnMap(map))
+        return Say(ctx, "The host's custom map is not here, or its files are not the same.", "You need the host's own files in the custom_maps folder.");
     constexpr char kInstall[] = "To join, install it, or ask the host to leave it out.";
     if (missing.pc && missing.retro) return Say(ctx, "This game uses PC and RetroWars content that is not installed here.", kInstall);
     if (missing.pc) return Say(ctx, "This game uses content from the PC version that is not installed here.", kInstall);
@@ -486,12 +493,13 @@ void Describe(X86Context& ctx) {
         const char* ours = g->about.mode == lan::kGunGame          ? "Gun Game"
                            : g->about.mode == lan::kInfection        ? "Infection"
                            : g->about.mode == lan::kOneInTheChamber ? "One in the Chamber"
+                           : g->about.mode == lan::kBombDefusal     ? "Bomb Defusal"
                            : g->about.mode == lan::kSharpshooter    ? "Sharpshooter"
                                                                      : nullptr;
         side(MapOf(ctx, *g), ours ? game::GameText(ours) : mode ? GuestText(ctx, R32(mode + 4)) : " ",
              game::GameText(IsFull(*g) ? "Full" : g->about.playing ? "Match under way" : "In the lobby"));
         if (g_failed) return;
-        if (!CanPlay(*g)) return SayMissing(ctx, g->about.pc_content);
+        if (!CanPlay(*g)) return SayMissing(ctx, g->about.pc_content, g->about.pc_map);
         return g->code.empty() ? Say(ctx, "This game is on your network.") : Say(ctx, "This game is online.", kHiddenLag);
     }
     switch (s.row) {
@@ -748,12 +756,13 @@ void UpdateJoining(X86Context& ctx, uint32_t record) {
         return GoOn(ctx, record);
     }
     if (lan::Rules rules; there && lan::HostRules(rules)) {
-        if (!game::MissingOf(rules.pc_content).Any()) return GoOn(ctx, record);
-        LOGR("lan: the host's extra content is not here: %X of %X", game::PcContentHere(), rules.pc_content);
+        if ((rules.pc_map & lan::kOwnMap) && !game::OwnMapsRead()) return;
+        if (!game::MissingOf(rules.pc_content).Any() && !LacksOwnMap(rules.pc_map)) return GoOn(ctx, record);
+        LOGR("lan: the host's extra content is not here: %X of %X, map %X", game::PcContentHere(), rules.pc_content, rules.pc_map);
         g_joining = false;
         g_failed = true;
         lan::Leave();
-        return SayMissing(ctx, rules.pc_content);
+        return SayMissing(ctx, rules.pc_content, rules.pc_map);
     }
     bool failed = online::Now() == online::State::Failed;
     if (!failed && GetTickCount() - g_joining_since < kAnswersWithin) return;
@@ -866,6 +875,7 @@ void game::UpdateLanScreen(X86Context& ctx, uint32_t record) {
     if (lan::On() && (up || g_joining)) lan::Leave();  // back from its match's pages or from waiting for one
     g_joining = false;
     lan::Search(up);
+    if (up) game::LookAtOwnMaps();
     if (id == kJoinPage) UpdateOption(ctx, record, page);
     if (!up) return;
     if (int row = int(Post(ctx, g_screen.list, kSelectedRow)); row != g_screen.row && row >= 0 && row < kRows) MoveTo(ctx, row);
@@ -897,7 +907,7 @@ void game::PickLanGame(X86Context& ctx, uint32_t page, uint32_t widget) {
     if (const lan::Game* found = GameAt(row)) {
         const lan::Game g = *found;
         g_failed = IsFull(g) || !CanPlay(g);
-        if (!CanPlay(g)) return SayMissing(ctx, g.about.pc_content);
+        if (!CanPlay(g)) return SayMissing(ctx, g.about.pc_content, g.about.pc_map);
         if (IsFull(g)) return Say(ctx, "That game is full.", " ");
         lan::Search(false);
         g.code.empty() ? lan::Join(g.ip, g.port) : lan::JoinOnline(g.code);

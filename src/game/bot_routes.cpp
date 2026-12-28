@@ -7,8 +7,10 @@
 
 #include "common/match_slots.h"
 #include "core/log.h"
+#include "game/bomb_mode.h"
 #include "game/pc_maps.h"
 #include "game/ravine.h"
+#include "game/round_modes.h"
 #include "game/spawn_weapons.h"
 #include "kernel/memory.h"
 
@@ -150,12 +152,22 @@ bool Paused() {
 
 }  // namespace
 
+void game::BotChooseAgain(X86Context& ctx, uint32_t object) {
+    const uint32_t own = object ? R32(object + kOwn) : 0, brain = own ? R32(own + kBrain) : 0;
+    if (brain) ChooseAgain(ctx, own, brain);
+}
+
+bool game::BotSeesEnemy(uint32_t object) {
+    const uint32_t own = object ? R32(object + kOwn) : 0, brain = own ? R32(own + kBrain) : 0;
+    return brain && SeesEnemy(own, brain);
+}
+
 void game::BotRoutesFrame(X86Context& ctx) {
     if (!Ours() || Paused()) return;
     for (uint32_t i = 0; i < (std::min)(R32(kBotCount), uint32_t(g_ways.size())); i++) {
         uint32_t t = R32(kBots + i * kBotSize);
         Way& w = g_ways[i];
-        if (!t || t != w.who) {
+        if (!t || t != w.who || game::BombBotGuards(match_slots::kPeople + i)) {
             w = {t};
             continue;
         }
@@ -252,6 +264,13 @@ X86_FUNC(sub_0001DA80) {
     constexpr float kTooNear = 4.5f;
     uint32_t own = R32(ctx.esp + 4), who = R32(own + kOwner), brain = R32(own + kBrain);
     __imp__sub_0001DA80(ctx, base);
+    if (who && brain && game::BombDefusal()) {  // one with something to do for its side goes after nobody it does not see
+        const Way* w = WayOf(who);
+        if (w && game::BombBotBusy(match_slots::kPeople + uint32_t(w - g_ways.data())) && !SeesEnemy(own, brain)) {
+            ctx.eax |= 0xFF;
+            return;
+        }
+    }
     if (int8_t(ctx.eax) >= 0 || !who || !brain || !R32(kMatch) || !game::ModeSpawnWeapons()) return;
     float far = 0;
     int enemy = NearestEnemy(ctx, who, G<int8_t>(brain + kAfter), far);

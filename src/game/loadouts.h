@@ -19,6 +19,7 @@ struct Loadout {
     uint32_t first = 0, second = 0;  // weapons by Custom's numbers, the PC guns from kPcGun; the second 0 for none
 };
 constexpr size_t kMostLoadouts = 5;
+constexpr size_t kMostOffered = 7;  // Bomb Defusal's list, which has loadouts of its own (bomb_mode.h)
 
 // as chosen here: the first loadout is the weapon set's starting weapon and its second until it is changed
 std::vector<Loadout> OwnLoadouts();  // the first's weapons 0 while it is the set's
@@ -41,6 +42,7 @@ bool MatchMapWeapons();
 
 // a match's weapons are picked (0xA8030, weapon_sets.cpp): the set's as records, the PC guns' lent
 void PrepareLoadouts(const MatchWeapons& set);
+void LoadoutsNewRound();  // everyone is about to be put back: they come in anew, with what they choose now
 // the console's weapons the loadouts of the match to come have, which the set's PC guns may not be lent: that comes first
 std::vector<uint32_t> LoadoutConsoleWeapons();
 bool LoadoutsRandomize();  // one of the match's has a weapon that is another each time

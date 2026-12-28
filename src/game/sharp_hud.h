@@ -8,7 +8,7 @@ struct X86Context;
 // and the modern health bar in its place.
 namespace game {
 
-enum class Sharp : uint8_t { No, Crosshair, Scope, ScopeSide, GrapplePoint, BarFrame, BarHealth, BarArmour, Radar, RadarTinted, RadarDot, RadarSquare, ModernBar,
+enum class Sharp : uint8_t { No, Crosshair, Scope, ScopeSide, GrapplePoint, BarFrame, BarHealth, BarArmour, Radar, RadarTinted, RadarDot, RadarSquare, RadarSiteA, RadarSiteB, RadarBomb, ModernBar,
                              Flight, FlightTarget, Samurai, Sight, CameraFrame, CameraSight, GlassesBattery, Silo, SuitHud, EnergyBar, AmmoRounds, Hidden, BreathBar, BreathHand };
 
 void MarkSharp(uint32_t item, Sharp what);  // a 2D item, until it is made anew

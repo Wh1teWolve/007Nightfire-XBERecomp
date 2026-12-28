@@ -125,17 +125,36 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/grapple.pcg ${CMAKE_BINARY_D
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/phone.pcg ${CMAKE_BINARY_DIR}/models/phone.pcg COPYONLY)
 # Phoenix Base's chart table (src/game/chart_table.cpp), made by tools/chart_table/make_table.py
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/chart_table.pcg ${CMAKE_BINARY_DIR}/models/chart_table.pcg COPYONLY)
-# its control room and its jetties' stripes (src/game/control_room.cpp), made by tools/control_room/make_room.py
+# Night Shift's hologram tables (src/game/holo_table.cpp), made by tools/holo_table/make_table.py
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/holo_tables.pcg ${CMAKE_BINARY_DIR}/models/holo_tables.pcg COPYONLY)
+# the computers on its offices' desks (src/game/office_desk.cpp), made by tools/office_desk/make_desk.py
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/office_desk.pcg ${CMAKE_BINARY_DIR}/models/office_desk.pcg COPYONLY)
+# the consoles in Sub Pen's submarines (src/game/sub_pen.cpp), made by tools/sub_pen_consoles/make_consoles.py
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/sub_pen.pcg ${CMAKE_BINARY_DIR}/models/sub_pen.pcg COPYONLY)
+# Phoenix Base's control room and its jetties' stripes (src/game/control_room.cpp), made by tools/control_room/make_room.py
 foreach(name control_room control_room_screens jetty_stripes)
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/${name}.pcg ${CMAKE_BINARY_DIR}/models/${name}.pcg COPYONLY)
 endforeach()
+# the laser in Equinox (src/game/space_laser.cpp), made by tools/space_laser/make_laser.py
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/space_laser.pcg ${CMAKE_BINARY_DIR}/models/space_laser.pcg COPYONLY)
 # Countdown's screens (src/game/countdown_screens.cpp), made by tools/countdown_screens/make_screens.py
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/countdown_screens.pcg ${CMAKE_BINARY_DIR}/models/countdown_screens.pcg COPYONLY)
 # the Decryptor (src/game/decryptor_model.cpp), made by tools/gadgets/make_decryptor.py
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/decryptor.pcg ${CMAKE_BINARY_DIR}/models/decryptor.pcg COPYONLY)
+# Bomb Defusal's bomb and pliers (src/game/bomb_props.cpp), made by tools/gadgets/make_bomb.py
+foreach(name bomb pliers)
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/${name}.pcg ${CMAKE_BINARY_DIR}/models/${name}.pcg COPYONLY)
+endforeach()
 # the SG 552s and the timed charge (src/game/weapon_models.cpp), made by tools/gadgets/make_weapons.py; the exploding
 # arrow's head by make_exp_arrow.py
 foreach(name sg552 sg552_arctic timed_charge delta_repeater delta_repeater_exp spas12 mgl mp9 mp5k scorpion sentinel xm29)
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/${name}.pcg ${CMAKE_BINARY_DIR}/models/${name}.pcg COPYONLY)
+endforeach()
+# a match's medic box (src/game/medic_box.cpp), made by tools/gadgets/make_medic_box.py
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/medic_box.pcg ${CMAKE_BINARY_DIR}/models/medic_box.pcg COPYONLY)
+# the wall keypads (src/game/keypad_model.cpp) and the proximity grenade (weapon_models.cpp), made by
+# tools/gadgets/make_keypads.py and make_proximity_grenade.py
+foreach(name keypads proximity_grenade)
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/${name}.pcg ${CMAKE_BINARY_DIR}/models/${name}.pcg COPYONLY)
 endforeach()
 # the starter shaders (src/d3d/shader_store.h): pipeline keys and templates from the seed tour, tools/shader_seed.py

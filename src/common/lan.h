@@ -40,23 +40,28 @@ struct Player {
     char name[16];
 };
 
+// A map of the players' own goes by a number made from its files with this bit (game/pc_maps.h), the others by their place
+// in the list. The online list takes three digits at most: there it is only that it is one.
+constexpr uint32_t kOwnMap = 0x80000000, kSomeOwnMap = 999;
+
 // how the host has set up the match
 struct Rules {
     uint8_t options[kOptionsSize];  // the game's own block
-    uint32_t pc_map;                // 0 none
+    uint32_t pc_map;                // 0 none, kOwnMap
     uint32_t weapon_set;
     std::array<uint32_t, 6> weapons;  // for the sets the game keeps as Random, the last 0 but for Custom
     uint32_t radar;  // game::RadarMode
     uint32_t auto_switch;
     uint32_t gun_game;    // the mode, which the options have as Arena: 1, 2 with RetroWars's weapons, 3 with all; 4 to 6 the same of Sharpshooter
     uint32_t turn;        // Sharpshooter's seconds a weapon
-    uint32_t round_mode;  // Infection 1, One in the Chamber 2 (game::RoundMode), on Team Arena and Arena
+    uint32_t round_mode;  // Infection 1, One in the Chamber 2, Bomb Defusal 3 (game::RoundMode), on Team Arena and Arena
     uint32_t pc_content;  // what everyone must have of it, by game::PcContent's bits
     uint32_t map_weapons;    // weapons lie about the map
     uint32_t loadouts_on;    // the players pick what they spawn with (game::LoadoutRules)
     uint32_t loadout_count;  // 1 to 5
     std::array<uint32_t, 10> loadouts;  // two weapons each, Custom's numbers; the first pair 0 for the set's own
-    uint32_t random_seed;    // what Randomize gives (game/random_weapons.h) comes from this
+    uint32_t random_seed;    // what Randomize gives (game/random_weapons.h) and which places have a medic box come from this
+    uint32_t supplies;       // game::Supplies
 };
 
 // a match the host has started: who plays stays as it was then
@@ -75,6 +80,9 @@ struct Scores {
     uint8_t round, phase, why, why_player;
     uint32_t infected, out;
     int16_t kills[kMostPlayers], deaths[kMostPlayers];  // kNotCounted: not there any more
+    // Bomb Defusal's (game::BombShare): the bomb, who carries it and who works at it by the players' order
+    uint8_t bomb_is, bomb_carrier, bomb_actor, bomb_act, bomb_part, bomb_site, bomb_winner, bomb_pad;
+    float bomb_left, bomb_turn, bomb_at[3];
     uint8_t over;  // the match has ended for the host: 1 by points, 2 by time
 };
 constexpr int16_t kNotCounted = -32768;
@@ -131,7 +139,7 @@ struct Vehicle {
     float turret_turn, turret_tilt;
 };
 
-enum class Kind : uint8_t { Hit = 1, Death, Shot, VehicleHit, Break, Plate };
+enum class Kind : uint8_t { Hit = 1, Death, Shot, VehicleHit, Break, Plate, Bomb, Medic };
 struct Event {
     uint32_t id;
     Kind kind;
@@ -142,11 +150,12 @@ struct Event {
     uint32_t time;      // the host's clock
     uint8_t data[0x40];  // a hit's record; a shot's origin, direction and sound; a vehicle's place in the list and the damage; what
                          // breaks: the match and its place in the list (game/lan_breaks.cpp), victim_ who broke it and by_ whose copy tells; a
-                         // plate stood on: the match and the channel it sets (game/pc_maps.cpp)
+                         // plate stood on: the match and the channel it sets (game/pc_maps.cpp); a medic box taken: the match and where,
+                         // victim_ by whom (game/medic_box.cpp)
 };
 
 constexpr uint32_t kGunGame = 1000;  // for a mode, which the game itself has as Arena
-constexpr uint32_t kInfection = 1001, kOneInTheChamber = 1002, kSharpshooter = 1003;  // Team Arena and Arena to the game
+constexpr uint32_t kInfection = 1001, kOneInTheChamber = 1002, kSharpshooter = 1003, kBombDefusal = 1004;  // Team Arena and Arena to the game
 
 struct About {  // a match, for who may want to join it
     uint32_t players = 0;     // people
@@ -192,9 +201,11 @@ void Search(bool on);
 std::vector<Game> Games();  // those of the network first
 
 // what this copy tells the others, kept up by the game each frame
-// a guest's extra content (game/pc_content.h), told to the host; and whether every guest has told of all of that
-void SetContent(uint32_t content);
+// a guest's extra content (game/pc_content.h) and its own maps by their kOwnMap numbers, told to the host; and whether
+// every guest has told of all of that, or of that map
+void SetContent(uint32_t content, const std::vector<uint32_t>& maps);
 bool GuestsHave(uint32_t content);
+bool GuestsHaveMap(uint32_t map);
 void SetPlayers(const std::vector<Player>& players);  // the host's computer players with its own
 void SetBodies(const std::vector<std::pair<uint8_t, Body>>& bodies, const std::vector<Hook>& hooks);  // by their place here, none outside a match
 void SetRules(const Rules& rules, const std::string& map);

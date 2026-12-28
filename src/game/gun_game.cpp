@@ -176,6 +176,8 @@ constexpr uint32_t kInHand = 0x52, kWanted = 0x53;
 constexpr uint8_t kComputer = 2, kPlayer = 3;
 constexpr uint16_t kUp = 1;
 constexpr uint32_t kBrain = 0x974;  // a computer player's, in its own
+constexpr uint32_t kLastWeapon = 0x8C0;  // u16, in a person's own: the gadget button's way back
+constexpr uint32_t kGrapple = 0x50;
 
 uint32_t Record(uint32_t weapon) { return kRecords + weapon * kRecordSize; }
 uint32_t BaseOf(uint32_t weapon) { return G<uint16_t>(Record(weapon) + kRecordBase); }
@@ -271,12 +273,20 @@ bool Holds(uint32_t who, uint32_t weapon) {
     return hand && G<int8_t>(hand + kInHand) > 0 && BaseOf(G<uint8_t>(hand + kInHand)) == BaseOf(weapon);
 }
 
-// a person with the grapple out keeps it till they put it away or the weapon to hold changes
-bool Grapples(uint32_t who) {
-    constexpr uint32_t kGrapple = 0x50;
+// what a person chose, though it may not be out yet; 0 for nothing
+uint32_t Chosen(uint32_t who) {
     const uint32_t hand = who ? R32(who + kHandWeapon) : 0;
-    auto grapple = [&](uint32_t at) { return G<int8_t>(hand + at) > 0 && BaseOf(G<uint8_t>(hand + at)) == kGrapple; };
-    return hand && (grapple(kInHand) || grapple(kWanted));
+    if (!hand) return 0;
+    const int8_t wanted = G<int8_t>(hand + kWanted), held = G<int8_t>(hand + kInHand);
+    return uint32_t(std::max<int>(wanted > 0 ? wanted : held, 0));
+}
+
+// A person who took out the grapple keeps it till they put it away, and in Sharpshooter their fists or knife too: the
+// weapon to hold is only given, whatever they pick up meanwhile and though it changes. Gun Game's steps draw it.
+bool Keeps(uint32_t who) {
+    if (game::GrappleOut(who)) return true;
+    const uint32_t chosen = Chosen(who);
+    return game::Sharpshooter() && (chosen == kUnarmed || chosen == game::kKnife);
 }
 
 bool Alive(X86Context& ctx, uint32_t who) {
@@ -305,6 +315,8 @@ void Arm(X86Context& ctx, uint32_t who, uint32_t weapon) {
         others = true;
     }
     pack.Fill(weapon);
+    const bool keeps = player && Keeps(who);
+    if (keeps) G<uint16_t>(own + kLastWeapon) = uint16_t(weapon);  // to go back to
     if (had && !others) {
         // a person in the middle of a reload may miss it too, as Sharpshooter changes it whatever they do; a computer player in the middle of a burst does not change its weapon when told to: again until it has
         using Clock = std::chrono::steady_clock;
@@ -312,7 +324,7 @@ void Arm(X86Context& ctx, uint32_t who, uint32_t weapon) {
         static std::map<uint32_t, Clock::time_point> told;
         const auto now = Clock::now();
         auto& last = told[who];
-        if ((player && !game::Sharpshooter()) || Holds(who, weapon) || (player && Grapples(who))) last = now;
+        if ((player && !game::Sharpshooter()) || Holds(who, weapon) || keeps) last = now;
         else if (now - last > kWait) {
             last = now;
             if (player) G<uint8_t>(R32(who + kHandWeapon) + kWanted) = uint8_t(weapon);
@@ -320,6 +332,7 @@ void Arm(X86Context& ctx, uint32_t who, uint32_t weapon) {
         }
         return;
     }
+    if (keeps) return;
     if (player) G<uint8_t>(R32(who + kHandWeapon) + kWanted) = uint8_t(weapon);
     else if (weapon == game::kKnife) kernel::CallGuest(ctx, kDraw, {own, weapon});  // its best may be one just taken
     else kernel::CallGuest(ctx, kTakeOut, {own, weapon, 0, 0});
@@ -352,10 +365,10 @@ void Spawn(uint32_t who, bool player, F make) {
 
 // ---- the menus ----
 
-// ours after Arena and Team Arena: Gun Game, Infection, One in the Chamber (round_modes.cpp), Sharpshooter
-constexpr uint32_t kOurCount = 4;
+// ours after Arena and Team Arena: Gun Game, Infection, One in the Chamber (round_modes.cpp), Sharpshooter, Bomb Defusal
+constexpr uint32_t kOurCount = 5;
 constexpr uint32_t kModeRows = 0x17C7A8, kRowSize = 24, kGameModes = 13, kModes = kGameModes + kOurCount;
-constexpr uint32_t kArenaRow = 1, kTeamArenaRow = 2, kOurRow = 3, kInfectionRow = 4, kChamberRow = 5, kSharpshooterRow = 6;
+constexpr uint32_t kArenaRow = 1, kTeamArenaRow = 2, kOurRow = 3, kInfectionRow = 4, kChamberRow = 5, kSharpshooterRow = 6, kBombRow = 7;
 constexpr uint32_t kTeamArena = 0x20000002;
 constexpr uint32_t kRowName = 4, kRowAbout = 8, kRowMode = 12, kRowUnlocked = 16;
 constexpr uint32_t kFirstText = 0x1000A00;  // past the game's texts and our others: its name, then what it is
@@ -398,6 +411,7 @@ uint32_t Rows() {
     row(kChamberRow, kArenaRow, game::kChamberPicture, game::RoundModeNameText(RoundMode::Chamber),
         game::RoundModeAboutText(RoundMode::Chamber), true);
     row(kSharpshooterRow, kArenaRow, game::kSharpshooterPicture, kSharpshooterText, kSharpshooterText + 1, true);
+    row(kBombRow, kTeamArenaRow, game::kBombPicture, game::RoundModeNameText(RoundMode::Bomb), game::RoundModeAboutText(RoundMode::Bomb), true);
     return at;
 }
 
@@ -407,10 +421,16 @@ uint32_t OurChosenRow() {
     if (game::Infection()) return kInfectionRow;
     if (game::OneInTheChamber()) return kChamberRow;
     if (game::Sharpshooter()) return kSharpshooterRow;
+    if (game::BombDefusal()) return kBombRow;
     return 0;
 }
 
 }  // namespace
+
+bool game::GrappleOut(uint32_t who) {
+    const uint32_t chosen = Chosen(who);
+    return chosen && BaseOf(chosen) == kGrapple;
+}
 
 bool game::GunGame() { return g_on && R32(kMode) == kArena; }
 void game::SetGunGame(bool on) { g_on = on; }
@@ -528,7 +548,7 @@ uint32_t game::GunGameText(uint32_t id) {
 
 uint32_t game::GunGameRow(uint32_t rows, uint32_t mode) {
     uint32_t ours = OurChosenRow();
-    if (rows != kModeRows || !ours || mode != (ours == kInfectionRow ? kTeamArena : kArena)) return 0;
+    if (rows != kModeRows || !ours || mode != (ours == kInfectionRow || ours == kBombRow ? kTeamArena : kArena)) return 0;
     return Rows() + ours * kRowSize;
 }
 
@@ -645,7 +665,8 @@ void game::ModeList(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, ui
         const bool sharpshooter_before = g_sharpshooter;
         g_sharpshooter = row == kSharpshooterRow;
         const bool infection_before = RoundModeChosen() == RoundMode::Infection;
-        SetRoundMode(row == kInfectionRow ? RoundMode::Infection : row == kChamberRow ? RoundMode::Chamber : RoundMode::None);
+        const bool bomb_before = RoundModeChosen() == RoundMode::Bomb;
+        SetRoundMode(row == kInfectionRow ? RoundMode::Infection : row == kChamberRow ? RoundMode::Chamber : row == kBombRow ? RoundMode::Bomb : RoundMode::None);
         // Infection's rounds are 5 minutes unless the host chooses: the menus keep the time limit in minutes, the game's
         // own 10 at first
         constexpr uint32_t kTimeLimit = 0x260038, kGameDefault = 10, kInfectionMinutes = 5;
@@ -655,6 +676,14 @@ void game::ModeList(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, ui
         constexpr uint32_t kPointLimit = 0x260034, kSharpshooterPoints = 20;
         if (g_sharpshooter && !sharpshooter_before && R32(kPointLimit) == kGameDefault) W32(kPointLimit, kSharpshooterPoints);
         if (!g_sharpshooter && sharpshooter_before && R32(kPointLimit) == kSharpshooterPoints) W32(kPointLimit, kGameDefault);
+        // Bomb Defusal: 15 rounds, which the points are there, of 2 minutes
+        if (row == kBombRow && !bomb_before) {
+            if (R32(kPointLimit) == kGameDefault) W32(kPointLimit, kBombRounds);
+            if (R32(kTimeLimit) == kGameDefault) W32(kTimeLimit, kBombMinutes);
+        } else if (row != kBombRow && bomb_before) {
+            if (R32(kPointLimit) == kBombRounds) W32(kPointLimit, kGameDefault);
+            if (R32(kTimeLimit) == kBombMinutes) W32(kTimeLimit, kGameDefault);
+        }
         ctx = before;
     }
     uint32_t rows = Rows();

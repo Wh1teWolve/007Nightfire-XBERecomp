@@ -1,4 +1,4 @@
-// Infection and One in the Chamber: see round_modes.h. Each frame of a match (keyboard.cpp) counts its deaths, arms
+// Infection, One in the Chamber and Bomb Defusal: see round_modes.h. Each frame of a match (keyboard.cpp) counts its deaths, arms
 // whoever came into it and ends the round once its rule says so; three seconds later the next starts and everyone is put
 // back at a spawn point: people and bots standing by 0x9F0B0, the dead bots who waited by 0x1B4F0 as the game makes
 // them come back. The dead who wait are what Last Agent Standing makes of its losers: a bot's object becomes 0x11, a
@@ -23,12 +23,16 @@
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/blood.h"
+#include "game/bomb_picture.h"
 #include "game/chamber_picture.h"
 #include "game/drawn_texture.h"
+#include "game/gun_game.h"
 #include "game/infection_picture.h"
 #include "game/knife.h"
 #include "game/lan_match.h"
 #include "game/level_start.h"
+#include "game/loadouts.h"
+#include "game/match_music.h"
 #include "game/match_banner.h"
 #include "game/pc_guns.h"
 #include "game/scoreboard.h"
@@ -75,12 +79,14 @@ constexpr uint32_t kDraw = 0x1F320;                           // a computer play
 constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C;
 constexpr uint32_t kRecordBase = 0x02, kRecordAmmo = 0x90, kRecordClip = 0x92;
 constexpr uint32_t kLastRecord = 0x60;
+constexpr uint32_t kGrapple = 0x50;  // everyone keeps the match's: it is no weapon
 constexpr uint32_t kUnarmed = 0x01, kP99 = 0x06, kSpas = 0x1C, kGoldenGun = 0x42;
 
 constexpr uint32_t kInfected = 0, kSurvivors = 1;  // teams: Phoenix's red, MI6's blue
 constexpr int kInfectionRounds = 2, kChamberRounds = 5;
 constexpr float kRoundSeconds = 180;  // without a time chosen
 constexpr float kBetween = 3;         // seconds from a round's end to the next
+constexpr float kBombBetween = 5;
 constexpr float kRoundPoints = 3;
 constexpr float kLateOut = 2;  // seconds, more than the host is behind
 constexpr float kSettle = 0.5f;  // seconds into a match before its first round
@@ -88,11 +94,11 @@ constexpr float kKnifeHealth = 2;  // Infection's knife team comes in with twice
 constexpr uint32_t kPlayerHealth = 0x824;  // a player's own, float
 
 // why a round ended, as the host tells it
-enum Why : uint8_t { kNoWhy, kAllInfected, kHeldOut, kTimeUp_, kNobodyLeft, kLastStanding };
+enum Why : uint8_t { kNoWhy, kAllInfected, kHeldOut, kTimeUp_, kNobodyLeft, kLastStanding, kExploded, kDefused, kAttackersOut, kDefendersOut, kKept };
 
 RoundMode g_chosen = RoundMode::None;
 
-enum class Phase { Off, Playing, Over };
+enum class Phase { Off, Playing, Over, Choosing };
 struct State {
     Phase phase = Phase::Off;
     int round = 0;
@@ -135,9 +141,20 @@ bool InMatch() {
 // a LAN match's other copies follow the host's rounds
 bool Guest() { return game::LanMatchOn() && !lan::Hosting(); }
 
-int Rounds() { return game::Infection() ? kInfectionRounds : kChamberRounds; }
+// Bomb Defusal's are what the match goes to by points
+int Rounds() {
+    if (game::BombDefusal()) {
+        const uint32_t chosen = R32(kScoreLimit);
+        return chosen && chosen <= game::kMostRounds ? int(chosen) : int(game::kBombRounds);
+    }
+    return game::Infection() ? kInfectionRounds : kChamberRounds;
+}
 
-float RoundSeconds() { return R32(kTimeLimit) != kNoLimit && R32(kTimeLimit) ? float(R32(kTimeLimit)) : kRoundSeconds; }
+float RoundSeconds() {
+    if (game::BombDefusal() && game::BombPlanted()) return game::kBombFuse;
+    if (game::BombDefusal() && (R32(kTimeLimit) == kNoLimit || !R32(kTimeLimit))) return float(game::kBombMinutes * 60);
+    return R32(kTimeLimit) != kNoLimit && R32(kTimeLimit) ? float(R32(kTimeLimit)) : kRoundSeconds;
+}
 
 bool Person(uint32_t who) {
     uint8_t type = G<uint8_t>(who + kType);
@@ -200,7 +217,7 @@ void Arm(X86Context& ctx, uint32_t who, uint32_t slot) {
     const X86Context before = ctx;
     for (uint32_t w = kUnarmed + 1; w < kLastRecord; w++) {
         bool keep = std::ranges::any_of(kit, [&](const Kit& k) { return BaseOf(k.weapon) == BaseOf(w); });
-        if (!keep && pack.Has(w)) pack.Take(w);
+        if (!keep && BaseOf(w) != kGrapple && pack.Has(w)) pack.Take(w);
     }
     for (const Kit& k : kit) {
         if (k.weapon == game::kKnife || k.weapon == kUnarmed) {
@@ -223,17 +240,18 @@ void Arm(X86Context& ctx, uint32_t who, uint32_t slot) {
     ctx = before;
 }
 
-// an infected one carries the knife and nothing else: what it picked up is taken, and the knife is in its hand. True if
-// it had to be.
+// an infected one carries the knife and the grapple and nothing else: what it picked up is taken, and the knife is in its
+// hand unless the grapple is. True if it had to be.
 bool KeepToKnife(X86Context& ctx, uint32_t who) {
     const Pack pack = PackOf(who);
     if (!pack.weapons) return false;
     const uint32_t knife = game::KnifeInPlay() ? game::kKnife : kUnarmed;
     bool changed = false;
     for (uint32_t w = kUnarmed + 1; w < kLastRecord; w++)
-        if (w != knife && pack.Has(w)) pack.Take(w), changed = true;
+        if (w != knife && BaseOf(w) != kGrapple && pack.Has(w)) pack.Take(w), changed = true;
     const uint32_t hand = R32(who + kHandWeapon);
     const bool person = G<uint8_t>(who + kType) == kPlayer;
+    if (person && game::GrappleOut(who)) return changed;
     if (!changed && (!hand || G<uint8_t>(hand + kInHand) == knife || (person && G<uint8_t>(hand + kWanted) == knife)))
         return false;
     const X86Context before = ctx;
@@ -304,7 +322,7 @@ void KeepBullets(X86Context& ctx, uint32_t who, uint32_t slot) {
     const uint32_t knife = game::KnifeInPlay() ? game::kKnife : kUnarmed;
     pack.Take(kGoldenGun);
     const X86Context before = ctx;
-    if (person && hand) G<uint8_t>(hand + kWanted) = uint8_t(knife);
+    if (person && hand && !game::GrappleOut(who)) G<uint8_t>(hand + kWanted) = uint8_t(knife);
     else if (!person) kernel::CallGuest(ctx, kDraw, {R32(who + kOwn), knife});
     ctx = before;
 }
@@ -320,7 +338,7 @@ void OneMore(X86Context& ctx, uint32_t who, uint32_t slot) {
     if (pack.Has(kGoldenGun)) {  // to spare, so that every shot is loaded by hand, and the gun in hand
         pack.Spare(kGoldenGun)++;
         const uint32_t hand = R32(who + kHandWeapon);
-        if (person && hand) G<uint8_t>(hand + kWanted) = uint8_t(kGoldenGun);
+        if (person && hand && !game::GrappleOut(who)) G<uint8_t>(hand + kWanted) = uint8_t(kGoldenGun);
         else if (!person && (!hand || G<uint8_t>(hand + kInHand) != kGoldenGun))
             kernel::CallGuest(ctx, kDraw, {R32(who + kOwn), kGoldenGun});
         ctx = before;
@@ -333,7 +351,7 @@ void OneMore(X86Context& ctx, uint32_t who, uint32_t slot) {
     pack.InGun(kGoldenGun) = 0;
     pack.Spare(kGoldenGun) = uint16_t(g.bullets[slot]);
     const uint32_t hand = R32(who + kHandWeapon);
-    if (person && hand) G<uint8_t>(hand + kWanted) = uint8_t(kGoldenGun);
+    if (person && hand && !game::GrappleOut(who)) G<uint8_t>(hand + kWanted) = uint8_t(kGoldenGun);
     else if (!person) kernel::CallGuest(ctx, kDraw, {R32(who + kOwn), kGoldenGun});
     ctx = before;
     LOGR("rounds: slot %u earned a round, %d in all, and the gun back", slot, g.bullets[slot]);
@@ -405,10 +423,17 @@ void BringEveryoneBack(X86Context& ctx) {
 void StartRound(X86Context& ctx, int round) {
     g.round = round;
     g.phase = Phase::Playing;
+    game::FadeMatchMusic(false);
     g.out = {};
     g.armed = {};  // all armed again, for the teams may have changed
     g.why = kNoWhy;
     g.why_slot = -1;
+    if (game::BombDefusal()) {
+        g.phase = Phase::Choosing;
+        g.left = game::kBombChoosing;
+        game::BombRound(ctx, round, Rounds(), Guest());
+        game::LoadoutsNewRound();
+    }
     if (game::Infection() && Guest()) {
         for (uint32_t slot : InTheMatch()) TeamOf(slot) = g_host.infected[slot] ? kInfected : kSurvivors;
     } else if (game::Infection()) {
@@ -432,6 +457,16 @@ void StartRound(X86Context& ctx, int round) {
         BringEveryoneBack(ctx);
     }
     for (uint32_t slot : InTheMatch()) g.deaths[slot] = R32(ScoreOf(slot) + kDeaths);
+    if (!game::BombDefusal()) game::ShowMatchBanner(ctx, RoundLine(), kBetween);
+}
+
+float g_clock_left = 0;  // of the round being played
+
+// Bomb Defusal: everyone has chosen
+void Begin(X86Context& ctx) {
+    g.phase = Phase::Playing;
+    G<float>(kPlayed) = 0;
+    game::BombPlayed(ctx);
     game::ShowMatchBanner(ctx, RoundLine(), kBetween);
 }
 
@@ -442,6 +477,11 @@ std::string WhyText(X86Context& ctx, uint8_t why, int8_t slot) {
         case kAllInfected: return Words("Everyone is infected");
         case kHeldOut: return Words("The survivors held out");
         case kTimeUp_: return Words("Time is up");
+        case kExploded: return Words("The bomb went off. The attackers win the round");
+        case kDefused: return Words("The bomb is defused. The defenders win the round");
+        case kAttackersOut: return Words("No attacker is left. The defenders win the round");
+        case kDefendersOut: return Words("No defender is left. The attackers win the round");
+        case kKept: return Words("Time is up. The defenders win the round");
         case kLastStanding:
             if (slot >= 0 && uint32_t(slot) < slots::kAll) return NameOf(ctx, uint32_t(slot)) + " " + Words("is the last one standing");
             [[fallthrough]];
@@ -451,17 +491,21 @@ std::string WhyText(X86Context& ctx, uint8_t why, int8_t slot) {
 
 void EndRound(X86Context& ctx, uint8_t why, int8_t slot = -1) {
     g.phase = Phase::Over;
-    g.left = kBetween;
+    game::FadeMatchMusic(true);
+    const float for_ = game::BombDefusal() ? kBombBetween : kBetween;
+    g.left = for_;
     g.why = why;
     g.why_slot = slot;
-    game::ShowMatchBanner(ctx, WhyText(ctx, why, slot), kBetween);
+    game::ShowMatchBanner(ctx, WhyText(ctx, why, slot), for_);
 }
 
 void Finish(X86Context& ctx) {
     g.phase = Phase::Off;
+    game::FadeMatchMusic(false);
     game::HideMatchBanner(ctx);
-    G<float>(kTeamScores) = G<float>(kTeamScores + 4) = 0;  // the teams were never the same: no team wins
+    if (!game::BombDefusal()) G<float>(kTeamScores) = G<float>(kTeamScores + 4) = 0;  // the teams were never the same: no team wins
     W32(kMatchStep, kWon);
+    game::ForgetBombMatch();
     LOGR("rounds: the match is over after %d rounds", g.round);
 }
 
@@ -485,16 +529,27 @@ void Died(X86Context& ctx, uint32_t slot) {
     if (g.phase != Phase::Playing) return;
     g.out[slot] = true;
     LOGR("rounds: slot %u is out (by %d)", slot, by);
-    if (by < 0 || uint32_t(by) >= slots::kAll || uint32_t(by) == slot) return;
+    if (game::BombDefusal() || by < 0 || uint32_t(by) >= slots::kAll || uint32_t(by) == slot) return;
     uint32_t killer = ObjectIn(uint32_t(by));
     if (game::LanPuppet(killer) || !Alive(ctx, killer)) return;  // its own copy gives it the round
     OneMore(ctx, killer, uint32_t(by));
 }
 
+// Bomb Defusal's round is over: whose it is
+void EndBombRound(X86Context& ctx, game::BombEnd end) {
+    using game::BombEnd;
+    if (end == BombEnd::None || g.phase != Phase::Playing) return;
+    const bool attackers = end == BombEnd::Exploded || end == BombEnd::DefendersOut;
+    game::BombWon(game::BombAttacks(0) == attackers ? 0 : 1);
+    LOGR("rounds: round %d is the %s', %d to %d", g.round, attackers ? "attackers" : "defenders", game::BombWins(0), game::BombWins(1));
+    EndRound(ctx, end == BombEnd::Exploded ? kExploded : end == BombEnd::Defused ? kDefused : end == BombEnd::AttackersOut ? kAttackersOut
+                  : end == BombEnd::DefendersOut ? kDefendersOut : kKept);
+}
+
 // the round's rule, once it is played
 void Judge(X86Context& ctx) {
     std::vector<uint32_t> all = InTheMatch();
-    if (all.size() < 2) return;
+    if (all.size() < 2 || game::BombDefusal()) return;
     if (game::Infection()) {
         if (Count(kSurvivors) == 0) EndRound(ctx, kAllInfected);
         return;
@@ -510,6 +565,7 @@ void Judge(X86Context& ctx) {
 
 void TimeIsUp(X86Context& ctx) {
     if (g.phase != Phase::Playing) return;
+    if (game::BombDefusal()) return EndBombRound(ctx, game::BombTimeUp(ctx));
     if (game::Infection()) {
         for (uint32_t slot : InTheMatch())
             if (TeamOf(slot) == kSurvivors) G<float>(ScoreOf(slot) + kScore) += kRoundPoints;
@@ -527,6 +583,8 @@ constexpr const char* kTexts[] = {
     "Half start with knives. Whoever they kill joins them. Survive until the time is up.",
     "One in the Chamber",
     "One round in the Golden Gun and a knife. Every kill gives you another round. Die and you wait for the next round.",
+    "Bomb Defusal",
+    "In beta, not thoroughly tested yet. One side plants the bomb, the other stops it. Die and you wait for the next round.",
 };
 
 uint32_t Text(std::string_view english) {
@@ -554,12 +612,17 @@ struct ChamberPicture {
     static constexpr uint32_t kSide = chamber_picture::kSide;
     static constexpr const auto& kColours = chamber_picture::kColours;
 };
+struct BombPicture {
+    static constexpr uint32_t kSide = bomb_picture::kSide;
+    static constexpr const auto& kColours = bomb_picture::kColours;
+};
 
 }  // namespace
 
 bool game::Infection() { return g_chosen == RoundMode::Infection && R32(kMode) == kTeamArena; }
 bool game::OneInTheChamber() { return g_chosen == RoundMode::Chamber && R32(kMode) == kArena; }
-bool game::RoundModeOn() { return Infection() || OneInTheChamber(); }
+bool game::BombDefusal() { return g_chosen == RoundMode::Bomb && R32(kMode) == kTeamArena; }
+bool game::RoundModeOn() { return Infection() || OneInTheChamber() || BombDefusal(); }
 void game::SetRoundMode(RoundMode mode) { g_chosen = mode; }
 game::RoundMode game::RoundModeChosen() { return g_chosen; }
 
@@ -569,24 +632,29 @@ int game::TeamAtDeath(uint32_t slot) {
     return G<uint32_t>(kFrame) - g_infected_at[slot] <= kFrames ? int(kSurvivors) : -1;
 }
 RoundMode game::ChosenRoundMode() { return g_chosen; }
-uint32_t game::RoundModeBase(RoundMode mode) { return mode == RoundMode::Infection ? kTeamArena : kArena; }
+uint32_t game::RoundModeBase(RoundMode mode) { return mode == RoundMode::Infection || mode == RoundMode::Bomb ? kTeamArena : kArena; }
 
 std::string game::RoundModeName() {
     if (Infection()) return GameText(kTexts[0]);
     if (OneInTheChamber()) return GameText(kTexts[2]);
+    if (BombDefusal()) return GameText(kTexts[4]);
     return {};
 }
 
 void game::ArmRoundMode() {
     std::vector<uint32_t> weapons = Infection() ? std::vector<uint32_t>{kKnife, kSpas, kP99}
                                                 : std::vector<uint32_t>{kGoldenGun, kKnife};
-    LendPcGuns(weapons);
+    if (!BombDefusal()) LendPcGuns(weapons);
     g = {};
     g_setup_picked = false;
     g_held_out = {};
     g_host = {};
     g_host_heard = false;
     g_infected_at = {};
+    if (BombDefusal()) {
+        ReadyBombMatch();
+        PrepareLoadouts({});  // the mode's own
+    }
     if (Infection()) {
         if (!g_friendly_fire) g_friendly_fire = R32(kFriendlyFire);  // a restart keeps the first one
         g_friendly_fire_played = false;
@@ -621,6 +689,7 @@ void game::RoundModeFrame(X86Context& ctx) {
             g_friendly_fire.reset();
         }
         g.phase = Phase::Off;
+        if (R32(kLevel) == kMenusLevel || !RoundModeOn()) ForgetBombMatch();
         if (RoundModeOn()) ForgetMatchBanner();  // another mode may show its own
         return;
     }
@@ -649,6 +718,7 @@ void game::RoundModeFrame(X86Context& ctx) {
             }
             if (g_host.out[slot]) g.out[slot] = true;
         }
+        if (g.phase == Phase::Choosing && g_host.phase != uint8_t(Phase::Choosing) && g_host.phase != uint8_t(Phase::Off)) Begin(ctx);
         if (g_host.phase == uint8_t(Phase::Over) && g.phase == Phase::Playing) EndRound(ctx, g_host.why, g_host.why_slot);
         if (g_host.phase == uint8_t(Phase::Off) && g_host.round >= Rounds() && g.phase != Phase::Off) return Finish(ctx);
     } else if (g.phase == Phase::Off) {  // the first once everyone has come in
@@ -658,7 +728,8 @@ void game::RoundModeFrame(X86Context& ctx) {
     }
     BringFiguresBack(ctx);
     const X86Context before = ctx;
-    if (guest && OneInTheChamber())  // who is out is the host's to say: a death counted late here is of the last round
+    if (!guest && g.phase == Phase::Choosing && (g.left -= G<float>(kStepTime)) <= 0) Begin(ctx);
+    if (guest && (OneInTheChamber() || BombDefusal()))  // who is out is the host's to say: a death counted late here is of the last round
         for (uint32_t slot : InTheMatch())
             if (!g.out[slot] || g_host.out[slot]) g.out_for[slot] = 0;
             else if ((g.out_for[slot] += G<float>(kStepTime)) > kLateOut) g.out[slot] = false;
@@ -669,7 +740,7 @@ void game::RoundModeFrame(X86Context& ctx) {
     }
     for (uint32_t slot : InTheMatch()) {
         uint32_t who = ObjectIn(slot);
-        if (LanPuppet(who)) continue;
+        if (LanPuppet(who) || BombDefusal()) continue;  // the loadouts arm everyone there
         if (!Alive(ctx, who)) {
             g.armed[slot] = 0;  // armed again as it comes back: a bot does in the same object
             continue;
@@ -699,6 +770,20 @@ void game::RoundModeFrame(X86Context& ctx) {
         G<float>(kTeamScores + kInfected * 4) = float(Count(kInfected));
         G<float>(kTeamScores + kSurvivors * 4) = float(Count(kSurvivors));
     }
+    if (BombDefusal()) {
+        if (guest) TakeBombShare(g_host.bomb);
+        const int phase = g.phase == Phase::Choosing ? 0 : g.phase == Phase::Playing ? 1 : 2;
+        const bool planted = BombPlanted();
+        const BombEnd end = BombFrame(ctx, phase, g.left, g.out);
+        if (BombPlanted() && !planted) {  // the clock is the bomb's now
+            G<float>(kPlayed) = 0;
+            ShowMatchBanner(ctx, Words("The bomb is planted"), kBetween);
+        }
+        if (!guest) {
+            EndBombRound(ctx, end);
+            for (uint32_t team = 0; team < 2; team++) G<float>(kTeamScores + team * 4) = float(BombWins(team));
+        }
+    }
     if (guest) {
     } else if (g.phase == Phase::Playing) {
         Judge(ctx);
@@ -710,6 +795,7 @@ void game::RoundModeFrame(X86Context& ctx) {
 }
 
 uint32_t game::RoundModeSpawnWeapon(uint32_t slot) {
+    if (BombDefusal()) return 0;  // the loadouts'
     // as a match starts its characters are made before they are in it: everyone's in One in the Chamber is the same
     if (OneInTheChamber() && R32(kMultiplayer)) return kGoldenGun;
     if (Infection() && R32(kMultiplayer) && g.phase == Phase::Off && !g.round && g_setup_picked) {
@@ -731,23 +817,29 @@ bool game::RoundModeHoldsBack(uint32_t slot) {
 
 std::string game::RoundModeMark(uint32_t slot) {
     if (!InMatch() || slot >= slots::kAll || !ObjectIn(slot)) return {};
-    if (OneInTheChamber() && g.out[slot]) return PanelText("OUT");
+    if ((OneInTheChamber() || BombDefusal()) && g.out[slot]) return PanelText("OUT");
     return {};
 }
 
 bool game::RoundModeWaits(X86Context& ctx, uint32_t slot) {
-    if (!InMatch() || !OneInTheChamber() || slot >= slots::kAll || g.phase != Phase::Playing || !g.out[slot]) return false;
+    if (!InMatch() || slot >= slots::kAll || !g.out[slot]) return false;
+    if (!(OneInTheChamber() && g.phase == Phase::Playing) && !(BombDefusal() && g.phase != Phase::Off)) return false;
     uint32_t who = ObjectIn(slot);
     return who && Person(who) && !Alive(ctx, who);
 }
 
-bool game::RoundModeWatchable(X86Context& ctx, uint32_t slot) {
+bool game::RoundModeWatchable(X86Context& ctx, uint32_t slot, uint32_t by) {
     if (!InMatch() || slot >= slots::kAll || g.out[slot]) return false;
+    if (BombDefusal() && by < slots::kAll && TeamOf(slot) != TeamOf(by)) {  // the other side only once nobody is left of one's own
+        for (uint32_t other : InTheMatch())
+            if (TeamOf(other) == TeamOf(by) && !g.out[other]) return false;
+    }
     return Alive(ctx, ObjectIn(slot));
 }
 
 game::RoundShare game::HostRoundShare() {
-    RoundShare share{uint8_t(g.round), uint8_t(g.phase), g.why, g.why_slot, {}, g.out};
+    RoundShare share{uint8_t(g.round), uint8_t(g.phase), g.why, g.why_slot, {}, g.out, {}};
+    if (BombDefusal()) share.bomb = HostBombShare();
     if (Infection())
         for (uint32_t slot : InTheMatch()) share.infected[slot] = TeamOf(slot) == kInfected;
     return share;
@@ -759,20 +851,24 @@ void game::TakeRoundShare(const RoundShare& share) {
 }
 
 std::string game::RoundModeTeamName(uint32_t team) {
+    if (BombDefusal()) return PanelText(BombAttacks(team) ? "ATTACKERS" : "DEFENDERS");
     if (!Infection()) return {};
     return PanelText(team == kInfected ? "INFECTED" : "SURVIVORS");
 }
 
 uint32_t game::RoundModeText(uint32_t id) {
+    constexpr uint32_t kPointsRow = 0x24C;  // of Game Rules
+    if (id == kPointsRow && BombDefusal()) return Text("Rounds");
     return id - kFirstText < std::size(kTexts) ? Text(kTexts[id - kFirstText]) : 0;
 }
-uint32_t game::RoundModeNameText(RoundMode mode) { return kFirstText + (mode == RoundMode::Infection ? 0 : 2); }
+uint32_t game::RoundModeNameText(RoundMode mode) { return kFirstText + (mode == RoundMode::Infection ? 0 : mode == RoundMode::Chamber ? 2 : 4); }
 uint32_t game::RoundModeAboutText(RoundMode mode) { return RoundModeNameText(mode) + 1; }
 
 bool game::RoundModePicture(const char* name, XrayPicture& picture) {
     std::string_view n = name;
     if (n == kInfectionPictureName) picture = ::Picture<InfectionPicture>();
     else if (n == kChamberPictureName) picture = ::Picture<ChamberPicture>();
+    else if (n == kBombPictureName) picture = ::Picture<BombPicture>();
     else return false;
     return true;
 }
@@ -795,7 +891,10 @@ X86_FUNC(sub_0009CC50) {
     W32(kTimeLimit, uint32_t(RoundSeconds()));
     G<float>(kAllowed) = RoundSeconds();
     G<uint8_t>(kReached) = 0;
-    if (g.phase == Phase::Over) G<float>(kPlayed) = 0;  // the clock waits for the next round
+    // the clock waits for the next round; Bomb Defusal's stands where the last one ended
+    if (g.phase == Phase::Over && game::BombDefusal()) G<float>(kPlayed) = RoundSeconds() - g_clock_left;
+    else if (g.phase != Phase::Playing) G<float>(kPlayed) = 0;
+    else g_clock_left = std::max(0.0f, RoundSeconds() - G<float>(kPlayed));
     __imp__sub_0009CC50(ctx, base);
     W32(kScoreLimit, points);
     W32(kTimeLimit, time);
@@ -812,6 +911,11 @@ X86_FUNC(sub_0009CC50) {
 // the match's step: its end's message (0x9D020) names one winner by points, as in Arena
 game::RoundModeEnd::RoundModeEnd() : on_(RoundModeOn() && R32(kMultiplayer) && R32(kMatchStep) == kWon) {
     if (!on_) return;
+    if (BombDefusal()) {  // the side with more rounds, by the game's own rule for teams
+        points_ = R32(kScoreLimit), sides_ = R32(kTeamPlay);
+        W32(kScoreLimit, uint32_t(std::max(1L, std::lround(std::max(G<float>(kTeamScores), G<float>(kTeamScores + 4))))));
+        return;
+    }
     float best = 0;
     for (uint32_t slot : InTheMatch()) best = std::max(best, G<float>(ScoreOf(slot) + kScore));
     points_ = R32(kScoreLimit);

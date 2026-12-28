@@ -3,7 +3,8 @@
     python tools/chart_table/make_table.py [--out FILE] [--dump FILE.npz]
 
 It writes src/data/chart_table.pcg, which the build copies beside the exe as models/chart_table.pcg (src/game/chart_table.cpp
-reads it): the body with its controls, then the glass with the chart (chart.py). Metres, in the level's own space: x to the
+reads it): the body with its controls, then the glass with the chart (chart.py), and both again, longer, for the one in
+Countdown's control room (its body wears the first one's picture). Metres, in the level's own space: x to the
 right as one stands at the controls, y up, z towards oneself. The outside is the game's own table's to a few millimetres, as
 what stops players and shots stays the level's. The light is in the corners' colours, as the level's is: what the room gives
 the game's table, and the glow of the screen."""
@@ -191,6 +192,30 @@ def key(body, x, z, wide, deep, h, picture, y, tint=1.0, colour=None):
         body.face([low[i], low[j], top[j], top[i]], [where[i], where[j], inner[j], inner[i]], dull, tint * 0.8)
 
 
+def louvre(body, at, right, out, wide, high, slats):
+    """A vent in a side: a frame with leaning slats, dark behind them."""
+    at, right, out, up = np.array(at, float), np.array(right, float), np.array(out, float), np.array([0, 1.0, 0])
+    place = lambda u, v, d: at + right * u + up * v + out * d
+    dark = [cell(68)[0] + 8, cell(68)[1] + 8]
+    body.face([place(-wide / 2, -high / 2, 0.001), place(wide / 2, -high / 2, 0.001), place(wide / 2, high / 2, 0.001), place(-wide / 2, high / 2, 0.001)], [dark] * 4, tint=0.6)
+    steel = np.array([cell(69)[0] + 20, cell(69)[1] + 20])
+    e, d = 0.011, 0.005
+    o = [(-wide / 2 - e, -high / 2 - e), (wide / 2 + e, -high / 2 - e), (wide / 2 + e, high / 2 + e), (-wide / 2 - e, high / 2 + e)]
+    i = [(-wide / 2, -high / 2), (wide / 2, -high / 2), (wide / 2, high / 2), (-wide / 2, high / 2)]
+    for k in range(4):
+        m = (k + 1) % 4
+        a, b, c, f = o[k], o[m], i[m], i[k]
+        s = lambda q, by: (q[0] * (1 - by / wide), q[1] * (1 - by / high))
+        body.face([place(*a, 0), place(*b, 0), place(*s(b, .006), d), place(*s(a, .006), d)], [steel] * 4)
+        body.face([place(*s(a, .006), d), place(*s(b, .006), d), place(*c, d), place(*f, d)], [steel] * 4, tint=1.15)
+        body.face([place(*f, d), place(*c, d), place(*c, 0.001), place(*f, 0.001)], [steel] * 4, tint=0.5)
+    step = high / slats
+    for k in range(slats):
+        v = -high / 2 + step * k
+        body.face([place(-wide / 2, v + step * .10, 0.0045), place(wide / 2, v + step * .10, 0.0045), place(wide / 2, v + step * .72, 0.0015), place(-wide / 2, v + step * .72, 0.0015)], [steel] * 4, tint=1.5)
+        body.face([place(-wide / 2, v, 0.001), place(wide / 2, v, 0.001), place(wide / 2, v + step * .10, 0.0045), place(-wide / 2, v + step * .10, 0.0045)], [steel] * 4, tint=0.4)
+
+
 def outside(body):
     """The block with the screen, its foot, and what is on their sides."""
     def strip(at):
@@ -214,34 +239,11 @@ def outside(body):
     body.between(eight(0.150, 0.085), eight(0.117, 0.100), tint=0.5, uv=base)
     body.between(eight(0.117, 0.100), eight(0.117, UNDER), tint=0.75, uv=base)
 
-    def louvre(at, right, out, wide, high, slats):
-        """A vent in a side: a frame with leaning slats, dark behind them."""
-        at, right, out, up = np.array(at, float), np.array(right, float), np.array(out, float), np.array([0, 1.0, 0])
-        place = lambda u, v, d: at + right * u + up * v + out * d
-        dark = [cell(68)[0] + 8, cell(68)[1] + 8]
-        body.face([place(-wide / 2, -high / 2, 0.001), place(wide / 2, -high / 2, 0.001), place(wide / 2, high / 2, 0.001), place(-wide / 2, high / 2, 0.001)], [dark] * 4, tint=0.6)
-        steel = np.array([cell(69)[0] + 20, cell(69)[1] + 20])
-        e, d = 0.011, 0.005
-        o = [(-wide / 2 - e, -high / 2 - e), (wide / 2 + e, -high / 2 - e), (wide / 2 + e, high / 2 + e), (-wide / 2 - e, high / 2 + e)]
-        i = [(-wide / 2, -high / 2), (wide / 2, -high / 2), (wide / 2, high / 2), (-wide / 2, high / 2)]
-        for k in range(4):
-            m = (k + 1) % 4
-            a, b, c, f = o[k], o[m], i[m], i[k]
-            s = lambda q, by: (q[0] * (1 - by / wide), q[1] * (1 - by / high))
-            body.face([place(*a, 0), place(*b, 0), place(*s(b, .006), d), place(*s(a, .006), d)], [steel] * 4)
-            body.face([place(*s(a, .006), d), place(*s(b, .006), d), place(*c, d), place(*f, d)], [steel] * 4, tint=1.15)
-            body.face([place(*f, d), place(*c, d), place(*c, 0.001), place(*f, 0.001)], [steel] * 4, tint=0.5)
-        step = high / slats
-        for k in range(slats):
-            v = -high / 2 + step * k
-            body.face([place(-wide / 2, v + step * .10, 0.0045), place(wide / 2, v + step * .10, 0.0045), place(wide / 2, v + step * .72, 0.0015), place(-wide / 2, v + step * .72, 0.0015)], [steel] * 4, tint=1.5)
-            body.face([place(-wide / 2, v, 0.001), place(wide / 2, v, 0.001), place(wide / 2, v + step * .10, 0.0045), place(-wide / 2, v + step * .10, 0.0045)], [steel] * 4, tint=0.4)
-
     for x in (MID[0] - 0.72, MID[0] + 0.72):
-        louvre((x, 0.655, NEAR), (1, 0, 0), (0, 0, 1), 0.36, 0.13, 7)
-        louvre((x, 0.655, FAR), (-1, 0, 0), (0, 0, -1), 0.36, 0.13, 7)
-    louvre((RIGHT, 0.655, MID[1]), (0, 0, -1), (1, 0, 0), 0.36, 0.13, 7)
-    louvre((LEFT, 0.655, MID[1]), (0, 0, 1), (-1, 0, 0), 0.36, 0.13, 7)
+        louvre(body, (x, 0.655, NEAR), (1, 0, 0), (0, 0, 1), 0.36, 0.13, 7)
+        louvre(body, (x, 0.655, FAR), (-1, 0, 0), (0, 0, -1), 0.36, 0.13, 7)
+    louvre(body, (RIGHT, 0.655, MID[1]), (0, 0, -1), (1, 0, 0), 0.36, 0.13, 7)
+    louvre(body, (LEFT, 0.655, MID[1]), (0, 0, 1), (-1, 0, 0), 0.36, 0.13, 7)
     # the cables' box under the overhang at one end, and two of them into the floor
     x, dark = LEFT + 0.117, [cell(68)[0] + 30, cell(68)[1] + 30]
     for z in (MID[1] - 0.36, MID[1] - 0.29):
@@ -494,6 +496,9 @@ def body_picture():
     return im.resize((W, H), Image.LANCZOS)
 
 
+SWITCH_WORDS = ("GRID", "DEPTH", "TRACK", "SONAR", "LINK", "LAMP")
+
+
 def panel(d):
     """The control panel's face: darker, with thin lines between its parts and short words over them."""
     k, per = FINE, PANEL[2]
@@ -523,7 +528,7 @@ def panel(d):
         word(DIALS[0], .0998, "SCALE", 9)
         word(DIALS[1], .0998, "RANGE", 9)
         s, step, count = SWITCHES
-        for n, text in enumerate(("GRID", "DEPTH", "TRACK", "SONAR", "LINK", "LAMP")):
+        for n, text in enumerate(SWITCH_WORDS):
             word(s + n * step, .0405, text, 8.5)
             if inside(s + n * step):
                 d.line((*at(s + n * step - .006, .087), *at(s + n * step + .006, .087)), fill=line, width=k)
@@ -633,8 +638,30 @@ def record(p, n, uv, colour, image):
     return struct.pack("<I", len(mesh)) + mesh + struct.pack("<I", 1) + struct.pack("<3I", *image.size, len(levels)) + levels, len(table)
 
 
-def model():
-    """The two parts: places, normals, uvs and colours by triangle, and the pictures."""
+# Countdown's control room has a longer one, as deep and as high and turned a quarter round: its middle, its floor
+LONG_MID, LONG_FLOOR, LONGER = (-19.505, -94.555), 5.708, 3.108 - (RIGHT - LEFT)
+TAKES = 0.915, 0.945  # from the middle: between them it is drawn out, where nothing stands
+LONG_LIGHT = np.array([1.10, 1.25, 0.95])  # that room's to this one's
+
+
+def longer(p):
+    d = p[..., 0] - MID[0]
+    share = np.clip((np.abs(d) - TAKES[0]) / (TAKES[1] - TAKES[0]), 0, 1)
+    out = p.copy()
+    out[..., 0] = p[..., 0] + np.sign(d) * share * LONGER / 2
+    return out
+
+
+def in_countdown(part, lit):
+    """A part of the table, longer and in Countdown's place; lit: its light is its own."""
+    p, n, uv, c = part
+    q = longer(p) - [MID[0], 0, MID[1]]
+    place = np.stack([q[..., 2] + LONG_MID[0], q[..., 1] + LONG_FLOOR, -q[..., 0] + LONG_MID[1]], -1)
+    return [place, np.stack([n[..., 2], n[..., 1], -n[..., 0]], -1), uv, c if lit else np.clip(c * LONG_LIGHT, 0, 255)]
+
+
+def model(long=False):
+    """The two parts: places, normals, uvs and colours by triangle, and the pictures. long: Countdown's."""
     body = Body()
     outside(body), rim(body), desk(body), fixings(body)
     x0, z0, x1, z1 = SHEET[0] - UNDER_EDGE, SHEET[1] - UNDER_EDGE, SHEET[2] + UNDER_EDGE, SHEET[3] + UNDER_EDGE
@@ -646,7 +673,11 @@ def model():
     # the chart keeps its place and size, over the game's own glass; the sheet goes on round it
     per = chart.W / (GLASS[2] - GLASS[0])
     margins = [round(m * per) for m in (GLASS[0] - x0, GLASS[1] - z0, x1 - GLASS[2], z1 - GLASS[3])]
-    return parts, [body_picture(), chart.picture(margins, UNDER_EDGE * per).convert("RGB")]
+    if long:
+        margins[0] += round(LONGER / 2 * per)
+        margins[2] += round(LONGER / 2 * per)
+        parts = [in_countdown(part, i == 1) for i, part in enumerate(parts)]
+    return parts, [Image.new("RGB", (4, 4)) if long else body_picture(), chart.picture(margins, UNDER_EDGE * per).convert("RGB")]
 
 
 def main():
@@ -654,15 +685,16 @@ def main():
     ap.add_argument("--out", default=os.path.join(REPO, "src", "data", "chart_table.pcg"))
     ap.add_argument("--dump", help="also the parts and pictures, for a drawing of it")
     args = ap.parse_args()
-    parts, pictures = model()
-    if args.dump:
-        np.savez(args.dump, **{f"{k}{i}": v for i, part in enumerate(parts) for k, v in zip("pnuc", part)}, body=np.asarray(pictures[0]), glass=np.asarray(pictures[1]))
-    pictures[1] = pictures[1].resize((2048, 2048), Image.LANCZOS)  # a side is a power of two
-    data = b"CHT1"
-    for part, image in zip(parts, pictures):
-        made, count = record(*part, image)
-        data += made
-        print(len(part[0]), "triangles,", count, "vertices,", image.size)
+    data = b"CHT2"
+    for long in (False, True):
+        parts, pictures = model(long)
+        if args.dump and not long:
+            np.savez(args.dump, **{f"{k}{i}": v for i, part in enumerate(parts) for k, v in zip("pnuc", part)}, body=np.asarray(pictures[0]), glass=np.asarray(pictures[1]))
+        pictures[1] = pictures[1].resize((2048, 2048), Image.LANCZOS)  # a side is a power of two
+        for part, image in zip(parts, pictures):
+            made, count = record(*part, image)
+            data += made
+            print(len(part[0]), "triangles,", count, "vertices,", image.size)
     with open(args.out, "wb") as f:
         f.write(data)
     print(args.out, len(data), "bytes")

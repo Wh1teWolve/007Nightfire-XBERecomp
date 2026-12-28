@@ -23,12 +23,13 @@ Running the Xbox game on a PC at all, with its renderers, widescreen, mouse and 
 - **Ruger MP9**: its second mode is a silencer that Bond screws on and off.
 - **Sentinel and Scorpion**: the two rocket launchers now look different from each other. The guided one has a targeting screen.
 - **Decryptor**: its screen finds the lock's real code digit by digit.
-- **Exploding arrows**, new in 1.8.4: in multiplayer the Delta Repeater can have arrows that explode 2.5 seconds after they hit.
+- **Bomb, pliers, medic box, keypads and proximity grenade**, new in 1.9: models of our own as well.
+- **Exploding arrows**: in multiplayer the Delta Repeater can have arrows that explode just over a second after they hit.
 
 ### New gadgets
 **New in 1.8**, with models of their own too.
 - **Grapple gun**: based on GoldenEye's. The hook flies out on its cable, pulls you up, and comes back if it misses.
-- **Bond's phone**: aim to raise it and read your objectives, with a map that shows the enemies around you. In the missions on foot, except Equinox.
+- **Bond's phone**: aim to raise it and read your objectives, with a map that shows the enemies around you. In the missions on foot, except Equinox, with <kbd>Caps Lock</kbd> as a shortcut.
 
 | Grapple gun | Bond's phone |
 |---|---|
@@ -62,6 +63,7 @@ Up to eight people and eight computer players in one match, over LAN or online, 
 - **Sharpshooter**: everyone has the same random weapon, which changes for all at once every 10 to 120 seconds.
 - **Infection**: the infected, with only a knife, turn whoever they kill.
 - **One in the Chamber**: a Golden Gun with one bullet, and a kill gives it back.
+- **Bomb Defusal**, new in 1.9 and **in beta, not thoroughly tested yet**: one side plants a bomb at A or B, the other stops it. You pick a loadout before each round, and the sides swap halfway.
 
 **Online**
 - **[LAN and online play](docs/FEATURES.md#general)** for up to eight PCs, with a list of the games to join. A game is open to everyone online, to friends with its eight-letter code, or to your own network. With a code the PCs connect directly where they can, so the players can learn each other's IP address. OBFUSCATE MY IP hides yours, and adds lag.
@@ -70,6 +72,7 @@ Up to eight people and eight computer players in one match, over LAN or online, 
 - **A scoreboard** on <kbd>Caps Lock</kbd>, text chat with <kbd>Y</kbd> and <kbd>T</kbd>, and match results with your accuracy, favourite weapon and longest kill streak.
 
 **Your match**
+- **Medic boxes**, new in 1.9: the Health and Armor match setting puts armor, medic boxes or both on the map. A box gives half of your health back.
 - **Radar by gunfire**, new in 1.8: enemies show when they fire, or when they are close and in sight. Silenced weapons only give you away at very close range. The [radar](#crosshair-and-radar) can also be always on, or off.
 - **Gun emplacements**, new in 1.8: choose which gun the mounts have, or a random one.
 - **Loadouts and weapon sets**: up to five pairs of weapons to pick from after each spawn, your own six weapons for a map, or random ones that change as you play.
@@ -84,7 +87,7 @@ Up to eight people and eight computer players in one match, over LAN or online, 
 - **[Counter-Strike map support](docs/FEATURES.md#characters)** (**`Needs PC files`**): put a `.bsp` map from Counter-Strike: Source, CS:GO, 1.6 or Condition Zero in a folder and play it here. Weapons, computer players and the menu picture are added by themselves. No Counter-Strike maps are included.
 
 > [!WARNING]
-> LAN and online play have only been tested by a few players, so you may still run into problems. Everyone in a match needs the same release: 1.8.4 does not find or join games of earlier versions.
+> LAN and online play have only been tested by a few players, so you may still run into problems. Everyone in a match needs the same release: 1.9 does not find or join games of earlier versions.
 
 | Scoreboard | Split screen | LAN and online |
 |---|---|---|
@@ -301,11 +304,11 @@ python tools/pc_content/make.py "D:\path\to\the PC disc.iso"
 The disc's drive or a folder with its files will do in place of the `.iso`. The guns and characters take a few minutes, the maps about an hour; `--only characters guns` leaves the maps out, and `--esrgan "C:\path\to\realesrgan"` makes the P99's textures sharper (see [HD Textures](#hd-textures-optional)). They go into `resources\maps` and `resources\xray`. Without them the game runs as normal and shows only what the Xbox version has.
 
 ### Counter-Strike and Custom Maps (optional)
-Maps from Counter-Strike: Source, CS:GO, Counter-Strike 1.6 and Condition Zero, and maps made by players for the PC version of Nightfire, can be played in local matches. No maps come with this project. What the game makes them ready with comes from your own PC disc, the first time only, and needs the same as [PC Content](#pc-content-optional):
+Maps from Counter-Strike: Source, CS:GO, Counter-Strike 1.6 and Condition Zero, and maps made by players for the PC version of Nightfire, can be played in local matches, and in LAN and online matches when everyone has the same files. No maps come with this project. What the game makes them ready with comes from your own PC disc, the first time only, and needs the same as [PC Content](#pc-content-optional):
 ```
 python tools/pc_maps/custom.py --setup "D:\path\to\the PC disc.iso"
 ```
-Then put `NAME.bsp` in a `custom_maps` folder beside `nightfire.exe` and start the game. It makes new maps ready in the background, which takes about ten minutes for a large one, and they come at the end of the map list. `custom_maps\converted` has a `NAME.failed` with the reason where one can't be. The top of [custom.py](tools/pc_maps/custom.py) says how to give a map a name, a picture and routes of your own.
+Then put `NAME.bsp` in a `custom_maps` folder beside `nightfire.exe` and start the game. It makes new maps ready in the background, which takes about ten minutes for a large one, and they come at the end of the map list. `custom_maps\converted` has a `NAME.failed` with the reason where one can't be. The top of [custom.py](tools/pc_maps/custom.py) says how to give a map a name, a picture and routes of your own. To play one with others, copy both the map and its files in `custom_maps\converted` from one PC to the rest, as a map made ready on each may differ.
 
 Use only maps you may use, and don't pass on what is made from them.
 

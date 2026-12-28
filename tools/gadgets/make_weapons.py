@@ -110,8 +110,11 @@ def matte(name, uvs):
 
 
 def picture(name, uvs):
-    """Its picture, the empty places filled with what is nearest, so that none of them shows in the small sizes."""
-    a = np.asarray(Image.open(os.path.join(SHAPES, name + ".png")).convert("RGB")).astype(float) / 255
+    return filled(np.asarray(Image.open(os.path.join(SHAPES, name + ".png")).convert("RGB")).astype(float) / 255, uvs)
+
+
+def filled(a, uvs):
+    """A picture, the empty places filled with what is nearest, so that none of them shows in the small sizes."""
     side = len(a)
     seen = Image.new("L", (side, side))
     d = ImageDraw.Draw(seen)

@@ -1,10 +1,10 @@
-"""Draws the pictures of Infection, One in the Chamber and Sharpshooter for the mode menu, on dials like Gun Game's.
+"""Draws the pictures of Infection, One in the Chamber, Sharpshooter and Bomb Defusal for the mode menu, on dials like Gun Game's.
 
     python tools/mode_icon/make_round_icons.py [--preview FOLDER]
 
 Writes src/game/infection_picture.h (a knife over a biohazard sign, on a green dial) and src/game/chamber_picture.h (the
-golden gun with one round, on a gold dial) and src/game/sharpshooter_picture.h (a scope's cross, on a blue one).
-Every shape is drawn here. make_sharpshooter.py puts two guns over that cross from your own game files.
+golden gun with one round, on a gold dial), src/game/sharpshooter_picture.h (a scope's cross, on a blue one) and
+src/game/bomb_picture.h (bomb.png, the fork's own bomb, on a red one). Every other shape is drawn here. make_sharpshooter.py puts two guns over that cross from your own game files.
 """
 import argparse
 import math
@@ -142,6 +142,16 @@ def sharpshooter():
     return im
 
 
+def bomb():
+    im = dial((26, 6, 4), (50, 10, 6), (132, 34, 18), (255, 90, 50), (255, 225, 205), (255, 180, 150))
+    one = gg.sized(Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "bomb.png")).convert("RGBA"), 700, 560)
+    px = np.asarray(one).astype(float)
+    px[..., :3] = np.clip(px[..., :3] * 1.75 + 14, 0, 255)  # it is a dark thing, and small there
+    one = Image.fromarray(px.astype(np.uint8), "RGBA")
+    gg.put(im, one, MIDDLE, MIDDLE, (255, 200, 150), 18, 0.8)
+    return im.convert("RGB")
+
+
 def write(im, name, file=None, by="make_round_icons.py"):
     px = np.asarray(im.resize((SIDE, SIDE), Image.LANCZOS)).astype(int).reshape(-1, 3)
     words = px[:, 0] << 16 | px[:, 1] << 8 | px[:, 2]
@@ -158,7 +168,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--preview", help="a folder for pictures of what was made, as the menu enlarges them")
     args = ap.parse_args()
-    for name, draw in (("infection", infection), ("chamber", chamber), ("sharpshooter", sharpshooter)):
+    for name, draw in (("infection", infection), ("chamber", chamber), ("sharpshooter", sharpshooter), ("bomb", bomb)):
         picture = draw().convert("RGB")
         write(picture, name)
         if args.preview:

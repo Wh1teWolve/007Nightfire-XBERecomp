@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct X86Context;
 
@@ -12,6 +13,12 @@ namespace game {
 void SetPcMap(const std::string& name);
 bool SetPcMapNumber(uint32_t number);  // as PcMapNumber has them; false when its file is not here
 uint32_t PcMapsHere();   // whose files are there, a bit each from the first
+// The player's own maps have other numbers on every PC, so other copies are told one made from the map's files, with
+// lan::kOwnMap: only who has the very same files has it. The calls that take a number take these too.
+uint32_t PcMapTold();    // the one chosen, for them
+std::vector<uint32_t> OwnMapsTold();  // all there are here
+void LookAtOwnMaps();    // makes those numbers in the background, for the files that are new or have changed
+bool OwnMapsRead();      // and has
 uint32_t PcMapNumber();  // the one chosen, from 1, 0 for none: all are played as one level of the game
 
 // whether a grapple point is in sight of a view, as the game asks before it marks one
@@ -20,6 +27,8 @@ inline constexpr uint32_t kExplosiveRule = 0x26006C;  // Explosive Scenery: with
 void SetPcMapRules();  // as a map is picked: that rule is on for the PC version's and RetroWars's
 bool SeesGrapplePoint(X86Context& ctx, uint32_t point, uint32_t view, uint32_t player);
 float GrappleReach();  // how far the grapple goes, in metres
+std::string PcMapFile();  // the one chosen, as the list has it: its folder too when it is not the game's; empty for none
+std::wstring PcMapBeside(const wchar_t* ending);  // the path of a file beside it, one of the player's own where its level is; empty for none
 bool OnCustomMap();      // the one chosen is the player's own, from custom_maps, or one of RetroWars's
 bool PcMapHere(uint32_t number);     // its file is there
 bool PcMapAllowed(uint32_t number);  // the match may have it: with other copies only what the host allows (pc_content.h)

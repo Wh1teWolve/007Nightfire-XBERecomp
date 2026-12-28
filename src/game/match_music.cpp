@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <iterator>
@@ -327,10 +328,26 @@ void StartOwn(int first, bool shuffle) {
 }
 
 // the player's for a match, which has one of its own once it is set
+bool g_faded_out = false;
+float g_faded = 1;  // the share of its volume that is heard
+
 uint32_t Volume() {
     uint32_t own = game::Opt().match_music_volume;
     bool match = R32(kMultiplayer) && R32(kLevel) != kMenusLevel;
-    return match && own <= 100 ? own : R32(kMusicVolume);
+    if (!match) return R32(kMusicVolume);
+    return uint32_t(float(std::min(own <= 100 ? own : R32(kMusicVolume), 100u)) * g_faded + 0.5f);
+}
+
+void Fade() {
+    constexpr float kOut = 2.5f, kIn = 3.0f, kLongest = 0.1f;  // seconds
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point last = Clock::now();
+    const Clock::time_point now = Clock::now();
+    const float step = std::min(std::chrono::duration<float>(now - last).count(), kLongest);
+    last = now;
+    if (!R32(kMultiplayer) || R32(kLevel) == kMenusLevel) g_faded_out = false, g_faded = 1;
+    if (game::FocusPaused()) return;
+    g_faded = std::clamp(g_faded + (g_faded_out ? -step / kOut : step / kIn), 0.0f, 1.0f);
 }
 
 float OwnVolume() {
@@ -389,7 +406,12 @@ X86_FUNC(sub_000CA5E0) {
     __imp__sub_000CA5E0(ctx, base);
 }
 
+void game::FadeMatchMusic(bool out) {
+    if (std::exchange(g_faded_out, out) != out) LOGR("match music: %s", out ? "fades out" : "comes back");
+}
+
 void game::MatchMusicFrame() {
+    Fade();
     if (!g_player) return;
     // the game's own piece plays unheard meanwhile, and is heard again without ours
     if (!R32(kMultiplayer) || R32(kLevel) != g_own_level || g_player->gave_up) return StopOwn();

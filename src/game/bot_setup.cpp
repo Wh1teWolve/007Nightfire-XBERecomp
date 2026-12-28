@@ -51,8 +51,7 @@ constexpr uint32_t kIsMi6 = 0x7EAE0;           // (character): one of MI6's own
 constexpr uint32_t kMode = 0x26003C, kTeamMode = 0x20000000;
 constexpr uint32_t kJoined = 0x245240, kJoinSize = 0x10, kJoinTeam = 4, kJoinCharacter = 8, kPlaces = 4;
 
-// who they are until someone else is chosen, each with a personality of its own for a start
-constexpr uint8_t kLineUp[kMost] = {8, 4, 11, 1, 5, 2, 3, 9};
+constexpr uint8_t kLineUp[kMost] = {8, 4, 11, 1, 5, 2, 3, 9};  // who they are if nobody is to choose from
 
 constexpr int kAccuracies[] = {8, 5, 3, 1};
 constexpr int kAggressions[] = {2, 3, 4};
@@ -83,6 +82,7 @@ constexpr Ladder kLadders[game::bots::kSkills] = {
 Sides g_sides = Sides::Even;
 std::array<bool, kMost> g_mi6{};
 Level g_new_level = Level::Default;  // the last one chosen for all, which those added later get too
+std::array<bool, kMost> g_by_hand{};  // its character was chosen by hand: it comes back with it
 std::array<bool, kMost> g_mixed{};   // set up as one of the mixed
 
 // While all have a player's speed and health, the records have those, and here are the bots' own for when they are wanted
@@ -226,8 +226,15 @@ void Become(X86Context& ctx, int bot, uint32_t character, Level level) {
     ShareBond();
 }
 
-// for a bot never set up: the first of the line-up who does not play yet
-uint32_t Newcomer(int bots) {
+// for a bot added: anyone who does not play yet, but Bond
+uint32_t Newcomer(X86Context& ctx, int bots) {
+    std::vector<uint32_t> free;
+    for (uint32_t character : Offered(ctx, -1)) {
+        bool here = IsBond(character);
+        for (int i = 0; i < bots; i++) here |= G<uint8_t>(Record(i) + kWho) == character;
+        if (!here) free.push_back(character);
+    }
+    if (!free.empty()) return free[size_t(Roll(int(free.size())))];
     for (uint32_t character : kLineUp) {
         bool here = false;
         for (int i = 0; i < bots; i++) here |= G<uint8_t>(Record(i) + kWho) == character;
@@ -257,10 +264,10 @@ void SetCount(X86Context& ctx, int count) {
     count = std::clamp(count, 0, kMost);
     for (int i = Count(); i < count; i++) {
         uint32_t record = Record(i);
-        // one taken out before comes back as it was
-        bool kept = G<uint8_t>(record + kEdited) && (!IsBond(G<uint8_t>(record + kWho)) || BondFree(i));
+        // one chosen by hand comes back as it was
+        bool kept = g_by_hand[size_t(i)] && G<uint8_t>(record + kEdited) && (!IsBond(G<uint8_t>(record + kWho)) || BondFree(i));
         if (kept) Name(ctx, i);
-        else Become(ctx, i, Newcomer(i), g_new_level == Level::Other ? Level(Roll(kLevels)) : g_new_level);
+        else Become(ctx, i, Newcomer(ctx, i), g_new_level == Level::Other ? Level(Roll(kLevels)) : g_new_level);
         G<uint8_t>(record + kPlays) = 1;
     }
     for (int i = count; i < int(slots::kComputers); i++) G<uint8_t>(Record(i) + kPlays) = 0;
@@ -281,6 +288,8 @@ void Remove(X86Context& ctx, int bot) {
     std::rotate(g_mi6.begin() + bot, g_mi6.begin() + bot + 1, g_mi6.begin() + count);  // and their sides
     std::rotate(g_mixed.begin() + bot, g_mixed.begin() + bot + 1, g_mixed.begin() + count);
     std::rotate(g_own.begin() + bot, g_own.begin() + bot + 1, g_own.begin() + count);
+    std::rotate(g_by_hand.begin() + bot, g_by_hand.begin() + bot + 1, g_by_hand.begin() + count);
+    g_by_hand[size_t(count - 1)] = false;
     SetCount(ctx, count - 1);
     for (int i = bot; i < count - 1; i++) Name(ctx, i);
 }
@@ -295,6 +304,7 @@ void ChangeCharacter(X86Context& ctx, int bot, int step) {
     auto now = std::ranges::find(all, Character(bot));
     int at = now == all.end() ? 0 : int(now - all.begin()) + step, count = int(all.size());
     Become(ctx, bot, all[size_t((at % count + count) % count)], KeptLevel(ctx, bot));
+    g_by_hand[size_t(bot)] = true;
     Settle(ctx);
 }
 

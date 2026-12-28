@@ -11,12 +11,13 @@
 //
 // The player's own maps come after those: levels of the PC version's kind put in custom_maps\, next to the exe, which
 // tools/pc_maps/custom.py makes ready in custom_maps\converted\. It is started from here when one is not. They are for
-// matches on this computer: other copies of the game would not have them.
+// matches on this computer, and with other copies of the game while all of them have the same files.
 //
 // RetroWars's are in retrowars_maps\ (tools/retrowars). Matches with other copies may have them, as the PC version's.
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -24,8 +25,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -254,6 +258,52 @@ void FindCustom() {
         if (auto known = std::ranges::find(Maps(), file, &Map::file); known != Maps().end()) *known = map;
         else if (Maps().size() < kMapCount) Maps().push_back(map);
     }
+}
+
+// what the player's own maps are to other copies, by their files; made on a thread of its own, as they are large
+struct OwnMaps {
+    std::mutex lock;
+    std::map<std::string, uint32_t> told;
+    std::atomic<bool> busy = false, read = false;
+};
+OwnMaps& Own() {
+    static OwnMaps* own = new OwnMaps;  // never freed: the thread may outlast the game's end
+    return *own;
+}
+
+uint32_t ToldOf(uint32_t number) {
+    if (number <= kFixedMaps || number > Maps().size()) return 0;
+    OwnMaps& own = Own();
+    std::lock_guard lock(own.lock);
+    auto it = own.told.find(Maps()[number - 1].file);
+    return it != own.told.end() ? it->second : 0;
+}
+
+// the number here of a map that another copy tells of: 0 for one of its player's own that is not here
+uint32_t NumberHere(uint32_t told) {
+    if (!(told & lan::kOwnMap)) return told;
+    for (uint32_t number = kFixedMaps + 1; number <= Maps().size(); number++)
+        if (ToldOf(number) == told) return number;
+    return 0;
+}
+
+// the level, and where Bomb Defusal has its places in it: what a match depends on
+uint32_t NumberOfFiles(const std::string& name) {
+    uint64_t sum = 0xCBF29CE484222325;  // FNV-1a
+    auto add = [&](const std::wstring& path) {
+        std::ifstream in(path, std::ios::binary);
+        std::vector<char> part(1 << 20);
+        uint64_t size = 0;
+        while (in.read(part.data(), std::streamsize(part.size())), in.gcount() > 0) {
+            size += uint64_t(in.gcount());
+            for (std::streamsize i = 0; i < in.gcount(); i++) sum = (sum ^ uint8_t(part[size_t(i)])) * 0x100000001B3;
+        }
+        sum = (sum ^ size) * 0x100000001B3;
+        return size > 0;
+    };
+    if (!add(Path(name))) return 0;
+    add((CustomFolder() / name.substr(sizeof kCustom - 1)).wstring() + L".bomb");
+    return uint32_t(sum ^ sum >> 32) | lan::kOwnMap;
 }
 
 std::vector<uint32_t> g_offered;
@@ -647,9 +697,19 @@ bool game::PcMapUnseenWall(uint32_t contact) {
 
 void game::SetPcMap(const std::string& name) { g_name = name; }
 
+std::string game::PcMapFile() { return g_name; }
+
+std::wstring game::PcMapBeside(const wchar_t* ending) {
+    if (g_name.empty()) return {};
+    if (g_name.starts_with(kCustom)) return (CustomFolder() / g_name.substr(sizeof kCustom - 1)).wstring() + ending;
+    return Path(g_name, ending);
+}
+
 bool game::SetPcMapNumber(uint32_t number) {
+    const bool none = !number;
+    number = NumberHere(number);
     // a guest's is the host's choice: having it is enough
-    bool here = !number || (PcMapHere(number) && (lan::Guest() || PcMapAllowed(number)));
+    bool here = none || (PcMapHere(number) && (lan::Guest() || PcMapAllowed(number)));
     g_name = here && number ? Maps()[number - 1].file : "";
     if (!g_name.empty() && !Picked() && Rows()) {  // the rows are from before the match could have it
         FindOffered();
@@ -658,10 +718,21 @@ bool game::SetPcMapNumber(uint32_t number) {
     return here;
 }
 
-bool game::PcMapHere(uint32_t number) { return number && number <= Maps().size() && IsThere(Path(Maps()[number - 1].file)); }
+bool game::PcMapHere(uint32_t number) {
+    number = NumberHere(number);
+    return number && number <= Maps().size() && IsThere(Path(Maps()[number - 1].file));
+}
 
 bool game::PcMapAllowed(uint32_t number) {
     if (!lan::On()) return true;
+    number = NumberHere(number);
+    if (number > kFixedMaps) {  // the player's own: chosen, or what every guest has too
+        const uint32_t told = ToldOf(number);
+        if (!told) return false;
+        if (lan::Hosting()) return g_name == Maps()[number - 1].file || lan::GuestsHaveMap(told);
+        lan::Rules rules;
+        return lan::HostRules(rules) && rules.pc_map == told;
+    }
     uint32_t may = PcContent();
     if (number <= kGameMaps) return may & kPcMaps << (number - 1);
     if (number != kArtifact) return number < kArtifact && (may & kRetroMaps);
@@ -694,6 +765,52 @@ uint32_t game::PcMapNumber() {
     }
     return 0;
 }
+
+uint32_t game::PcMapTold() {
+    const uint32_t number = PcMapNumber();
+    return number > kFixedMaps ? ToldOf(number) : number;
+}
+
+std::vector<uint32_t> game::OwnMapsTold() {
+    std::vector<uint32_t> all;
+    for (uint32_t number = kFixedMaps + 1; number <= Maps().size(); number++)
+        if (const uint32_t told = ToldOf(number)) all.push_back(told);
+    return all;
+}
+
+void game::LookAtOwnMaps() {
+    OwnMaps& own = Own();
+    if (own.busy.exchange(true)) return;
+    FindCustom();
+    if (Rows()) FillRows(Rows());  // their names
+    std::vector<std::string> files;
+    for (uint32_t i = kFixedMaps; i < Maps().size(); i++) files.push_back(Maps()[i].file);
+    std::thread([files] {
+        using Stamp = std::array<std::pair<int64_t, uint64_t>, 2>;
+        static std::map<std::string, Stamp> looked;  // this thread's alone, one at a time
+        OwnMaps& own = Own();
+        for (const std::string& file : files) {
+            Stamp now{};
+            const std::wstring paths[] = {Path(file), (CustomFolder() / file.substr(sizeof kCustom - 1)).wstring() + L".bomb"};
+            for (size_t i = 0; i < now.size(); i++) {
+                WIN32_FILE_ATTRIBUTE_DATA about{};
+                if (!GetFileAttributesExW(paths[i].c_str(), GetFileExInfoStandard, &about)) continue;
+                now[i] = {int64_t(about.ftLastWriteTime.dwHighDateTime) << 32 | about.ftLastWriteTime.dwLowDateTime,
+                          uint64_t(about.nFileSizeHigh) << 32 | about.nFileSizeLow};
+            }
+            if (auto it = looked.find(file); it != looked.end() && it->second == now) continue;
+            const uint32_t told = NumberOfFiles(file);
+            looked[file] = now;
+            LOGR("custom maps: %s is %08X to other copies", file.c_str(), told);
+            std::lock_guard lock(own.lock);
+            own.told[file] = told;
+        }
+        own.read = true;
+        own.busy = false;
+    }).detach();
+}
+
+bool game::OwnMapsRead() { return Own().read; }
 
 bool game::OnCustomMap() { return LocalMap(g_name); }
 
@@ -849,7 +966,8 @@ uint32_t game::PcMapRow(uint32_t rows, uint32_t level) {
 }
 
 game::PcMapIds game::PcMapOf(uint32_t number) {
-    if (!number || number > kFixedMaps) return {};
+    number = NumberHere(number);
+    if (!number || number > Maps().size()) return {};
     return {kFirstText + (number - 1) * 2, kFirstPicture + number - 1};
 }
 
@@ -903,8 +1021,12 @@ bool MapPageUp() {
 // The list is made once, as the game starts: a match with other copies has other maps, by its host, its setting and who
 // has joined.
 void RefillRows(X86Context& ctx, bool made) {
-    static std::tuple<bool, uint32_t, bool> made_for;
-    std::tuple<bool, uint32_t, bool> now{lan::On(), game::PcContent(), game::PcMapAllowed(kArtifact)};
+    static std::tuple<bool, uint32_t, uint64_t> made_for;
+    uint64_t some = 0;  // Artifact and the player's own, which depend on who has joined
+    static_assert(kMapCount <= 64);
+    for (uint32_t number = kArtifact; lan::On() && number <= Maps().size(); number++)
+        if (game::PcMapAllowed(number)) some |= 1ull << (number - 1);
+    std::tuple<bool, uint32_t, uint64_t> now{lan::On(), game::PcContent(), some};
     if (!Rows() || (!made && now == made_for)) return;  // the player's own may be ready by now
     FindOffered();
     FillRows(Rows());
@@ -1160,7 +1282,7 @@ X86_FUNC(sub_0002F070) {
 // marks one (0xB1F90): the PC's points are close to the wall or ceiling they hang from, which met the look at them, and
 // walls that only stop players stand in front of some. Neither counts: the look ends short of either end.
 static bool g_marks_grapple = false;
-float game::GrappleReach() { return G<float>(0x19237C); }  // 50 m, in its weapon record
+float game::GrappleReach() { return G<float>(0x19237C); }  // 50 m in its weapon record, less in a match (LendGrapple)
 bool game::SeesGrapplePoint(X86Context& ctx, uint32_t point, uint32_t view, uint32_t player) {
     constexpr uint32_t kSees = 0x2C5B0, kPlace = 0x24, kRoom = 0x20, kEyes = 0xB8, kWhat = 8;
     g_marks_grapple = true;

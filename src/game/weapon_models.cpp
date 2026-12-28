@@ -12,6 +12,8 @@
 #include "game/exploding_arrows.h"
 #include "game/gadget_body.h"
 #include "game/gun_look.h"
+#include "game/keypad_model.h"
+#include "game/medic_box.h"
 #include "game/mp9_silencer.h"
 #include "kernel/memory.h"
 
@@ -81,7 +83,14 @@ game::GadgetBody g_scorpion("at-600 scorpion", L"scorpion.pcg", 0x314C4353 /* "S
 game::GadgetBody g_sentinel("at-420 sentinel", L"sentinel.pcg", 0x314C5453 /* "STL1" */, nullptr, kGuidedLauncher);
 game::GadgetBody g_charge("timed charge", L"timed_charge.pcg", 0x31484354 /* "TCH1" */, nullptr, kCharge);
 
-game::GadgetBody* const kBodies[] = {&g_sg, &g_arctic, &g_bow, &g_exp_head, &g_spas, &g_mgl, &g_mp9, &g_mp5, &g_scorpion, &g_sentinel, &g_aims, &g_charge};
+// the proximity grenade: in the hand, where the game shows its lamp red or green; one by itself and the pile that lies
+// about, each with its lamp after it
+enum : size_t { kGrenadeHeld, kGrenadeHeldRed, kGrenadeHeldGreen, kGrenadeOne, kGrenadeOneLamp, kGrenadePile, kGrenadePileLamp };
+constexpr game::GadgetBody::Part kGrenade[] = {{"held"}, {"held red", false, true}, {"held green", false, true}, {"one"}, {"one lamp", false, true, kGrenadeHeldGreen},
+                                               {"pile", false, false, kGrenadeOne}, {"pile lamp", false, true, kGrenadeHeldGreen}};
+game::GadgetBody g_grenade("proximity grenade", L"proximity_grenade.pcg", 0x31475850 /* "PXG1" */, nullptr, kGrenade);
+
+game::GadgetBody* const kBodies[] = {&g_sg, &g_arctic, &g_bow, &g_exp_head, &g_spas, &g_mgl, &g_mp9, &g_mp5, &g_scorpion, &g_sentinel, &g_aims, &g_charge, &g_grenade};
 
 // the game's meshes, by the numbers their files give them
 struct Own {
@@ -117,7 +126,9 @@ const Own kOwn[] = {
     {0x20007C5, 32, &g_aims, kNothing},        {0x20007EF, 1192, &g_aims, kAimsFar},
     {0x2000B44, 870, &g_arctic, 4},  {0x2000790, kChargeVertices, &g_charge, kHeld},
     {0x20007B3, kChargeVertices, &g_charge, kPlaced}, {0x2000758, kChargeVertices, &g_charge, kDemo},
-    {0x2000759, kChargeVertices, &g_charge, kDemo}};
+    {0x2000759, kChargeVertices, &g_charge, kDemo},
+    {0x2000732, 188, &g_grenade, kGrenadeHeld}, {0x2000A3C, 24, &g_grenade, kGrenadeHeldGreen},
+    {0x2000A6E, 212, &g_grenade, kGrenadeOne}};
 // the two rocket launchers share the game's meshes: which of the two it is, the weapon says
 constexpr int kScorpion = 0x2E, kScorpionUnguided = 0x2F;  // its records; the others are the Sentinel's
 constexpr struct {
@@ -155,7 +166,9 @@ const Own* Find(uint32_t record) {
     };
     static const Lying guns[] = {{"Pickup_Crossbow", {kNoId, 1525, &g_bow, kBowPickup}},
                                  {"oPickUp_Spas12_3rd_LOD0", {kNoId, 992, &g_spas, kSpasThing}},
-                                 {"oPickUp_Grenade_launcher", {kNoId, 1291, &g_mgl, kMglPickup}}};
+                                 {"oPickUp_Grenade_launcher", {kNoId, 1291, &g_mgl, kMglPickup}},
+                                 {"Button_OFF", {kNoId, 24, &g_grenade, kGrenadeHeldRed}},
+                                 {"PICKUP_Sticky_mine", {kNoId, 1060, &g_grenade, kGrenadePile}}};
     for (const Lying& gun : guns)
         if (gun.own.vertices == vertices && game::MeshNamed(record, gun.name)) return &gun.own;
     static const Own dropped{kNoId, kAimsVertices, &g_aims, kAimsPickup};
@@ -224,17 +237,31 @@ void SawCharge(const M& at, bool held) {
     into->drawn = ++g_draws;
 }
 
-// the charge a figure is on, and which of the two it is
-Charge* ChargeOf(const bones::V& at, int& which) {
-    Charge* best = nullptr;
+// The charge a figure is on, which of the two it is, and how far the charge went up since it was drawn: a picture may have
+// the figures before their charge, which rides a lift or falls down its shaft.
+Charge* ChargeOf(const bones::V& at, int& which, float& up) {
+    constexpr float kNear = 0.028f, kMostUp = 0.6f;
+    constexpr uint64_t kLately = 64;
+    Charge *best = nullptr, *moved = nullptr;
+    int moved_which = 0;
+    float moved_up = 0;
     for (Charge& c : g_charges) {
-        if (!c.drawn || (best && best->drawn > c.drawn)) continue;
+        if (!c.drawn) continue;
+        const M place = c.held ? bones::Then(kHold, c.at) : c.at;
         for (int i = 0; i < 2; i++) {
-            const M place = c.held ? bones::Then(kHold, c.at) : c.at;
-            if (bones::Length(bones::Turned(kFigureAt[i], place) + place.t - at) < 0.028f) best = &c, which = i;
+            const bones::V off = at - bones::Turned(kFigureAt[i], place) - place.t;
+            if (bones::Length(off) < kNear) {
+                if (!best || c.drawn >= best->drawn) best = &c, which = i;
+            } else if (!c.held && g_draws - c.drawn < kLately && std::hypot(off.x, off.z) < kNear && std::abs(off.y) < kMostUp &&
+                       (!moved || c.drawn > moved->drawn)) {
+                moved = &c, moved_which = i, moved_up = off.y;
+            }
         }
     }
-    return best;
+    up = 0;
+    if (best || !moved) return best;
+    which = moved_which, up = moved_up;
+    return moved;
 }
 
 M Over(float x) { return {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {-x, 0, 0}}; }  // to the eyes' right
@@ -315,21 +342,29 @@ float LyingLift(X86Context& ctx, uint32_t item, const bones::Box& ours, const M&
 bool game::WeaponModel(X86Context& ctx, uint32_t item, uint32_t mesh, uint32_t matrix, std::span<const WeaponDraw>& draws) {
     const uint32_t record = MeshRecord(mesh);
     if (!record || !matrix) return false;
+    if (IsMedicBox(DrawnObject())) {
+        const size_t drawn = DrawMedicBox(ctx, item, record, matrix, g_out);
+        if (drawn) draws = {g_out, drawn};
+        return drawn != 0;
+    }
     const uint32_t id = R32(record + kId);
     const bool demo = id >= kFirstDemoFigure && id < kFirstDemoFigure + kDemoFigures;
     if (demo || (id >= kFirstFigure && id < kFirstFigure + 10)) {
         if (!g_charge.Here()) return false;
         const M at = bones::Load(matrix);
         int which = 0;
-        Charge* c = ChargeOf(at.t, which);
+        float up = 0;
+        Charge* c = ChargeOf(at.t, which, up);
         draws = {};
         if (!c) return true;  // the game's green ones would float before ours
         c->figures[which] = int(id - (demo ? kFirstDemoFigure : kFirstFigure));
-        const M face = bones::Then(c->held ? bones::Then(kHeldFace, kHold) : kPlacedFace, c->at);
+        M face = bones::Then(c->held ? bones::Then(kHeldFace, kHold) : kPlacedFace, c->at);
+        face.t.y += up;
         const int seconds = c->figures[1] < 0 ? -1 : c->figures[0] * 10 + c->figures[1];
         draws = {g_out, DrawFigure(ctx, record, face, which, c->figures[which], seconds, 0)};
         return true;
     }
+    if (const uint32_t count = KeypadModel(ctx, record, matrix, g_out)) return draws = {g_out, count}, true;
     const Own* own = Find(record);
     if (!own || !own->body->Here()) return false;
     draws = {};
@@ -354,6 +389,8 @@ bool game::WeaponModel(X86Context& ctx, uint32_t item, uint32_t mesh, uint32_t m
         const std::optional<M> silencer = Mp9SilencerAt(at);
         if (uint32_t mesh_of = silencer ? g_mp9.Made(ctx, own->part ? kMp9FarSilencer : kMp9Silencer, record) : 0) g_out[count++] = {mesh_of, *silencer};
     }
+    if (own->body == &g_grenade && (own->part == kGrenadeOne || own->part == kGrenadePile))
+        if (uint32_t lamp = own->body->Made(ctx, own->part + 1, record)) g_out[count++] = {lamp, at};
     if (own->body == &g_sentinel && !own->part)
         if (uint32_t lights = own->body->Made(ctx, kLauncherLights, record)) g_out[count++] = {lights, at};
     if (id == kMp5kSilenced)
@@ -419,8 +456,12 @@ void game::FreeWeaponModels(X86Context& ctx) {
     for (Charge& c : g_charges) c = {};
     g_floors.clear();
     ForgetMp9Changes();
+    FreeMedicBox(ctx);
+    FreeKeypadModels(ctx);
 }
 
 void game::ForgetWeaponBuffers() {
     for (GadgetBody* body : kBodies) body->ForgetBuffers();
+    ForgetMedicBuffers();
+    ForgetKeypadBuffers();
 }

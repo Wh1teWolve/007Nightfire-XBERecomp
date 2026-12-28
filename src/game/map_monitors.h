@@ -12,7 +12,8 @@ namespace game {
 // TERMINALS off, or without the cracks' pictures, all is as it was. Game thread.
 
 // the records to draw one after another in place of an item's mesh, with its matrix; none while it has no broken screen
-std::span<const uint32_t> MapMonitors(X86Context& ctx, uint32_t item, uint32_t matrix);
+// before: what is drawn of it instead of the mesh alone, if anything is, the mesh first (sub_pen.h); the broken go over that
+std::span<const uint32_t> MapMonitors(X86Context& ctx, uint32_t item, uint32_t matrix, std::span<const uint32_t> before);
 void ForgetMapMonitors();  // the level's meshes go
 
 }  // namespace game

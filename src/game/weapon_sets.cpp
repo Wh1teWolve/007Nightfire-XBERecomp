@@ -8,7 +8,7 @@
 // about, the set, and the set's weapons as cards, each changed with left and right once opened) and the loadouts
 // (loadouts.cpp: whether they are on, Professional Mode, a bar for each loadout and a button for one more). The game's
 // other three rows stay there, hidden, for the weapons to be picked in: a loadout's two are picked on the page again. Those three, Friendly Fire, Location Damage and
-// Team ID, are on the Game Rules page instead, as rows of ours, with two more: whether the match has the radar, and
+// Team ID, are on the Game Rules page instead, as rows of ours, with three more: whether the match has the radar, and
 // whether a better weapon picked up is taken out, for everyone in it whatever their own profile says.
 #include <algorithm>
 #include <array>
@@ -38,6 +38,7 @@
 #include "game/knife.h"
 #include "game/lan_match.h"
 #include "game/loadouts.h"
+#include "game/medic_box.h"
 #include "game/menu_widgets.h"
 #include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
@@ -115,9 +116,9 @@ constexpr int kBarsRight = 400;  // the selected bar's keys after it
 constexpr uint32_t kRulesPage = 0x40000014;
 constexpr uint32_t kDurationWidget = 0x10000008, kPointsWidget = 0x100000F6;
 constexpr int kRulesLift = 80;  // the game's two rows go up to where the mods' begin
-// closer than the game's 32: its two, our five and match music's two (match_music.cpp, below the lowest) fit above the
+// closer than the game's 32: its two, our six and match music's two (match_music.cpp, below the lowest) fit above the
 // line that says what the row does
-constexpr int kRulesPitch = 28;
+constexpr int kRulesPitch = 25;
 struct RuleRow {
     uint32_t widget;
     std::string_view label;
@@ -125,13 +126,14 @@ struct RuleRow {
     uint32_t value;            // where the game keeps it, 0 for ours
     uint32_t said_on, said_off;  // the game's texts for what it does
 };
-enum RuleRows { kFriendlyFire, kLocationDamage, kTeamId, kRadarRule, kSwitchRule, kRuleCount };
+enum RuleRows { kFriendlyFire, kLocationDamage, kTeamId, kRadarRule, kSwitchRule, kSuppliesRule, kRuleCount };
 constexpr RuleRow kRules[kRuleCount] = {
     {0x10000A63, "Friendly Fire", 0x1AE, 0x260030, 0x409, 0x40A},
     {0x10000A64, "Location Damage", 0x24E, 0x260060, 0x414, 0x413},
     {0x10000A65, "Team ID", 0x1E5, 0x26005C, 0x415, 0x416},
     {0x10000A66, "Radar", 0, 0, 0, 0},
     {0x10000A67, "Weapon Auto Switch", 0, 0, 0, 0},
+    {0x10000A68, "Health and Armor", 0, 0, 0, 0},
 };
 
 // widgets
@@ -487,10 +489,30 @@ std::string_view RadarSays(uint32_t mode) {
                                                       : "Nobody has a radar in the match.";
 }
 
+void ShowSuppliesRow(X86Context& ctx, uint32_t player, uint32_t page) {
+    const uint32_t id = kRules[kSuppliesRule].widget;
+    ShowOwnRow(ctx, page, id, true);
+    kernel::CallGuest(ctx, kTell, {Child(page, id, kLabel), kSetText, Text(kRules[kSuppliesRule].label), 0});
+    kernel::CallGuest(ctx, kTellWidget, {player, id, kClearRows, 0, 0});
+    constexpr const char* kSupplies[] = {"Armor", "Health", "Both"};  // game::Supplies's
+    for (uint32_t i = 0; i < std::size(kSupplies); i++) kernel::CallGuest(ctx, kTellWidget, {player, id, kAddRow, Text(kSupplies[i]), i});
+    kernel::CallGuest(ctx, kTellWidget, {player, id, kSelect, uint32_t(game::OwnMatchSupplies()), 0});
+}
+
+std::string_view SuppliesSays(uint32_t supplies) {
+    return supplies == uint32_t(game::Supplies::Health) ? "One or two medic boxes, no armor. Each gives half your health back."
+           : supplies == uint32_t(game::Supplies::Both) ? "Armor or a medic box at random, two medic boxes at most."
+                                                        : "Armor lies about the map.";
+}
+
 void ShowRuleRows(X86Context& ctx, uint32_t player, uint32_t page) {
     for (const RuleRow& row : kRules) {
         if (&row == &kRules[kRadarRule]) {
             ShowRadarRow(ctx, player, page);
+            continue;
+        }
+        if (&row == &kRules[kSuppliesRule]) {
+            ShowSuppliesRow(ctx, player, page);
             continue;
         }
         uint32_t label = row.name ? kernel::CallGuest(ctx, kText, {row.name, 0}) : Text(row.label);
@@ -503,6 +525,7 @@ void KeepRuleRows(X86Context& ctx, uint32_t player) {
         uint32_t chosen = kernel::CallGuest(ctx, kTellWidget, {player, row.widget, kSelected, 0, 0});
         if (row.value) W32(row.value, chosen != 0);
         else if (&row == &kRules[kRadarRule]) g_radar = game::RadarMode(chosen);
+        else if (&row == &kRules[kSuppliesRule]) game::SetOwnMatchSupplies(game::Supplies(chosen));
         else g_switch = chosen != 0;
     }
 }
@@ -884,8 +907,9 @@ void game::PutBackWeaponPlaces() {
 }
 
 // In a match the game draws what lies about at full brightness, whatever the light there, so a gun shone beside the one
-// in hand. Guns and their rounds take the light of their room and have a lit and a dark side, as the gun in hand does. In
-// a dark room they are raised to be found by: the darker, the more, and not at all where it is light.
+// in hand. Guns, their rounds and medic boxes take the light of their room and have a lit and a dark side, as the gun in hand does. In
+// a dark room they are raised to be found by: the darker, the more, and not at all where it is light. A medic box shines all
+// over instead, brighter and dimmer in turn, to be found by.
 void game::LightPickup(uint32_t pickup, uint32_t own) {
     constexpr uint32_t kWhatItIs = 0x1A, kRounds = 1;  // 0 for a weapon
     constexpr uint32_t kDrawing = 0xCC, kRoomLight = 0x800, kColour = 0xDC;
@@ -893,6 +917,13 @@ void game::LightPickup(uint32_t pickup, uint32_t own) {
     constexpr uint8_t kFromAside = 4;    // the light has a direction, from half of it on the dark side
     constexpr uint32_t kMost = 120, kDark = 60, kLight = 110, kLeast = 48;  // percent more, then of 255
     uint32_t drawing = R32(pickup + kDrawing);
+    if (IsMedicBox(pickup)) {
+        W32(pickup + kDrawing, drawing | kRoomLight);
+        G<uint8_t>(pickup + kShading) &= uint8_t(~kFromAside);
+        const auto light = uint8_t(255 * MedicBoxGlow());
+        for (uint32_t i = 0; i < 3; i++) G<uint8_t>(pickup + kColour + i) = light;
+        return;
+    }
     if (!R32(kMultiplayer) || (drawing & kRoomLight) || G<uint16_t>(own + kWhatItIs) > kRounds) return;
     W32(pickup + kDrawing, drawing | kRoomLight);
     G<uint8_t>(pickup + kShading) |= kFromAside;
@@ -910,15 +941,24 @@ X86_EXTERN_FUNC(__imp__sub_000A7380);
 X86_FUNC(sub_000A7380) {
     uint32_t what = ctx.esp + 0x14;
     constexpr uint32_t kAmmo = 1;
+    if (game::BombDefusal() && R32(kMultiplayer)) {  // nothing lies about there: no rounds, armor or medic box either
+        static uint32_t told = 0;
+        if (!(told & 1u << (R32(what) & 31))) LOGR("bomb: pickups of kind %u are left out", R32(what));
+        told |= 1u << (R32(what) & 31);
+        return kernel::Return(ctx, 0, 0);
+    }
     if (game::ModeSpawnWeapons() && R32(kMultiplayer) && (R32(what) == kAmmo || (R32(what) >= kFirstPlace && R32(what) <= kSixthPlace)))
         return kernel::Return(ctx, 0, 0);
     // with the map's weapons off the rounds still lie about
     if (!game::MatchMapWeapons() && R32(kMultiplayer) && R32(what) >= kFirstPlace && R32(what) <= kSixthPlace)
         return kernel::Return(ctx, 0, 0);
-    g_laying_sixth = SixthWeapon() && R32(what) == kSixthPlace;
+    const uint32_t lies = R32(what), where = R32(ctx.esp + 4);
+    if (!game::MayLaySupplies(lies, where)) return kernel::Return(ctx, 0, 0);
+    g_laying_sixth = SixthWeapon() && lies == kSixthPlace;
     if (g_laying_sixth) W32(what, kOtherPlace);
     __imp__sub_000A7380(ctx, base);
     g_laying_sixth = false;
+    game::LaidSupplies(lies, where, ctx.eax);
 }
 
 // and one of the set's, cdecl (matrix, where, its place in the set from 7), which looks it up among the set's words
@@ -1014,8 +1054,9 @@ bool game::ExplainWeaponSet(X86Context& ctx, uint32_t page) {
             const X86Context before = ctx;
             uint32_t chosen = kernel::CallGuest(ctx, kTell, {widget, kSelected, 0, 0});
             uint32_t text = row.said_on ? kernel::CallGuest(ctx, kText, {chosen ? row.said_on : row.said_off, 0})
-                            : Text(&row == &kRules[kRadarRule] ? RadarSays(chosen)
-                                                               : "Choose whether a better weapon is drawn when picked up.");
+                            : Text(&row == &kRules[kRadarRule]      ? RadarSays(chosen)
+                                   : &row == &kRules[kSuppliesRule] ? SuppliesSays(chosen)
+                                                                    : "Choose whether a better weapon is drawn when picked up.");
             if (text) kernel::CallGuest(ctx, kTell, {line, kSetText, text, 0});
             ctx = before;
             return text != 0;

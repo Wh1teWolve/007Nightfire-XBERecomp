@@ -28,7 +28,7 @@ using kernel::R32;
 using kernel::W32;
 
 // ---- what an exploding arrow does
-constexpr float kFuse = 150;         // 60ths of a second, from the hit
+constexpr float kFuse = 75;          // 60ths of a second, from the hit
 constexpr float kHitDamage = 10;    // of the arrow itself; a match takes four times that in the body
 constexpr float kBlastDamage = 70;   // in the middle: a grenade launcher's has 75
 constexpr float kBlastRadius = 6;    // metres, as the grenade launcher's
@@ -487,12 +487,26 @@ void game::ArrowStep(X86Context& ctx, uint32_t round) {
     }
 }
 
+// A proximity grenade that sticks has its lamp up whatever it sticks to, and on a floor to a side: the game turns its
+// back at the surface and its top up. Ours looks away from the surface, where the lamp is seen.
+static void LookAway(uint32_t round) {
+    constexpr uint32_t kItsMesh = 0x2000A6E, kRow = 0x10;
+    const uint32_t data = R32(round + kData), record = data ? R32(data + kOf) : 0;
+    if (!record || R32(record + kRoundMesh) != kItsMesh) return;
+    for (uint32_t i = 0; i < 12; i += 4) {
+        float &up = G<float>(round + kRows + kRow + i), &into = G<float>(round + kRows + 2 * kRow + i);
+        const float was = up;
+        up = -into, into = was;
+    }
+}
+
 // a round meets something, cdecl (round). An exploding arrow does there what an ordinary one does, and stays
 X86_EXTERN_FUNC(__imp__sub_00021A00);
 X86_FUNC(sub_00021A00) {
     const uint32_t round = R32(ctx.esp + 4);
-    const bool ours = IsExpArrow(round) && G<uint16_t>(round + kState) != kStuck;
+    const bool flew = round && G<uint16_t>(round + kState) != kStuck, ours = flew && IsExpArrow(round);
     __imp__sub_00021A00(ctx, base);
+    if (flew && G<uint16_t>(round + kState) == kStuck) LookAway(round);
     if (ours && G<uint16_t>(round + kState) == kEnded && !(G<uint8_t>(round + kEnding) & 1)) StickWhereItMet(round);
 }
 

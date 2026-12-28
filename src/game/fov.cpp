@@ -9,6 +9,7 @@
 #include "common/save_keep.h"
 #include "d3d/occlusion.h"
 #include "game/blood.h"
+#include "game/bomb_draw.h"
 #include "game/gadget_beam.h"
 #include "game/grapple_ropes.h"
 #include "game/gun_look.h"
@@ -330,6 +331,35 @@ private:
     bool own_ = false;
 };
 
+// round a draw of the player's weapon or the hands with it: through a view that has them lower as the weapon is put away for
+// the bomb (bomb_props.cpp)
+class WeaponDown {
+public:
+    WeaponDown(X86Context& ctx, uint32_t owner) : ctx_(ctx) {
+        const float down = owner ? game::BombLowers(owner) : 0;
+        if (down <= 0) return;
+        on_ = true, was_ = G<float>(kViewMatrix + kUpMoves);
+        Set(was_ + down);
+    }
+    ~WeaponDown() {
+        if (on_) Set(was_);
+    }
+    WeaponDown(const WeaponDown&) = delete;
+    WeaponDown& operator=(const WeaponDown&) = delete;
+
+private:
+    static constexpr uint32_t kUpMoves = 7 * 4;  // the second row's last, which goes down
+    void Set(float moves) {
+        const X86Context before = ctx_;
+        G<float>(kViewMatrix + kUpMoves) = moves;
+        kernel::CallGuest(ctx_, kSetView, {kViewMatrix});
+        ctx_ = before;
+    }
+    X86Context& ctx_;
+    float was_ = 0;
+    bool on_ = false;
+};
+
 // round a draw of the player's phone or the hands with it: through a view that has them up at the eyes while they aim it
 class PhoneNear {
 public:
@@ -403,6 +433,7 @@ void DrawModel(X86Context& ctx, uint8_t* base, GuestFn original) {
     float angle = own_angle ? ModelAngle(index) : view ? G<float>(view + kViewAngle) : 0;
     const bool near_eyes = owner && game::PhoneNarrows(owner, angle);
     const PhoneNear phone(ctx, near_eyes ? owner : 0, view, angle);
+    const WeaponDown down(ctx, owner);
     if (!own_angle && !near_eyes) {
         original(ctx, base);
         if (owner) game::SetFirstPersonFighter(previous);
@@ -431,10 +462,12 @@ X86_EXTERN_FUNC(__imp__sub_00016C20);
 X86_FUNC(sub_00016C20) {
     bool marked = game::MarksCharacters() || game::MarksSurfaces();
     if (marked) d3d::MarkCharacters(true);
-    game::BeginHeldGun(ctx, R32(ctx.esp + 4));
-    game::BeginKnife(R32(ctx.esp + 4));
+    const bool bomb = game::BombHidesWeapon(R32(ctx.esp + 4));
+    if (!bomb) game::BeginHeldGun(ctx, R32(ctx.esp + 4));
+    game::BeginKnife(bomb ? 0 : R32(ctx.esp + 4));
     game::DrawingFigure(R32(ctx.esp + 4));
     {
+        const game::BombDraw with(ctx, R32(ctx.esp + 4), R32(ctx.esp + 8));
         Casting casting(R32(ctx.esp + 4), true);
         DrawModel(ctx, base, __imp__sub_00016C20);
     }
@@ -495,13 +528,22 @@ static void PlaceFlash(X86Context& ctx, uint32_t object) {
         G<float>(object + kAt + i * 4) = G<float>(object + kMatrixAt + i * 4) = G<float>(place + i * 4);
 }
 
+// a part of a player's weapon while their hands have the bomb
+static bool HiddenForBomb(uint32_t object) {
+    for (const ViewFov& v : g_views)
+        if (object && v.model && object != v.model && game::PartOf(v.model, object) && game::BombHidesWeapon(v.model)) return true;
+    return false;
+}
+
 X86_EXTERN_FUNC(__imp__sub_000DA750);
 X86_FUNC(sub_000DA750) {
     if (game::DrawBloodParticle(ctx, kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8))) {
         kernel::Return(ctx, ctx.eax, 0);
         return;
     }
-    if (game::HidesPart(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
+    if (game::HidesPart(R32(ctx.esp + 4)) || HiddenForBomb(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
+    const game::BombDraw with(ctx, R32(ctx.esp + 4), R32(ctx.esp + 8));
+    if (with.Skipped()) return kernel::Return(ctx, ctx.eax, 0);
     if (game::HidesSharedRope(R32(ctx.esp + 4), R32(ctx.esp + 8))) return kernel::Return(ctx, ctx.eax, 0);
     StretchRope(ctx, base, R32(ctx.esp + 4));
     PlaceFlash(ctx, R32(ctx.esp + 4));
@@ -515,7 +557,9 @@ X86_FUNC(sub_000DA750) {
 
 X86_EXTERN_FUNC(__imp__sub_00068930);
 X86_FUNC(sub_00068930) {
-    if (game::HidesPart(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
+    if (game::HidesPart(R32(ctx.esp + 4)) || HiddenForBomb(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
+    const game::BombDraw with(ctx, R32(ctx.esp + 4), R32(ctx.esp + 8));
+    if (with.Skipped()) return kernel::Return(ctx, ctx.eax, 0);
     if (game::HidesSharedRope(R32(ctx.esp + 4), R32(ctx.esp + 8))) return kernel::Return(ctx, ctx.eax, 0);
     StretchRope(ctx, base, R32(ctx.esp + 4));
     PlaceFlash(ctx, R32(ctx.esp + 4));

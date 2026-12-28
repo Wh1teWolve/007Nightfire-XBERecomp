@@ -9,8 +9,10 @@
 #include "common/explosion_fx.h"
 #include "common/options.h"
 #include "common/save_keep.h"
+#include "game/chart_table.h"
 #include "game/control_room.h"
 #include "game/countdown_screens.h"
+#include "game/holo_table.h"
 #include "game/lan_breaks.h"
 #include "game/level_start.h"
 #include "kernel/memory.h"
@@ -70,7 +72,7 @@ bool Shown(const Screen& s) {
     constexpr uint32_t kItemMesh = 4;
     if (s.always) return game::Opt().modern_terminals;
     const uint32_t mesh = game::Opt().modern_terminals && s.item ? kernel::R32(s.item + kItemMesh) : 0;
-    return mesh && (game::HasCountdownScreens(mesh) || game::HasControlRoomScreens(mesh));
+    return mesh && (game::HasCountdownScreens(mesh) || game::HasControlRoomScreens(mesh) || game::HasChartTable(mesh) || game::HasHoloTable(mesh));
 }
 
 V Middle(const std::array<V, 4>& c) { return (c[0] + c[1] + c[2] + c[3]) * 0.25f; }

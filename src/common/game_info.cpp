@@ -522,6 +522,7 @@ const app::GameInfo app::kGame = {
                 {"weapon_auto_switch", &game::Opt().weapon_auto_switch, nullptr},
                 {"weapon_sway", &game::Opt().weapon_sway, nullptr},
                 {"match_music", nullptr, &game::Opt().match_music},
+                {"match_health_armor", nullptr, &game::Opt().match_supplies},
                 {"match_music_volume", nullptr, &game::Opt().match_music_volume},
                 {"laser_blinds", &game::Opt().laser_blinds, nullptr},
                 {"space_sky", &game::Opt().space_sky, nullptr},

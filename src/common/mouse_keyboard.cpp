@@ -135,8 +135,9 @@ constexpr Target kActions[] = {
     {{"next_gadget", "NEXT GADGET", "3"}, kNextGadget, 1},
     {{"prev_gadget", "PREVIOUS GADGET", "4"}, kPrevGadget, 1},
     {{"weapon_wheel", "WEAPON WHEEL", "Tab"}, kImageKey, 0},  // default.xbe's, src/game/weapon_wheel.cpp
-    {{"scoreboard", "SCOREBOARD", "CapsLock"}, kImageKey, 0},  // default.xbe's, src/game/scoreboard.cpp
+    {{"scoreboard", "SCOREBOARD", "CapsLock"}, kImageKey, 0},  // default.xbe's, src/game/scoreboard.cpp; in a mission the phone, weapon_wheel.cpp
     {{"loadout", "CHANGE LOADOUT", "B"}, kHostKey, 0},  // in a match with loadouts, src/game/loadouts.cpp
+    {{"drop_bomb", "DROP BOMB", "G"}, kHostKey, 0},     // in Bomb Defusal, src/game/bomb_mode.cpp
     {{"chat_all", "CHAT TO ALL", "Y"}, kHostKey, 0},    // in a match over the network, src/common/chat.cpp
     {{"chat_team", "CHAT TO TEAM", "T"}, kHostKey, 0},
     {{"pause", "PAUSE MENU", "Escape"}, kStart, 1},

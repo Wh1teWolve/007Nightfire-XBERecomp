@@ -5,19 +5,18 @@ import math
 import numpy as np
 import moderngl
 import plans
-from plans import MEANS
 
-def source(names, only=None, box=None, gap=0.12, inside=None):
+def source(names, only=None, box=None, gap=0.12, of=plans):
     """Places on the game's own models with their light, as our metal has to have it."""
     out = []
     for nm in names:
-        me = plans.M[nm]
+        me = of.M[nm]
         for tx, fl, tri in me.groups:
-            n = plans.T[tx][1]
-            if fl & 65535 not in (480,) and fl != 8061408 or n not in MEANS or n.startswith(('GENERIC_scr',
+            n = of.T[tx][1]
+            if fl & 65535 not in (480,) and fl != 8061408 or n not in of.MEANS or n.startswith(('GENERIC_scr',
                     'GENERIC_mack')) or (only and n not in only):
                 continue
-            k = MEANS[n].mean() / 124 if n not in ('LIGHTbluestrip',) else 1.15
+            k = of.MEANS[n].mean() / 124 if n not in ('LIGHTbluestrip',) else 1.15
             for t in tri:
                 p, c = (me.P[t], me.C[t, :3])
                 mid = p.mean(0)

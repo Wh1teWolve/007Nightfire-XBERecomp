@@ -255,7 +255,7 @@ void DrawView(ImDrawList* list, const View& v) {
         list->AddRectFilled({bar_l, bar_y}, {bar_l + (bar_r - bar_l) * std::clamp(v.prompt, 0.0f, 1.0f), bar_y + 2 * p}, IM_COL32(255, 255, 255, 220));
     }
     if (v.open && !v.loadouts.empty()) {
-        u *= 1.15f;  // larger than the rest of the overlay, to be read at a glance
+        u *= 1.265f;  // larger than the rest of the overlay, to be read at a glance
         // smaller again when its rows would run past the view's foot: the title, the rows and the line of keys
         float whole = 28 + float(v.loadouts.size()) * 54 + 34, room = v.bottom * display.y - v.y * display.y - 4;
         if (whole * u > room) u = (std::max)(room / whole, 0.5f * ui::Unit());

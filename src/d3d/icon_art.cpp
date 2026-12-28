@@ -206,6 +206,26 @@ float LevelDistance(float x, float y) {
     return steep > 0 ? std::min(out, std::abs(r - 1) * r / steep - kHalf) : out;
 }
 
+// The ring in the middle of the same view (Cam_viewfinder), its lower half veiled. In play flight_view.cpp draws another
+// in its place; a cutscene through the camera has this one.
+bool DrawCameraRing(const TextureDesc& d, const std::vector<uint8_t>& guest, uint32_t scale, std::vector<uint32_t>& picture) {
+    constexpr uint32_t kRingSide = 64;
+    constexpr uint64_t kRingBytes = 0x62259BC1877674A8ull;
+    if (d.width != kRingSide || d.height != kRingSide || guest.size() != size_t(kRingSide) * kRingSide * 4) return false;
+    if (Fnv(guest) != kRingBytes) return false;
+    constexpr Pt kMiddle{32.9f, 33.2f};
+    constexpr float kRadius = 15.1f, kHalf = 1.35f, kVeilTop = 34, kLight = 92, kVeil = 20;
+    const size_t side = size_t(kRingSide) * scale;
+    for (size_t i = 0; i < picture.size(); i++) {
+        const float x = (float(i % side) + 0.5f) / float(scale), y = (float(i / side) + 0.5f) / float(scale);
+        const float from = std::hypot(x - kMiddle.x, y - kMiddle.y);
+        const float veil = kVeil * Cover(std::max(from - kRadius, kVeilTop - y), float(scale));
+        const float light = veil + (kLight - veil) * Cover(std::abs(from - kRadius) - kHalf, float(scale));
+        picture[i] = 0xFF000000 | uint32_t(light + 0.5f) * 0x010101;
+    }
+    return true;
+}
+
 bool DrawCameraMarks(const TextureDesc& d, const std::vector<uint8_t>& guest, uint32_t scale, std::vector<uint32_t>& picture) {
     constexpr uint32_t kHigh = 64, kScaleWide = 32, kLevelWide = 128;
     constexpr uint64_t kScaleBytes = 0x66DBABC158E0C7C5ull, kLevelBytes = 0xF9809424834AC3B9ull;
@@ -236,7 +256,7 @@ bool CameraArc(const TextureDesc& d, const uint8_t* guest) {
 
 bool DrawIcon(const TextureDesc& d, const std::vector<uint8_t>& guest, const std::vector<uint32_t>& texels,
               uint32_t scale, std::vector<uint32_t>& picture) {
-    if (DrawArc(d, guest, scale, picture) || DrawCameraMarks(d, guest, scale, picture)) return true;
+    if (DrawArc(d, guest, scale, picture) || DrawCameraMarks(d, guest, scale, picture) || DrawCameraRing(d, guest, scale, picture)) return true;
     if (d.width == kSide && d.height == kSide && guest.size() == kDriveSize) {
         uint64_t bytes = 0xCBF29CE484222325ull;
         for (uint8_t b : guest) bytes = (bytes ^ b) * 0x100000001B3ull;

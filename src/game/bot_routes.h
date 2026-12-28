@@ -8,4 +8,7 @@ namespace game {
 // standstill on its way is sent on.
 void BotRoutesFrame(X86Context& ctx);
 
+void BotChooseAgain(X86Context& ctx, uint32_t object);  // a computer's player looks for something else to do
+bool BotSeesEnemy(uint32_t object);
+
 }  // namespace game

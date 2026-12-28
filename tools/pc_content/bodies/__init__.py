@@ -6,7 +6,7 @@ import traceback
 
 import numpy as np
 
-from . import combat, feet, figure, hands, lace, limbs, mesh, repair, top
+from . import combat, feet, figure, hands, lace, limbs, mesh, repair, ribs, top
 
 ZOE, KIKO = ("zoe_party", "dominique_party"), ("kiko_party", "kiko_party_b", "kiko_tokyo")
 DOMINIQUE = ("dominique", "dominique_b", "dominique_jacket")
@@ -49,6 +49,8 @@ def dominique(b):
     low = (X[live, 1] < limbs.CUT + 0.09) | ((X[live, 1] > 0.04) & (X[live, 1] < top.CUTW + 0.0045))
     limbs.take_weights(b, np.r_[live, b.strip] if b.jk else live[low])
     limbs.finish(b)
+    ribs.ease(b)
+    ribs.jewellery(b)
 
 
 def neck_and_wrists(b):

@@ -76,6 +76,7 @@ enum class Kind : uint8_t {
     IslandSkyC,
     IslandSea,  // its rivers and the sea that goes along with its sky: water to the passes
     IslandSeaFar,  // the flat sheet past its coast, drawn after the sea pass, which takes its place
+    Shade,  // a painted shadow laid over a floor or wall: blended, it leaves what is under it its depth and its mark
 };
 
 // a texture's, kept beside it and emptied with its new bytes

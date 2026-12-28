@@ -16,8 +16,8 @@ def cell(i, wide=1, tall=1, m=3):
     return (x + m, y + m, x + wide * 66 - 2 - m, y + tall * 66 - 2 - m)
 CAPS, LIT, DARKCAP = (0, 60, 75)
 STEEL, DARK, BLACK, LAMPB, LAMPW, LAMPA, LAMPOFF, KNOB, RUBBER, GASKET = (90, 91, 92, 93, 94, 95, 96, 97, 99, 100)
-# the two monitors
-SMALL = [(1040, 540, 1040 + 480, 540 + 360), (1530, 540, 1530 + 480, 540 + 360)]
+# what the small screens show
+SMALL = [(x, y, x + 480, y + 360) for y in (540, 1540) for x in (1040, 1530)]
 # little readouts
 STRIPS = [(1040, 910, 1040 + 320, 910 + 100), (1370, 910, 1690, 1010), (1700, 910, 2020, 1010)]
 # one lamp of the strip
@@ -398,23 +398,6 @@ def lamp_picture():
     s, c = (np.array([t for t, _ in stops]), np.array([v for _, v in stops], float))
     return np.dstack([np.interp(k, s, c[:, j]) for j in range(3)])
 
-def wall_lamp():
-    """The desk's lamp for the rest of the map, in place of the level's blurred LIGHTbluestrip and laid where that has its
-    own: black round it and where the desk's has its three thin bars. Its light is added to a blue wall, each
-    corner in full light (control_room.cpp), so the picture is what is left for it to look on the wall as it does on the desk."""
-    w, h, left, top = 1024, 256, 41, 28
-    wall, light = np.array([30, 32, 60.0]), 1.0
-    size = w - 2 * left, h - 2 * top
-    lamp = Image.fromarray(np.clip(lamp_picture(), 0, 255).astype(np.uint8)).resize(size, Image.LANCZOS)
-    lamp = np.clip((np.asarray(lamp, float) - wall) / light, 0, 255)
-    for i in (1, 2, 3):
-        middle = size[0] * i // 4
-        lamp[:, middle - 2:middle + 2] = 0
-    picture = np.zeros((h, w, 3), np.uint8)
-    picture[top:h - top, left:w - left] = lamp
-    return Image.fromarray(picture)
-
-
 def small(d):
     k = FINE
     d.rectangle(((CX - 8) * k, 0, A * k, 1030 * k), fill=(56, 62, 68))
@@ -474,7 +457,7 @@ def small(d):
     d.line((x + m * 0.62, y + m * 0.62, x + m * 0.32, y + m * 0.32), fill=(206, 218, 226), width=4 * k)
 
 def screens(im, d):
-    """What the little monitors show: the ship and its state, a signal; and three narrow readouts."""
+    """What the little monitors show: the ship and its state, a signal, doors, cooling; and three narrow readouts."""
     k = FINE
 
     def T(x, y, s, size, c=ICE, a='lm', b=False):
@@ -492,8 +475,8 @@ def screens(im, d):
         for g in range(1, 12):
             L([(x0, y0 + g * 30), (x1, y0 + g * 30)], (9, 29, 52), 0.8)
         R(x0 + 12, y0 + 12, x1 - 12, y0 + 44, (18, 62, 98))
-        T(x0 + 24, y0 + 28.5, ('SHIP STATUS', 'SIGNAL')[n], 21, ICE, 'lm', True)
-        T(x1 - 24, y0 + 28.5, ('0732', 'CH 2')[n], 19, SKY, 'rm')
+        T(x0 + 24, y0 + 28.5, ('SHIP STATUS', 'SIGNAL', 'LOCKS', 'COOLING')[n], 21, ICE, 'lm', True)
+        T(x1 - 24, y0 + 28.5, ('0732', 'CH 2', '6 / 8', 'LOOP A')[n], 19, SKY, 'rm')
         R(x0 + 12, y0 + 12, x1 - 12, y1 - 12, None, SKY, 1.4)
     x0, y0, x1, y1 = SMALL[0]
     cx, cy = (x0 + 170, y0 + 178)
@@ -528,6 +511,37 @@ def screens(im, d):
         v = 0.12 + 0.8 * abs(math.sin(i * 0.37) * math.exp(-((i - 17) / 13) ** 2)) + 0.08 * rng.random()
         x = x0 + 24 + i * 9.9
         R(x, y1 - 26 - 74 * v, x + 6.6, y1 - 26, SKY if v < 0.7 else ICE)
+    # doors of a level, shut and open
+    x0, y0, x1, y1 = SMALL[2]
+    for i in range(8):
+        a, b = (x0 + 24 + i % 4 * 110, y0 + 66 + i // 4 * 104)
+        shut = i not in (2, 5)
+        c = SKY if shut else (206, 138, 58)
+        R(a, b, a + 100, b + 92, (8, 30, 54), c, 1.4)
+        T(a + 50, b + 20, 'B%d' % (i + 1), 19, ICE, 'mm', True)
+        for s_ in (-1, 1):
+            d_ = 1 if shut else 16
+            R(a + 50 + s_ * d_ - (22 if s_ < 0 else 0), b + 36, a + 50 + s_ * d_ + (22 if s_ > 0 else 0), b + 68, MID, c)
+        T(a + 50, b + 80, 'SHUT' if shut else 'OPEN', 13, c, 'mm')
+    R(x0 + 24, y1 - 66, x1 - 24, y1 - 28, (12, 42, 70))
+    T(x0 + 38, y1 - 46.5, 'DECK 3', 19, SKY)
+    T(x1 - 38, y1 - 46.5, 'WATCH 2', 19, ICE, 'rm')
+    # a pump's round
+    x0, y0, x1, y1 = SMALL[3]
+    L([(x0 + 60, y0 + 100), (x0 + 250, y0 + 100), (x0 + 250, y0 + 230), (x0 + 60, y0 + 230), (x0 + 60, y0 + 100)], SKY, 3)
+    for cx, cy, w in ((x0 + 60, y0 + 165, 'P1'), (x0 + 250, y0 + 165, 'P2')):
+        d.ellipse(((cx - 27) * k, (cy - 27) * k, (cx + 27) * k, (cy + 27) * k), fill=DEEP, outline=ICE, width=3 * k)
+        T(cx, cy, w, 20, ICE, 'mm', True)
+    for cy, w in ((y0 + 100, 'TANK'), (y0 + 230, 'CORE')):
+        R(x0 + 112, cy - 20, x0 + 198, cy + 20, MID, ICE, 2)
+        T(x0 + 155, cy, w, 18, ICE, 'mm')
+    for i, (w, v) in enumerate((('IN', '18.2'), ('OUT', '41.6'), ('BAR', '3.4'))):
+        T(x0 + 306, y0 + 84 + i * 62, w, 17, SKY)
+        T(x1 - 26, y0 + 86 + i * 62, v, 30, ICE, 'rm', True)
+        L([(x0 + 306, y0 + 112 + i * 62), (x1 - 26, y0 + 112 + i * 62)], (24, 80, 122), 1.2)
+    for i in range(39):
+        v = 0.45 + 0.25 * math.sin(i * 0.33) + 0.12 * math.sin(i * 1.3)
+        R(x0 + 26 + i * 11, y1 - 28 - 56 * v, x0 + 33 + i * 11, y1 - 28, SKY)
     for (n, (x0, y0, x1, y1)) in enumerate(STRIPS):
         R(x0, y0, x1, y1, DEEP)
         if n == 0:
@@ -548,7 +562,7 @@ def screens(im, d):
             L([(cx, cy), (cx + 25, cy - 26)], ICE, 2.6)
             L([(cx - 44, cy), (cx + 44, cy)], (24, 80, 122), 1)
 WORDS = ['GRID', 'TRACK', 'LINK', 'LAMP', 'RANGE', 'GAIN', 'SCAN', 'HOLD', 'SAFE', 'ARM', 'BAY 1', 'BAY 2', 'PUMP', 'AUX', 'MAIN', 'TEST',
-        'STATION 1', 'STATION 2', 'STATION 3', 'STATION 4', 'STATION 5', '0732-A', '0732-B', '0732-C']
+        'STATION 1', 'STATION 2', 'STATION 3', 'STATION 4', 'STATION 5', '0732-A', '0732-B', '0732-C', '0732-D']
 
 def label_box(i):
     x, y = (LABELS[0] + i % 6 * 164, LABELS[1] + i // 6 * 42)
@@ -557,7 +571,7 @@ def label_box(i):
 def labels(d):
     k = FINE
     x0, y0, x1, y1 = LABELS
-    d.rectangle((x0 * k, y0 * k, x1 * k, (y0 + 42 * 4) * k), fill=(74, 81, 88))
+    d.rectangle((x0 * k, y0 * k, x1 * k, (y0 + 42 * 5) * k), fill=(74, 81, 88))
     for i, w in enumerate(WORDS):
         a, b, c, e = label_box(i)
         d.text(((a + c) / 2 * k, (b + e) / 2 * k), w, font=letters(27), fill=(206, 219, 228), anchor='mm')

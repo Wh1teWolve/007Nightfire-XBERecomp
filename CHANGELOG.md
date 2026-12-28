@@ -2,6 +2,46 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.9
+
+### New
+- **Bomb Defusal** (beta): a new multiplayer mode for two teams. One side plants a bomb at A or B, the other stops it. Pick a loadout before each round; there are 15 rounds, and the sides swap halfway. It works with computer players. Everyone carries a knife. **It is still in beta and hasn't been tested thoroughly yet, so expect problems.**
+- **Medic box**: gives half of your health back in matches. The new Health and Armor setting in Game Rules chooses armor, health or both.
+- **New models** for the wall keypads and the proximity grenade.
+- **Countdown**: the control room and the rooms under the shuttle are remade in Phoenix Base's style, with screens and a holo table that break.
+- **Equinox**: a new laser with a bright core, a glow and moving energy.
+- **The Exchange**: a new grapple point in the great hall.
+- **Sub Pen**: both submarines' control rooms have detailed new consoles, with gauges, levers and hundreds of buttons.
+- **Night Shift**: new holo tables that break, and new computers on the desks.
+- **Custom maps online**: play custom maps together when everyone has the same files. A match between two homes hasn't been tried yet.
+- **Shortcuts in missions**: hold action for a second under the grapple icon to take out the grapple gun. The scoreboard key takes out the phone.
+
+### Changed
+- The grapple icon shows the grapple gun's own hook.
+- Lens flares are sharper, with the same size and design.
+- Exploding arrows go off sooner, just over a second after they hit.
+- The grapple gun reaches 30 metres in matches.
+- Phoenix Base's holo table breaks, and its wall lights match the ones under the monitors.
+- Grapple and melee work in Sharpshooter.
+- The Fragmentation Grenade is now called Frag Grenade.
+- The loadout list is 10% larger.
+- With RetroWars models on, the frag, smoke and stun grenades lying in a level use them too.
+- In the achievements grid, Left and Right carry on to the next row.
+
+### Fixed
+- Armor was missing on the PC maps and custom maps.
+- The grapple could jam in The Exchange's great hall.
+- Painted shadows on shiny floors had no reflections under them.
+- The twin Glocks' animation was cut short when firing quickly.
+- Guards kept coming without end in a corridor of Countdown.
+- Sentinel shots didn't move dead bodies.
+- Charges dropped on Phoenix Fire's lift had nothing on their display.
+- A dark outline behind Night Shift's monitors.
+
+### When updating
+- Everyone needs the same version to play online.
+- The setup makes a few files from your game again.
+
 ## 1.8.4
 
 ### New

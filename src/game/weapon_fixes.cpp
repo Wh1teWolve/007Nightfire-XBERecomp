@@ -24,6 +24,8 @@
 #include "game/gun_look.h"
 #include "game/knife.h"
 #include "game/lan_match.h"
+#include "game/pc_guns.h"
+#include "game/gadget_body.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -520,6 +522,12 @@ void game::PrimeFrags(float* actions, uint32_t block_bytes) {
     }
 }
 
+bool game::LyingFrag(uint32_t mesh) {
+    constexpr uint32_t kVertexCount = 0x08, kVertices = 2298;
+    const uint32_t record = MeshRecord(mesh);
+    return record && R32(record + kVertexCount) == kVertices && MeshNamed(record, "oPickup_Grenade");
+}
+
 uint32_t game::FragMatrix(X86Context& ctx, uint32_t item, uint32_t matrix) {
     uint32_t mesh = item && matrix ? R32(item + 4) : 0;
     if (!mesh || mesh >= kTableSize || game::DrawingOwnGun()) return matrix;  // the one in a player's view stays
@@ -532,7 +540,8 @@ uint32_t game::FragMatrix(X86Context& ctx, uint32_t item, uint32_t matrix) {
             (i ? g_thrown_meshes[i - 1] : g_frag_mesh) = found ? R32(found + 4) : kTableSize;
         }
     }
-    if (mesh != g_frag_mesh && mesh != g_thrown_meshes[0] && mesh != g_thrown_meshes[1]) return matrix;
+    const bool retro = RetroGrenades() && LyingFrag(mesh);  // it lies there as large as the one thrown
+    if (!retro && mesh != g_frag_mesh && mesh != g_thrown_meshes[0] && mesh != g_thrown_meshes[1]) return matrix;
     constexpr uint32_t kMatrixBytes = 0x3C, kRing = 64;  // the last word of 0x40 is past a matrix's end
     static const uint32_t ring = mem::AllocSystem(0x40 * kRing);
     static uint32_t next = 0;

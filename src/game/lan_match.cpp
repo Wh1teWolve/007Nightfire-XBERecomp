@@ -44,6 +44,7 @@
 #include "game/knife.h"
 #include "game/loadouts.h"
 #include "game/match_stats.h"
+#include "game/medic_box.h"
 #include "game/pc_content.h"
 #include "game/pc_fighters.h"
 #include "game/pc_guns.h"
@@ -621,8 +622,15 @@ void TakeEvents(X86Context& ctx) {
         if (e.kind == lan::Kind::Break) game::TakeBreak(e);
         if (e.kind == lan::Kind::Plate) game::TakePlate(e);
         if (!playing || e.weapon > kLastRecord) continue;
+        if (e.kind == lan::Kind::Bomb && lan::Hosting()) {
+            uint32_t match = 0;
+            std::memcpy(&match, e.data, sizeof match);
+            const int slot = SlotOf(e.by_peer, e.by_local);
+            if (slot >= 0 && match == lan::LastMatch().number && e.data[4] == game::HostRoundShare().round) game::TakeBombWish(uint32_t(slot), e.data[5]);
+        }
         if (e.kind == lan::Kind::Hit && e.victim_peer == lan::Me()) TakeHit(e);
         if (e.kind == lan::Kind::VehicleHit) game::TakeVehicleHit(e);
+        if (e.kind == lan::Kind::Medic) game::TakeMedicEvent(ctx, e);
         if (e.kind == lan::Kind::Shot) Aside(ctx, [&] { TakeShot(ctx, e); });
         if (e.kind == lan::Kind::Death) Aside(ctx, [&] { TakeDeath(ctx, e); });
     }
@@ -1093,6 +1101,8 @@ void MovePuppet(X86Context& ctx, uint32_t object, int slot, void (*update)(X86Co
 std::string MapName(X86Context& ctx) {
     constexpr uint32_t kRow = 0x7CF70, kMaps = 0x17C6A0, kMapCount = 8, kText = 0x6D460, kRowText = 4;
     std::string name;
+    if (const uint32_t own = game::PcMapTold() & lan::kOwnMap ? game::PcMapText(game::PcMapOf(game::PcMapNumber()).name) : 0)
+        return std::string(&G<char>(own), strnlen(&G<char>(own), 31));
     Aside(ctx, [&] {
         uint32_t row = kernel::CallGuest(ctx, kRow, {kMaps, R32(kMap), kMapCount});
         uint32_t text = row ? kernel::CallGuest(ctx, kText, {R32(row + kRowText), 0}) : 0;
@@ -1230,8 +1240,17 @@ void ShareScores() {
             scores.phase = share.phase;
             scores.why = share.why;
             scores.why_player = lan::kNobody;
+            const game::BombShare& bomb = share.bomb;
+            scores.bomb_is = uint8_t(bomb.is), scores.bomb_act = bomb.act, scores.bomb_part = bomb.part, scores.bomb_site = bomb.site;
+            scores.bomb_winner = bomb.winner, scores.bomb_left = bomb.left, scores.bomb_turn = bomb.turn;
+            scores.bomb_carrier = scores.bomb_actor = lan::kNobody;
+            std::copy_n(bomb.at.data(), 3, scores.bomb_at);
         } else {
-            share = {scores.round, scores.phase, scores.why, -1, {}, {}};
+            share = {scores.round, scores.phase, scores.why, -1, {}, {}, {}};
+            game::BombShare& bomb = share.bomb;
+            bomb.is = game::BombIs(scores.bomb_is), bomb.act = scores.bomb_act, bomb.part = scores.bomb_part, bomb.site = scores.bomb_site;
+            bomb.winner = scores.bomb_winner, bomb.left = scores.bomb_left, bomb.turn = scores.bomb_turn;
+            std::copy_n(scores.bomb_at, 3, bomb.at.data());
         }
         for (size_t i = 0; i < count; i++) {
             int slot = SlotOf(players[i].peer, players[i].local);
@@ -1240,10 +1259,14 @@ void ShareScores() {
                 scores.infected |= uint32_t(share.infected[size_t(slot)]) << i;
                 scores.out |= uint32_t(share.out[size_t(slot)]) << i;
                 if (share.why_slot == slot) scores.why_player = uint8_t(i);
+                if (share.bomb.carrier == slot) scores.bomb_carrier = uint8_t(i);
+                if (share.bomb.actor == slot) scores.bomb_actor = uint8_t(i);
             } else {
                 share.infected[size_t(slot)] = scores.infected >> i & 1;
                 share.out[size_t(slot)] = scores.out >> i & 1;
                 if (scores.why_player == i) share.why_slot = int8_t(slot);
+                if (scores.bomb_carrier == i) share.bomb.carrier = int8_t(slot);
+                if (scores.bomb_actor == i) share.bomb.actor = int8_t(slot);
             }
         }
         if (!lan::Hosting()) game::TakeRoundShare(share);
@@ -1339,6 +1362,7 @@ void LeaveSession() {
     Unlock(false);
     game::SetMatchRadar(std::nullopt);
     game::SetMatchAutoSwitch(std::nullopt);
+    game::SetMatchSupplies(std::nullopt);
     game::SetMatchLoadoutRules(std::nullopt);
 }
 
@@ -1478,10 +1502,11 @@ bool game::LanMayHurt(uint32_t character, uint32_t round) {
 lan::Rules game::LanRules() {
     lan::Rules rules{};
     std::memcpy(rules.options, &G<uint8_t>(kOptions), sizeof rules.options);
-    rules.pc_map = PcMapNumber();
+    rules.pc_map = PcMapTold();
     rules.weapon_set = MatchWeaponSet();
     rules.radar = uint32_t(OwnMatchRadar());
     rules.auto_switch = OwnMatchAutoSwitch();
+    rules.supplies = uint32_t(OwnMatchSupplies());
     rules.gun_game = GunGame() ? 1 + uint32_t(GunGameGuns()) : Sharpshooter() ? 4 + uint32_t(GunGameGuns()) : 0;
     rules.turn = SharpshooterTurn();
     rules.round_mode = uint32_t(RoundModeOn() ? ChosenRoundMode() : RoundMode::None);
@@ -1505,7 +1530,10 @@ static bool TakeRules(lan::Rules rules) {
     for (uint32_t weapon : rules.loadouts)
         if (weapon > kLastWeapon && weapon - kPcGun >= kAllGuns && weapon != kRandomize) return false;
     if (rules.loadout_count < 1 || rules.loadout_count > kMostLoadouts) return false;
-    if (lan::Guest() && !g_own_rules) g_own_rules = LanRules();
+    if (lan::Guest() && !g_own_rules) {
+        g_own_rules = LanRules();
+        g_own_rules->pc_map = PcMapNumber();
+    }
     uint32_t humans = R32(kHumans), bots = R32(kBots);
     std::memcpy(&G<uint8_t>(kOptions), rules.options, sizeof rules.options);
     W32(kHumans, humans);
@@ -1514,12 +1542,13 @@ static bool TakeRules(lan::Rules rules) {
     // a mode this version does not know shows everyone, as Gunfire does to those before it
     SetMatchRadar(rules.radar <= uint32_t(RadarMode::Gunfire) ? RadarMode(rules.radar) : RadarMode::On);
     SetMatchAutoSwitch(rules.auto_switch != 0);
+    SetMatchSupplies(rules.supplies <= uint32_t(Supplies::Both) ? Supplies(rules.supplies) : Supplies::Armor);
     if (rules.gun_game > 6) return false;
     if (!lan::Hosting()) SetSharpshooterTurn(rules.turn);
     SetGunGame(rules.gun_game >= 1 && rules.gun_game <= 3);
     SetSharpshooter(rules.gun_game >= 4);
     if (!lan::Hosting()) SetGunGameGuns(rules.gun_game ? GunGameSet((rules.gun_game - 1) % 3) : GunGameSet::Nightfire);
-    SetRoundMode(rules.round_mode <= uint32_t(RoundMode::Chamber) ? RoundMode(rules.round_mode) : RoundMode::None);
+    SetRoundMode(rules.round_mode <= uint32_t(RoundMode::Bomb) ? RoundMode(rules.round_mode) : RoundMode::None);
     LoadoutRules loadouts{rules.loadouts_on != 0, rules.map_weapons != 0, {}};
     for (size_t i = 0; i < rules.loadout_count; i++) loadouts.loadouts.push_back({rules.loadouts[i * 2], rules.loadouts[i * 2 + 1]});
     if (!lan::Hosting()) SetMatchLoadoutRules(loadouts);  // the host's own stay as its page has them
@@ -1641,10 +1670,11 @@ void game::LanFrame(X86Context& ctx) {
     chat::Frame(input::KeyboardPlayer());
     static bool was_on = false;
     if (was_on && !lan::On()) LeaveSession();
-    if (!was_on && lan::Hosting() && PcMapNumber() == kRetroOwnMapNumber) SetPcMap("");  // from a match before: asks for it only when chosen
+    if (!was_on && lan::On()) LookAtOwnMaps();
+    if (!was_on && lan::Hosting() && PcMapNumber() >= kRetroOwnMapNumber) SetPcMap("");  // from a match before: asks for it only when chosen
     was_on = lan::On();
     if (!was_on) return;
-    lan::SetContent(PcContentHere());
+    lan::SetContent(PcContentHere(), OwnMapsTold());
     Unlock(true);
     bool menus = R32(kLevel) == kMenusLevel;
     if (g_playing && menus) EndMatch();

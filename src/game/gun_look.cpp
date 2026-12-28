@@ -7,9 +7,12 @@
 #include "d3d/occlusion.h"
 #include "game/exploding_arrows.h"
 #include "game/glock.h"
+#include "game/grapple_card.h"
 #include "game/pc_guns.h"
+#include "game/wall_hook.h"
 #include "game/watch_press.h"
 #include "game/weapon_models.h"
+#include "game/weapon_wheel.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -267,6 +270,9 @@ X86_EXTERN_FUNC(__imp__sub_000BB300);
 X86_FUNC(sub_000BB300) {
     uint32_t player = R32(ctx.esp + 4);
     game::WatchPress(ctx, player);
+    game::GiveGrapple(ctx, player);
+    game::GrappleCardFrame();
+    game::GadgetKeys(ctx, player);
     GrappleFromJump(player);
     bool held = HoldsAims(player);
     const uint32_t hooks = player ? R32(player + kPlayerController) : 0;
@@ -276,7 +282,7 @@ X86_FUNC(sub_000BB300) {
     if (lent) G<uint8_t>(hooks + kGrappleZone) = zone;
     if (hooks && !flew && G<uint8_t>(hooks + kHookFlies)) {
         constexpr uint32_t kPlayerIndex = 0x8DE;
-        if (const uint8_t index = G<uint8_t>(hooks + kPlayerIndex); index < 4) g_holds_nothing[index] = lent;
+        if (const uint8_t index = G<uint8_t>(hooks + kPlayerIndex); index < 4) g_holds_nothing[index] = lent && !game::NearWallHook(player);
     }
     ModeClick(ctx, player);
     game::ShowArrows(ctx, player);

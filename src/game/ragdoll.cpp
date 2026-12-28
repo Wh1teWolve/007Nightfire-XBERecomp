@@ -976,7 +976,7 @@ void MoveOn(X86Context& ctx, uint32_t object, Body& b, uint32_t frame) {
 
 }  // namespace
 
-void game::ShoveBody(uint32_t object, const float at[3], const float way[3]) {
+void game::ShoveBody(uint32_t object, const float at[3], const float way[3], float strength) {
     auto it = g_bodies.find(object);
     if (it == g_bodies.end() || !it->second.whole) return;
     Body& b = it->second;
@@ -985,7 +985,7 @@ void game::ShoveBody(uint32_t object, const float at[3], const float way[3]) {
     float share = b.shot == frame ? kNextPellet : ShotShare(b);
     Wake(b);
     b.shot = frame;
-    Push(b, {at[0], at[1], at[2]}, (level + kUp * kHop) * (kBodyPush * share), kBodyPush * kShotMost);
+    Push(b, {at[0], at[1], at[2]}, (level + kUp * kHop) * (kBodyPush * strength * share), kBodyPush * strength * kShotMost);
 }
 
 void game::BlastBodies(X86Context& ctx, const float at[3], float radius) {
@@ -1012,6 +1012,16 @@ void game::BodyPlace(uint32_t object, float at[3]) {
     if (it == g_bodies.end()) return;
     V pelvis = it->second.at[kPelvis];
     at[0] = pelvis.x, at[1] = pelvis.y, at[2] = pelvis.z;
+}
+
+bool game::BodyMoves(uint32_t object) {
+    auto it = g_bodies.find(object);
+    if (it == g_bodies.end() || !Opt().ragdolls) return false;
+    const Body& b = it->second;
+    const uint32_t frame = R32(kFrameCount);
+    if (!b.whole || b.frame == frame) return false;
+    FindWalkers(frame);
+    return !b.asleep || WalkedInto(b);
 }
 
 bool game::BodyFalls(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents) {

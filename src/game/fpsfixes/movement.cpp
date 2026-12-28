@@ -4,6 +4,7 @@
 
 #include "common/save_keep.h"
 #include "game/fpsfixes/step.h"
+#include "game/wall_hook.h"
 #include "xdk/hle.h"
 
 // Bond's walk (0xA9CF0) eases last frame's move toward the stick's by 0.2 times 60 over the rate, then scales it by
@@ -75,6 +76,12 @@ float Distance(uint32_t a, uint32_t b) {
 // at 0xAA4A9, in place of the pull's speed up to 0xAA4F2; grapple in esi, Bond in edi
 bool GrapplePull(X86Context& ctx, uint8_t*) {
     float frames = PullFrames();
+    if (game::PullOntoBeam(ctx.edi, ctx.esi)) {
+        G<float>(ctx.esi + kPullStep) = 0;
+        g_pull_frames[ctx.esi] += frames;
+        ctx.eax = ctx.esp + kPullDirection;
+        return true;
+    }
     float top = kernel::R32(kMultiplayer) ? kPullTopMultiplayer : kPullTop;
     float& step = G<float>(ctx.esi + kPullStep);
     float speed = std::min(step / frames + kPullGain * frames, top);  // per 60 fps frame
@@ -86,6 +93,7 @@ bool GrapplePull(X86Context& ctx, uint8_t*) {
 
 // at 0xAA4A1, Bond is within 2 of the point; true pulls on until a 60 fps frame ends (grapple in esi)
 bool GrappleArrival(X86Context& ctx, uint8_t*) {
+    if (game::OnWallHook(ctx.esi)) return true;  // that pull has an end of its own
     double before = g_pull_frames[ctx.esi];
     return std::floor(before + PullFrames()) == std::floor(before);
 }

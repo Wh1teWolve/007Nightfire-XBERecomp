@@ -517,12 +517,13 @@ void ShowView(X86Context& ctx, bool grid) {
     Post(ctx, s.legend, kSetLabel, PutText(kLegendText, Legend(grid, s.dossier)));
 }
 
-// the grid's keys move the choice a cell, or a row up and down; the list follows it
+// the grid's keys move the choice a cell, on into the next row and back into the one before, or a row up and down; the
+// list follows it
 void MoveInGrid(X86Context& ctx, uint32_t record, int count) {
     Screen& s = g_screen;
     int at = std::clamp(s.grid_at, 0, std::max(count - 1, 0)), to = at;
-    if (Pressed(ctx, record, kMenuLeft, kPressedOrAgain) && at % kGridCols) to = at - 1;
-    if (Pressed(ctx, record, kMenuRight, kPressedOrAgain) && at % kGridCols < kGridCols - 1 && at + 1 < count) to = at + 1;
+    if (Pressed(ctx, record, kMenuLeft, kPressedOrAgain) && at) to = at - 1;
+    if (Pressed(ctx, record, kMenuRight, kPressedOrAgain) && at + 1 < count) to = at + 1;
     if (Pressed(ctx, record, kMenuUp, kPressedOrAgain) && at >= kGridCols) to = at - kGridCols;
     if (Pressed(ctx, record, kMenuDown, kPressedOrAgain) && at / kGridCols < (count - 1) / kGridCols) to = std::min(at + kGridCols, count - 1);
     if (to != at) kernel::CallGuest(ctx, kPlaySound, {to < at ? kSoundLower : kSoundHigher});

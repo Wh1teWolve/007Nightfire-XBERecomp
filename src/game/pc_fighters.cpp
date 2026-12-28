@@ -413,6 +413,7 @@ OwnPicture PictureOf(uint32_t id) {
     if (id == game::kGunGamePicture) return {game::kGunGamePictureName, game::GunGameHostPicture()};
     if (id == game::kInfectionPicture) return {game::kInfectionPictureName, game::GunGameHostPicture()};
     if (id == game::kChamberPicture) return {game::kChamberPictureName, game::GunGameHostPicture()};
+    if (id == game::kBombPicture) return {game::kBombPictureName, game::GunGameHostPicture()};
     if (id == game::kSharpshooterPicture) return {game::kSharpshooterPictureName, game::GunGameHostPicture()};
     if (const char* weapon = game::DossierPicture(id)) return {weapon, game::DossierHostPicture(id)};
     return {game::PcMapPicture(id), game::PcMapHostPicture()};
