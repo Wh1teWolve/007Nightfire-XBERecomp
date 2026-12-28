@@ -1,4 +1,7 @@
+#include <algorithm>
+
 #include "game/fpsfixes/step.h"
+#include "game/pc_maps.h"
 #include "game/vent_break.h"
 #include "xdk/hle.h"
 
@@ -17,7 +20,9 @@ constexpr float kConsoleFps = 60.0f;
 constexpr float kConsoleFrame = 1.0f / kConsoleFps;
 constexpr uint32_t kAxes = 3;
 
-// the shard, in esi
+// the shard, in esi; its mesh has the window's colours, where a PC map's glass keeps how solid it is
+constexpr uint32_t kMesh = 0x08;
+constexpr uint32_t kVertexAlpha = 0x13;
 constexpr uint32_t kLife = 0x10;
 constexpr uint32_t kWait = 0x14;
 constexpr uint32_t kPosition = 0x18;
@@ -50,8 +55,14 @@ bool GlassShardStep(X86Context& ctx, uint8_t*) {
     return true;
 }
 
-// at 0x1FE7A, in place of loading the rate the alpha is scaled by
+// at 0x1FE7A, in place of loading the rate the alpha is scaled by: the life times that times 10, up to 255. A shard is
+// drawn with this alpha alone, so one of a PC map's glass starts from the window's, or it turned solid as it broke
 bool GlassShardAlpha(X86Context& ctx, uint8_t*) {
-    x87_push(ctx, kConsoleFps);
+    constexpr float kSolid = 255.0f, kFade = 10.0f;
+    float rate = kConsoleFps;
+    if (game::PcMapNumber()) {
+        rate = std::min(rate, kSolid / (kFade * G<float>(ctx.esi + kLife))) * (G<uint8_t>(G<uint32_t>(ctx.esi + kMesh) + kVertexAlpha) / kSolid);
+    }
+    x87_push(ctx, rate);
     return true;
 }

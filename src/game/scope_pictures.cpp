@@ -11,6 +11,7 @@
 #include <cmath>
 #include <string_view>
 
+#include "game/exploding_arrows.h"
 #include "game/pc_guns.h"
 #include "xdk/hle.h"
 
@@ -563,6 +564,7 @@ void DrawRpg7(Canvas& c) {
 }  // namespace
 
 ScopeStyle game::StyleOfScope(uint32_t weapon) {
+    weapon = LikeBow(weapon);
     if (int gun = PcGunAt(weapon); gun >= 0) return PcGunScope(size_t(gun));
     if (weapon >= kWinterFirst && weapon <= kWinterLast) return ScopeStyle::Winter;
     if (weapon == kCrossbow) return ScopeStyle::Crossbow;

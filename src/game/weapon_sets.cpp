@@ -32,6 +32,7 @@
 #include "common/translations.h"
 #include "common/ui_atlas.h"
 #include "core/log.h"
+#include "game/exploding_arrows.h"
 #include "game/gun_game.h"
 #include "game/spawn_weapons.h"
 #include "game/knife.h"
@@ -204,7 +205,7 @@ constexpr uint32_t kChoices[] = {
     game::kPcGun + game::kFamas, 0x16, kScopedSg552, 0x1A, 0x1C,  // rifles, the shotgun
     kRetroGun, kRetroGun + 1, kRetroGun + 2, kRetroGun + 3, kRetroGun + 4, kRetroGun + 5, kRetroGun + 6,  // RetroWars's
     kRetroGun + 8, kRetroGun + 9, kRetroGun + 10, kRetroGun + 11, kRetroGun + 12, kRetroGun + 13, kRetroGun + 14,
-    0x1E, 0x24, 0x11, game::kPcGun + 2, 0x33,        // sniper rifles, the crossbow, the heavy ones
+    0x1E, 0x24, 0x11, game::kExpBow, game::kPcGun + 2, 0x33,  // sniper rifles, the crossbow, its exploding arrows, the heavy ones
     0x2A, 0x2C, 0x2E,                                // launchers
     0x34, 0x35, 0x36, 0x37, 0x3A, 0x3B, kRonin,      // thrown and placed
     game::kKnife,                                    // ours
@@ -243,6 +244,7 @@ uint32_t NameOf(X86Context& ctx, uint32_t weapon) {
     if (weapon == game::kRandomize) return Text("Randomize");
     if (weapon >= game::kPcGun) return game::PcGunName(weapon - game::kPcGun);
     if (weapon == game::kKnife) return game::KnifeText(game::KnifeName());
+    if (weapon == game::kExpBow) return game::ExpBowText(game::ExpBowName());
     uint32_t name = kernel::CallGuest(ctx, kText, {game::OwnWeaponWord(weapon, kRecordName), 0});
     if (weapon != kScopedSg552 || !name) return name;
     return Text(std::string(&G<char>(name)) + " Scoped");
@@ -731,11 +733,13 @@ void GiveSixth(X86Context& ctx, uint32_t who, uint32_t sixth) {
     constexpr uint32_t kOneAtATime = 0x260054;  // the mod: a weapon found takes the last one's place
     constexpr uint32_t kGive = 0xBA5E0, kGiveComputer = 0x1E6F0;  // (its own, weapon, rounds)
     constexpr uint32_t kTakeOut = 0x1E470;                        // (its own, weapon, 0, 0)
-    constexpr uint32_t kRounds = 999, kInHand = 0x52, kWanted = 0x53;
+    constexpr uint32_t kInHand = 0x52, kWanted = 0x53, kClip = 0x92;
+    const uint32_t rounds = game::IsExpBow(sixth) ? G<uint16_t>(kRecords + sixth * kRecordSize + kClip) + game::kExpBowSpare : 999;
     bool player = G<uint8_t>(who + kType) == kPlayer;
     uint32_t own = R32(who + kOwn), last = G<uint16_t>(kRandomWeapons + (kGamePlaces - 1) * 2);
-    if (!(kernel::CallGuest(ctx, player ? kGive : kGiveComputer, {own, sixth, kRounds}) & 0xFF)) return;
-    if (R32(kOneAtATime) && Has(who, last)) {
+    if (!(kernel::CallGuest(ctx, player ? kGive : kGiveComputer, {own, sixth, rounds}) & 0xFF)) return;
+    const bool same = game::LikeBow(last) == game::LikeBow(sixth);  // the crossbow with its other arrows
+    if (R32(kOneAtATime) && Has(who, last) && !same) {
         uint32_t carried = Carried(who, last), hand = R32(who + kHandWeapon);
         G<uint16_t>(carried) = 0;
         G<uint8_t>(carried + 2) = 0;
@@ -1292,6 +1296,7 @@ wheel::Item PageItem(X86Context& ctx, uint32_t weapon) {
     item.pc_gun = game::GunPictureOf(weapon);
     if (weapon < game::kPcGun) {
         item.silenced = game::OwnWeaponWord(weapon, kRecordMode) == kSilencedMode;
+        item.pair = weapon == uint32_t(wheel::kPairOfGlocks);
         item.scoped = G<uint16_t>(kRecords + weapon * kRecordSize + kRecordBase) == kScopedSg552 || weapon == kScopedSg552;
     }
     return item;
@@ -1726,6 +1731,7 @@ void MixInPcGuns() {
 void FillMatchWeapons(X86Context& ctx, uint8_t* base);
 X86_EXTERN_FUNC(__imp__sub_000A8030);
 X86_FUNC(sub_000A8030) {
+    game::TakeBackExpBow();
     FillMatchWeapons(ctx, base);
     // then the loadouts' weapons, the set's as the match has them
     if (!R32(kMultiplayer)) return game::NoRandomWeapons(), game::PrepareLoadouts({});
@@ -1771,6 +1777,7 @@ void FillMatchWeapons(X86Context& ctx, uint8_t* base) {
     G<uint16_t>(kRandomWeapons + kGamePlaces * 2) = 0;
     if (!R32(kMultiplayer) && game::MissionGuns()) return;
     game::TakeBackPcGuns();
+    if (R32(kMultiplayer)) game::LendGrapple();
     if (R32(kMultiplayer) && (game::GunGame() || game::Sharpshooter())) return game::ArmGunGame();
     if (R32(kMultiplayer) && game::RoundModeOn()) return game::ArmRoundMode();
     if (!R32(kMultiplayer) || R32(kWeaponSet) != kRandomSet) return;

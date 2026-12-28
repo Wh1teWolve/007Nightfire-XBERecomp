@@ -35,7 +35,7 @@ BARREL_PROPS = (0, 0, 7, 0, 0, 300, 0)
 TURNS, SLIDES = (0, 0, 0, 0, 1, 285, 284, 65535, 1, 2, 0, 0), (2, 0, 0, 0, 1, 23, 24, 65535, 1, 2, 0, 0)
 # Goes up with every change to what the maps are made as. The setup makes the PC version's maps again when it does
 # (tools/setup/setup.py), custom.py the player's own (as the game asks, src/game/pc_maps.cpp)
-MADE_AS = 11
+MADE_AS = 12
 # The PC version's grapple points are on the wall or ceiling they hang from, where the game's look at them and its grapple
 # shots meet the wall first: each stands this far out from it, along the way it faces
 HOOK_OUT = 0.5
@@ -102,6 +102,15 @@ LOOSE_PROP = re.compile(r"light|lamp|bush|foliage|plant|grass|flower|ivy|vine|ca
                         r"cork_board|alarm_panel|card|antenna|glow|smoke|steam|cobweb|paper", re.I)
 SMALL_PROP = 0.45  # metres
 BOXED = 2.0  # metres: a prop no bigger stops one by its box, a dozen triangles, not its hundreds
+# What breaks in the PC version and is no pane: each is a thing of its own the game takes hits for, of the kind of its
+# windows, and src/game/pc_props.cpp does what the PC version did with it when hit. By its entity's keys: it comes apart
+# (SHATTERS), another model of it is shown from then on, with splinters (WRECKED), or it swings or falls (MOVES).
+# Monitors break as all of the game's do (src/game/map_monitors.cpp). The end of the map's .vis tells how (how_props_break).
+SHATTERS, WRECKED, MOVES = 0, 1, 2
+SCREENS = re.compile(r"monitor|^pc\d*\.")
+SHELL = 0.015  # metres it stands out from what stops one where it stands, which stays: what is solid here is as it was
+SPLINTERS = 8
+BREAKS_AS = (2, r"scroll|paint|cork|lantern"), (6, "keyboard|fuse"), (16, "chandelier"), (4, "chair|desk")  # materials, by name
 TRUNK = 2.5  # metres of a tree from its foot that stop one
 # Water one could swim in on the PC. Shallow water gets a floor one wades on, as deep as WADE at most. Deeper water than
 # SWIM is the game's own water (a thing of kind WATER sets the water level of its room): one sinks slowly in it, swims up
@@ -686,6 +695,34 @@ def sight(lv, seen_in, meshes, out):
     print(len(lists), "groups of faces seen together,", len(starts), "places to see them from,", len(data), "bytes")
 
 
+def way_to_break(e, files):
+    """How the PC version breaks what stands there, None for what it does not or that a shot does not change."""
+    name = os.path.basename(e.get("model", "")).lower()
+    if e.get("classname") != "item_breakable" or SCREENS.search(name) or name not in files:
+        return None
+    if "damagedbody" in e:
+        return WRECKED
+    if os.path.basename(e.get("gibmodel", "none")).lower() in files:
+        return SHATTERS
+    some = (e.get("hitanim", "none").lower(), e.get("posthitanim", "none").lower())
+    if some[0] not in ("none", e.get("sequencename", "").lower()) and pcmdl.moves(files[name], some[0], e.get("sequencename", "")):
+        return MOVES
+    return None
+
+
+def how_props_break(things):
+    """What src/game/pc_props.cpp needs of the props that break: of each mesh its name, the way its thing breaks, its
+    health, what it is made of, its place, its corners beside it with the group each goes with, and how the groups move."""
+    data = struct.pack("<4s2I", b"NFPB", 1, len(things))
+    for name, way, health, made, base, at, group, sequences in things:
+        moving = sequences if way == MOVES else []
+        data += name.encode().ljust(32, b"\0") + struct.pack("<If I3f 3I", way, health, made, *base, len(at), max(group) + 1, len(moving))
+        data += np.asarray(at, "<f4").tobytes() + np.array(group, "<u4").tobytes()
+        for rate, frames in moving:
+            data += struct.pack("<fI", rate, len(frames)) + frames[:, :4 * (max(group) + 1)].astype("<f4").tobytes()
+    return data
+
+
 # what the game's modes are played with, by the first property of each: a team's flag and the place it stands on, uplinks,
 # what is blown up, where blueprints go, the places they may lie, two more things to find, what is protected, the one gun
 FLAG, STAND, UPLINK, BOMBED, BLUEPRINT_TO, BLUEPRINT, FIND_A, FIND_B, GUARDED, ONE_GUN = range(10)
@@ -771,7 +808,7 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
     # what is drawn and what is solid: the level itself and what hangs in it. (faces, name, kind, place, opacity, solid)
     origin = lambda e: np.array([float(x) for x in e.get("origin", "0 0 0").split()])
     glassy = lambda f: lv.materials[f[7]] in ("wld_glass", "wld_multiglass")
-    barrels = red_barrels(lv)
+    barrels = red_barrels(lv) + [list(lv.model_faces(int(e["model"][1:]))) for e in lv.entities if e["classname"] == "func_imported_barrel"]
     in_barrels = {i for b in barrels for i in b}
     jobs = [("room", ROOM, np.zeros(3), [i for i in lv.model_faces(0) if not glassy(lv.faces[i]) and i not in in_barrels], 255, True),
             ("glass", STILL, np.zeros(3), [i for i in lv.model_faces(0) if glassy(lv.faces[i])], PANE, True)]
@@ -802,8 +839,13 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
             # a vent's grate: it breaks as the game's glass does, and one crawls in behind it. By its name it comes apart
             # as metal (src/game/vent_break.cpp)
             jobs.append((f"grate{m}", GLASS, origin(e), ids, 255, True))
+        elif what == "func_breakable" and e.get("material") in ("1", "2") and "imported_edge" not in lv.entities[0] and not any(glassy(lv.faces[i]) for i in ids):
+            # a duct's side or boards over an opening: apart like a grate, boards as wood
+            jobs.append((f"{'board' if e['material'] == '1' else 'grate'}{m}", GLASS, origin(e), ids, 255, True))
         elif what == "info_imported_skydome":
             jobs.append(("skydome", SKY, origin(e), ids, 255, False))
+        elif what == "func_imported_barrel":
+            continue  # with the red barrels above
         elif what == "info_imported_water":
             jobs.append(("water", STILL, origin(e), ids, 170, False))
         elif door_way(e, size_of) is not None and never_opens(e, lv.entities):
@@ -922,7 +964,7 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
             st = lv.axes[f[8]]
             parts_made.setdefault(part_name, kind)
             s_tris, s_n, s_of = solids.setdefault(part_name, ([], [], []))
-            if kind in (ROOM, STILL) or part_name.startswith(("glass", "grate")):
+            if kind in (ROOM, STILL) or part_name.startswith(("glass", "grate", "board")):
                 at = lv.verts[f[1]:f[1] + f[2]] + place
                 at_face = number_of(leaves_of[fi] if fi in level_faces else leaves_round(*once.get(fi, (at.min(0) - 1, at.max(0) + 1))))
             else:
@@ -933,7 +975,7 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
                         bottom, by = lifted[fi]
                         p = p + np.outer(p[:, 2] <= bottom + 0.5, [0, 0, by])
                     was = None
-                    if vents and (kind == ROOM or part_name.startswith(("glass", "grate"))):
+                    if vents and (kind == ROOM or part_name.startswith(("glass", "grate", "board"))):
                         was, p = p, raised_in_vents(p, vents)
                         if (was == p).all():
                             was = None
@@ -978,7 +1020,103 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
     sides_of = lv.planes[lv.faces[walls, 0]]
     walls = walls, np.array([v.min(0) for v in at]), np.array([v.max(0) for v in at]), sides_of["n"].astype(float), sides_of["d"].astype(float)
     known, stood, held, props_from = {}, 0, len(tris), len(pos)
+    breaking = []  # props that break: their entity's (kind, health, material, place, corners' groups, bounds, sequences)
+    hit_solid = {}  # of each: the triangles that take its hits, their normals and materials
     prop_solid, prop_n, prop_of = [], [], []  # the props' triangles that stop players and shots, in the Xbox version's places
+
+    def draw_breaking(name, some, whose_bones, lit):
+        """Triangles of a prop that breaks, some = [(texture, shader, corners, normals, uv)] where they are in the level, as
+        part name. {corner's number: its group}."""
+        group = {}
+        for (tex, shader, p, n, uv), bones in zip(some, whose_bones):
+            surface = surface_of("models/" + tex, shader == "mdl_masked")
+            n = n / np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-9)
+            c = np.full((*n.shape[:2], 3), GLOWS) if "selfillum" in shader else lit * (0.8 + 0.25 * n[..., 2:])
+            for k in range(len(p)):
+                if np.linalg.norm(np.cross(p[k, 1] - p[k, 0], p[k, 2] - p[k, 0])) < 1e-4:
+                    continue
+                ids = [corner(to_xbox(p[k, j]), turn(n[k, j]), uv[k, j], np.clip(c[k, j], 0, 255)) for j in range(3)]
+                if len(set(ids)) == 3:
+                    tris.append((surface, *ids))
+                    part_of.append(name)
+                    whose.append(0)
+                    group.update(zip(ids, bones[k].tolist()))
+        return group
+
+    def place_breaking(e, key, way, r, o, lit):
+        """A prop that breaks, as a thing of its own."""
+        name, path = f"brk{len(breaking)}", files[key[0]]
+        bones = []
+        stands = pcmdl.prop(path, *key[1:], bones)
+        at_level = lambda some, by=0: [(t, s, p @ r.T + o + by, n @ r.T, uv) for t, s, p, n, uv in some]
+        here = at_level(stands)
+        own = draw_breaking(name, here, bones, lit)
+        corners_at = np.concatenate([p.reshape(-1, 3) for _, _, p, _, _ in here])
+        lo, hi = corners_at.min(0), corners_at.max(0)
+        made = material(key[0].rsplit(".", 1)[0] + " " + stands[0][0])
+        made = next((m for m, words in BREAKS_AS if re.search(words, key[0])), 18 if way == SHATTERS else made)
+        # what is hit: the box of what is small, else its triangles, a little outside of it
+        shell, faces, all_of = [], [], []
+        if (hi - lo).max() * pcbsp.UNIT <= BOXED:
+            model_at = np.concatenate([p.reshape(-1, 3) for _, _, p, _, _ in stands])
+            grow = SHELL / pcbsp.UNIT
+            for q in box((model_at.max(0) - model_at.min(0)) / 2 + grow)[0]:
+                q = (q + (model_at.max(0) + model_at.min(0)) / 2) @ r.T + o
+                n = np.cross(q[1] - q[0], q[2] - q[0])
+                n = n / max(np.linalg.norm(n), 1e-9)
+                shell.append(to_xbox(q))
+                faces.append(turn(n if n @ (q.mean(0) - (lo + hi) / 2) >= 0 else -n))
+        else:
+            for _, _, p, n, _ in here:
+                for k in range(len(p)):
+                    face = np.cross(p[k, 1] - p[k, 0], p[k, 2] - p[k, 0])
+                    if np.linalg.norm(face) < 1e-3:
+                        continue
+                    face = face / np.linalg.norm(face) * (1 if face @ n[k].sum(0) >= 0 else -1)
+                    shell.append(to_xbox(p[k] + face * SHELL / pcbsp.UNIT))
+                    faces.append(turn(face))
+        hit_solid[name] = shell, faces, [made] * len(shell)
+        after, sequences = {}, []
+        rng = np.random.default_rng(len(breaking))
+        if way != MOVES:
+            broken, groups_of = [], []
+            if way == WRECKED:
+                wreck = pcmdl.prop(path, key[1], int(e["damagedbody"]), key[3])
+                broken += at_level(wreck)
+                groups_of += [np.zeros(p.shape[:2], int) for _, _, p, _, _ in wreck]
+            gibs = files.get(os.path.basename(e.get("gibmodel", "none")).lower())
+            if gibs:
+                count = pcmdl.bodies(gibs)
+                for g in range(count if way == SHATTERS else min(count, SPLINTERS)):
+                    piece_of = pcmdl.prop(gibs, "", g, 0)
+                    if not piece_of:
+                        continue
+                    middle = np.concatenate([p.reshape(-1, 3) for _, _, p, _, _ in piece_of])
+                    # round its middle, each its share of the way up and round
+                    a, up = 2 * np.pi * (g * 0.38), (g + 0.5) / count
+                    spot = (lo + hi) / 2 + (hi - lo) * [np.cos(a) * 0.28, np.sin(a) * 0.28, (up - 0.5) * 0.9 if way == SHATTERS else 0.45]
+                    by = spot - o - (middle.min(0) + middle.max(0)) / 2 @ r.T
+                    broken += at_level(piece_of, by)
+                    groups_of += [np.full(p.shape[:2], g + 1) for _, _, p, _, _ in piece_of]
+            after = draw_breaking(name + "x", broken, groups_of, lit)
+        else:
+            for sequence in dict.fromkeys((e.get("hitanim", ""), e.get("posthitanim", ""))):
+                found = pcmdl.moves(path, sequence, key[1])
+                if not found:
+                    continue
+                rate, frames = found
+                base_pc = (np.r_[(lo + hi)[:2] / 2, lo[2]])
+                kept = []
+                for frame in frames:
+                    row = []
+                    for turned_by, moved_by in frame:
+                        # a point x beside the thing's place, in the Xbox version's axes, is at f(x) then
+                        f = lambda x: turn(r @ (turned_by @ (r.T @ (from_xbox(x) + base_pc - o)) + moved_by) + o - base_pc) * pcbsp.UNIT
+                        zero = f(np.zeros(3))
+                        row += [f(x) - zero for x in np.eye(3)] + [zero]
+                    kept.append(np.array(row))
+                sequences.append((rate, np.array(kept)))
+        breaking.append((name, way, float(e.get("max_health", 1)), made, to_xbox(np.r_[(lo + hi)[:2] / 2, lo[2]]), own, after, sequences))
     for e in lv.entities:
         if e.get("classname") not in PROPS or not e.get("model", "").lower().endswith(".mdl"):
             continue
@@ -988,6 +1126,7 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
             continue
         if key not in known:
             known[key] = pcmdl.prop(files[key[0]], *key[1:])
+        breaks_as = way_to_break(e, files)
         if not known[key]:
             continue
         r, o = turn_of(e), origin(e)
@@ -999,6 +1138,10 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
         extent = (everywhere.max(0) - everywhere.min(0)) * pcbsp.UNIT
         stops = not LOOSE_PROP.search(key[0]) and extent.max() >= SMALL_PROP
         top = (everywhere[:, 2].min() + TRUNK / pcbsp.UNIT) if "tree" in key[0] else np.inf
+        if breaks_as is not None:
+            place_breaking(e, key, breaks_as, r, o, lit)
+            if breaks_as == SHATTERS:
+                continue  # nothing of it stays
         if stops and extent.max() <= BOXED and top == np.inf:
             model_at = np.concatenate([p.reshape(-1, 3) for _, _, p, _, _ in known[key]])
             b_lo, b_hi = model_at.min(0), model_at.max(0)
@@ -1015,6 +1158,7 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
             stops = False
         for tex, shader, p, n, uv in known[key]:
             surface = surface_of("models/" + tex, shader == "mdl_masked")
+            drawn_here = breaks_as is None  # else its own thing draws it
             part_name = "propcut" if flags[surface] == CUT else "prop"
             parts_made[part_name] = STILL
             p, n = p @ r.T + o, n @ r.T
@@ -1031,6 +1175,8 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
                         prop_solid.append(at_k)
                         prop_n.append(face / np.linalg.norm(face) * (1 if face @ away >= 0 else -1))
                         prop_of.append(material(tex))
+                if not drawn_here:
+                    continue
                 ids = [corner(to_xbox(p[k, j]), turn(n[k, j]), uv[k, j], np.clip(c[k, j], 0, 255)) for j in range(3)]
                 if len(set(ids)) == 3:
                     tris.append((surface, *ids))  # in the PC's order, which is the one a mesh has here
@@ -1162,7 +1308,7 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
     col, uvs, tris = np.clip(col, 0, 255), np.array(uvs), np.array(tris)
     p = pos[tris[:, 1:4]]
     back = (np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]) * nrm[tris[:, 1]]).sum(1) < 0
-    back &= ~np.char.startswith(np.array(part_of), "prop")
+    back &= ~np.char.startswith(np.array(part_of), "prop") & ~np.char.startswith(np.array(part_of), "brk")
     tris[back] = tris[back][:, [0, 1, 3, 2]]
     part_of, whose = np.array(part_of), np.array(whose)
     tris = np.c_[tris, whose]
@@ -1292,6 +1438,29 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
             BREAKS, base, 0.0, BARREL_PROPS)
         broken_as[len(placed_things) - 1] = len(placed_things)
         add(hollow(name + "_destroyed", BROKEN) + xb.bounds(name + "_destroyed", 1, pos[used] - base), None)
+    if breaking:
+        print(f"{len(breaking)} props break")
+    told = []
+    for name, way, health, made, base, own, after, sequences in breaking:
+
+        def thing(name, kind, group):
+            t = tris[part_of == name]
+            used, at = np.unique(t[:, 1:4], return_inverse=True)
+            at = at.reshape(-1, 3)
+            groups = [(donor_tex + j, flags[j], at[t[:, 0] == j].tolist()) for j in sorted(np.unique(t[:, 0]), key=lambda j: flags[j])]
+            told.append((name, way, health, made, base, pos[used] - base, [group.get(int(k), 0) for k in used], sequences))
+            return xb.mesh(name, kind, pos[used] - base, nrm[used], col[used], uvs[used], groups), pos[used] - base
+
+        drawn, own_at = thing(name, GLASS, own)
+        shell, faces, made_there = hit_solid[name]
+        shell, faces = wound(np.array(shell) - base, faces)
+        room_for = own_at if way != MOVES else np.concatenate([own_at, own_at * 1.4])
+        life = 0 if way == MOVES or health <= 1 else round(health)
+        add(xb.collision(shell, faces, made_there) + drawn + xb.bounds(name, 1, room_for), GLASS, base, 0.0, (2, life, 0))
+        if way != MOVES:
+            drawn, broken_at = thing(name + "x", BROKEN, after)
+            broken_as[len(placed_things) - 1] = len(placed_things)
+            add(drawn + xb.bounds(name + "x", 1, np.concatenate([broken_at, [[-4, -4, -4], [4, 3, 4]]])), None)
     for name, (x, hinge, lo_hi) in moved.items():
         props = list(MOVER)
         props[7], props[9] = x.code, props[9] | x.bits
@@ -1586,6 +1755,9 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
     # what the game checks before it puts the map in: the level it is made for
     open(out, "wb").write(struct.pack("<4s3I", b"NFPM", 1, map_id, len(old)) + new)
     sight(lv, seen_in, mesh_runs, out[:-4] + ".vis")
+    if told:
+        with open(out[:-4] + ".vis", "ab") as f:
+            f.write(how_props_break(told))
     print(out, len(new), "bytes, the donor", len(old))
 
 

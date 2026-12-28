@@ -22,6 +22,7 @@
 #include "game/lan_screen.h"
 #include "game/local_lobby.h"
 #include "game/menu_widgets.h"
+#include "game/pc_maps.h"
 #include "game/random_weapons.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
@@ -63,6 +64,10 @@ uint32_t g_played = 0;     // the host's match last started here
 DWORD g_connected = 0;     // when the host was last there
 uint32_t g_minutes = 0;    // the time limit of the match last started, until it is put back
 DWORD g_there = 0;         // and when a page of the session was last shown
+bool g_asked = false;      // that message asks whether to leave
+bool g_leave = false;      // and the answer was yes
+bool g_mapless = false;    // the host's map is not here
+uint32_t g_told_map = 0;   // which was said of this one
 bool g_kick_told = false;  // a guest the host sent away has been told
 
 // What can be done to a player: one row is always picked, at first one's own; the arrows move the pick and the mouse
@@ -111,9 +116,26 @@ uint32_t ShownPage(uint32_t record) {
 
 bool InLobby() { return g_page && ShownPage(kRecords + g_player * kRecordSize) == kLobbyPage; }
 
+// with a choice, though there is none: without one it takes no key and never closes
 void Tell(X86Context& ctx, const char* english) {
     g_told = true;
-    kernel::CallGuest(ctx, kAsk, {g_player, Text(english), 0, 0, 0});
+    kernel::CallGuest(ctx, kTakeAnswer, {0});  // one left from a message nobody waited for
+    kernel::CallGuest(ctx, kAsk, {g_player, Text(english), 0, 1, 0});
+}
+
+// The back key in the lobby. A guest has no page to go back to, nor a host whose match just ended: both leave the game,
+// once asked. Any other host goes back to the game's settings, as the page does by itself.
+bool BackLeaves() {
+    constexpr uint32_t kPagesBefore = 0xA8, kHowMany = 0x04;  // u16
+    return lan::Guest() || !G<uint16_t>(kRecords + g_player * kRecordSize + kPagesBefore + kHowMany);
+}
+
+void AskToLeave(X86Context& ctx) {
+    const X86Context before = ctx;
+    g_told = g_asked = true;
+    kernel::CallGuest(ctx, kTakeAnswer, {0});
+    kernel::CallGuest(ctx, kAsk, {g_player, Text(lan::Guest() ? "Leave this game?" : "Leave and end this game for everyone?"), 0, 1, 0});
+    ctx = before;
 }
 
 std::string Shown() {
@@ -143,7 +165,11 @@ void Fill(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, uint8_t*)) {
     lan::Rules rules;
     if (lan::Guest() && lan::HostRules(rules)) {
         bool taken = game::TakeLanRules(rules);  // nor is it before the host has chosen a map
-        if (!taken && rules.pc_map && !g_told) Tell(ctx, "You are missing the PC maps. Add the PC version's files to play them.");
+        // told by the lobby's next update: asked while the page opens, the message lost its keys to it and never closed
+        // once for a map: the page opens anew as the message closes
+        const bool missing = !taken && rules.pc_map && !game::PcMapHere(rules.pc_map);
+        g_mapless = missing && g_told_map != rules.pc_map;
+        if (!missing) g_told_map = 0;
         game::ShowLanBots(players);
     }
     ctx = before;
@@ -281,7 +307,7 @@ void FollowHost(X86Context& ctx) {
 // a guest's A starts nothing, as the lobby says it does
 void game::PutLanNote(X86Context& ctx, uint32_t record, uint32_t page) {
     using namespace game::widgets;
-    constexpr uint32_t kNoteId = 0x10000A50, kPageWidgets = 0x94, kPageLink = 0xA0;
+    constexpr uint32_t kNoteId = 0x10000A51, kPageWidgets = 0x94, kPageLink = 0xA0;
     constexpr Place kNoteAt = {50, 441, 540, 21, 26};  // below the buttons, whose words are longer in some languages
     uint32_t widget = R32(page + kPageWidgets);
     if (widget) widget -= R32(page + kPageLink) * 4;
@@ -289,7 +315,7 @@ void game::PutLanNote(X86Context& ctx, uint32_t record, uint32_t page) {
     uint32_t note = lan::Guest() && R32(page + kId) == kLobbyPage ? Text("Waiting for the host...") : CodeNote();
     if (widget) {
         Post(ctx, widget, kSetLabel, note);
-    } else {
+    } else if (R32(page + kPageWidgets) && G<char>(note)) {  // the first on a page would be its root
         MakeText(ctx, record, kNoteId, kNoteAt, note, true);
     }
 }
@@ -370,6 +396,9 @@ void HostPicks(X86Context& ctx) {
     std::vector<lan::Player> listed = Listed();
     std::vector<int> order = Order(listed);
     int row = IndexOf(listed, g_pick.key);
+    const uint32_t back = R32(kRecords + g_player * kRecordSize + kRecordBack);
+    const bool leaves = !g_told && !chat::Typing() && g_pick.choice < 0 && BackLeaves();
+    if (leaves && (Read(ctx, back) || Read(ctx, kBack))) return AskToLeave(ctx);  // also with nobody listed yet
     if (order.empty()) return Close(), void(g_pick.key = -1);
     if (row < 0) {
         Close();
@@ -396,9 +425,8 @@ void HostPicks(X86Context& ctx) {
         if (g_pick.choice >= 0 && over >= 0 && hovered == row) g_pick.choice = over;
         row = IndexOf(listed, g_pick.key);
     }
-    uint32_t back = R32(kRecords + g_player * kRecordSize + kRecordBack);
     auto acts = Acts(listed[row]);
-    if (g_pick.choice < 0) {  // A and B stay the page's: start and leave
+    if (g_pick.choice < 0) {  // A stays the page's: start
         int at = int(std::find(order.begin(), order.end(), row) - order.begin());
         if (Read(ctx, kUp, kPressedNow | kOrAgain)) at = (std::max)(0, at - 1);
         if (Read(ctx, kDown, kPressedNow | kOrAgain)) at = (std::min)(int(order.size()) - 1, at + 1);
@@ -430,10 +458,15 @@ bool game::LobbyOffers() {
     return row >= 0 && !Acts(listed[row]).empty();
 }
 
+bool game::LanLobbyAsks() { return g_asked; }
+
 bool game::LanLobbyHolds(uint32_t port, uint32_t action) {
     if (g_reading || !lan::On() || g_told || chat::Typing() || !InLobby()) return false;
-    if ((port & 0xFFFF) != G<uint16_t>(kRecords + g_player * kRecordSize + kRecordPort)) return false;  // another player's
+    constexpr uint16_t kAnyPort = 0xFFFF;  // the menus then ask each one
+    const uint16_t own = G<uint16_t>(kRecords + g_player * kRecordSize + kRecordPort);
+    if (own != kAnyPort && (port & 0xFFFF) != own) return false;  // another player's
     if (g_pick.choice >= 0 || g_closing) return true;
+    if (BackLeaves() && (action == kBack || action == R32(kRecords + g_player * kRecordSize + kRecordBack))) return true;
     return g_pick.key >= 0 && action >= kUp && action <= kRight;
 }
 
@@ -507,8 +540,18 @@ void game::LanLobby(X86Context& ctx, uint8_t* base, void (*page)(X86Context&, ui
         return LayOutLobby(ctx, g_page);
     }
     if (message == kUpdate) {
-        if (g_told && kernel::CallGuest(ctx, kTakeAnswer, {0})) g_told = false;
+        if (const uint32_t answer = g_told ? kernel::CallGuest(ctx, kTakeAnswer, {0}) : 0) {
+            constexpr uint32_t kAnswerYes = 3;
+            g_told = false;
+            g_leave = std::exchange(g_asked, false) && answer == kAnswerYes;
+        }
         ctx = before;
+        if (g_mapless && !g_told && InLobby()) {
+            g_mapless = false;
+            if (lan::Rules rules; lan::HostRules(rules)) g_told_map = rules.pc_map;
+            Tell(ctx, "You are missing the PC maps. Add the PC version's files to play them.");
+            ctx = before;
+        }
         HostPicks(ctx);
         ctx = before;
         g_refill |= Shown() != g_shown;
@@ -532,15 +575,25 @@ void game::LanLobbyFrame(X86Context& ctx) {
     }
     if (!lan::On()) {
         g_page = 0;
+        g_told = g_asked = g_leave = false;
+        g_told_map = 0;
         g_played = 0;
         g_connected = 0;
         g_there = GetTickCount();
         return;
     }
-    if (LanMatchOn()) return;
+    if (LanMatchOn()) {  // begun with a message up, which went with the pages unanswered
+        g_told = g_asked = g_leave = false;
+        return;
+    }
     if (LanJoining()) {
         g_there = GetTickCount();
         return;
+    }
+    if (std::exchange(g_leave, false)) {
+        LOGR("lan: left from the lobby");
+        lan::Leave();
+        return ToMainMenu(ctx);
     }
     if (Away()) return lan::Leave();
     PutAwayOthers();

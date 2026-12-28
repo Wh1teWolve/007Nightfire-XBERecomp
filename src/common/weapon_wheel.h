@@ -23,6 +23,7 @@ struct Item {
     bool gadget = false;
     bool silenced = false;  // its silencer is on
     bool scoped = false;    // the SG5 with the sight, which shares its name with the one without
+    bool pair = false;      // one in each hand, which shares its name with the single one
     int pc_gun = -1;        // one of the PC version's: the P90, the silenced MP9 or the minigun; or of RetroWars's
     bool knife = false;     // the multiplayer knife (game/knife.h)
     bool random = false;    // no weapon but Randomize (game/random_weapons.h): a pair of dice
@@ -37,6 +38,9 @@ void Update(bool held, std::vector<Item> items, bool gadgets, float dx, float dy
 bool IsOpen();
 // game thread: the record picked when the key was let go, -1 for none
 int TakePick();
+
+// the Phoenix's two Glocks (the weapon record's first)
+constexpr int kPairOfGlocks = 0x0D;
 
 // the icons' places in ImGui's font atlas before it is built, and their pixels after (common/ui_atlas.cpp)
 void ReserveIcons(ImFontAtlas* atlas);

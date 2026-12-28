@@ -18,7 +18,13 @@ void ShowCodenameLater(X86Context& ctx);  // a codename page's own codename, pic
 std::string Codename();
 void NameFirstPlayer(X86Context& ctx);
 bool LanMatchOn();               // set up or played
+bool LanPlaying();  // a match over the network is on, with its characters there
+bool LanWho(uint32_t object, uint8_t& peer, uint8_t& local);  // whose player it is in it
 bool LanPuppet(uint32_t object);   // a character another copy plays
+uint32_t LanPlayer(uint8_t peer, uint8_t local);  // the object of a copy's player in the match, 0 for none
+void KillComputer(X86Context& ctx, uint32_t object);  // a computer player of this copy, by nobody
+uint16_t LanKeyOf(uint32_t character);  // the player it is of, lan::kNoOne for none
+uint32_t LanCharacter(uint16_t key);    // theirs here, 0 for none
 bool LanPerson(int slot);          // a person at another copy, in the match or its results
 uint32_t LanOthers();  // on the results of a match over the network: how many it had besides our own, else 0
 bool LanHostBack();                // a guest's match is behind the host, who is in the lobby or in the next one
@@ -26,6 +32,8 @@ bool LanWithoutHost();             // a guest's match that ends as the host is g
 bool LanGone(int slot);            // the copy that played this place in the match has left
 // a person of another copy as they go: their legs turned to where they go, their upper body up or down
 bool LanPoses(uint32_t object);
+bool LanBackwards(uint32_t object);  // its walk is played the other way round
+float LanLean(uint32_t object);      // how far up its player looks as it goes, radians
 void LanPose(uint32_t object, uint32_t instance, uint32_t parents);
 float LanCrouch(uint32_t object);  // metres its body is lowered by
 

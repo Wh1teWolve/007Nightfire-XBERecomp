@@ -8,6 +8,7 @@ from pathlib import Path
 import struct
 import tempfile
 
+from fit_countdown_joints import fit_joints
 from fix_countdown_neck import (
     NAMES, match_proportions, pack_strip, ramp, remap_normal, repair, triangles,
 )
@@ -868,6 +869,7 @@ def fit(source, donor):
     top = neck_loop(vertices, groups[2][1])
     bottom = neck_loop(vertices, groups[3][1])
     groups[2][1].extend(bridge(vertices, top, bottom))
+    fit_joints(vertices, groups, unpack_normal, pack_normal)
     return Mesh(source.identity, source.header, vertices, groups)
 
 

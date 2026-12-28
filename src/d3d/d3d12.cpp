@@ -3039,7 +3039,7 @@ bool D3D12Backend::DrawSmaaPasses(ID3D12Resource* src, DXGI_FORMAT fmt, uint32_t
 // src in the pixel shader resource state: SMAA's blend of it, null when it can't run
 ID3D12Resource* D3D12Backend::Smaa(ID3D12Resource* src, DXGI_FORMAT fmt, uint32_t w, uint32_t h,
                                    const std::vector<RECT>& views) {
-    static const std::string hlsl = std::string(kSmaaConfig) + kSmaaHlsl + kSmaaPasses;
+    const std::string& hlsl = SmaaHlsl();
     if (!EnsureSmaaLookups() || !EnsureSmaaTargets(fmt, w, h)) return nullptr;
     for (const RECT& view : views) {
         if (!DrawSmaaPasses(src, fmt, w, h, hlsl.c_str(), view)) return nullptr;

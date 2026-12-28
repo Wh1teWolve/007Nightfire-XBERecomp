@@ -97,7 +97,7 @@ def target():
         c, s = math.cos(i * math.pi / 6), math.sin(i * math.pi / 6)
         p.line([(66 + 33 * c, 146 + 33 * s), (66 + 36 * c, 146 + 36 * s)], ICE)
     for i in range(3):
-        p.text(126, 130.5 + 31 * i, "XYZ"[i] + ":  TRAG " + "ABC"[i], 20.5, ICE, a=.75, gap=1)
+        p.text(126, 130.5 + 31 * i, "XYZ"[i] + ":  TARG " + "ABC"[i], 20.5, ICE, a=.75, gap=1)
         p.disc(258, 130 + 31 * i, 3, SKY, .5)
     p.figures(296, 114, 500, 210, 10.4, 300)
     # the world on two circles

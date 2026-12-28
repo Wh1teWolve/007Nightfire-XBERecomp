@@ -133,8 +133,9 @@ endforeach()
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/countdown_screens.pcg ${CMAKE_BINARY_DIR}/models/countdown_screens.pcg COPYONLY)
 # the Decryptor (src/game/decryptor_model.cpp), made by tools/gadgets/make_decryptor.py
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/decryptor.pcg ${CMAKE_BINARY_DIR}/models/decryptor.pcg COPYONLY)
-# the SG 552s and the timed charge (src/game/weapon_models.cpp), made by tools/gadgets/make_weapons.py
-foreach(name sg552 sg552_arctic timed_charge delta_repeater spas12 mgl mp9 mp5k scorpion sentinel xm29)
+# the SG 552s and the timed charge (src/game/weapon_models.cpp), made by tools/gadgets/make_weapons.py; the exploding
+# arrow's head by make_exp_arrow.py
+foreach(name sg552 sg552_arctic timed_charge delta_repeater delta_repeater_exp spas12 mgl mp9 mp5k scorpion sentinel xm29)
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/${name}.pcg ${CMAKE_BINARY_DIR}/models/${name}.pcg COPYONLY)
 endforeach()
 # the starter shaders (src/d3d/shader_store.h): pipeline keys and templates from the seed tour, tools/shader_seed.py
@@ -143,6 +144,23 @@ foreach(file ${SHADER_SEEDS})
     get_filename_component(name ${file} NAME)
     configure_file(${file} ${CMAKE_BINARY_DIR}/shaderseed/${name} COPYONLY)
 endforeach()
+
+# the effects' and passes' shaders (src/d3d/effect_shaders.h), compiled here for both runtimes to carry: a first start
+# compiled them for a minute behind a black screen
+add_executable(effect_shaders tools/effect_shaders/main.cpp src/d3d/effect_shaders.cpp
+    ${XBE_SDK_DIR}/runtime/gpu/shaders.cpp ${XBE_SDK_DIR}/runtime/gpu/spirv.cpp)
+target_include_directories(effect_shaders PRIVATE src ${XBE_SDK_DIR}/runtime)
+target_compile_definitions(effect_shaders PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(effect_shaders PRIVATE d3dcompiler)
+set(EFFECTS_BUILT ${CMAKE_CURRENT_BINARY_DIR}/effect_shaders.bin)
+add_custom_command(OUTPUT ${EFFECTS_BUILT}
+    COMMAND effect_shaders ${EFFECTS_BUILT} ${XBE_DXC_DIR}
+    DEPENDS effect_shaders
+    COMMENT "Compiling the effects' shaders"
+    VERBATIM)
+add_custom_target(effects_built DEPENDS ${EFFECTS_BUILT})
+set_source_files_properties(src/d3d/effect_shaders_built.cpp PROPERTIES
+    COMPILE_DEFINITIONS "EFFECTS_BUILT=\"${EFFECTS_BUILT}\"" OBJECT_DEPENDS ${EFFECTS_BUILT})
 
 # partitions as xbe_symbols wrote them into config/game.toml
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/game.toml)
@@ -162,6 +180,8 @@ string(REGEX MATCH "[0-9]+" DRIVING_PARTITIONS "${DRIVING_PARTITIONS}")
 add_image_module(nightfire default.xbe game.toml ${GAME_PARTITIONS} game)
 # the driving missions, a second engine the game launches as its own image
 add_image_module(driving Driving.xbe driving.toml ${DRIVING_PARTITIONS} driving)
+add_dependencies(nightfire effects_built)
+add_dependencies(driving effects_built)
 target_link_libraries(nightfire PRIVATE fidelityfx)
 target_link_libraries(driving PRIVATE fidelityfx)
 

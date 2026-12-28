@@ -660,6 +660,26 @@ bool AtIsland(float2 px, float3 c, inout float3 col, int quality) {
     return true;
 }
 
+// Caviar's harbour (game::PcMapLake): past the map's edge its water goes on to the hills, where the sky's picture had a
+// plain blue ground. The same water as the map's own, which it meets without a seam; far off it mirrors the night sky.
+bool AtLake(float2 px, float3 c, inout float3 col, int quality) {
+    float3 v = normalize(ViewOf(px, 0.5) * sign(ViewOf(px, 0.5).z)), up = more[1].xyz;
+    float3 eye = float3(more[0].w, more[1].w, more[2].w), d = World(v) - eye;
+    float level = more[3].y - 8000;
+    if (eye.y <= level || d.y > -1e-4 || (Raw(Within(px)) > 0 && length(c) < 200)) return false;
+    float t = (eye.y - level) / -d.y;
+    float3 water = Water(px, v * min(t, 2000), float3(0, 0, 0), up, quality), sky = float3(0.022, 0.024, 0.055);
+    float2 over = ToPixel(ToView(float3(d.x, -d.y, d.z)));
+    float2 at = (eye + d * t).xz, drift = float2(sin(more[3].x * kTurn * 9), cos(more[3].x * kTurn * 7)) * 3;
+    float wave = Noise(at * float2(0.5, 0.9) + drift) + 0.6 * Noise(at.yx * float2(1.7, 1.1) - drift * 1.7) - 0.8;
+    over.y += wave * vp.w * 0.02 * saturate(60 / t);
+    if (!Outside(over) && (Raw(Within(over)) <= 0 || length(View(over)) > 200)) sky = lerp(sky, SceneAt(over), saturate(min(over.x - vp.x, vp.x + vp.z - over.x) / (vp.z * 0.12)));
+    float ripple = 0.9 + 0.35 * wave * saturate(80 / t), far = smoothstep(8, 60, t);
+    water = max(water, sky * 0.85 * ripple * far * pow(1 - saturate(-d.y), 3));
+    col = lerp(water, float3(0.03, 0.03, 0.07), 0.6 * (1 - exp(-t / 900)));
+    return true;
+}
+
 float4 Surface(float4 pos, int q) {
     float4 was = scene.Load(int3(pos.xy, 0));
     int kind = KindAt(int2(pos.xy));
@@ -670,6 +690,10 @@ float4 Surface(float4 pos, int q) {
         return float4(col, was.a);
     }
     // not in one condition: HLSL works out both sides of &&, and AtSea would leave its sea in col on every level's water
+    if (more[3].y > 7000) {
+        if (!AtLake(pos.xy, c, col, q)) discard;
+        return float4(col, was.a);
+    }
     if (more[3].y > 4000) {
         if (AtSea(pos.xy, c, col, q)) return float4(col, was.a);
     }

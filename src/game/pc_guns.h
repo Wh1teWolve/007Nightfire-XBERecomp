@@ -73,6 +73,7 @@ int GunPictureOf(uint32_t weapon);      // the same for a weapon as the sets hav
 bool PcGunOffered(size_t gun);
 uint32_t PcGunName(size_t gun);
 void LendPcGuns(std::span<uint32_t> weapons);  // theirs become the records lent, none a weapon among the rest
+void LendGrapple();  // in others' hands, until the guns are taken back
 void TakeBackPcGuns();
 uint32_t OwnWeaponWord(uint32_t weapon, uint32_t offset);  // of a record, as it is while not lent
 

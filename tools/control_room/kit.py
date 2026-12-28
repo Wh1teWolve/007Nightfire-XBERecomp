@@ -400,10 +400,10 @@ def lamp_picture():
 
 def wall_lamp():
     """The desk's lamp for the rest of the map, in place of the level's blurred LIGHTbluestrip and laid where that has its
-    own: black round it and where the desk's has its three thin bars. Its light is added to a blue wall by a corner's
-    light of about 1.3, so the picture is what is left for it to look on the wall as it does on the desk."""
+    own: black round it and where the desk's has its three thin bars. Its light is added to a blue wall, each
+    corner in full light (control_room.cpp), so the picture is what is left for it to look on the wall as it does on the desk."""
     w, h, left, top = 1024, 256, 41, 28
-    wall, light = np.array([36, 34, 70.0]), 1.3
+    wall, light = np.array([30, 32, 60.0]), 1.0
     size = w - 2 * left, h - 2 * top
     lamp = Image.fromarray(np.clip(lamp_picture(), 0, 255).astype(np.uint8)).resize(size, Image.LANCZOS)
     lamp = np.clip((np.asarray(lamp, float) - wall) / light, 0, 255)

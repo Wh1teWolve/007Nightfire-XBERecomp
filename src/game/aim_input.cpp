@@ -6,6 +6,7 @@
 //   the missile's camera before it was stopped.
 #include "game/aim_input.h"
 
+#include "game/exploding_arrows.h"
 #include "game/pc_guns.h"
 #include "game/scope_pictures.h"
 #include "kernel/memory.h"
@@ -61,6 +62,7 @@ bool game::AimHeldBack(uint32_t player) {
 X86_EXTERN_FUNC(__imp__sub_000BA8F0);
 X86_FUNC(sub_000BA8F0) {
     const uint32_t object = R32(ctx.esp + 4);
+    game::BowKeys(ctx, object);
     const Holding held = HoldingOf(object);
     for (uint32_t i = 0; i < 4; i++)
         if (R32(kPlayerObjects + i * 4) == object) g_was_aiming[i] = held.aims;

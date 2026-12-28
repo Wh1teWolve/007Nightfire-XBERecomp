@@ -25,6 +25,13 @@ struct Body {
     uint8_t alive;
 };
 
+// a person's grapple hook on its way or in the wall, told with the bodies while it is
+struct Hook {
+    uint8_t peer, local;
+    uint8_t pad[2];
+    float at[3];
+};
+
 struct Player {
     uint8_t peer;   // the copy, 0 the host
     uint8_t local;  // the player there; the host's computer players by their place in its match, from 4
@@ -94,8 +101,37 @@ struct Touch {  // a guest's player touches one, which only the host may act on
 };
 constexpr uint8_t kTouchDelivers = 0x40;
 
-enum class Kind : uint8_t { Hit = 1, Death, Shot };
+// The doors of a converted map and what its buttons move, as the host has them: theirs go for all (game/pc_maps.cpp). By
+// their place in the game's list of doors, which every copy fills in the same order from the map.
+constexpr size_t kMostDoors = 64;
+struct Door {
+    uint8_t index;  // below 64
+    uint8_t state;  // the game's bits, kDoorBack with them when it goes back or went so last
+    uint16_t phase;  // how far along its track, of 65535
+};
+constexpr uint8_t kDoorBack = 0x80;
+struct DoorUse {  // a guest's player uses one, or presses the button it is
+    uint8_t peer, local, index;
+    uint8_t opens;  // it has gone that way there
+};
 constexpr uint8_t kNobody = 0xFF;
+
+// The remote controlled tanks and helicopters (game/lan_vehicles.cpp), by their place in the game's list of them, which
+// every copy fills in the same order from the map. The copy that drives one tells the host of it, and the host tells all
+// of every one. Copies from before take no notice.
+constexpr size_t kMostVehicles = 8;
+struct Vehicle {
+    enum State : uint8_t { Idle, Driven, Gone };
+    uint8_t index;
+    uint8_t state;
+    uint8_t peer, local;  // its driver, kNobody for none
+    uint32_t time;        // the host's clock where it was there
+    float at[3];
+    int16_t up[3], ahead[3];  // of 32767
+    float turret_turn, turret_tilt;
+};
+
+enum class Kind : uint8_t { Hit = 1, Death, Shot, VehicleHit, Break, Plate };
 struct Event {
     uint32_t id;
     Kind kind;
@@ -104,7 +140,9 @@ struct Event {
     uint8_t by_peer, by_local;  // kNobody for a fall
     uint16_t weapon;
     uint32_t time;      // the host's clock
-    uint8_t data[0x40];  // a hit's record; a shot's origin, direction and sound
+    uint8_t data[0x40];  // a hit's record; a shot's origin, direction and sound; a vehicle's place in the list and the damage; what
+                         // breaks: the match and its place in the list (game/lan_breaks.cpp), victim_ who broke it and by_ whose copy tells; a
+                         // plate stood on: the match and the channel it sets (game/pc_maps.cpp)
 };
 
 constexpr uint32_t kGunGame = 1000;  // for a mode, which the game itself has as Arena
@@ -133,6 +171,7 @@ inline bool Guest() { return On() && !Hosting(); }
 uint8_t Me();      // this copy's number
 bool Connected();  // a guest: the host has answered lately
 int64_t Clock();   // the host's, ms
+uint32_t SessionCount();  // how many have begun here: with each the clock is another and the matches count from one again
 void Host();
 void Join(uint32_t ip, uint16_t port);
 // the same over the internet, with a code for the others to join by (src/common/online.h)
@@ -157,14 +196,17 @@ std::vector<Game> Games();  // those of the network first
 void SetContent(uint32_t content);
 bool GuestsHave(uint32_t content);
 void SetPlayers(const std::vector<Player>& players);  // the host's computer players with its own
-void SetBodies(const std::vector<std::pair<uint8_t, Body>>& bodies);  // by their place here, none outside a match
+void SetBodies(const std::vector<std::pair<uint8_t, Body>>& bodies, const std::vector<Hook>& hooks);  // by their place here, none outside a match
 void SetRules(const Rules& rules, const std::string& map);
 void StartMatch(const Rules& rules);
 void SetMatchTime(float played, float limit);
 void SetBack();  // the host is past the last match's results, back on the pages a match is set up on
 void SetScores(const Scores& scores);
 void SetObjectives(const Objectives& objectives);  // the host's
+void SetDoors(const std::vector<Door>& doors);  // the host's
+void UseDoor(uint8_t local, uint8_t index, bool opens);  // a guest's, told until the host must have it
 void SetTouches(const std::vector<Touch>& touches);  // a guest's, those of this frame
+void SetVehicles(const std::vector<Vehicle>& vehicles);  // the host's all, a guest's own
 
 // what the others told
 std::vector<Player> Players();  // everyone's, in the host's order
@@ -174,10 +216,15 @@ uint32_t HostBack();  // a guest's: the number of the match the host has come ba
 bool MatchTime(float& played, float& limit);
 bool HostScores(Scores& scores);  // false unless they came lately
 bool HostObjectives(Objectives& objectives);  // a guest's, the same
+bool HostDoors(std::vector<Door>& doors, float& ago);  // a guest's, false unless they came lately; seconds since they were so
+std::vector<DoorUse> DoorUses();  // the host's: what the guests' players used since it last asked, each once
 std::vector<Touch> Touches();  // the host's: the guests' players touching things lately
+std::vector<Vehicle> Vehicles();  // a guest's: the host's; the host's: those of the guests; none that is old news
 bool HasLeft(uint8_t peer);
 // where a player is drawn now: a little in the past, so that there is a later place to move towards; ago is in ms
 bool Where(uint16_t key, int64_t ago, Body& body);
+bool HookOf(uint16_t key, float at[3]);  // false when it is not out
+int64_t Behind(uint16_t key);  // how far in the past that is, ms
 void Forget(uint16_t key);
 
 void Send(Event event);

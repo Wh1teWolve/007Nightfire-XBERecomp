@@ -13,10 +13,12 @@ namespace game {
 // the recesses in the wall, laid over the room's own mesh; a page of its own on each screen; and the map's blue lamps
 // drawn sharp. And the warning stripes on the jetties' ends (jetty_stripes.pcg), whatever the option, where jetties.cpp has
 // made those longer. The level's own meshes stay as they are, so with the option off, or without the files, the rest is
-// as it was; what stops players and shots always is. Game thread.
+// as it was; what stops players and shots always is. Shots break the screens (screen_breaks.h).
+// Game thread.
 
-// the records to draw one after another in place of a mesh (its number); none for any but the room's
-std::span<const uint32_t> ControlRoom(X86Context& ctx, uint32_t mesh);
+// the records to draw one after another in place of an item's mesh, with its matrix; none for any but the room's
+std::span<const uint32_t> ControlRoom(X86Context& ctx, uint32_t item, uint32_t matrix);
+bool HasControlRoomScreens(uint32_t mesh);  // a mesh of the level's with a screen that ours are there instead of
 void ControlRoomDrawn();  // after they are drawn, if there were any
 // whether a strip of the mesh being drawn is one that our lamps go without (its first index, its triangles)
 bool ControlRoomLeavesOut(uint32_t first, uint32_t triangles);

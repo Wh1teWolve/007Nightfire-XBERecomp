@@ -8,13 +8,13 @@
 #include <array>
 #include <chrono>
 #include <future>
-#include <cstring>
 #include <iterator>
 #include <utility>
 #include <vector>
 
 #include "common/options.h"
 #include "common/save_keep.h"
+#include "game/broken_draws.h"
 #include "game/countdown_screens_art.h"
 #include "game/drawn_texture.h"
 #include "game/gadget_body.h"
@@ -120,72 +120,6 @@ void LeaveOut(uint32_t mesh, uint32_t record, const Own& own) {
     }
 }
 
-// ---- the layers of broken screens: one record of ours, drawn over and over, each time with the next of a ring of
-// vertices, since the renderer reads them after the draw is recorded
-
-constexpr uint32_t kOpaque = 0x007B01E0, kAdded = 0x007B01C2, kTaken = 0x007B01C4;  // a group's states; taken away from what is there
-constexpr uint32_t kRing = 192;
-
-pcmodel::Model g_quads;
-struct Quads {
-    uint32_t record = 0, vertex = 0, index = 0;
-} g_made;
-save::Keep g_keep_quads{g_made};
-uint32_t g_ring = 0;
-struct Ready {
-    size_t which;  // of the records to draw
-    uint32_t vertices, states;
-    uint16_t slot;
-};
-std::vector<Ready> g_ready;  // only from CountdownScreens to CountdownScreensDrawn
-
-// the engine's record of so many quads apart, as the file's are of one
-void ShapeQuads() {
-    using game::BrokenLayer;
-    constexpr uint32_t kMagic = 0x0645584B, kIndices = BrokenLayer::kQuads * 6 - 2;
-    std::vector<uint8_t>& mesh = g_quads.mesh;
-    mesh.assign(pcmodel::kHeader + BrokenLayer::kVertices * pcmodel::kVertexSize + 1 + kIndices * 2 + 3 + kGroupSize, 0);
-    const uint32_t head[] = {kMagic, 0, uint32_t(BrokenLayer::kVertices), kIndices, 1};
-    std::memcpy(mesh.data(), head, sizeof head);
-    std::vector<uint16_t> strip;
-    for (size_t q = 0; q < BrokenLayer::kQuads; q++) {
-        const uint16_t from = uint16_t(q * 4);
-        if (q) strip.insert(strip.end(), {uint16_t(from - 1), from});
-        for (uint16_t i = 0; i < 4; i++) strip.push_back(uint16_t(from + i));
-    }
-    uint8_t* at = mesh.data() + pcmodel::kHeader + BrokenLayer::kVertices * pcmodel::kVertexSize + 1;
-    std::memcpy(at, strip.data(), strip.size() * 2);
-    const uint32_t group[] = {0xFFFF0000, kIndices - 2, kOpaque};
-    static_assert(sizeof group == kGroupSize);
-    std::memcpy(at + strip.size() * 2 + 3, group, sizeof group);
-}
-
-uint32_t QuadsMade(X86Context& ctx, uint16_t slot) {
-    if (g_made.record) return g_made.record;
-    if (g_quads.mesh.empty()) ShapeQuads();
-    g_quads.tried = false, g_quads.vertex_buffer = g_quads.index_buffer = 0;
-    const X86Context before = ctx;
-    const uint16_t slots[] = {slot};
-    const bool made = pcmodel::Build(ctx, g_quads, kRing, slots);
-    ctx = before;
-    g_made = {made ? g_quads.data : 0, g_quads.vertex_buffer, g_quads.index_buffer};
-    return g_made.record;
-}
-
-// one more layer to draw: the record to draw it with, or 0
-uint32_t Layer(X86Context& ctx, const game::BrokenLayer& layer, uint32_t states, uint16_t slot, size_t which) {
-    if (layer.vertices.empty() || !slot) return 0;
-    const uint32_t record = QuadsMade(ctx, slot);
-    if (!record) return 0;
-    const pcmodel::Layout l(g_quads);
-    const uint32_t at = record + l.copies_at + g_ring * l.copy_size;
-    g_ring = (g_ring + 1) % kRing;
-    auto* out = &G<game::BrokenLayer::Vertex>(at);
-    for (size_t i = 0; i < game::BrokenLayer::kVertices; i++) out[i] = layer.vertices[std::min(i, layer.vertices.size() - 1)];
-    g_ready.push_back({which, at, states, slot});
-    return record;
-}
-
 uint16_t SlotOf(uint32_t record) { return record ? G<uint16_t>(R32(record + kGroups)) : 0; }
 
 // ---- what moves
@@ -235,7 +169,7 @@ std::span<const uint32_t> game::CountdownScreens(X86Context& ctx, uint32_t item,
     };
     for (size_t i = own->screen; i < own->screen + own->screens; i++)
         if (!g_file.Made(ctx, Still(i), record)) return {};  // not all could be: the level's own
-    g_ready.clear();
+    StartBroken(record);
     for (size_t i = own->screen; i < own->screen + own->screens; i++) {
         // made in any case: their textures are there from then on, for the first picture
         const uint32_t moves = g_file.Made(ctx, Moves(i), record), snow = g_file.Made(ctx, Snow(i), record);
@@ -243,24 +177,19 @@ std::span<const uint32_t> game::CountdownScreens(X86Context& ctx, uint32_t item,
         const size_t screen = SeeScreen(glass, matrix, item);
         const Broken state = StateOf(screen);
         if (state != Broken::No) {
-            constexpr float kDarkOver = 0.004f, kLightOver = 0.005f;
-            const auto layer = [&](const BrokenLayer& l, uint32_t states, uint16_t slot) {
-                if (const uint32_t ours = Layer(ctx, l, states, slot, count)) draws[count++] = ours;
+            const auto layer = [&](const BrokenLayer& l, Blend blend, uint16_t slot) {
+                if (const uint32_t ours = BrokenRecord(ctx, l, blend, slot, count)) draws[count++] = ours;
             };
-            const bool dead = state == Broken::Dead;
-            if (dead) {
-                layer(Whole({.corners = glass.corners, .normal = glass.normal, .colour = 0xFF808080}, 0), kOpaque, g_file.PictureSlot(ctx, kDead));
-            } else {
-                layer(Torn(screen, glass, glass), kOpaque, SlotOf(g_file.MadeAlready(Still(i))));
+            if (state == Broken::Cracked) {
+                layer(Torn(screen, glass, glass), Blend::Opaque, SlotOf(g_file.MadeAlready(Still(i))));
                 if (own->picture >= 0) {
                     const size_t part = Picture(size_t(own->picture));
-                    layer(Torn(screen, glass, PaneOf(g_file.Shape(part))), kOpaque, SlotOf(g_file.Made(ctx, part, record)));
+                    layer(Torn(screen, glass, PaneOf(g_file.Shape(part))), Blend::Opaque, SlotOf(g_file.Made(ctx, part, record)));
                 }
-                if (moves && g_shown[kShows[i]]) layer(Torn(screen, glass, PaneOf(g_file.Shape(Moves(i)))), kAdded, SlotOf(moves));
+                if (moves && g_shown[kShows[i]]) layer(Torn(screen, glass, PaneOf(g_file.Shape(Moves(i)))), Blend::Added, SlotOf(moves));
                 for (int n = Tears(screen) ? 2 : 1; snow && g_shown[kStatic] && n; n--) draws[count++] = snow;
             }
-            layer(Cracks(screen, glass, kDarkOver, dead ? 0.35f : 1), kTaken, g_file.PictureSlot(ctx, kCrackDark));
-            layer(Cracks(screen, glass, kLightOver, dead ? 0.62f : 0.9f), kAdded, g_file.PictureSlot(ctx, kCrackLight));
+            count = BrokenGlass(ctx, screen, glass, draws, count);
             continue;
         }
         put(Still(i));
@@ -272,26 +201,20 @@ std::span<const uint32_t> game::CountdownScreens(X86Context& ctx, uint32_t item,
     return {draws, count};
 }
 
-void game::CountdownPart(size_t which) {
-    constexpr uint32_t kVertexBuffers = 0x2DECEC, kVertexBufferSize = 0x24, kLikeFrom = 0x20, kLikeTo = 0x4C;
-    for (const Ready& r : g_ready) {
-        if (r.which != which) continue;
-        kernel::W32(kVertexBuffers + g_made.vertex * kVertexBufferSize + 4, r.vertices);
-        const uint32_t group = R32(g_made.record + kGroups);
-        G<uint16_t>(group) = r.slot;
-        kernel::W32(group + 8, r.states);
-        std::memcpy(&G<uint8_t>(g_made.record + kLikeFrom), &G<uint8_t>(g_out.record + kLikeFrom), kLikeTo - kLikeFrom);
-    }
-}
-
 bool game::HasCountdownScreens(uint32_t mesh) { return R32(kLevel) == kCountdown && OwnOf(MeshRecord(mesh)); }
 
-void game::CountdownScreensDrawn() { g_out = {}, g_ready.clear(); }
+void game::CountdownScreensDrawn() { g_out = {}; }
 
 bool game::CountdownLeavesOut(uint32_t first, uint32_t triangles) {
     if (!g_out.count || R32(kMeshes + g_out.mesh * 4) != g_out.record) return false;
     return std::any_of(g_out.strips, g_out.strips + g_out.count, [&](const auto& s) { return s.first == first && s.triangles == triangles; });
 }
+
+uint16_t game::BrokenPicture(X86Context& ctx, BrokenShows which) {
+    return g_file.Here() ? g_file.PictureSlot(ctx, which == BrokenShows::Light ? kCrackLight : which == BrokenShows::Dark ? kCrackDark : kDead) : uint16_t(0);
+}
+
+bool game::BrokenPicturesHere() { return g_file.Here(); }
 
 void game::UpdateCountdownScreens() {
     if (R32(kLevel) != kCountdown || !Opt().modern_terminals) return;
@@ -331,14 +254,10 @@ void game::FreeCountdownScreens(X86Context& ctx) {
         g_moving[i] = {}, g_shown[i] = false;
     }
     g_out = {}, g_start = {};
-    g_ready.clear();
-    if (g_made.vertex || g_made.index) FreeMeshBuffers(ctx, g_made.vertex, g_made.index);
-    g_made = {};
     g_file.Free(ctx);
 }
 
 void game::ForgetCountdownScreenBuffers() {
     for (size_t i = 0; i < kDrawn; i++) g_moving[i] = {}, g_shown[i] = false;
-    g_made.vertex = g_made.index = 0;
     g_file.ForgetBuffers();
 }

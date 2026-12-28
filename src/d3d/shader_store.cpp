@@ -12,11 +12,13 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
 
 #include "app/app.h"
+#include "common/options.h"
 #include "core/log.h"
 #include "d3d/smaa_shader.h"
 #include "gpu/shaders.h"
@@ -87,7 +89,6 @@ Store& S() {
 }
 
 void StartStarters(Code code);
-void WaitStarters();
 
 uint32_t Check(const void* p, size_t n) { return uint32_t(Hash(p, n)); }
 
@@ -220,12 +221,32 @@ void Append(Store& s, Kind kind, uint64_t key, const void* p, size_t n) {
     WriteFile(s.file, bytes.data(), DWORD(bytes.size()), &written, nullptr);
 }
 
+// the effects' and passes' shaders that this build carries (effect_shaders.h), by Compile's hash
+const std::unordered_map<uint64_t, std::span<const uint8_t>>& Built() {
+    static const auto* built = [] {
+        auto* map = new std::unordered_map<uint64_t, std::span<const uint8_t>>;  // as S
+        std::span<const uint8_t> bytes = BuiltEffects();
+        BuiltHead head{};
+        if (bytes.size() >= sizeof(head)) std::memcpy(&head, bytes.data(), sizeof(head));
+        if (head.mark != BuiltHead::kMark) return map;
+        for (uint32_t i = 0; i < head.count; i++) {
+            BuiltShader b;
+            std::memcpy(&b, bytes.data() + sizeof(head) + i * sizeof(b), sizeof(b));
+            map->emplace(b.hash, bytes.subspan(b.at, b.size));
+        }
+        return map;
+    }();
+    return *built;
+}
+
 }  // namespace
 
 ComPtr<ID3DBlob> Find(Code code, uint64_t hash) {
     Store& s = S();
     std::span<const uint8_t> body;
-    {
+    if (auto own = Built().find(hash); own != Built().end()) {
+        body = own->second;
+    } else {
         std::lock_guard l(s.lock);
         Open(s);
         uint64_t key = KeyOf(code, hash);
@@ -429,38 +450,10 @@ uint64_t SourceHash(const std::string& src, const char* entry, const char* profi
 }
 
 void WarmAll(bool spirv) {
-    // every entry AoHlsl has; one a source lacks fails and is passed over
-    static const char* const kVertex[] = {"vs", "particle_vs"};
-    std::vector<const char*> pixel(std::begin(kAoEntries), std::end(kAoEntries));
-    pixel.insert(pixel.end(), std::begin(kSurfaceEntries), std::end(kSurfaceEntries));
-    for (const char* e : {"depths", "occlusion_blur", "occlusion_apply", "beneath", "flattened", "ice_found"}) pixel.push_back(e);
     Code code = spirv ? Code::Spirv : Code::Dxbc;
     LARGE_INTEGER start, now, freq;
     QueryPerformanceCounter(&start);
-    struct Job {
-        const std::string* src;
-        const char* entry;
-        bool vertex;
-    };
-    std::vector<Job> jobs;
-    for (bool ms : {false, true}) {
-        for (const char* e : kVertex) jobs.push_back({&AoHlsl(ms), e, true});
-        for (const char* e : pixel) jobs.push_back({&AoHlsl(ms), e, false});
-    }
-    jobs.push_back({&FlatAoHlsl(), "vs", true});
-    for (const char* e : kSurfaceEntries) jobs.push_back({&FlatAoHlsl(), e, false});
-    // and the passes over the whole frame that a level's first picture needs: the motion, TAA, CAS, SMAA, bloom,
-    // the blits, the depth's copy and HDR's output, a second's compiling in its first frame otherwise
-    static const std::string motion = kMotionHlsl, taa = kTaaHlsl, cas = CasHlsl(), bloom = kBloomHlsl,
-                             blit = kBlitHlsl, depth = kDepthHlsl, hdr = kHdrHlsl,
-                             smaa = std::string(kSmaaConfig) + kSmaaHlsl + kSmaaPasses;
-    for (const std::string* s : {&motion, &taa, &cas, &bloom, &blit, &depth, &hdr}) jobs.push_back({s, "vs", true});
-    for (auto [s, e] : {std::pair{&motion, "motion"}, {&taa, "taa"}, {&cas, "cas"}, {&bloom, "bright"}, {&bloom, "down"},
-                        {&bloom, "up"}, {&bloom, "glow"}, {&blit, "psmain"}, {&depth, "psmain"}, {&hdr, "hdr10"}}) {
-        jobs.push_back({s, e, false});
-    }
-    for (const char* e : {"vs_edges", "vs_weights", "vs_blend"}) jobs.push_back({&smaa, e, true});
-    for (const char* e : {"smaa_edges", "smaa_weights", "smaa_blend"}) jobs.push_back({&smaa, e, false});
+    const std::vector<EffectShader>& jobs = EffectShaders();
     // and the draw shaders of the runs before whose HLSL this build changed
     Renew(code, Renewing::Shaders);
     std::vector<uint64_t> fresh;
@@ -478,19 +471,11 @@ void WarmAll(bool spirv) {
                 if (!Find(code, hash) && Make(code, hash)) remade++;
                 continue;
             }
-            const Job& j = jobs[i];
-            const char* profile = spirv ? (j.vertex ? "vs_6_0" : "ps_6_0") : (j.vertex ? "vs_5_0" : "ps_5_0");
+            const EffectShader& j = jobs[i];
+            const char* profile = j.Profile(spirv);
             uint64_t hash = SourceHash(*j.src, j.entry, profile);
             if (Find(code, hash)) continue;
-            ComPtr<ID3DBlob> blob;
-            if (spirv) {
-                std::string errors;
-                blob = CompileSpirv(*j.src, j.entry, profile, errors);
-            } else {
-                ComPtr<ID3DBlob> err;
-                if (FAILED(D3DCompile(j.src->data(), j.src->size(), nullptr, nullptr, nullptr, j.entry, profile,
-                                      D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &blob, &err))) blob = nullptr;
-            }
+            ComPtr<ID3DBlob> blob = CompileNow(code, *j.src, j.entry, profile);
             if (!blob) continue;
             Keep(code, hash, blob.Get());
             made++;
@@ -528,14 +513,10 @@ void Warm(bool spirv) {
 }
 
 void Warmed() {
-    {
-        std::unique_lock l(g_warm_lock);
-        if (g_warming) {
-            LOGR("shaders: a level waits for the effect shaders");
-            g_warm_done.wait(l, [] { return !g_warming; });
-        }
-    }
-    WaitStarters();
+    std::unique_lock l(g_warm_lock);
+    if (!g_warming) return;
+    LOGR("shaders: a level waits for the effect shaders");
+    g_warm_done.wait(l, [] { return !g_warming; });
 }
 
 namespace {
@@ -543,15 +524,17 @@ namespace {
 // the starter shaders: templates filled as the game makes their programs, compiled on threads of their own
 struct Job {
     size_t tmpl;
+    bool outputs;  // FillTemplate's
     std::vector<uint8_t> recipe;
 };
 struct Starters {
     std::mutex lock;
     std::condition_variable wake, done;
     std::deque<Job> jobs;
-    std::unordered_set<size_t> queued;   // templates
+    std::unordered_set<size_t> queued;   // templates, each with and without the outputs
     std::unordered_set<uint64_t> making; // the hashes being compiled
-    std::unordered_set<uint64_t> seen;   // programs and combiners
+    std::unordered_set<uint64_t> seen;   // programs and combiners, likewise
+    bool outputs = false;                // as last queued for
     bool started = false;
     Code code = Code::Dxbc;
     uint32_t busy = 0;  // jobs running
@@ -564,14 +547,14 @@ Starters& T() {
     return *t;
 }
 
-uint64_t TriedKey(uint64_t tmpl_key, Code code) {
-    uint64_t parts[] = {tmpl_key, uint64_t(code), kVersion, Build(), 0x54};
+uint64_t TriedKey(uint64_t tmpl_key, Code code, bool outputs) {
+    uint64_t parts[] = {tmpl_key, uint64_t(code), kVersion, Build(), outputs ? 0x54u : 0x55u};
     return Hash(parts, sizeof(parts));
 }
 
 // under t.lock
 void Queue(Starters& t, Job job, bool first) {
-    if (!t.queued.insert(job.tmpl).second) return;
+    if (!t.queued.insert(job.tmpl * 2 + job.outputs).second) return;
     if (first) t.jobs.push_front(std::move(job));
     else t.jobs.push_back(std::move(job));
     t.wake.notify_one();
@@ -603,11 +586,12 @@ void RunStarters() {
         if (RecipeHlsl(job.recipe.data(), job.recipe.size(), src, vertex)) {
             const char* profile = Profile(code, vertex);
             uint64_t hash = SourceHash(src, "main", profile);
-            if (!Find(code, hash)) {
-                {
-                    std::lock_guard l(t.lock);
-                    t.making.insert(hash);
-                }
+            bool ours = !Find(code, hash);
+            if (ours) {
+                std::lock_guard l(t.lock);
+                ours = t.making.insert(hash).second;  // two templates can come to one shader
+            }
+            if (ours) {
                 ComPtr<ID3DBlob> blob = CompileNow(code, src, "main", profile);
                 if (blob) {
                     Keep(code, hash, blob.Get());
@@ -620,7 +604,7 @@ void RunStarters() {
             Store& s = S();
             std::lock_guard l(s.lock);
             uint64_t stamp = Build();
-            Append(s, Kind::Tried, TriedKey(tmpl_key, code), &stamp, sizeof(stamp));
+            Append(s, Kind::Tried, TriedKey(tmpl_key, code, job.outputs), &stamp, sizeof(stamp));
         }
         std::lock_guard l(t.lock);
         t.busy--;
@@ -632,9 +616,12 @@ void RunStarters() {
 // the store's templates made from: none (from 0) or this program or combiners, filled; under neither lock
 void QueueFrom(uint64_t from, const std::vector<uint32_t>* program, const uint32_t* def, bool first) {
     Starters& t = T();
+    const bool outputs = game::Opt().taa || game::Opt().fsr;
     {
         std::lock_guard l(t.lock);
-        if (from && !t.seen.insert(from).second) return;
+        if (from && t.started && std::exchange(t.outputs, outputs) != outputs)  // switched: those of nothing of the game's too
+            std::thread([] { QueueFrom(0, nullptr, nullptr, false); }).detach();
+        if (from && !t.seen.insert(outputs ? from : ~from).second) return;
     }
     std::vector<Job> jobs;
     {
@@ -644,9 +631,9 @@ void QueueFrom(uint64_t from, const std::vector<uint32_t>* program, const uint32
         Code code = t.code;  // read without its lock: set once before the threads start
         auto add = [&](size_t i) {
             const KeptTemplate& k = s.templates[i];
-            if (s.kept.count(TriedKey(k.key, code))) return;
-            Job job{i, {}};
-            if (FillTemplate(k.body.data(), k.body.size(), program, def, job.recipe)) jobs.push_back(std::move(job));
+            if (s.kept.count(TriedKey(k.key, code, outputs))) return;
+            Job job{i, outputs, {}};
+            if (FillTemplate(k.body.data(), k.body.size(), program, def, outputs, job.recipe)) jobs.push_back(std::move(job));
         };
         if (from) {
             auto [a, b] = s.templates_from.equal_range(from);
@@ -671,6 +658,7 @@ void StartStarters(Code code) {
         std::lock_guard l(t.lock);
         if (t.started) return;
         t.started = true;
+        t.outputs = game::Opt().taa || game::Opt().fsr;
         t.code = code;
     }
     {
@@ -681,31 +669,28 @@ void StartStarters(Code code) {
     }
     // those made from nothing of the game's, in the order the tour met them; a program seen comes before them
     std::thread([] { QueueFrom(0, nullptr, nullptr, false); }).detach();
-    uint32_t threads = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 3u);
+    // below the game's own priority, and done within seconds
+    uint32_t threads = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 6u);
     for (uint32_t i = 0; i < threads; i++) std::thread(RunStarters).detach();
 }
 
-// as a level loads: what is being made for it, a few seconds at most once a load
-void WaitStarters() {
-    using Clock = std::chrono::steady_clock;
-    static Clock::time_point last{}, until{};
-    Clock::time_point now = Clock::now();
-    bool fresh = now - last > std::chrono::seconds(2);
-    last = now;
-    if (fresh) until = now + std::chrono::seconds(4);
-    Starters& t = T();
-    std::unique_lock l(t.lock);
-    auto idle = [&] { return t.jobs.empty() && !t.busy && t.ahead <= 0; };
-    if (idle() || now >= until) return;
-    size_t jobs = t.jobs.size() + t.busy;
-    int ahead = t.ahead;
-    t.done.wait_until(l, until, idle);
-    LOGR("shaders: a level waited %.0f ms for %zu starter shaders and %d pipeline threads%s",
-         std::chrono::duration<double, std::milli>(Clock::now() - now).count(), jobs, ahead, idle() ? "" : ", not done");
-    last = Clock::now();
-}
-
 }  // namespace
+
+bool Making() {
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point first{}, last{};
+    Clock::time_point now = Clock::now();
+    if (now - last > std::chrono::seconds(2)) first = now;  // another loading screen
+    last = now;
+    {
+        std::lock_guard l(g_warm_lock);
+        if (g_warming) return true;
+    }
+    if (now - first > std::chrono::seconds(4)) return false;
+    Starters& t = T();
+    std::lock_guard l(t.lock);
+    return !t.jobs.empty() || t.busy || t.ahead > 0;
+}
 
 ComPtr<ID3DBlob> FindOrWait(Code code, uint64_t hash) {
     if (ComPtr<ID3DBlob> kept = Find(code, hash)) return kept;

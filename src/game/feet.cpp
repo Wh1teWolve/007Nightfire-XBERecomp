@@ -29,7 +29,7 @@ constexpr uint32_t kForgotten = 3000;
 
 struct Feet {
     float over[2] = {};  // the ground under each foot over the ground under the body
-    float drop = 0;      // the pelvis, down
+    float drop = 0;      // the pelvis, down; up only in a cutscene with its own floor
     V normal[2] = {kUp, kUp};
     uint32_t seen = 0;
 };
@@ -42,11 +42,13 @@ Hit Floor(X86Context& ctx, uint32_t object, V from, float up, float down) {
     return hit;
 }
 
-// ease is the share of the way the feet go there now
-void Follow(X86Context& ctx, uint32_t object, const V (&ankles)[2], float ease, Feet& feet) {
+// ease is the share of the way the feet go there now; base is the floor the animation was made for, when it is known:
+// the body goes up with both feet then
+void Follow(X86Context& ctx, uint32_t object, const V (&ankles)[2], float ease, Feet& feet, std::optional<float> base) {
     float over[2] = {};
     V normal[2] = {kUp, kUp};
     Hit middle = Floor(ctx, object, G<V>(object + kPosition), 0.3f, 3.0f);
+    if (base) middle.met = true, middle.at.y = *base;
     if (middle.met && std::min(ankles[0].y, ankles[1].y) - middle.at.y < kStandingOver) {
         for (int leg = 0; leg < 2; leg++) {
             Hit floor = Floor(ctx, object, ankles[leg], 0.6f, 0.9f);
@@ -60,7 +62,8 @@ void Follow(X86Context& ctx, uint32_t object, const V (&ankles)[2], float ease, 
         feet.over[leg] += (over[leg] - feet.over[leg]) * ease;
         feet.normal[leg] = Unit(Mix(feet.normal[leg], normal[leg], ease));
     }
-    feet.drop += (std::min({0.0f, over[0], over[1]}) - feet.drop) * ease;
+    float lower = std::min(over[0], over[1]);
+    feet.drop += ((base ? lower : std::min(0.0f, lower)) - feet.drop) * ease;
 }
 
 // a leg bent so its ankle comes to an end, the knee staying on the side it was
@@ -158,8 +161,9 @@ void game::FeetOnGround(X86Context& ctx, uint32_t object, uint32_t instance, uin
     uint32_t data = R32(object + kObjectData);
     uint8_t type = G<uint8_t>(object + kObjectType);
     float crouch = LanCrouch(object);
-    if ((!Opt().feet_on_ground && !crouch) || (type != kCharacter && type != kPlayer)) return;
-    if (!data || G<float>(data + (type == kPlayer ? kPlayerHealth : kHealth)) <= 0) return;
+    const std::optional<float> base = CutsceneFloor(object);
+    if ((!Opt().feet_on_ground && !crouch && !base) || (type != kCharacter && type != kPlayer && !base)) return;
+    if (!base && (!data || G<float>(data + (type == kPlayer ? kPlayerHealth : kHealth)) <= 0)) return;
     uint32_t world = R32(instance + kWorld);
     V ankles[2] = {Load(world + kAnkles[0] * kMatrixSize).t, Load(world + kAnkles[1] * kMatrixSize).t};
     if (!Finite(G<V>(object + kPosition)) || !Finite(ankles[0]) || !Finite(ankles[1])) return;
@@ -167,9 +171,9 @@ void game::FeetOnGround(X86Context& ctx, uint32_t object, uint32_t instance, uin
     uint32_t frame = R32(kFrameCount);
     if (frame < feet.seen || frame - feet.seen > kAway) feet = {};  // another level's, or not drawn for a while
     if (!feet.seen) {
-        Follow(ctx, object, ankles, 1, feet);
+        Follow(ctx, object, ankles, 1, feet, base);
     } else if (float seconds = FrameSeconds(); seconds > 0 && feet.seen != frame) {
-        Follow(ctx, object, ankles, 1 - std::exp(-kEase * seconds), feet);
+        Follow(ctx, object, ankles, 1 - std::exp(-kEase * seconds), feet, base);
     }
     feet.seen = frame;
     if (frame % kForgotten == 0) std::erase_if(g_feet, [&](const auto& f) { return frame - f.second.seen > kForgotten; });
@@ -184,6 +188,12 @@ void game::FeetOnGround(X86Context& ctx, uint32_t object, uint32_t instance, uin
     }
     float yaw = G<float>(object + kYaw);
     V forward{std::sin(yaw), 0, std::cos(yaw)};
+    if (base) {  // a cutscene's actor may face another way than her object: the way the feet point
+        V points{};
+        for (int leg = 0; leg < 2; leg++) points = points + Load(world + kToes[leg] * kMatrixSize).t - ankles[leg];
+        points.y = 0;
+        if (Length(points) > 0.05f) forward = Unit(points);
+    }
     for (int leg = 0; leg < 2; leg++) {
         BendLeg(now, kLegs[leg], ankles[leg] + kUp * feet.over[leg], forward, feet.normal[leg]);
         for (uint32_t bone : kLegs[leg]) moved[bone] = true;

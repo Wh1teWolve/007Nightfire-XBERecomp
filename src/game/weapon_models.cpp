@@ -1,6 +1,7 @@
 // The guns' and the timed charge's own shapes: see weapon_models.h.
 #define NOMINMAX
 #include "game/weapon_models.h"
+#include "game/weapon_holds.h"
 
 #include <algorithm>
 #include <array>
@@ -8,6 +9,7 @@
 #include <unordered_map>
 
 #include "d3d/surfaces.h"
+#include "game/exploding_arrows.h"
 #include "game/gadget_body.h"
 #include "game/gun_look.h"
 #include "game/mp9_silencer.h"
@@ -41,6 +43,8 @@ enum : size_t { kMglDrum = 1, kMglFirst, kMglLast, kMglFar, kMglPickup };
 enum : size_t { kMp9Trigger = 1, kMp9Slide, kMp9Magazine, kMp9Silencer, kMp9Far, kMp9Pickup, kMp9FarSilencer };
 enum : size_t { kMp5Trigger = 1, kMp5Magazine, kMp5Handle, kMp5Silencer, kMp5Far, kMp5FarSilencer };
 constexpr auto kBow = LevelGun<9>(gpu::surfaces::Kind::LensBow);
+enum : size_t { kHead, kHeadFar, kHeadPickup };
+constexpr auto kExpHead = LevelGun<3>();  // the exploding arrow's, over the point of the ordinary one
 constexpr auto kSpas = LevelGun<8>(gpu::surfaces::Kind::SteelOwn);
 constexpr auto kMgl = LevelGun<6>(gpu::surfaces::Kind::LensMgl);
 constexpr auto kMp9 = LevelGun<8>(gpu::surfaces::Kind::SteelOwn);
@@ -67,6 +71,7 @@ constexpr game::GadgetBody::Part kCharge[] = {
 game::GadgetBody g_sg("sg 552", L"sg552.pcg", 0x31524753 /* "SGR1" */, nullptr, kGun);
 game::GadgetBody g_arctic("arctic sg 552", L"sg552_arctic.pcg", 0x31414753 /* "SGA1" */, nullptr, kArctic);
 game::GadgetBody g_bow("delta repeater", L"delta_repeater.pcg", 0x31505244 /* "DRP1" */, nullptr, kBow);
+game::GadgetBody g_exp_head("exploding arrow", L"delta_repeater_exp.pcg", 0x31585244 /* "DRX1" */, nullptr, kExpHead);
 game::GadgetBody g_spas("spas-12", L"spas12.pcg", 0x31535053 /* "SPS1" */, nullptr, kSpas);
 game::GadgetBody g_mgl("mgl", L"mgl.pcg", 0x314C474D /* "MGL1" */, nullptr, kMgl);
 game::GadgetBody g_mp9("mp9", L"mp9.pcg", 0x3139504D /* "MP91" */, nullptr, kMp9);
@@ -76,7 +81,7 @@ game::GadgetBody g_scorpion("at-600 scorpion", L"scorpion.pcg", 0x314C4353 /* "S
 game::GadgetBody g_sentinel("at-420 sentinel", L"sentinel.pcg", 0x314C5453 /* "STL1" */, nullptr, kGuidedLauncher);
 game::GadgetBody g_charge("timed charge", L"timed_charge.pcg", 0x31484354 /* "TCH1" */, nullptr, kCharge);
 
-game::GadgetBody* const kBodies[] = {&g_sg, &g_arctic, &g_bow, &g_spas, &g_mgl, &g_mp9, &g_mp5, &g_scorpion, &g_sentinel, &g_aims, &g_charge};
+game::GadgetBody* const kBodies[] = {&g_sg, &g_arctic, &g_bow, &g_exp_head, &g_spas, &g_mgl, &g_mp9, &g_mp5, &g_scorpion, &g_sentinel, &g_aims, &g_charge};
 
 // the game's meshes, by the numbers their files give them
 struct Own {
@@ -355,6 +360,11 @@ bool game::WeaponModel(X86Context& ctx, uint32_t item, uint32_t mesh, uint32_t m
         if (uint32_t silencer = g_mp5.Made(ctx, kMp5FarSilencer, record)) g_out[count++] = {silencer, at};
     // the game shows the crossbow's next bolts in its magazine, which ours is too low for: only the loaded one and those shot
     if (own->body == &g_bow && own->part == kBowBolt && InMagazine(at)) return true;
+    const bool arrow = own->body == &g_bow && (own->part == kBowBolt || own->part == kBowFar || own->part == kBowPickup);
+    if (arrow && DrawsExpArrows() && g_exp_head.Here()) {
+        const size_t part = own->part == kBowBolt ? kHead : own->part == kBowFar ? kHeadFar : kHeadPickup;
+        if (uint32_t head = g_exp_head.Made(ctx, part, record)) g_out[count++] = {head, at};
+    }
     if (own->body == &g_aims && own->part == kAimsBody) {
         const uint32_t light = g_aims.Made(ctx, kAimsLight, record);
         for (int i = 0; light && i < std::min(DrawnGrenades(), kAimsLights); i++) {
@@ -383,7 +393,7 @@ bool game::HoldsMp5k(uint32_t object) {
 
 void game::GripMp5k(uint32_t instance) {
     using bones::V;
-    constexpr uint32_t kUpper = 19, kFore = 20, kWrist = 21, kPalm = 23, kEnd = 31, kRightPalm = 35;  // of the 73
+    constexpr uint32_t kPalm = 23, kRightPalm = 35;  // of the 73
     // the left palm in the right one's space with the gun at the hip, and how much further ahead the aiming pose has it
     constexpr M kGrip{{{0.159f, 0.986f, -0.045f}, {-0.977f, 0.164f, 0.138f}, {0.143f, 0.021f, 0.990f}},
                       {-0.270f, 0.004f, 0.011f}};
@@ -401,24 +411,7 @@ void game::GripMp5k(uint32_t instance) {
     const float part = ahead * (1 - std::clamp((off - kBeside) / (kFree - kBeside), 0.0f, 1.0f));
     if (!(part > 0)) return;  // also bones that are not numbers
     const M moved = bones::Then(from_palm, bones::Then(bones::Between(held, kGrip, part), right));
-
-    M upper = bones::Load(bone(kUpper)), fore = bones::Load(bone(kFore));
-    const V shoulder = upper.t, elbow = fore.t, wrist = bones::Load(bone(kWrist)).t;
-    const V to = bones::Turned(wrist, moved) + moved.t, way = to - shoulder;
-    const float a = bones::Length(elbow - shoulder), b = bones::Length(wrist - elbow), reach = bones::Length(way);
-    if (!(a > 0.01f && b > 0.01f && reach > std::abs(a - b) && reach < a + b)) return;
-    // the elbow stays on the side it is on, which is down for one nearly straight
-    const V line = bones::Unit(way);
-    V side = (elbow - shoulder) - line * bones::Dot(elbow - shoulder, line) - bones::kUp * 0.05f;
-    side = bones::Unit(side - line * bones::Dot(side, line));
-    const float along = (a * a - b * b + reach * reach) / (2 * reach);
-    const V bent = shoulder + line * along + side * std::sqrt((std::max)(a * a - along * along, 0.0f));
-    upper = bones::Then(upper, bones::TurnAbout(bones::Unit(elbow - shoulder), bones::Unit(bent - shoulder), shoulder));
-    fore = bones::Then(fore, bones::TurnAbout(bones::Unit(wrist - elbow), bones::Unit(to - bent), elbow));
-    fore.t = bent;
-    if (!bones::Finite(upper.r[0]) || !bones::Finite(fore.r[0]) || !bones::Finite(bent)) return;
-    bones::Store(bone(kUpper), upper), bones::Store(bone(kFore), fore);
-    for (uint32_t i = kWrist; i < kEnd; i++) bones::Store(bone(i), bones::Then(bones::Load(bone(i)), moved));
+    MoveLeftHand(instance, moved);
 }
 
 void game::FreeWeaponModels(X86Context& ctx) {

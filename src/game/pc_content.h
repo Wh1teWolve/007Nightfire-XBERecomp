@@ -15,7 +15,7 @@ constexpr uint32_t kRetroGunsToo = 8, kRetroFighters = 0x10, kRetroMaps = 0x20;
 constexpr uint32_t kRetroOwnMap = 0x40;
 constexpr uint32_t kRetroParts = kRetroGunsToo | kRetroFighters | kRetroMaps;
 constexpr uint32_t kRetroMade = 1u << 20, kRetroMadeMask = ~(kRetroMade - 1);
-constexpr uint32_t kRetroMadeNow = 6;  // the MADE_AS this version makes them as (CMakeLists.txt holds the two together)
+constexpr uint32_t kRetroMadeNow = 7;  // the MADE_AS this version makes them as (CMakeLists.txt holds the two together)
 constexpr uint32_t kAllOfPc = ~(kFamasToo | kRetroParts | kRetroOwnMap | kRetroMadeMask);
 
 uint32_t PcContentHere();  // whose files are there

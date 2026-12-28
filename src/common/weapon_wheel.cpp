@@ -259,7 +259,8 @@ const ImU32 kMark = IM_COL32(236, 172, 96, 255);
 // (resources\wheel_icons.bin, tools/wheel_icons/game), in the font atlas, so they draw as the text does. The kind comes from the item's name, as the game's text has it.
 constexpr int kKnifeIcon = wheel_icons::kCount;  // after theirs
 constexpr int kRemoteIcon = kKnifeIcon + 1;
-constexpr int kLastIcon = kRemoteIcon;
+constexpr int kPairIcon = kRemoteIcon + 1;       // two Glocks, made of the one
+constexpr int kLastIcon = kPairIcon;
 constexpr int kRoninRemote = 0x53;  // the Phoenix Ronin's second record, its remote; the first (0x52) is the case
 std::array<int, kLastIcon + 1> g_rects{};
 bool g_icons = false;
@@ -381,7 +382,8 @@ void DrawIcon(ImDrawList* dl, ImVec2 at, float size, const Item& item, ImU32 col
     if (item.random) return Dice(dl, at, size, colour);
     const float across = size * float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
     if (item.pc_gun >= 0 && ui::DrawPicture(dl, GunIcon(item.pc_gun), at.x - across / 2, at.y - size / 2, across, size, colour)) return;
-    DrawIcon(dl, at, size, IconFor(item), colour);
+    if (!item.pair) return DrawIcon(dl, at, size, IconFor(item), colour);
+    DrawIcon(dl, at, size, kPairIcon, colour);
 }
 
 // a slot's shape, for the text in it
@@ -566,10 +568,48 @@ void Draw(const std::string& key) {
     dl->PopClipRect();
 }
 
+namespace {
+
+constexpr int kPairFine = 2;  // times the others' pixels: its two are smaller
+
+// Two Glocks, one behind the other: the farther ends a little before the nearer, with nothing between them.
+void FillPair(unsigned char* to, int pitch) {
+    constexpr int kW = wheel_icons::kWidth * kPairFine, kH = wheel_icons::kHeight * kPairFine;
+    constexpr float kEach = 0.8f, kAside = 0.17f * kH, kUp = 0.13f * kH;
+    constexpr int kGap = kH * 48 / 1000;
+    const uint8_t* mask = wheel_icons::kMasks[wheel_icons::kGlock];
+    const auto pixel = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= wheel_icons::kWidth || y >= wheel_icons::kHeight) return 0.0f;
+        const int at = y * wheel_icons::kWidth + x;
+        return float(((at & 1) ? (mask[at / 2] & 0x0F) : (mask[at / 2] >> 4)) * 17);
+    };
+    const auto glock = [&](int x, int y, float way) {  // way: 1 the farther, -1 the nearer
+        const float u = ((float(x) + 0.5f - kW / 2.0f - way * kAside) / kEach + kW / 2.0f) / kPairFine - 0.5f;
+        const float v = ((float(y) + 0.5f - kH / 2.0f + way * kUp) / kEach + kH / 2.0f) / kPairFine - 0.5f;
+        const int x0 = int(std::floor(u)), y0 = int(std::floor(v));
+        const float a = u - float(x0), b = v - float(y0);
+        return (pixel(x0, y0) * (1 - a) + pixel(x0 + 1, y0) * a) * (1 - b) + (pixel(x0, y0 + 1) * (1 - a) + pixel(x0 + 1, y0 + 1) * a) * b;
+    };
+    for (int y = 0; y < kH; y++) {
+        for (int x = 0; x < kW; x++) {
+            float kept = glock(x, y, 1);
+            for (int dy = -kGap; dy <= kGap && kept > 0; dy++) {
+                for (int dx = -kGap; dx <= kGap; dx++) {
+                    if (dx * dx + dy * dy <= kGap * kGap) kept = std::min(kept, 255 - 3 * glock(x + dx, y + dy, -1));  // its shades are not gaps
+                }
+            }
+            to[y * pitch + x] = uint8_t(std::clamp(std::max(kept, glock(x, y, -1)), 0.0f, 255.0f));
+        }
+    }
+}
+
+}  // namespace
+
 void ReserveIcons(ImFontAtlas* atlas) {
     g_icons = false;
     for (int i = 0; i <= kLastIcon; i++) {
-        g_rects[size_t(i)] = atlas->AddCustomRectRegular(wheel_icons::kWidth, wheel_icons::kHeight);
+        const int fine = i == kPairIcon ? kPairFine : 1;
+        g_rects[size_t(i)] = atlas->AddCustomRectRegular(wheel_icons::kWidth * fine, wheel_icons::kHeight * fine);
     }
 }
 
@@ -610,6 +650,10 @@ void FillIcons(ImFontAtlas* atlas) {
     for (int i = 0; i <= kLastIcon; i++) {
         const ImFontAtlasCustomRect* rect = atlas->GetCustomRectByIndex(g_rects[size_t(i)]);
         if (!rect || !rect->IsPacked()) return;
+        if (i == kPairIcon) {
+            FillPair(pixels + rect->Y * width + rect->X, width);
+            continue;
+        }
         const uint8_t* mask = i == kKnifeIcon    ? knife_icon::kMask
                               : i == kRemoteIcon ? remote_icon::kMask
                               : own.masks[size_t(i)] ? own.masks[size_t(i)]

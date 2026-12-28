@@ -24,6 +24,7 @@
 #include "common/translations.h"
 #include "common/ui_atlas.h"
 #include "core/log.h"
+#include "game/exploding_arrows.h"
 #include "game/hud_corner.h"
 #include "game/knife.h"
 #include "game/lan_match.h"
@@ -130,7 +131,7 @@ struct Pack {  // what a character carries
     }
     void Fill(uint32_t weapon) const {
         uint32_t kind = G<uint8_t>(Record(weapon) + kRecordAmmo);
-        uint16_t most = G<uint16_t>(kMostAmmo + kind * kAmmoSize);
+        uint16_t most = game::IsExpBow(weapon) ? game::kExpBowSpare : G<uint16_t>(kMostAmmo + kind * kAmmoSize);
         G<uint16_t>(rounds + kind * 2) = most;
         if (!most && weapon != kUnarmed) G<uint16_t>(weapons + BaseOf(weapon) * 12) = G<uint16_t>(Record(weapon) + kRecordClip);
     }
@@ -198,11 +199,12 @@ wheel::Item ItemOf(X86Context& ctx, uint32_t weapon) {
         return item;
     }
     const X86Context before = ctx;
-    uint32_t text = kernel::CallGuest(ctx, kText, {R32(Record(weapon) + kRecordName), 0});
+    uint32_t text = weapon == game::kExpBow ? game::ExpBowText(game::ExpBowName()) : kernel::CallGuest(ctx, kText, {R32(Record(weapon) + kRecordName), 0});
     ctx = before;
     if (text) item.name = ui::Utf8({&G<char>(text), strnlen(&G<char>(text), 40)});
     item.pc_gun = game::GunPictureAt(weapon);
     item.silenced = R32(Record(weapon) + kRecordMode) == kSilenced;
+    item.pair = G<uint8_t>(Record(weapon) + kRecordBase) == wheel::kPairOfGlocks;
     item.scoped = item.pc_gun < 0 && G<uint8_t>(Record(weapon) + kRecordBase) == kScopedSg552;
     if (item.scoped) item.name += " " + game::GameText("Scoped");
     return item;
@@ -373,6 +375,7 @@ void game::PrepareLoadouts(const MatchWeapons& set) {
     bool knife = std::ranges::find(weapons, kKnife) != weapons.end();
     if (!wanted.empty()) LendPcGuns(weapons);  // the knife with them; none of the others' records is lent
     else if (knife && !KnifeInPlay()) LendKnife(weapons);
+    LendExpBow(weapons);
     auto record = [](uint32_t w) -> uint32_t {
         w = WithoutPcMp9(w);
         if (w < kPcGun || w == kRandomize) return w;

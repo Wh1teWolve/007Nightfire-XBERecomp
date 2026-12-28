@@ -29,6 +29,7 @@
 #include "common/match_slots.h"
 #include "game/lan_art.h"
 #include "game/lan_lobby.h"
+#include "game/lan_match.h"
 #include "game/menu_images.h"
 #include "game/menu_widgets.h"
 #include "game/panel_art.h"
@@ -163,7 +164,8 @@ Screen g_screen;
 bool g_joining = false;     // an online match is being opened or joined, the page waits for it
 DWORD g_joining_since = 0;  // ms
 bool g_failed = false;      // the page says why it did not work, until something else is picked
-bool g_code_shown = false;  // on the page where players join
+bool g_code_shown = false;  // on a page since the start, which may be shown again
+constexpr uint32_t kCodeless[] = {0x40000002, 0x40000033, 0x40000049, game::kLanPage};  // the main menu, the results, the lobby, ours
 enum class Typing { No, Opening, Yes };
 Typing g_typing = Typing::No;  // a code, on the codename keyboard
 bool g_option_gone = false, g_option_pointed = false;
@@ -848,14 +850,14 @@ bool game::PointAtLanOption(X86Context& ctx, uint32_t page, int x, int y, bool d
 }
 
 void game::UpdateLanScreen(X86Context& ctx, uint32_t record) {
+    if (static bool ruled = false; !std::exchange(ruled, true)) kernel::W32(kGrappleRule, 1);  // as the menus start
     uint32_t page = R32(record + kRecordPage);
     uint32_t id = page ? R32(page + kId) : 0;
     bool up = page && page == g_screen.page && id == kLanPage;
-    bool coded = lan::Hosting() && lan::Online();
-    if (id == kJoinPage && (coded || g_code_shown)) {
-        PutLanNote(ctx, record, page);
-        g_code_shown = coded;
-    }
+    bool coded = (lan::Hosting() && lan::Online());
+    // on each page the match is set up on, and off them once it is not online any more; the lobby has it from lan_lobby.cpp
+    g_code_shown |= coded;
+    if (g_code_shown && page && !LanMatchOn() && std::ranges::find(kCodeless, id) == std::end(kCodeless)) PutLanNote(ctx, record, page);
     UpdateTyping(ctx, record, id);
     if (g_joining && up) {
         if (int(Post(ctx, g_screen.list, kSelectedRow)) != g_screen.row) Select(ctx, g_screen.row);  // the mouse went over another

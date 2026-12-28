@@ -152,6 +152,27 @@ void Breathe(X86Context& ctx, uint32_t object, uint32_t data) {
     ctx = before;
 }
 
+// Beringia's sea is a picture over its bed: nobody swims in it, and its cold kills
+void Freeze(X86Context& ctx, uint32_t object, uint32_t data) {
+    constexpr uint32_t kHurt = 0xAC0A0, kNobody = 0xFFFFFFFF, kDrowning = 7, kPlayersAll = 32;
+    constexpr float kDeep = 0.4f, kSeconds = 1, kDeadly = 1000;
+    static std::array<float, kPlayersAll> in{};
+    const uint8_t player = G<uint8_t>(data + kPlayer);
+    const float sea = game::PcMapColdSea();
+    if (sea <= game::kNoPcWater || player >= kPlayersAll || game::LanPuppet(object)) return;
+    if (G<float>(object + kY) > sea - kDeep || G<float>(data + kHealth) <= 0) {
+        in[player] = 0;
+        return;
+    }
+    in[player] += G<float>(kFrameSeconds);
+    if (in[player] < kSeconds) return;
+    in[player] = 0;
+    const X86Context before = ctx;
+    ctx.esi = data, ctx.edi = kNobody, ctx.ebx = kDrowning;
+    kernel::CallGuest(ctx, kHurt, {object, std::bit_cast<uint32_t>(kDeadly)});
+    ctx = before;
+}
+
 }  // namespace
 
 void game::PcMapMoving(X86Context& ctx, uint32_t object) {
@@ -160,6 +181,7 @@ void game::PcMapMoving(X86Context& ctx, uint32_t object) {
     if (WaterOf(object) > kNoWater) g_level = WaterOf(object), g_level_of = game::PcMapNumber();
     Swim(ctx, object, data);
     Breathe(ctx, object, data);
+    Freeze(ctx, object, data);
 }
 
 float game::PcMapWaterLevel() {

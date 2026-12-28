@@ -43,8 +43,8 @@ def turned(a):
     return np.array([[b * c, x * y * c - a * z, a * y * c + x * z], [b * z, x * y * z + a * c, a * y * z - x * c], [-y, x * b, a * b]])
 
 
-def places(b, anim=None):
-    """Where a model's bones are, (turn, place) of each: as it was made, or at the start of a sequence."""
+def places(b, anim=None, frame=0):
+    """Where a model's bones are, (turn, place) of each: as it was made, or at a frame of a sequence."""
     count, at = struct.unpack_from("<2I", b, 0x8C)
     out = []
     for i in range(count):
@@ -54,7 +54,11 @@ def places(b, anim=None):
         if anim is not None:
             for k, off in enumerate(struct.unpack_from("<6H", b, anim + 12 * i)):
                 if off:  # runs of (values kept, frames they last), then the values
-                    value[k] += struct.unpack_from("<h", b, anim + 12 * i + off + 2)[0] * scale[k]
+                    at_run, left = anim + 12 * i + off, frame
+                    while b[at_run + 1] and left >= b[at_run + 1]:
+                        left -= b[at_run + 1]
+                        at_run += 2 + 2 * b[at_run]
+                    value[k] += struct.unpack_from("<h", b, at_run + 2 + 2 * min(left, max(b[at_run] - 1, 0)))[0] * scale[k]
         r, p = turned(value[3:]), value[:3]
         if parent >= 0:
             r, p = out[parent][0] @ r, out[parent][0] @ p + out[parent][1]
@@ -62,8 +66,32 @@ def places(b, anim=None):
     return out
 
 
-def prop(path, sequence, body, skin):
-    """What a level shows of a model that stands in it: [(texture, shader, corners (n, 3, 3), normals, uv)]."""
+def bodies(path):
+    """How many models a file's first part has to choose from, by its body number."""
+    b = open(path, "rb").read()
+    return struct.unpack_from("<I", b, struct.unpack_from("<I", b, 0xD0)[0] + 64)[0]
+
+
+def moves(path, sequence, stands):
+    """How a model's bones move in a sequence from where they are as it stands: its frames a second, and of each frame the
+    (turn, place) of each bone. None if it has no such sequence."""
+    b = open(path, "rb").read()
+    I32 = lambda o: struct.unpack_from("<I", b, o)[0]
+    count, at = I32(0xA4), I32(0xA8)
+    known = {b[at + 188 * i:at + 188 * i + 32].split(b"\0")[0].decode("latin1").lower(): at + 188 * i for i in range(count)}
+    if sequence.lower() not in known:
+        return None
+    o = known[sequence.lower()]
+    still = places(b, I32(known.get(stands.lower(), next(iter(known.values()))) + 124))
+    frames = []
+    for f in range(max(I32(o + 56), 1)):
+        frames.append([(r1 @ r0.T, p1 - r1 @ r0.T @ p0) for (r0, p0), (r1, p1) in zip(still, places(b, I32(o + 124), f))])
+    return struct.unpack_from("<f", b, o + 32)[0], frames
+
+
+def prop(path, sequence, body, skin, whose=None):
+    """What a level shows of a model that stands in it: [(texture, shader, corners (n, 3, 3), normals, uv)]. whose gets of
+    each of these the bone every corner goes with most."""
     b = open(path, "rb").read()
     I32 = lambda o: struct.unpack_from("<I", b, o)[0]
     text = lambda o: b[o:o + 64].split(b"\0")[0].decode("latin1").strip().lower()
@@ -106,5 +134,8 @@ def prop(path, sequence, body, skin):
                         w = weights[ids[some], j][:, None]
                         p[some] += (m["P"][ids[some]] @ r.T + t) * w
                         nrm[some] += normals[ids[some]] @ r.T * w
+                if whose is not None:
+                    most = own[ids, weights[ids].argmax(1)]
+                    whose.append(np.array([bones[w] if w < 24 and bones[w] < len(moves) else 0 for w in most]).reshape(-1, 3))
                 out.append((text(I32(0xB8) + tex * 0x88 + 64), text(I32(0xB8) + tex * 0x88), p.reshape(-1, 3, 3), nrm.reshape(-1, 3, 3), m["U"][ids].reshape(-1, 3, 2)))
     return out

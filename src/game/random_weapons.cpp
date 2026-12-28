@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core/log.h"
+#include "game/exploding_arrows.h"
 #include "game/knife.h"
 #include "game/pc_guns.h"
 #include "kernel/memory.h"
@@ -85,6 +86,7 @@ void game::PrepareRandomWeapons(std::span<const uint32_t> choices, std::span<con
     // with RetroWars's guns two of the console's make room: the PPK, and the SG 552 with its sight beside the one without
     constexpr size_t kFew = 7;
     if (guns.size() > kFew) std::erase_if(console, [&](uint32_t w) { return (w == 0x02 || w == 0x19) && !is_fixed(w); });
+    LendExpBow(console);
     Shuffle(guns);
     std::vector<uint32_t> keep(console);
     keep.insert(keep.end(), fixed.begin(), fixed.end());

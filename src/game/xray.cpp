@@ -31,8 +31,11 @@
 #include "game/pc_fighters.h"
 #include "game/covert_silencer.h"
 #include "game/chart_table.h"
+#include "game/broken_draws.h"
 #include "game/control_room.h"
 #include "game/countdown_screens.h"
+#include "game/map_monitors.h"
+#include "game/pc_props.h"
 #include "game/data_drive.h"
 #include "game/drawn_texture.h"
 #include "game/glock.h"
@@ -47,6 +50,7 @@
 #include "game/scene_pass.h"
 #include "game/space_suit.h"
 #include "game/weapon_fixes.h"
+#include "game/weapon_holds.h"
 #include "game/weapon_models.h"
 #include "game/xray.h"
 #include "game/vest_size.h"
@@ -886,6 +890,45 @@ X86_FUNC(sub_000B3EE0) {
     SetLayer(panel, 1, xray || game::Opt().better_goggles ? 0 : 0xFF * kFilter);
 }
 
+// The console's women have a line round the neck: the head's edge and the body's share their places, but not the way they
+// face, up to 20 degrees apart (the party's guest in the grey dress at The Exchange), so the light jumps there. Points of
+// the neck at one place get one normal. Before the game makes the mesh's vertex buffer, and after its match by hash.
+static void SmoothNeck(uint32_t record) {
+    constexpr float kLow = 0.46f, kHigh = 0.56f, kWide = 0.08f, kSame = 0.0002f, kAlike = 0.8f;
+    constexpr uint32_t kNormal = 12;  // packed, 11, 11 and 10 bits
+    struct Point {
+        uint32_t at;
+        float p[3], n[3];
+    };
+    std::vector<Point> points;
+    uint32_t vertices = R32(record + 8);
+    for (uint32_t i = 0; i < vertices; i++) {
+        uint32_t at = record + 0x60 + i * uint32_t(kVertexSize);
+        Point v{at, {G<float>(at), G<float>(at + 4), G<float>(at + 8)}, {}};
+        if (v.p[1] < kLow || v.p[1] > kHigh || std::abs(v.p[0]) > kWide) continue;
+        int32_t packed = int32_t(R32(at + kNormal));
+        v.n[0] = float(packed << 21 >> 21) / 1023.0f;
+        v.n[1] = float(packed << 10 >> 21) / 1023.0f;
+        v.n[2] = float(packed >> 22) / 511.0f;
+        points.push_back(v);
+    }
+    for (const Point& a : points) {
+        float sum[3] = {};
+        bool differs = false;
+        for (const Point& b : points) {
+            if (std::abs(a.p[0] - b.p[0]) > kSame || std::abs(a.p[1] - b.p[1]) > kSame || std::abs(a.p[2] - b.p[2]) > kSame) continue;
+            float alike = a.n[0] * b.n[0] + a.n[1] * b.n[1] + a.n[2] * b.n[2];
+            if (alike < kAlike) continue;
+            differs |= alike < 0.999f;
+            for (int i = 0; i < 3; i++) sum[i] += b.n[i];
+        }
+        float length = std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
+        if (!differs || length < 0.001f) continue;
+        auto bits = [&](int i, float scale, uint32_t mask) { return uint32_t(int32_t(std::lround(sum[i] / length * scale))) & mask; };
+        W32(a.at + kNormal, bits(0, 1023, 0x7FF) | bits(1, 1023, 0x7FF) << 11 | bits(2, 511, 0x3FF) << 22);
+    }
+}
+
 // a mesh record loaded (cdecl, a load item whose +4 holds the record, and on return the mesh's number)
 X86_EXTERN_FUNC(__imp__sub_000DE220);
 X86_FUNC(sub_000DE220) {
@@ -893,6 +936,8 @@ X86_FUNC(sub_000DE220) {
     uint32_t item = R32(ctx.esp + 4);
     uint32_t record = item ? R32(item + 4) : 0;
     const Model* m = g_models.empty() ? nullptr : MatchMesh(record);
+    // the bath girl's stays as it is
+    if (m && !m->files[kXboxXray].empty() && m->files[kXboxXray].find(L"bathgirl") == std::wstring::npos) SmoothNeck(record);
     __imp__sub_000DE220(ctx, base);
     uint32_t mesh = item ? R32(item + 4) : 0;
     if (mesh && R32(kMeshes + mesh * 4) == record) game::NoteMissionMesh(ctx, mesh, record), game::NoteLorry(ctx, record);
@@ -1093,6 +1138,7 @@ X86_FUNC(sub_000DDE50) {
     uint32_t item = R32(ctx.esp + 4), mesh = item ? R32(item + 4) : 0;
     if (item) game::SeaAfterSky(mesh);
     if (item && game::PcMapHides(mesh)) return kernel::Return(ctx, ctx.eax, 0);
+    game::PosePcProp(ctx, item);
     if (const auto table = game::ChartTable(ctx, mesh); table[0]) {
         const uint32_t own = R32(kMeshes + mesh * 4);
         const X86Context before = ctx;
@@ -1108,8 +1154,9 @@ X86_FUNC(sub_000DDE50) {
         W32(kMeshes + mesh * 4, own);
         return;
     }
-    std::span<const uint32_t> room = game::ControlRoom(ctx, mesh);
+    std::span<const uint32_t> room = game::ControlRoom(ctx, item, R32(ctx.esp + 8));
     if (room.empty()) room = game::CountdownScreens(ctx, item, R32(ctx.esp + 8));
+    if (room.empty()) room = game::MapMonitors(ctx, item, R32(ctx.esp + 8));
     if (!room.empty()) {
         const uint32_t own = R32(kMeshes + mesh * 4);
         const X86Context before = ctx;
@@ -1117,7 +1164,7 @@ X86_FUNC(sub_000DDE50) {
         for (size_t i = 0; i < room.size(); i++) {
             const uint32_t part = room[i];
             ctx = before;
-            game::CountdownPart(i);
+            game::BrokenPart(i);
             W32(before.esp, back);
             W32(before.esp + 4, item);
             W32(before.esp + 8, at);
@@ -1127,6 +1174,7 @@ X86_FUNC(sub_000DDE50) {
         W32(kMeshes + mesh * 4, own);
         game::ControlRoomDrawn();
         game::CountdownScreensDrawn();
+        game::BrokenDrawn();
         return;
     }
     // the lorry's driver over it, as warm as a guard
@@ -1154,6 +1202,15 @@ X86_FUNC(sub_000DDE50) {
         ctx = after;
         return;
     }
+    static bool second = false;
+    if (const uint32_t at = second ? 0 : game::SecondPistol(item, R32(ctx.esp + 8))) {
+        const X86Context before = ctx;
+        second = true;
+        kernel::CallGuest(ctx, 0xDDE50, {item, at, 0});
+        second = false;
+        ctx = before;
+    }
+    W32(ctx.esp + 8, game::HeldMatrix(item, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::GunLightMatrix(item, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::FlashMatrix(mesh, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::VestMatrix(mesh, R32(ctx.esp + 8)));
@@ -1379,6 +1436,7 @@ X86_FUNC(sub_000E7370) {
     game::ForgetChartTableBuffers();
     game::ForgetControlRoomBuffers();
     game::ForgetCountdownScreenBuffers();
+    game::ForgetBrokenBuffers();
     game::ForgetLorryDriverBuffers();
     game::ForgetDecryptorBuffers();
     game::ForgetWeaponBuffers();
@@ -1398,6 +1456,8 @@ X86_FUNC(sub_000E02E0) {
     game::FreeChartTable(ctx);
     game::FreeControlRoom(ctx);
     game::FreeCountdownScreens(ctx);
+    game::FreeBroken(ctx);
+    game::ForgetMapMonitors();
     game::FreeLorryDriver(ctx);
     game::FreeDecryptorBody(ctx);
     game::FreeWeaponModels(ctx);

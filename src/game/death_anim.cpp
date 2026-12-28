@@ -8,6 +8,7 @@
 // in kDeathBlend frames instead of 8.
 #include <cstdint>
 
+#include "game/match_poses.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -45,7 +46,9 @@ X86_FUNC(sub_00035CB0) {
     uint32_t actor = R32(ctx.esp + 4);
     uint32_t data = actor ? R32(actor + 4) : 0;
     if (!Dead(data)) {
+        game::MatchSteps steps(actor);
         __imp__sub_00035CB0(ctx, base);
+        steps.After(ctx);
         return;
     }
     uint16_t asked = G<uint16_t>(data + kAsked);

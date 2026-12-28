@@ -7,5 +7,6 @@ void PlaceLoadingDot(float& x, float& y, float& w, float& h);
 
 // the loading screen is put up: it stays at least a while from now (loading_wait.cpp)
 void LoadingScreenUp();
+bool LoadingScreen();  // it is up, the level loading
 
 }  // namespace game

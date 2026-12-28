@@ -2,6 +2,48 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.8.4
+
+### New
+- **Exploding arrows**: the Delta Repeater (EXP) in multiplayer fires arrows that explode 2.5 seconds after they hit. If you have both kinds, the fire mode key switches between them.
+- **Breakable monitors**: monitors on most maps and missions crack, flicker, spark and go dark. This needs Modern Terminals on.
+- **Breakable props on the PC maps**: desks, chairs, keyboards, vases, plates and more break apart, while chandeliers, paintings and lanterns swing or fall.
+- **Weapon holds**: other characters hold rifles, launchers, twin Glocks, grenades and gadgets properly. Your own RPG-7 hold is fixed too.
+- **Player movement**: in matches, others now jump, shoot while moving, walk backwards and ease into a run.
+- **Grapple cables**: you can see other players' cables, and the grapple gun is on by default.
+
+### Online
+- Mini tanks and helicopters are shared between players.
+- Broken glass, barrels, monitors and props are the same for everyone.
+- Doors, buttons and traps on the PC maps, Sub Pen's lifts and Skyrail's cable cars stay in step.
+- ESC in the lobby asks before leaving, and the crash after the host ends the lobby is fixed.
+- The room code shows on every match setup page.
+- The missing PC maps message can be closed, and an unknown match setting no longer keeps a guest out.
+
+### Maps
+- **Skyrail**: people and weapons are lit better.
+- **Caviar Factory**: the trap and crusher work, the console is sharp, and the water reaches the hills.
+- **Beringia**: the water kills, and the barrels explode.
+- **Office**: the windows are fixed.
+- **Sub Base**: the wall lights are fixed.
+- **PC maps**: weapons no longer sit inside exploding barrels.
+
+### Changed
+- Adjusted some x-ray models to better match their normal models.
+
+### Fixed
+- The long black screen the first time you start the game.
+- The laser watch's beam and glow lagged behind as you moved.
+- The twin Glocks didn't use the new Glock model and had no icon of their own.
+- The camera and lighter had no sounds.
+- The TARG's name was wrong.
+- The codename keyboard's frame, arrows and checkmark were blurry.
+- The line round some women's necks.
+
+### When updating
+- Everyone needs the same version to play online, and the PC maps have to be made again.
+- RetroWars has to be imported again to get the new RPG hold.
+
 ## 1.8.3
 
 ### New

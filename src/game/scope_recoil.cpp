@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "common/save_keep.h"
+#include "game/exploding_arrows.h"
 #include "game/scope_pictures.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -68,7 +69,7 @@ void game::ScopeShot(uint32_t shooter, uint32_t record) {
     Kick* kick = KickOf(controller);
     uint32_t view = kick ? R32(kViews + uint32_t(G<int8_t>(controller + kPlayerIndex)) * 4) : 0;
     if (!view) return;
-    int weapon = record >= kRecords ? int((record - kRecords) / kRecordSize) : 0;
+    int weapon = record >= kRecords ? int(LikeBow((record - kRecords) / kRecordSize)) : 0;
     float up = kOther;
     for (const Strength& s : kStrengths)
         if (weapon >= s.first && weapon <= s.last) up = s.kick;

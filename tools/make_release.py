@@ -34,7 +34,7 @@ RETROWARS_SIZE = 830167678  # of the installer, whatever it is called
 GAME_CODE = ("nightfire.dll", "driving.dll")
 BUNDLED = REPO / ".local/bundled"
 NOT_FOR_PLAYERS = ("tools/make_release.py", "tools/get_bundled.py", "tools/check_repo.py", "tools/build_info.cmake", "tools/patch_code/",
-                   "tools/exe_icon/make_placeholder.py", "tools/surfaces/", "tools/shader_seed.py", "tools/gadgets/",
+                   "tools/exe_icon/make_placeholder.py", "tools/surfaces/", "tools/shader_seed.py", "tools/effect_shaders/", "tools/gadgets/",
                    "tools/seed_tour.txt")
 FOR_ICONS = {"tools/gadgets/weapons/timed_charge.npz"}  # the weapon wheel's satchel charge is drawn from it
 OURS = {"tools/dossier/glock.cpp", "tools/subpen_screens/art_dump.cpp", "tools/realesrgan/models/realesrgan-x4plus.bin"}  # end as the game's files do, and are not
@@ -81,8 +81,8 @@ def contents():
     OURS.add("models/knife.pcg")
     # our own weapons and gadgets (tools/gadgets makes them): the game says nothing when one is missing
     models = {f"models/{p.name}": p for p in sorted((REPO / "src/data").glob("*.pcg"))}
-    if len(models) != 19:
-        stop(f"src/data has {len(models)} models, not 19")
+    if len(models) != 20:
+        stop(f"src/data has {len(models)} models, not 20")
     OURS.update(models)
     files |= models
     # the hit sound (src/game/impacts.cpp), Pixabay's, beside the exe as the build has it

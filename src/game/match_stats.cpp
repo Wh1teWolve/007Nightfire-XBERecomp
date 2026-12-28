@@ -127,6 +127,7 @@ wheel::Item ItemOf(X86Context& ctx, uint32_t weapon) {
     item.knife = weapon == game::kKnifeRecord && game::KnifeInPlay();
     item.pc_gun = game::GunPictureAt(weapon);
     item.silenced = R32(Record(weapon) + kMode) == kSilenced;
+    item.pair = G<uint8_t>(Record(weapon) + kBase) == wheel::kPairOfGlocks;
     item.scoped = item.pc_gun < 0 && G<uint8_t>(Record(weapon) + kBase) == kScopedSg5;
     return item;
 }

@@ -15,6 +15,8 @@
 #include <vector>
 
 #include "game/bones.h"
+#include "game/lan_breaks.h"
+#include "game/pc_props.h"
 #include "game/level_start.h"
 #include "game/fpsfixes/step.h"
 #include "game/pc_guns.h"
@@ -33,7 +35,7 @@ constexpr uint32_t kObjectMesh = 0xB4, kObjectFlags = 0xDA, kGone = 1;
 constexpr uint32_t kAlloc = 0x70AE0, kTriangles = 0xDF6C0, kMakeMesh = 0xDF960, kAppend = 0x6E4D0;
 constexpr uint32_t kShards = 0x1DC564, kShardSize = 0x84, kShardMemory = 0x3204;
 constexpr uint32_t kPlaySound = 0xCB8C0, kHitEffects = 0x70430;
-constexpr uint32_t kBounceSound = 0x51C;
+constexpr uint32_t kBounceSound = 0x51C, kCrateSound = 0x5F2;
 
 // a shard, up to 0x44 the game's
 constexpr uint32_t kMesh = 0x08, kMaterial = 0x0C, kLife = 0x10, kPlace = 0x18, kTurn = 0x24, kVelocity = 0x30, kSpin = 0x3C;
@@ -72,20 +74,22 @@ Shape Side(const Shape& shape, V normal, float at) {
     return out;
 }
 
-bool IsGrate(uint32_t object) {
+bool Named(uint32_t object, const char (&name)[6]) {
     const uint32_t instance = object ? R32(object + kObjectMesh) : 0, mesh = instance ? R32(kMeshes + R32(instance + 4) * 4) : 0;
-    return mesh && std::memcmp(&G<char>(mesh + kMeshName), "grate", 5) == 0;
+    return mesh && std::memcmp(&G<char>(mesh + kMeshName), name, 5) == 0;
 }
+bool IsGrate(uint32_t object) { return Named(object, "grate"); }
+bool IsBoard(uint32_t object) { return Named(object, "board"); }  // planks over an opening: apart like a grate, but wood
 
-void Sparks(X86Context& ctx, uint32_t room, V at, V normal) {
+void Sparks(X86Context& ctx, uint32_t room, V at, V normal, bool wood) {
     constexpr uint32_t kSize = 0x80, kNormal = 0x10, kAt = 0x38, kOf = 0x44, kRoom = 0x48;
     constexpr uint32_t kDebrisAndSound = 0x20;
-    constexpr uint8_t kMetal = 6;
+    constexpr uint8_t kWood = 4, kMetal = 6;
     static const uint32_t contact = mem::AllocSystem(kSize);
     for (uint32_t i = 0; i < kSize; i += 4) W32(contact + i, 0);
     G<V>(contact + kNormal) = normal;
     G<V>(contact + kAt) = at;
-    G<uint8_t>(contact + kOf) = kMetal;
+    G<uint8_t>(contact + kOf) = wood ? kWood : kMetal;
     W32(contact + kRoom, room);
     kernel::CallGuest(ctx, kHitEffects, {contact, 0, kDebrisAndSound, 0x3F800000});
 }
@@ -161,7 +165,7 @@ void Break(X86Context& ctx, uint32_t object, uint32_t hit) {
         }
         if (parts.empty()) continue;
         const V centre = (from + to) * 0.5f, at = where + centre;
-        const bones::Hit floor = bones::RayFrom(ctx, room, at, at - bones::kUp * 20, bones::kLevelOnly);
+        const bones::Hit floor = bones::RayFrom(ctx, room, at, at - bones::kUp * 20, bones::kFloorPasses);
         const V speed = blow * (kPushed * (1 + 0.3f * Random())) + Unit(centre - middle) * kApart +
                         V{Random(), 1 + Random(), Random()} * (0.4f * kFrame);
         const V spin = V{Random(), Random(), Random()} * (5 * kFrame);
@@ -193,12 +197,12 @@ void Break(X86Context& ctx, uint32_t object, uint32_t hit) {
                 G<V>(shard + kSpin) = spin;
                 G<V>(shard + kFlat) = flat;
                 G<float>(shard + kFloor) = floor.met ? floor.at.y : at.y - 100;
-                W32(shard + kLeads, first);
+                W32(shard + kLeads, first && !IsBoard(object));
                 W32(shard + kOurs, kIsGrate);
                 first = false;
             }
         }
-        Sparks(ctx, room, at, normal * (Dot(normal, blow) > 0 ? -1.0f : 1.0f));
+        Sparks(ctx, room, at, normal * (Dot(normal, blow) > 0 ? -1.0f : 1.0f), IsBoard(object));
     }
 }
 
@@ -283,10 +287,14 @@ bool game::GrateStep(X86Context& ctx, uint32_t shard) {
 X86_EXTERN_FUNC(__imp__sub_0001FEE0);
 X86_FUNC(sub_0001FEE0) {
     const uint32_t object = ctx.esi, hit = ctx.edi;
-    if (!IsGrate(object)) return __imp__sub_0001FEE0(ctx, base);
+    if (game::PcPropBreaks(ctx, object, hit)) return kernel::Return(ctx, 0, 0);
+    game::ThingBreaks(ctx, object, 0);
+    const bool board = IsBoard(object);
+    if (!board && !IsGrate(object)) return __imp__sub_0001FEE0(ctx, base);
     G<uint8_t>(object + kObjectFlags) |= kGone;
     const X86Context before = ctx;
-    game::PlayClang(ctx, object + 0x60);  // its middle, where the game has the glass break
+    if (board) kernel::CallGuest(ctx, kPlaySound, {kCrateSound, object + 0x60, 0x42C80000, 0xBF800000, 0xBF800000, 0, 0, 0});
+    else game::PlayClang(ctx, object + 0x60);  // its middle, where the game has the glass break
     Break(ctx, object, hit);
     ctx = before;
     kernel::Return(ctx, 0, 0);

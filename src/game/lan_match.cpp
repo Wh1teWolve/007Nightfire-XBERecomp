@@ -13,8 +13,11 @@
 #include <windows.h>
 
 #include "game/bot_setup.h"
+#include "game/cable_cars.h"
 #include "game/crouch_height.h"
+#include "game/lan_breaks.h"
 #include "game/lan_match.h"
+#include "game/lan_vehicles.h"
 
 #include <algorithm>
 #include <array>
@@ -33,8 +36,10 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "game/bones.h"
+#include "game/grapple_ropes.h"
 #include "game/gun_game.h"
 #include "game/knife_rush.h"
+#include "game/exploding_arrows.h"
 #include "game/round_modes.h"
 #include "game/knife.h"
 #include "game/loadouts.h"
@@ -465,15 +470,20 @@ void TakeHit(const lan::Event& e) {
     if (!TakeRecord(e, hit.record) || waiting.size() >= size_t(kMostHits)) return;
     hit.round = StandIn(by, shooter, e.weapon);
     waiting.push_back(hit);
+    if (!game::IsExpBow(e.weapon)) return;
+    constexpr uint32_t kPlace = 0x38;
+    float place[3];
+    std::memcpy(place, hit.record + kPlace - kDamage, sizeof place);
+    game::ExpArrowHit(victim, shooter, place);
 }
 
 // as a bot's shot has it (0x18307): a light in the weapon's colour at its muzzle, and a sprite
-void MuzzleFlash(X86Context& ctx, uint32_t shooter, uint32_t record, uint32_t origin) {
+void MuzzleFlash(X86Context& ctx, uint32_t shooter, uint32_t record, uint32_t origin, uint32_t vehicle) {
     constexpr uint32_t kMuzzle = 0x13630, kNodePlace = 0x13070, kLight = 0x6D530, kSprite = 0xCD140;
     constexpr uint32_t kColour = 0x54, kBrightness = 0x58, kFlags = 0x68, kNoSprite = 0x2000;
     static const uint32_t scratch = mem::AllocSystem(0x100);
     uint32_t place = scratch + 0x10, turn = scratch + 0x20, matrix = scratch + 0x40;
-    int node = int(kernel::CallGuest(ctx, kMuzzle, {shooter, 0, scratch + 4, scratch}));
+    int node = vehicle ? -1 : int(kernel::CallGuest(ctx, kMuzzle, {shooter, 0, scratch + 4, scratch}));
     if (node >= 0) {
         kernel::CallGuest(ctx, kNodePlace, {shooter, uint32_t(node), 1, place, matrix});
     } else {
@@ -486,7 +496,7 @@ void MuzzleFlash(X86Context& ctx, uint32_t shooter, uint32_t record, uint32_t or
     static uint32_t shots = 0;
     constexpr float kTurn = 6.2831855f;
     Put(turn, 0, 0, float(shots++ * 7 % 16) / 16 * kTurn);
-    kernel::CallGuest(ctx, kSprite, {R32(shooter + kRoom), place, turn, 0, game::Bits(0.05f), game::Bits(0.1f), 0x2000039,
+    kernel::CallGuest(ctx, kSprite, {R32((vehicle ? vehicle : shooter) + kRoom), place, turn, 0, game::Bits(0.05f), game::Bits(0.1f), 0x2000039,
                                      7, 0x48403080, 1, 0x80, game::Bits(kTurn)});
 }
 
@@ -503,6 +513,8 @@ void TakeShot(X86Context& ctx, const lan::Event& e) {
     std::memcpy(&sound, e.data + 24, sizeof sound);
     constexpr uint16_t kLastSound = 0x60C, kNoSound = 0xFFFF;
     const int gun = game::PcGunAt(e.weapon);
+    const uint32_t vehicle = game::LanVehicleOf(shooter);  // the one they drive, which their shots come from
+    if (vehicle) sound = game::LanVehicleSound(vehicle, e.weapon);
     if (sound > kLastSound && (gun < 0 || sound != game::kMissionShot + uint32_t(gun))) sound = kNoSound;
     uint32_t record = WeaponRecord(e.weapon);
     g_replaying = true;
@@ -510,10 +522,10 @@ void TakeShot(X86Context& ctx, const lan::Event& e) {
     // a rocket's, stays with it, and the others are played by themselves where the shot was
     constexpr uint32_t kPlayAt = 0xCB8C0, kSounds = 0x182B94, kSoundSize = 0x18, kLevel = 0x42C80000, kOwnReach = 0xBF800000;
     const bool goes_on = sound <= kLastSound && G<int8_t>(kSounds + sound * kSoundSize);
-    uint32_t made = kernel::CallGuest(ctx, kMakeRound, {0xFFFFFFFF, shooter, shooter, record, ways, ways + 12, goes_on ? sound : kNoSound});
+    uint32_t made = kernel::CallGuest(ctx, kMakeRound, {0xFFFFFFFF, shooter, vehicle ? vehicle : shooter, record, ways, ways + 12, goes_on ? sound : kNoSound});
     if (!goes_on && sound != kNoSound) kernel::CallGuest(ctx, kPlayAt, {sound, ways, kLevel, kOwnReach, kOwnReach, 0, 0, 0});
     g_replaying = false;
-    if (made) MuzzleFlash(ctx, shooter, record, ways);
+    if (made) MuzzleFlash(ctx, shooter, record, ways, vehicle);
 }
 
 // the modes that give a point a kill (0xA22D2)
@@ -606,8 +618,11 @@ void TellDeaths() {
 void TakeEvents(X86Context& ctx) {
     const bool playing = g_playing && !HostMovedOn();
     for (const lan::Event& e : lan::TakeEvents()) {
+        if (e.kind == lan::Kind::Break) game::TakeBreak(e);
+        if (e.kind == lan::Kind::Plate) game::TakePlate(e);
         if (!playing || e.weapon > kLastRecord) continue;
         if (e.kind == lan::Kind::Hit && e.victim_peer == lan::Me()) TakeHit(e);
+        if (e.kind == lan::Kind::VehicleHit) game::TakeVehicleHit(e);
         if (e.kind == lan::Kind::Shot) Aside(ctx, [&] { TakeShot(ctx, e); });
         if (e.kind == lan::Kind::Death) Aside(ctx, [&] { TakeDeath(ctx, e); });
     }
@@ -923,13 +938,16 @@ lan::Body BodyOf(uint32_t object, bool person) {
 
 void TellBodies() {
     std::vector<std::pair<uint8_t, lan::Body>> bodies;
+    std::vector<lan::Hook> hooks;
     const bool playing = g_playing && !HostMovedOn();
     for (int slot = 0; playing && slot < kSlots; slot++) {
         uint32_t object = ObjectIn(slot);
         uint8_t peer, local;
         if (object && !Puppet(slot) && WhoIs(slot, peer, local)) bodies.push_back({local, BodyOf(object, slot < kFirstBot)});
+        lan::Hook hook{0, local};
+        if (object && slot < kFirstBot && !Puppet(slot) && WhoIs(slot, peer, hook.local) && game::HookOut(object, hook.at)) hooks.push_back(hook);
     }
-    lan::SetBodies(bodies);
+    lan::SetBodies(bodies, hooks);
 }
 
 // a person's gait by its smoothed speed. The thresholds part going up and down and a gait is held a while, so a speed
@@ -1038,10 +1056,12 @@ void MovePuppet(X86Context& ctx, uint32_t object, int slot, void (*update)(X86Co
     lan::Body now, before;
     bool there = (lan::Hosting() || lan::Connected()) && !lan::HasLeft(seat.who.peer) && lan::Where(key, 0, now);
     SendHits(object, slot);
+    float car[3] = {};  // how fast the one it rides in goes: it stands in it, and does not walk
+    const bool rides = there && game::RidesCar(now.at, car);
     if (there && alive && now.alive) {
         float ahead = 0, aside = 0;
         if (lan::Where(key, kEarlier, before)) {
-            float x = (now.at[0] - before.at[0]) * 1000 / kEarlier, z = (now.at[2] - before.at[2]) * 1000 / kEarlier;
+            float x = (now.at[0] - before.at[0]) * 1000 / kEarlier - car[0], z = (now.at[2] - before.at[2]) * 1000 / kEarlier - car[2];
             ahead = x * std::sin(now.yaw) + z * std::cos(now.yaw);
             aside = x * std::cos(now.yaw) - z * std::sin(now.yaw);
         }
@@ -1058,7 +1078,13 @@ void MovePuppet(X86Context& ctx, uint32_t object, int slot, void (*update)(X86Co
     }
     if (!alive) seat.weapon = -1, seat.legs_turn = seat.lean = 0;
     update(ctx, base);
+    // the car has gone on since the player was there
+    if (rides)
+        for (int i = 0; i < 3; i++) now.at[i] += car[i] * float(lan::Behind(key)) / 1000;
     if (alive) Aside(ctx, [&] { PlacePuppet(ctx, object, seat, there ? &now : nullptr); });
+    float hook[3];
+    const bool out = there && alive && now.alive && lan::HookOf(key, hook);
+    Aside(ctx, [&] { game::ShareRope(ctx, object, out ? hook : nullptr); });
 }
 
 // ---- the session ----
@@ -1125,6 +1151,7 @@ void EndMatch() {
     g_pending.clear();
     g_hitters = {};
     ForgetThings();
+    game::ForgetLanVehicles();
     if (g_own_setup) {
         std::memcpy(&G<uint8_t>(kBotRecords), g_own_setup->bots.data(), kSetupSize);
         G<uint8_t>(kSetupCount) = g_own_setup->count;
@@ -1259,7 +1286,8 @@ void KeepClock() {
 }
 
 // The host's options go over the game's own, which takes them for what its menus can set.
-bool SoundOptions(const uint8_t (&options)[lan::kOptionsSize]) {
+// whether a guest can play by them; one row out of its range stays as it is here, rather than keep the guest out
+bool SoundOptions(uint8_t (&options)[lan::kOptionsSize]) {
     constexpr uint32_t kMapLevels = 0x17C6AC, kModeIds = 0x17C7B4, kRowStep = 0x18, kOwnMaps = 8, kModes = 13;
     constexpr uint32_t kScoreLimit = 0x260034, kTimeLimit = 0x260038, kWeaponSet = 0x26004C;
     constexpr uint32_t kMostScore = 120, kMostTime = 3600, kMostWeaponSet = 10, kMostChoice = 10, kNoLimit = 0xFFFFFFFF;
@@ -1279,7 +1307,11 @@ bool SoundOptions(const uint8_t (&options)[lan::kOptionsSize]) {
         if (at == kMap || at == kMode || at == kHumans || at == kBots) continue;
         bool limit = at == kScoreLimit || at == kTimeLimit;
         uint32_t most = at == kScoreLimit ? kMostScore : at == kTimeLimit ? kMostTime : at == kWeaponSet ? kMostWeaponSet : kMostChoice;
-        if (value > most && !(limit && value == kNoLimit)) return false;
+        if (value <= most || (limit && value == kNoLimit)) continue;
+        static uint32_t last = 0;
+        if (std::exchange(last, at ^ value) != (at ^ value)) LOGR("lan: the host's option %X is %u, ours stays: %u", at, value, R32(at));
+        value = R32(at);
+        std::memcpy(options + (at - kOptions), &value, sizeof value);
     }
     return true;
 }
@@ -1327,7 +1359,26 @@ void game::SetLanTeam(uint8_t local, uint8_t team) {
 
 bool game::LanMatchOn() { return g_on; }
 bool game::LanHostBack() { return lan::Guest() && g_match && (HostMovedOn() || lan::HostBack() == g_match); }
+uint32_t game::LanPlayer(uint8_t peer, uint8_t local) {
+    int slot = g_playing ? SlotOf(peer, local) : -1;
+    return slot < 0 ? 0 : ObjectIn(slot);
+}
+void game::KillComputer(X86Context& ctx, uint32_t object) {
+    Aside(ctx, [&] {
+        uint32_t handle = Handle(ctx, object);
+        if (!handle || G<float>(R32(handle + 4) + kHealth) <= 0) return;
+        G<float>(R32(handle + 4) + kHealth) = 0;
+        Dies(ctx, handle);
+    });
+}
+bool game::LanPlaying() { return g_playing; }
+
+bool game::LanWho(uint32_t object, uint8_t& peer, uint8_t& local) { return g_playing && WhoIs(SlotOf(object), peer, local); }
+
 bool game::LanPuppet(uint32_t object) { return g_playing && Puppet(SlotOf(object)); }
+
+uint16_t game::LanKeyOf(uint32_t character) { return g_playing ? KeyOfObject(character) : lan::kNoOne; }
+uint32_t game::LanCharacter(uint16_t key) { return g_playing ? ObjectOfKey(key) : 0; }
 
 bool game::LanPerson(int slot) {
     if (!g_named || slot < kFirstBot || slot >= kSlots) return false;
@@ -1384,6 +1435,16 @@ void game::LanPose(uint32_t object, uint32_t instance, uint32_t parents) {
     }
 }
 
+bool game::LanBackwards(uint32_t object) {
+    const int slot = g_playing ? SlotOf(object) : -1;
+    return slot >= kFirstBot && SeatOf(slot).backwards;
+}
+
+float game::LanLean(uint32_t object) {
+    const int slot = g_playing ? SlotOf(object) : -1;
+    return slot >= kFirstBot ? SeatOf(slot).lean : 0;
+}
+
 float game::LanCrouch(uint32_t object) {
     int slot = g_playing ? SlotOf(object) : -1;
     return slot >= kFirstBot ? SeatOf(slot).crouch : 0;
@@ -1436,7 +1497,8 @@ lan::Rules game::LanRules() {
     return rules;
 }
 
-bool game::TakeLanRules(const lan::Rules& rules) {
+static bool TakeRules(lan::Rules rules) {
+    using namespace game;
     if (!SoundOptions(rules.options)) return false;
     for (uint32_t weapon : rules.weapons)
         if (weapon > kLastWeapon && weapon - kPcGun >= kAllGuns && weapon != kRandomize) return false;
@@ -1462,6 +1524,22 @@ bool game::TakeLanRules(const lan::Rules& rules) {
     for (size_t i = 0; i < rules.loadout_count; i++) loadouts.loadouts.push_back({rules.loadouts[i * 2], rules.loadouts[i * 2 + 1]});
     if (!lan::Hosting()) SetMatchLoadoutRules(loadouts);  // the host's own stay as its page has them
     return SetPcMapNumber(rules.pc_map);
+}
+
+bool game::TakeLanRules(const lan::Rules& rules) {
+    const bool taken = TakeRules(rules);
+    static bool last = true;
+    if (std::exchange(last, taken) && !taken) {
+        std::string options;
+        for (uint32_t i = 0; i < lan::kOptionsSize; i += 4) {
+            uint32_t value;
+            std::memcpy(&value, rules.options + i, sizeof value);
+            options += std::to_string(value) + ' ';
+        }
+        LOGR("lan: the host's rules are not taken: map %u (%s), content %X, here %X, options %s", rules.pc_map,
+             PcMapHere(rules.pc_map) ? "here" : "not here", rules.pc_content, PcContentHere(), options.c_str());
+    }
+    return taken;
 }
 
 void game::ShowLanBots(const std::vector<lan::Player>& players) {
@@ -1577,8 +1655,11 @@ void game::LanFrame(X86Context& ctx) {
         KeepClock();
         ShareScores();  // to the end and past it: the last points are those that end it
         if ((!R32(kMatchStep) || R32(kMatchStep) == kTargetDown) && !HostMovedOn()) ShareThings();  // and a target's end, which ends its round
+        if (!HostMovedOn()) SharePcMapDoors(ctx), ShareBreaks(ctx);
         for (uint32_t thing : std::exchange(g_rooms, {}))  // its room, for where it was put
             if (ThingIndex(thing) >= 0) Aside(ctx, [&] { kernel::CallGuest(ctx, kFindRoom, {thing, 0, R32(kRooms)}); });
+        if (HostMovedOn()) ForgetLanVehicles();
+        else Aside(ctx, [&] { ShareVehicles(ctx); });
     } else if (!g_on && menus) {
         KeepToPcContent();
         KeepMapList(ctx);
@@ -1730,6 +1811,7 @@ X86_FUNC(sub_000A25F0) {
     g_named = g_on;
     if (!g_on) return NameBots(ctx);
     NameAll();
+    game::ForgetLanVehicles();
     g_playing = true;
     LOGR("lan: the match is on");
 }

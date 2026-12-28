@@ -9,6 +9,8 @@
 #include "common/save_keep.h"
 #include "d3d/occlusion.h"
 #include "game/blood.h"
+#include "game/gadget_beam.h"
+#include "game/grapple_ropes.h"
 #include "game/gun_look.h"
 #include "game/knife.h"
 #include "game/laser_sight.h"
@@ -17,6 +19,8 @@
 #include "game/pc_guns.h"
 #include "game/pc_water.h"
 #include "game/phone_gadget.h"
+#include "game/weapon_holds.h"
+#include "game/match_poses.h"
 #include "game/xray.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -32,6 +36,7 @@ using kernel::R32;
 
 constexpr uint32_t kViews = 0x1F661C;  // the players' first
 constexpr uint32_t kPlayers = 4;
+constexpr uint32_t kMatch = 0x260018, kLevel = 0x1F658C;
 // view: 0x25190 sets the angle and the world to screen scales from it, 0xDD950 projects with angle / zoom
 constexpr uint32_t kViewScreenX = 0xEC;  // both by the cotangent of the half angle
 constexpr uint32_t kViewScreenY = 0xF0;
@@ -355,6 +360,33 @@ private:
     bool on_ = false;
 };
 
+// Skyrail's level gives people and guns hardly any light though the snow about them is bright: the light its rooms cast
+// on them is raised, nearly in its own colour
+class SkyrailLight {
+public:
+    explicit SkyrailLight(uint32_t object) {
+        constexpr uint32_t kDrawing = 0xCC, kRoomLight = 0x800, kSkyrail = 0x07000024;
+        if (!object || !R32(kMatch) || R32(kLevel) != kSkyrail || !(R32(object + kDrawing) & kRoomLight)) return;
+        object_ = object;
+        for (uint32_t i = 0; i < 3; i++) was_[i] = G<uint8_t>(object + kColour + i);
+        const uint32_t grey = (was_[0] + was_[1] + was_[2]) / 3;
+        for (uint32_t i = 0; i < 3; i++) {
+            const uint32_t more = (was_[i] * 3 + grey) / 4 * kMore / 100;  // a little less blue as well
+            G<uint8_t>(object + kColour + i) = uint8_t(std::max(was_[i], std::min(more, kMost)));
+        }
+    }
+    ~SkyrailLight() {
+        for (uint32_t i = 0; object_ && i < 3; i++) G<uint8_t>(object_ + kColour + i) = uint8_t(was_[i]);
+    }
+    SkyrailLight(const SkyrailLight&) = delete;
+    SkyrailLight& operator=(const SkyrailLight&) = delete;
+
+private:
+    static constexpr uint32_t kColour = 0xDC;
+    static constexpr uint32_t kMore = 157, kMost = 145;  // percent, of 255
+    uint32_t object_ = 0, was_[3] = {};
+};
+
 // a model draw (object, view, ...) from a view's object lists (0xDA890)
 void DrawModel(X86Context& ctx, uint8_t* base, GuestFn original) {
     uint32_t object = R32(ctx.esp + 4);
@@ -387,6 +419,13 @@ void DrawModel(X86Context& ctx, uint8_t* base, GuestFn original) {
 
 }  // namespace
 
+// sets the light an object is drawn in from its own (view, object), before its render below
+X86_EXTERN_FUNC(__imp__sub_000D9900);
+X86_FUNC(sub_000D9900) {
+    const SkyrailLight light(R32(ctx.esp + 8));
+    __imp__sub_000D9900(ctx, base);
+}
+
 // an actor's render, every character: also kept out of ambient occlusion so their low poly corners stay lit
 X86_EXTERN_FUNC(__imp__sub_00016C20);
 X86_FUNC(sub_00016C20) {
@@ -408,7 +447,14 @@ X86_FUNC(sub_00016C20) {
 // the grapple's rope from its hook to the gun (edi the player). The game stretches it before the view has moved, which
 // the console's phone hid: once more as it is drawn, or it starts beside the muzzle
 X86_EXTERN_FUNC(__imp__sub_000AA190);
-X86_FUNC(sub_000AA190) { game::RopeComesBack(ctx.edi, __imp__sub_000AA190, ctx, base, false); }
+X86_FUNC(sub_000AA190) {
+    constexpr uint32_t kMultiplayer = 0x260018, kSecondPlayer = 0x1F6658;
+    const uint32_t player = ctx.edi;
+    game::RopeComesBack(player, __imp__sub_000AA190, ctx, base, false);
+    if (!kernel::R32(kMultiplayer) || !kernel::R32(kSecondPlayer)) return;
+    float hook[3];
+    game::ShareRope(ctx, player, game::HookOut(player, hook) ? hook : nullptr);
+}
 
 void game::PlaceForModel(X86Context& ctx, uint32_t object, float (&at)[3]) {
     const int index = ModelView(object);
@@ -456,9 +502,12 @@ X86_FUNC(sub_000DA750) {
         return;
     }
     if (game::HidesPart(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
+    if (game::HidesSharedRope(R32(ctx.esp + 4), R32(ctx.esp + 8))) return kernel::Return(ctx, ctx.eax, 0);
     StretchRope(ctx, base, R32(ctx.esp + 4));
     PlaceFlash(ctx, R32(ctx.esp + 4));
+    game::PlaceGadgetBeam(ctx, R32(ctx.esp + 4));
     game::BeginHeldPart(ctx, R32(ctx.esp + 4));
+    game::FromMuzzle from_muzzle(ctx, R32(ctx.esp + 4), R32(ctx.esp + 8));
     Casting casting(R32(ctx.esp + 4), false);
     DrawModel(ctx, base, __imp__sub_000DA750);
     game::EndHeldGun();
@@ -467,9 +516,12 @@ X86_FUNC(sub_000DA750) {
 X86_EXTERN_FUNC(__imp__sub_00068930);
 X86_FUNC(sub_00068930) {
     if (game::HidesPart(R32(ctx.esp + 4))) return kernel::Return(ctx, ctx.eax, 0);
+    if (game::HidesSharedRope(R32(ctx.esp + 4), R32(ctx.esp + 8))) return kernel::Return(ctx, ctx.eax, 0);
     StretchRope(ctx, base, R32(ctx.esp + 4));
     PlaceFlash(ctx, R32(ctx.esp + 4));
+    game::PlaceGadgetBeam(ctx, R32(ctx.esp + 4));
     game::BeginHeldPart(ctx, R32(ctx.esp + 4));
+    game::FromMuzzle from_muzzle(ctx, R32(ctx.esp + 4), R32(ctx.esp + 8));
     Casting casting(R32(ctx.esp + 4), false);
     DrawModel(ctx, base, __imp__sub_00068930);
     game::EndHeldGun();
@@ -484,6 +536,7 @@ X86_FUNC(sub_00013070) {
     uint32_t matrix = R32(ctx.esp + 20);
     __imp__sub_00013070(ctx, base);
     game::PlaceGunPoint(object, bone, position, matrix);
+    game::MoveMuzzle(object, bone, position, matrix);
     int index = g_drawing ? -1 : ModelView(object);
     if (index >= 0) SquashBone(MakeSquash(ctx, index), position, matrix);
     game::AimLaserSight(matrix);

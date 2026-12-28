@@ -184,7 +184,7 @@ uint32_t Text(const std::string& english) {
 void Tell(X86Context& ctx, const char* english) {
     g_told = true;
     const X86Context before = ctx;
-    kernel::CallGuest(ctx, kAsk, {g_record, Text(english), 0, 0, 0});
+    kernel::CallGuest(ctx, kAsk, {g_record, Text(english), 0, 1, 0});
     ctx = before;
 }
 

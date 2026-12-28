@@ -101,6 +101,7 @@ def main():
         characters.make_fighters(disc, xbox, xray)
         characters.make(disc, xbox, xray)
         characters.fit_combat(xray)
+        characters.make_bodies(disc, xbox, xray)
     if "portraits" in args.only:
         pictures.make_portraits(disc, xbox, xray)
     if "maps" in args.only:

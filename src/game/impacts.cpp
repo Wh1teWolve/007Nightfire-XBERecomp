@@ -44,6 +44,7 @@
 
 #include "common/explosion_fx.h"
 #include "common/guest_call.h"
+#include "game/exploding_arrows.h"
 #include "game/mission_tally.h"
 #include "game/blood.h"
 #include "game/bones.h"
@@ -391,7 +392,7 @@ bool GadgetRecord(uint32_t record) {
 bool Bloodless(uint32_t record) {
     constexpr uint32_t kRecords = 0x18CFA0, kRecordSize = 0x10C, kKorsakov[] = {0x43, 0x44};
     for (uint32_t dart : kKorsakov)
-        if (record == kRecords + dart * kRecordSize) return game::PcGunAt(dart) < 0;
+        if (record == kRecords + dart * kRecordSize) return game::PcGunAt(dart) < 0 && !game::IsExpBow(dart);
     return GadgetRecord(record);
 }
 
@@ -594,13 +595,17 @@ X86_FUNC(sub_00070430) {
         G<uint8_t>(contact + kContactMaterial) = uint8_t((material & ~kMaterialBits) | kBlood);
         kernel::W32(ctx.esp + 12, flags & ~(kDebrisAndSound | kMaterialSound));
     }
-    // Phoenix Base's control room has surfaces of ours a little over the level's own: the mark goes on them
+    // Phoenix Base's control room has surfaces of ours a little over the level's own: the mark goes on them. So it does on a
+    // monitor that a map stops shots a little before or past.
     bool raised = false;
     if (contact && !character && !through && (flags & kBullet)) {
         bones::V at, facing;
         float from[3], way[3], length;
         raised = game::ShotLine(shot, contact, from, way, length) &&
                  game::OnControlRoom(R32(contact + kContactObject), {from[0], from[1], from[2]}, {way[0], way[1], way[2]}, length, at, facing);
+        if (!raised && Breaks(shot))
+            raised = game::ShotLine(shot, contact, from, way, length) &&
+                     game::ScreenOnLine({from[0], from[1], from[2]}, {way[0], way[1], way[2]}, length, at, facing);
         if (raised) {
             position = G<Vec>(contact + kContactPosition);
             normal = G<Vec>(contact + kContactNormal);

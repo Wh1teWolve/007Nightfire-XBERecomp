@@ -211,7 +211,7 @@ void Quit() {
 
 }  // namespace
 
-bool game::QuestionAsked() { return g_asking || CheatWarningUp(); }
+bool game::QuestionAsked() { return g_asking || LanLobbyAsks() || CheatWarningUp(); }
 
 // a menu record's message handler, cdecl (record, message, a, b)
 X86_EXTERN_FUNC(__imp__sub_00092C40);
@@ -229,7 +229,10 @@ X86_FUNC(sub_00092C40) {
     } leaving{record};
     // SECRET UNLOCKS shows the list of the codes while the keyboard and mouse play, not as the loader makes the pages
     bool opens = message == kShowPage && !R32(ctx.esp + 16);
-    if (message == kShowPage) kernel::W32(ctx.esp + 12, game::LanPage(a));
+    // never as the loader makes a page and shows it for its widgets to go in: a guest's scenario page, made again after a
+    // match, came out empty, with its widgets on the character page, and crashed the game once it was opened
+    constexpr uint32_t kLoading = 0x08;
+    if (message == kShowPage && !(R32(ctx.esp + 16) & kLoading)) kernel::W32(ctx.esp + 12, game::LanPage(a));
     if (opens && game::ShowCheatsInstead(ctx, record, a)) return kernel::Return(ctx, 0, 0);
     if (message == kShowPage && game::ShowBotsInstead(ctx, record, a, R32(ctx.esp + 16))) return kernel::Return(ctx, 0, 0);
     if (message == kGoBack && game::LeaveBot(ctx, record)) return kernel::Return(ctx, 0, 0);

@@ -2908,7 +2908,7 @@ bool D3D11Backend::EnsureSmaaTargets(DXGI_FORMAT fmt, uint32_t w, uint32_t h) {
 
 // edges, blend weights, then the blend of src into smaa_[kSmaaBlend], of one view
 bool D3D11Backend::DrawSmaaPasses(ID3D11ShaderResourceView* src, uint32_t w, uint32_t h, const RECT& view) {
-    static const std::string hlsl = std::string(kSmaaConfig) + kSmaaHlsl + kSmaaPasses;
+    const std::string& hlsl = SmaaHlsl();
     // edge detection and the weights discard where there is nothing, so they start clear for each view
     const float clear[4] = {};
     ctx_->ClearRenderTargetView(smaa_[kSmaaEdges].rtv.Get(), clear);

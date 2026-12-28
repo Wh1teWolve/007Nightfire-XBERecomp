@@ -19,6 +19,7 @@
 #include "common/save_keep.h"
 #include "game/ammo_shapes.h"
 #include "game/blood_texture.h"
+#include "game/exploding_arrows.h"
 #include "game/hud_marks.h"
 #include "game/sharp_hud.h"
 #include "gpu/texture.h"
@@ -228,6 +229,7 @@ int game::RoundsOf(uint8_t ammo) {
         case 0x0E: return kRocket;
         case 0x0F: return kBolt;
         case 0x12: return kDart;
+        case game::kExpArrows: return kExpBolt;
         default: return -1;
     }
 }

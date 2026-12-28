@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -36,6 +37,9 @@
 #include "common/resources.h"
 #include "core/log.h"
 #include "d3d/wall_light.h"
+#include "game/barrel_guns.h"
+#include "game/compactor_art.h"
+#include "game/lan_match.h"
 #include "game/mission_hands.h"
 #include "game/open_doors.h"
 #include "game/pc_content.h"
@@ -161,6 +165,7 @@ constexpr uint32_t kRate = 0x17C0F4;  // frames a second
 constexpr float kCrushed = 0.8f;  // of its way: from here it leaves no room
 constexpr float kCrushReach = 0.45f;
 constexpr uint32_t kModel = 0xB4, kModelLow = 0x1C, kModelHigh = 0x28;
+constexpr uint8_t kPersonKind = 3;  // who plays here; 2 the computer's and the other copies'
 constexpr uint8_t kDoorKind = 0x1C, kStill = 1;  // up to it: what just stands there
 constexpr uint32_t kPlayer = 0x1F6654;
 constexpr uint32_t kBots = match_slots::kComputerObjects, kBotSize = match_slots::kSize, kBotCount = match_slots::kComputerCount;
@@ -183,7 +188,10 @@ uint32_t MapSize() { return uint32_t(g_file.size() - sizeof(Header)); }
 bool Read(const std::string& name) {
     std::ifstream in(Path(name), std::ios::binary);
     g_file.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    if (g_file.size() > sizeof(Header) && !std::memcmp(Head().magic, "NFPM", 4) && Head().version == 1) return true;
+    if (g_file.size() > sizeof(Header) && !std::memcmp(Head().magic, "NFPM", 4) && Head().version == 1) {
+        game::ClearOfBarrels(std::span<uint8_t>(reinterpret_cast<uint8_t*>(g_file.data()) + sizeof(Header), MapSize()));
+        return true;
+    }
     LOGR("pc maps: maps\\%s.bin is missing or not a converted map", name.c_str());
     g_file.clear();
     return false;
@@ -304,11 +312,15 @@ bool IsBot(uint32_t thing) {
     return false;
 }
 
+// Over the network the doors are the host's: a guest's open and shut as it tells (SharePcMapDoors), and by themselves only
+// for the players there, until it is heard of again.
+bool g_host_moves = false;  // on a guest that hears of its host's
+
 // who stands at a door that opens for them, 0 for nobody
 uint32_t AtDoor(uint32_t door, uint16_t flags, float near_by = kNear) {
     for (uint32_t t = R32(kFirstThing); t; t = R32(t + kNextThing)) {
         uint8_t kind = G<uint8_t>(t + kThingKind);
-        if ((kind != 2 && kind != 3) || (R32(t + kRemoved) & 0x10)) continue;
+        if ((kind != kPersonKind && (kind != 2 || g_host_moves)) || (R32(t + kRemoved) & 0x10)) continue;
         float x = G<float>(t + kMiddle) - G<float>(door + kMiddle), y = G<float>(t + kMiddle + 4) - G<float>(door + kMiddle + 4),
               z = G<float>(t + kMiddle + 8) - G<float>(door + kMiddle + 8);
         if (x * x + z * z > near_by * near_by || y > kNearHeight || y < -kNearHeight) continue;
@@ -379,11 +391,111 @@ void StayBehind(uint32_t door, const float* was) {
 }
 
 void Crush(X86Context& ctx, uint32_t door) {
+    constexpr uint32_t kHurt = 0xAC0A0, kNobody = 0xFFFFFFFF;  // (object, damage), its data in esi, by whom in edi, what by in ebx
+    constexpr uint32_t kPastArmour = 5;  // and its killer forgotten: the map's doing
     for (uint32_t t : AtBox(door, kCrushReach, 0)) {
+        if (game::LanPuppet(t)) continue;  // its own copy's crusher does it
+        if (G<uint8_t>(t + kThingKind) != kPersonKind) {
+            game::KillComputer(ctx, t);
+            continue;
+        }
         const X86Context before = ctx;
-        kernel::CallGuest(ctx, 0xAE690, {t, std::bit_cast<uint32_t>(1000.0f), t + kMiddle});
+        ctx.esi = R32(t + kOwn);
+        ctx.edi = kNobody;
+        ctx.ebx = kPastArmour;
+        kernel::CallGuest(ctx, kHurt, {t, std::bit_cast<uint32_t>(1000.0f)});
         ctx = before;
     }
+}
+
+// ---- over the network ----
+
+constexpr uint32_t kDoorSpeed = 0x50;  // float, of its track in a 60th of a second
+constexpr uint16_t kDoorMoves = kOpening | kShutting, kDoorStates = kShut | kOpen | kDoorMoves;
+constexpr float kApart = 0.3f;  // seconds a door may be ahead of the host's or behind it
+std::array<int64_t, lan::kMostDoors> g_own_use{};  // a guest's: until when a door is as it was used here, for the host's to follow
+
+template <class F>
+void EachDoor(F&& f) {
+    uint32_t i = 0;
+    for (uint32_t t = R32(kFirstThing); t && i < lan::kMostDoors; t = R32(t + kNextThing))
+        if (G<uint8_t>(t + kThingKind) == kDoorKind) f(i++, t);
+}
+
+// a player of this copy has used a door here, or what a button moves: for the host to do the same
+void TellUse(uint32_t door, uint32_t who) {
+    if (!g_host_moves) return;
+    uint32_t used = lan::kMostDoors;
+    const bool moves = DoorFlags(door) & kMoves;
+    const uint32_t group = G<uint8_t>(R32(door + kOwn) + kDoorGroup);
+    const int64_t until = lan::Clock() + 400 + 2 * std::clamp(lan::Trip(lan::Me()), 0, 500);
+    EachDoor([&](uint32_t i, uint32_t d) {
+        if (d == door) used = i;
+        if (d == door || (moves && (DoorFlags(d) & kMoves) && G<uint8_t>(R32(d + kOwn) + kDoorGroup) == group)) g_own_use[i] = until;
+    });
+    uint8_t local = 0;
+    while (local < match_slots::kPeople && game::LanPlayer(lan::Me(), local) != who) local++;
+    if (used < lan::kMostDoors && local < match_slots::kPeople)
+        lan::UseDoor(local, uint8_t(used), G<uint16_t>(door + kDoorState) & (kOpening | kOpen));
+}
+
+void TakeUse(X86Context& ctx, const lan::DoorUse& use) {
+    const uint32_t who = game::LanPlayer(use.peer, use.local);
+    EachDoor([&](uint32_t i, uint32_t door) {
+        if (i != use.index || !who) return;
+        const uint16_t flags = DoorFlags(door), state = G<uint16_t>(door + kDoorState);
+        // already so here, by itself or by someone else's hand; a lift's button only says to go on
+        if (!(flags & kLift) && use.opens == ((state & (kOpening | kOpen)) != 0)) return;
+        const X86Context before = ctx;
+        if (!(flags & kMoves)) kernel::CallGuest(ctx, 0x2F1F0, {door, who, !(flags & kOpensNear)});
+        else if (flags & (kButton | kTrigger)) Press(ctx, G<uint8_t>(R32(door + kOwn) + kDoorGroup), who);
+        ctx = before;
+    });
+}
+
+// Sub Pen's doors and lifts go by plates in the floor, each copy's by who it sees there. A copy whose own people or
+// computer players stand on one tells the others, over and over while they do: a puppet may just miss it.
+constexpr size_t kPlateChannels = 256;
+std::array<int64_t, kPlateChannels> g_plate_told{}, g_plate_until{};  // lan::Clock: told last, stood on elsewhere until
+
+// another session's clock is another
+void FreshPlates() {
+    static uint32_t session = 0;
+    const uint32_t now = lan::SessionCount();
+    if (std::exchange(session, now) == now) return;
+    g_plate_told = {};
+    g_plate_until = {};
+}
+
+// a door here goes as the host's does
+void Follow(X86Context& ctx, uint32_t door, const lan::Door& there, float ago) {
+    const uint32_t own = R32(door + kOwn);
+    const uint16_t state = there.state & kDoorStates, here = G<uint16_t>(door + kDoorState) & kDoorStates;
+    const float a_second = G<float>(own + kDoorSpeed) * 60, way = there.state & lan::kDoorBack ? -1.0f : 1.0f;
+    float& phase = G<float>(own + kDoorPhase);
+    float to = float(there.phase) / 65535;
+    auto start = [&](float along, uint16_t as) {
+        const X86Context before = ctx;
+        ctx.ebx = as;
+        ctx.esi = door;
+        kernel::CallGuest(ctx, 0x2EDB0, {});  // its state, with the sound of a door that starts
+        ctx = before;
+        G<float>(own + kDoorWay) = along;
+    };
+    if (state & kDoorMoves) {
+        to = std::clamp(to + way * a_second * ago, 0.0f, 1.0f);
+        if (here != state || G<float>(own + kDoorWay) * way < 0) start(way, state);
+        if (std::abs(to - phase) > kApart * a_second) phase = to;
+        return;
+    }
+    if (here == state && std::abs(to - phase) < 0.01f) {
+        if (state == kOpen) G<uint16_t>(own + kOpenFor) = 0;  // the host's shuts it
+        return;
+    }
+    const float left = to - phase, along = left < 0 ? -1.0f : 1.0f;
+    if ((here & kDoorMoves) && left * G<float>(own + kDoorWay) >= 0 && std::abs(left) < 2 * kApart * a_second) return;  // about there
+    if (!(here & kDoorMoves) || G<float>(own + kDoorWay) * along < 0) start(along, state == kOpen ? kOpening : kShutting);
+    phase = to - along * 0.001f;  // its next frame ends there
 }
 
 // before the game's own frame of it
@@ -396,11 +508,11 @@ void Move(X86Context& ctx, uint32_t door) {
         if (state == kOpen) G<float>(own + kDoorPhase) = 0;
         return;
     }
-    if (state == kShut && (flags & (kTrigger | kOpensNearBot))) {
+    if (state == kShut && (flags & (kTrigger | kOpensNearBot)) && (!g_host_moves || (flags & kTrigger))) {
         uint32_t who = AtDoor(door, flags & kTrigger ? kOpensNear : kOpensNearBot, G<float>(door + kRadius) * 0.7f);
-        if (who) Press(ctx, group, who);
+        if (who && Press(ctx, group, who)) TellUse(door, who);
     }
-    if (state == kOpen && stay != kUntilPressed && !(flags & kLift)) {
+    if (state == kOpen && stay != kUntilPressed && !(flags & kLift) && !g_host_moves) {
         uint32_t frames = ++G<uint16_t>(own + kOpenFor);
         if (frames * 2 >= stay * R32(kRate)) UseDoor(ctx, door, R32(kPlayer));
     }
@@ -536,7 +648,8 @@ bool game::PcMapUnseenWall(uint32_t contact) {
 void game::SetPcMap(const std::string& name) { g_name = name; }
 
 bool game::SetPcMapNumber(uint32_t number) {
-    bool here = !number || (PcMapHere(number) && PcMapAllowed(number));
+    // a guest's is the host's choice: having it is enough
+    bool here = !number || (PcMapHere(number) && (lan::Guest() || PcMapAllowed(number)));
     g_name = here && number ? Maps()[number - 1].file : "";
     if (!g_name.empty() && !Picked() && Rows()) {  // the rows are from before the match could have it
         FindOffered();
@@ -601,21 +714,48 @@ void FindSheet() {
 }
 }  // namespace
 
-float game::PcMapSea() {
+float game::PcMapColdSea() {
     constexpr float kLevel = 16.632f;  // metres, by its Init.dat
-    return g_sheet != kNoMesh && Opt().water ? kLevel : kNoPcWater;
+    return g_sheet != kNoMesh ? kLevel : kNoPcWater;
 }
+
+float game::PcMapSea() { return Opt().water ? PcMapColdSea() : kNoPcWater; }
 
 bool game::PcMapSky(uint32_t mesh) {
     constexpr uint32_t kMeshes = 0x2A0E68, kMeshName = 0x2C;
     const uint32_t own = mesh < 0x800 ? R32(kMeshes + mesh * 4) : 0;
-    return own && !std::strncmp(&G<char>(own + kMeshName), "skydome", 7);
+    return own && !std::strncmp(&G<char>(own + kMeshName), "sky", 3);
+}
+
+float game::PcMapLake() {
+    constexpr float kLevel = -3.861f;  // as the map's own water gives its room
+    return Opt().water && PcMapPods() ? kLevel : kNoPcWater;
 }
 
 bool game::PcMapHides(uint32_t mesh) { return mesh == g_sheet && PcMapSea() > kNoPcWater; }
 
+// the Caviar Factory's console has a picture of 32 x 32, for a button one stands right before
+static void DrawCompactorFront() {
+    constexpr const char* kName = "zuk_compactorfront";
+    static game::FoundTexture found;
+    static game::OwnPixels pixels;
+    if (g_name != "caviar") return;
+    static uint32_t frame = 0;
+    if (!game::StillThere(found, kName)) {
+        found = {};
+        if (frame++ % 32 || !game::FindTexture(found, kName)) return;
+    }
+    if (!pixels.data) {
+        const game::paint::Image image = game::CompactorFront();
+        if (!game::MakePixels(pixels, image.width, image.height)) return;
+        game::PutPixels(pixels, found, game::Texels(image));
+    }
+    game::PointTexture(found, pixels, game::Opt().hd_textures);  // nothing once it is so
+}
+
 void game::PcMapFrame() {
     FindSheet();
+    DrawCompactorFront();
     constexpr uint32_t kEvery = 32;  // frames; the level's textures come and go with it alone
     static uint32_t frame = 0;
     static bool found = false;
@@ -719,6 +859,17 @@ std::string game::PcMapPicture(uint32_t id) {
                : "";
 }
 
+void game::SetPcMapRules() {
+    // Off only by the player's own hand: turned on for the first of these maps, back off for one of the game's
+    static bool offered = false, ours = false;
+    uint32_t& rule = G<uint32_t>(kExplosiveRule);
+    if (!g_name.empty()) {
+        if (!std::exchange(offered, true) && !rule) rule = 1, ours = true;
+    } else if (std::exchange(ours, false)) {
+        rule = 0, offered = false;
+    }
+}
+
 uint32_t game::PcMapHostPicture() { return R32(kRows + kBorrowedRow * kRowSize); }
 
 // the match menu's messages, cdecl (page, list, ..., message): its first row starts a match at once, on one of the game's
@@ -730,7 +881,13 @@ X86_FUNC(sub_00087460) {
         if (!(kernel::CallGuest(ctx, 0x72630, {R32(ctx.esp + 8), kGetRow, 0, 0}) & 0xFF)) g_name.clear();
         ctx = before;
     }
+    // a quick game puts the setup's rules back: the grapple stays on
+    constexpr uint32_t kUntouched = 2;
+    const uint32_t grapple = R32(game::kGrappleRule);
+    W32(game::kGrappleRule, kUntouched);
     game::ModeList(ctx, base, __imp__sub_00087460);
+    if (const uint32_t now = R32(game::kGrappleRule); now == kUntouched) W32(game::kGrappleRule, grapple);
+    else if (!now) W32(game::kGrappleRule, 1);
 }
 
 namespace {
@@ -805,6 +962,7 @@ X86_FUNC(sub_00087790) {
         uint32_t row = kernel::CallGuest(ctx, 0x72630, {list, kGetRow, 0, 0}) & 0xFF;
         ctx = before;
         g_name = row >= kOwnRows && row < RowCount() ? Maps()[Offered()[row - kOwnRows]].file : "";
+        game::SetPcMapRules();
         if (!g_name.empty()) {  // ours are open to all: the game's test of 0x25D79E or +0x10 passes
             uint32_t level = R32(Rows() + row * kRowSize + kRowLevel);
             W32(0x260040, level);
@@ -870,6 +1028,8 @@ X86_FUNC(sub_000E04A0) {
     game::LoadPcSight(replaced ? Path(g_name, L".vis") : std::wstring());
     gpu::wall_light::Load(game::g_tiled_ground ? Path(g_name, L".light") : std::wstring());
     g_file = {};
+    g_host_moves = false;
+    g_own_use = {};
 }
 
 // a door's frame, cdecl (door)
@@ -886,10 +1046,13 @@ X86_FUNC(sub_0002F930) {
         if (flags & kDrops) StayBehind(door, place);
         return;
     }
-    if ((flags & (kOpensNear | kOpensNearBot)) && (state & (kShut | kOpen))) {
+    if ((flags & (g_host_moves ? kOpensNear : kOpensNear | kOpensNearBot)) && (state & (kShut | kOpen))) {
         uint32_t who = AtDoor(door, flags);
         if (who && (state & kOpen)) G<uint16_t>(own + kOpenFor) = 0;
-        if (who && (state & kShut)) UseDoor(ctx, door, who);
+        if (who && (state & kShut)) {
+            UseDoor(ctx, door, who);
+            TellUse(door, who);
+        }
     }
     __imp__sub_0002F930(ctx, base);
 }
@@ -901,11 +1064,84 @@ X86_FUNC(sub_0002F1F0) {
     bool by_hand = R32(ctx.esp + 12) != 0;
     if (by_hand && (DoorFlags(door) & kMoves)) {
         bool went = (DoorFlags(door) & kButton) && Press(ctx, G<uint8_t>(own + kDoorGroup), who);
+        if (went) TellUse(door, who);
         kernel::Return(ctx, went, 0);
         return;
     }
     __imp__sub_0002F1F0(ctx, base);
-    if (by_hand && (ctx.eax & 0xFF)) game::DoorUsed(door, who);
+    if (by_hand && (ctx.eax & 0xFF)) {
+        game::DoorUsed(door, who);
+        TellUse(door, who);
+    }
+}
+
+void game::TakePlate(const lan::Event& event) {
+    uint32_t match = 0;
+    uint16_t channel = 0;
+    std::memcpy(&match, event.data, sizeof match);
+    std::memcpy(&channel, event.data + 4, sizeof channel);
+    constexpr int64_t kHolds = 700;  // ms, past the next word of it
+    FreshPlates();
+    if (match == lan::LastMatch().number && channel < kPlateChannels) g_plate_until[channel] = lan::Clock() + kHolds;
+}
+
+void game::SharePcMapDoors(X86Context& ctx) {
+    g_host_moves = false;
+    if (g_name.empty()) return;
+    if (lan::Hosting()) {
+        for (const lan::DoorUse& use : lan::DoorUses()) TakeUse(ctx, use);
+        std::vector<lan::Door> all;
+        EachDoor([&](uint32_t i, uint32_t door) {
+            const uint32_t own = R32(door + kOwn);
+            if ((DoorFlags(door) & (kMoves | kSpins)) == (kMoves | kSpins)) return;
+            const uint8_t back = G<float>(own + kDoorWay) < 0 ? lan::kDoorBack : 0;
+            all.push_back({uint8_t(i), uint8_t((G<uint16_t>(door + kDoorState) & kDoorStates) | back),
+                           uint16_t(std::lround(std::clamp(G<float>(own + kDoorPhase), 0.0f, 1.0f) * 65535))});
+        });
+        lan::SetDoors(all);
+        return;
+    }
+    std::vector<lan::Door> there;
+    float ago = 0;
+    g_host_moves = lan::HostDoors(there, ago) && !there.empty();
+    if (!g_host_moves) return;
+    const int64_t now = lan::Clock();
+    EachDoor([&](uint32_t i, uint32_t door) {
+        auto found = std::ranges::find(there, i, &lan::Door::index);
+        if (found != there.end() && now >= g_own_use[i] && (DoorFlags(door) & (kMoves | kSpins)) != (kMoves | kSpins)) Follow(ctx, door, *found, ago);
+    });
+}
+
+// whether what a plate in the floor waits for stands on it, cdecl (plate, its own data)
+X86_EXTERN_FUNC(__imp__sub_000D2840);
+X86_FUNC(sub_000D2840) {
+    constexpr uint32_t kTouching = 0xAC, kNextTouch = 4, kToucher = 0x4C, kSets = 0x1C;
+    constexpr uint8_t kComputer = 2, kPerson = 3;
+    constexpr int64_t kEvery = 400;  // ms
+    const uint32_t plate = R32(ctx.esp + 4), own = R32(ctx.esp + 8);
+    __imp__sub_000D2840(ctx, base);
+    const uint32_t channel = R32(own + kSets);
+    if (channel >= kPlateChannels || !game::LanPlaying()) return;
+    FreshPlates();
+    const int64_t now = lan::Clock();
+    if ((ctx.eax & 0xFF) && now - g_plate_told[channel] >= kEvery) {
+        for (uint32_t touch = R32(plate + kTouching); touch; touch = R32(touch + kNextTouch)) {
+            const uint32_t who = R32(touch + kToucher);
+            const uint8_t kind = who ? G<uint8_t>(who + kThingKind) : 0;
+            if ((kind != kComputer && kind != kPerson) || game::LanPuppet(who)) continue;
+            lan::Event event{};
+            event.kind = lan::Kind::Plate;
+            event.by_peer = lan::Me();
+            const uint32_t match = lan::LastMatch().number;
+            const uint16_t sets = uint16_t(channel);
+            std::memcpy(event.data, &match, sizeof match);
+            std::memcpy(event.data + 4, &sets, sizeof sets);
+            lan::Send(event);
+            g_plate_told[channel] = now;
+            break;
+        }
+    }
+    if (now < g_plate_until[channel]) ctx.eax = 1;
 }
 
 // something is in a moving door's way, cdecl (door): the game turns a shutting one back

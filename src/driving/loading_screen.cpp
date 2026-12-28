@@ -167,7 +167,6 @@ uint32_t driving::LoadingFrames() { return g_loading_frames; }
 // the loading screen's frame
 X86_EXTERN_FUNC(__imp__sub_000E28A0);
 X86_FUNC(sub_000E28A0) {
-    gpu::store::Warmed();  // the effects' shaders made while it loads, not at their first show
     g_loading = true;
     ++g_loading_frames;
     __imp__sub_000E28A0(ctx, base);
@@ -229,7 +228,8 @@ X86_FUNC(sub_000E2B70) {
 X86_EXTERN_FUNC(__imp__sub_000E2B90);
 X86_FUNC(sub_000E2B90) {
     X86Context before = ctx;
-    for (auto next = Clock::now(); next - g_up < kLeast; next += kFrame) {
+    // and while shaders for it are being made, so that none is at its first show
+    for (auto next = Clock::now(); next - g_up < kLeast || gpu::store::Making(); next += kFrame) {
         kernel::CallGuest(ctx, kLoadingFrame, {});
         std::this_thread::sleep_until(next + kFrame);
     }

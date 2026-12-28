@@ -13,6 +13,7 @@
 
 #include "app/app.h"
 #include "common/options.h"
+#include "game/exploding_arrows.h"
 #include "game/knife.h"
 #include "game/spawn_weapons.h"
 #include "game/weapon_sets.h"
@@ -93,6 +94,7 @@ void game::RanDryFrame(uint32_t player) {
 X86_EXTERN_FUNC(__imp__sub_000BA1F0);
 X86_FUNC(sub_000BA1F0) {
     const uint32_t player = kernel::R32(ctx.esp + 4);
+    if (game::BowOutOfArrows(player)) return kernel::Return(ctx, ctx.eax, 0);
     __imp__sub_000BA1F0(ctx, base);
     const int i = Player(player);
     if (i >= 0 && Bare(Wanted(player))) g_ran_dry[i] = true;
@@ -104,6 +106,7 @@ X86_EXTERN_FUNC(__imp__sub_000A7710);
 X86_FUNC(sub_000A7710) {
     constexpr uint32_t kTakeOutBest = 0xBA1F0, kUsable = 0xB9EB0;  // (player), (their own, weapon)
     const uint32_t who = kernel::R32(ctx.esp + 8);
+    const game::BowFound bow(ctx.edi, who);
     const int i = Player(who);
     const uint32_t own = i >= 0 ? kernel::R32(who + kOwn) : 0;
     // the modes with weapons of their own say themselves what is in hand
@@ -118,7 +121,7 @@ X86_FUNC(sub_000A7710) {
     // fists taken out by choice stay, and so does a weapon that still works (a mine's detonator without mines, too)
     const bool stays = Bare(wanted) ? before.any() && !g_ran_dry[i] : (kernel::CallGuest(ctx, kUsable, {own, uint32_t(wanted)}) & 0xFF) != 0;
     ctx = after;
-    if (stays) return;
+    if (stays || game::BowOutOfArrows(who)) return;  // the crossbow's other arrows go in by a reload
     kernel::CallGuest(ctx, kTakeOutBest, {who});
     ctx = after;
     if (const int now = Wanted(who); !Bare(now) && now != wanted) return;

@@ -1007,7 +1007,7 @@ Image Target(const Scene& m) {
     for (int i = 0; i < 3; i++) {
         float y = 130 + 31 * float(i);
         if (i == now) Cover(s, {116, y - 13, 270, y + 13}, 3, kSky, 0.30f);
-        char name[] = "X: TRAG A";
+        char name[] = "X: TARG A";
         name[0] = char('X' + i), name[8] = char('A' + i);
         Type(s, name, 122, y, 15, i == now ? 1.8f : 1.3f, i == now ? kWhite : kIce * 0.7f);
     }

@@ -3,6 +3,7 @@
 
 #include "common/heat_haze.h"
 #include "common/save_keep.h"
+#include "game/gadget_beam.h"
 #include "game/fpsfixes/step.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -89,6 +90,7 @@ void ShowLightning(X86Context& ctx, uint32_t character, const Shot& shot) {
     for (uint32_t i = 0; i < kLinks; i++) {
         if (shot.links & 1u << i) kernel::CallGuest(ctx, kShow, {Effect(character, i)});
     }
+    game::LightningPut(character);
 }
 
 }  // namespace
@@ -98,6 +100,7 @@ X86_FUNC(sub_000B8260) {
     uint32_t character = R32(ctx.esp + 4);
     uint32_t hit = R32(ctx.esp + 8);
     __imp__sub_000B8260(ctx, base);
+    game::LaserPut(ctx, character, hit);
     if (g_redrawing) return;
     Shot shot{.frame = R32(game::kFrameCount)};
     shot.hit = {G<float>(hit), G<float>(hit + 4), G<float>(hit + 8)};
@@ -110,6 +113,7 @@ X86_EXTERN_FUNC(__imp__sub_000B8400);
 X86_FUNC(sub_000B8400) {
     uint32_t character = R32(ctx.esp + 4);
     __imp__sub_000B8400(ctx, base);
+    game::LightningPut(character);
     g_shots[character] = {.frame = R32(game::kFrameCount), .lightning = true, .links = ShownLinks(character)};
 }
 

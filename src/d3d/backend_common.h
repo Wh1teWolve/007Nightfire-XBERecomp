@@ -29,6 +29,7 @@
 #include "gpu/texture.h"
 #include "gpu/vertex.h"
 #include "d3d/d3d8.h"
+#include "d3d/effect_shaders.h"
 #include "d3d/occlusion.h"
 #include "d3d/pass_hlsl.h"
 #include "d3d/simple_dirty.h"
@@ -313,10 +314,7 @@ constexpr DXGI_FORMAT kAoViewFormats[3] = {kDepthRead, kAoFormat, DXGI_FORMAT_X3
 constexpr int kAoStencilView = 2;
 constexpr float kAoMaxSpan = 0.15f;  // most pixels the radius may span, as a share of the viewport height
 constexpr float kAoRadius = 0.8f;    // world units, the engine's are metres
-constexpr const char* kAoEntries[] = {"occlusion", "gtao", "contact", "lights", "surface", "haze", "visor", "ice", "particles", "scorch"};  // by AoKind
-// surface_hlsl.h's, by game::SurfaceQuality
-constexpr const char* kSurfaceEntries[] = {"surface_low", "surface_medium", "surface"};
-const char* SurfaceEntry(int kind);  // of a pass that DrawSurfaces draws
+const char* SurfaceEntry(int kind);  // of a pass that DrawSurfaces draws (effect_shaders.h)
 // an Intel processor's own graphics, not one of their cards
 bool WeakGpu(const DXGI_ADAPTER_DESC1& d);
 constexpr DXGI_FORMAT kBeneathFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;  // the scene under the water and its depth
@@ -410,9 +408,10 @@ bool RecipeHlsl(const uint8_t* recipe, size_t size, std::string& src, bool& vert
 // 0 when the recipe holds none of them). Filled again from the program or definition the game makes as it loads.
 enum class TemplateFrom : uint32_t { Nothing, Program, Combiners };
 std::vector<uint8_t> RecipeTemplate(const uint8_t* recipe, size_t size, TemplateFrom& kind, uint64_t& from);
-// the recipe again; false when this build can't read the template
+// the recipe again; false when this build can't read the template. outputs: draws write what TAA and FSR read beside
+// their colour, as the starter set's did (SceneOutput); without, the draw's plain shader
 bool FillTemplate(const uint8_t* tmpl, size_t size, const std::vector<uint32_t>* program, const uint32_t* def,
-                  std::vector<uint8_t>& recipe);
+                  bool outputs, std::vector<uint8_t>& recipe);
 uint64_t ProgramHash(const uint32_t* words, size_t count);
 uint64_t CombinersHash(const uint32_t* def);  // of a D3DPIXELSHADERDEF's combiners, as MakePixelKey copies them
 std::string SpriteHlsl();
@@ -426,9 +425,6 @@ void KeyMarks(PsoKey& k, const TargetBase* ds, uint32_t guest_w, uint32_t guest_
 // what a marked draw writes: a character's mark, or else its surface
 // object: kCastingObject, kMovingObject (occlusion.h)
 uint32_t MarkRef(bool character, uint32_t object, uint32_t surface);
-// kAoHlsl, kSurfaceHlsl, kHazeHlsl, kVisorHlsl, kIceHlsl and kParticlesHlsl, for a multisampled depth or not
-const std::string& AoHlsl(bool ms);
-const std::string& FlatAoHlsl();  // the same, reading what its entry flattened draws in place of a multisampled depth
 constexpr DXGI_FORMAT kFlatFormat = DXGI_FORMAT_R32G32_FLOAT;
 void KeyRasterizer(const State& s, const Assembled& a, PsoKey& k);
 bool UnitTexcoords(const Assembled& a);
@@ -596,9 +592,8 @@ private:
 // what the last scenes did, logged when it changes
 void LogTaa(const char* what);
 
-// AMD CAS: its HLSL, then its constants (CasSetup in ffx_cas.h, sharpening alone), the alpha source's shift in uv and
+// AMD CAS's constants (CasSetup in ffx_cas.h, sharpening alone), the alpha source's shift in uv and
 // the view it is drawn for
-const char* CasHlsl();
 void CasConstants(float shift_x, float shift_y, const RECT& view, float out[kCasConstants]);
 
 }  // namespace gpu

@@ -11,6 +11,7 @@
 #include "common/screenshot.h"
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
+#include "game/exploding_arrows.h"
 #include "game/knife.h"
 #include "game/level_start.h"
 #include "game/lan_match.h"
@@ -133,7 +134,7 @@ save::Keep g_keep_struck{g_struck, g_struck_level};
 
 bool OnlyKnocksOut(int weapon) {
     constexpr int kKorsakov[] = {0x43, 0x44};  // the second its upgrade
-    if (std::ranges::find(kKorsakov, weapon) != std::end(kKorsakov)) return game::PcGunAt(uint8_t(weapon)) < 0;
+    if (std::ranges::find(kKorsakov, weapon) != std::end(kKorsakov)) return game::PcGunAt(uint8_t(weapon)) < 0 && !game::IsExpBow(uint32_t(weapon));
     return weapon == kBareHands || (weapon >= kFirstStunner && weapon <= kLastStunner);
 }
 

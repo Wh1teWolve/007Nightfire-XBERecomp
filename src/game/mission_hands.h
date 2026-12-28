@@ -18,6 +18,7 @@ struct FamasSound {
     std::vector<uint8_t> data;  // ADPCM
 };
 std::span<const FamasSound> SilencerSounds();  // the silenced MP5K's shot, which no mission has
+std::span<const FamasSound> LevelPartSounds();  // of the file AddLevelParts was given, while its level has them
 std::span<const FamasSound> PhoneSounds();  // the phone's opening and closing, which some levels lack
 std::span<const FamasSound> FamasSounds();  // which those levels lack as well
 

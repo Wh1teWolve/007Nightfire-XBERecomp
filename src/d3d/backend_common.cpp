@@ -19,19 +19,13 @@
 #include "common/photo_mode.h"
 #include "core/diag.h"
 #include "core/log.h"
-#include "d3d/cas_shader.h"
 #include "d3d/dynamic_lights.h"
 #include "d3d/glass.h"
 #include "d3d/gold.h"
-#include "d3d/haze_hlsl.h"
-#include "d3d/ice_hlsl.h"
 #include "d3d/paint.h"
-#include "d3d/particles_hlsl.h"
 #include "d3d/sky.h"
-#include "d3d/surface_hlsl.h"
 #include "d3d/surfaces.h"
 #include "d3d/tv_static.h"
-#include "d3d/visor_hlsl.h"
 #include "d3d/wall_light.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
@@ -791,13 +785,14 @@ std::vector<uint8_t> RecipeTemplate(const uint8_t* recipe, size_t size, Template
 }
 
 bool FillTemplate(const uint8_t* tmpl, size_t size, const std::vector<uint32_t>* program, const uint32_t* def,
-                  std::vector<uint8_t>& recipe) {
+                  bool outputs, std::vector<uint8_t>& recipe) {
     TemplateHead t;
     RecipeHead h;
     if (size != sizeof(t) + sizeof(h)) return false;
     std::memcpy(&t, tmpl, sizeof(t));
     std::memcpy(&h, tmpl + sizeof(t), sizeof(h));
     if (h.version != kRecipeVersion) return false;
+    if (!outputs) h.output = uint32_t(SceneOutput::None);
     size_t words = 0;
     if (TemplateFrom(t.kind) == TemplateFrom::Program) {
         if (!program || program->empty()) return false;
@@ -1091,17 +1086,6 @@ const char* SurfaceEntry(int kind) {
 bool WeakGpu(const DXGI_ADAPTER_DESC1& d) {
     constexpr SIZE_T kOwnMemory = SIZE_T(1) << 30;  // a card has more
     return d.VendorId == kIntel && d.DedicatedVideoMemory < kOwnMemory;
-}
-
-const std::string& AoHlsl(bool ms) {
-    static const std::string one = std::string(kAoHlsl) + kSurfaceHlsl + kHazeHlsl + kVisorHlsl + kIceHlsl + kParticlesHlsl;
-    static const std::string many = "#define MS 1\n" + one;
-    return ms ? many : one;
-}
-
-const std::string& FlatAoHlsl() {
-    static const std::string flat = "#define FLAT 1\n" + AoHlsl(false);
-    return flat;
 }
 
 void KeyRasterizer(const State& s, const Assembled& a, PsoKey& k) {
@@ -1900,11 +1884,6 @@ void LogTaa(const char* what) {
     if (what == last) return;
     last = what;
     LOGR("TAA: %s", what);
-}
-
-const char* CasHlsl() {
-    static const std::string hlsl = std::string(kCasDefines) + kFfxA + kCasLoad + kFfxCas + kCasPass;
-    return hlsl.c_str();
 }
 
 void CasConstants(float shift_x, float shift_y, const RECT& view, float out[kCasConstants]) {

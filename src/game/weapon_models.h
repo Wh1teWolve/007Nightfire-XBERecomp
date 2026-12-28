@@ -12,6 +12,7 @@ namespace game {
 // launchers (one plain, one with a guidance computer), the AIMS-20 and the satchel charge, in the player's hands, others'
 // and on the ground, in missions and matches. The game's hands, movements and play stay, but for the MP9's second mode
 // (mp9_silencer.h). The charge's figures and row of lights show the seconds left, the AIMS-20's six lights its grenades. A copy without a file keeps the game's.
+// The crossbow's exploding arrows (exploding_arrows.h) have a head of their own over it, delta_repeater_exp.pcg.
 
 struct WeaponDraw {
     uint32_t mesh = 0;  // the record to draw in the mesh's place

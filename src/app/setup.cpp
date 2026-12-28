@@ -927,7 +927,7 @@ void Ask() {
               {L"Start", L"Skip for now"}};
     page.times = true;
     if (!disc.empty()) {
-        page.checks.push_back({L"The PC version's characters, guns and sounds", L"Q and Zoe, the P90, the silenced MAC-10, the minigun and the P99.", &pc, 1, 5});
+        page.checks.push_back({L"The PC version's characters, guns and sounds", L"Q and Zoe, the P90, the silenced MAC-10, the minigun and the P99.", &pc, 4, 15});
         page.checks.push_back({L"The PC version's twelve maps", L"For multiplayer, with computer players.", &maps, 15, 60});
     }
     const bool has_retrowars = HasRetroWars();

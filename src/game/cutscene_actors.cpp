@@ -1,3 +1,5 @@
+#include "game/bones.h"
+#include "game/cable_cars.h"
 #include "game/cutscene_fade.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -31,6 +33,21 @@ constexpr Waiting kWaiting[] = {
     {0x06000077, 9, 327},
 };
 
+// The library's floor is a step higher at the door. The woman in red comes in there with a walk made for the lower floor
+// all the way, up to her shins in the step. feet.cpp sets her on it until
+// the camera cuts to behind her, where her feet are out of the picture: a change of height within a shot would show.
+struct Walk {
+    uint32_t cutscene;
+    uint32_t track;
+    float floor;  // the height the walk was made for
+    float until;  // the cutscene's frame the camera cuts at
+};
+constexpr Walk kWalks[] = {{0x06000073, 1, 42.747f, 1102}};
+
+constexpr uint32_t kRunning = 0x1F6678;  // the number of the cutscene that plays
+const Walk* g_walk = nullptr;
+uint32_t g_walker = 0;  // the character who does that walk, set each frame of its cutscene
+
 // cutscene
 constexpr uint32_t kId = 0x90;
 constexpr uint32_t kFrame = 0x98;  // float
@@ -59,15 +76,31 @@ void HideWaiting(uint32_t cutscene) {
     }
 }
 
+void FindWalker(uint32_t cutscene) {
+    uint32_t id = R32(cutscene + kId);
+    for (const Walk& w : kWalks) {
+        if (w.cutscene != id || w.track >= kernel::R16(cutscene + kTrackCount)) continue;
+        g_walk = &w;
+        g_walker = G<float>(cutscene + kFrame) < w.until ? R32(cutscene + kTracks + w.track * kTrackSize + kTrackObject) : 0;
+    }
+}
+
 }  // namespace
+
+std::optional<float> game::CutsceneFloor(uint32_t object) {
+    if (!object || object != g_walker || R32(kRunning) != g_walk->cutscene) return {};
+    return g_walk->floor;
+}
 
 // a cutscene's frame, cdecl (cutscene)
 X86_EXTERN_FUNC(__imp__sub_000C36D0);
 X86_FUNC(sub_000C36D0) {
     uint32_t cutscene = R32(ctx.esp + 4);
     bool fading = game::CutsceneCameraFades();
+    if (game::KeepCarTime(ctx, cutscene, __imp__sub_000C36D0, base)) return;
     __imp__sub_000C36D0(ctx, base);
     if (!cutscene) return;
     HideWaiting(cutscene);
+    FindWalker(cutscene);
     game::FadeCutscene(cutscene, fading);
 }

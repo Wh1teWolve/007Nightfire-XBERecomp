@@ -113,6 +113,8 @@ namespace game {
 // a character's bones as just posed, for each to change; BodyFalls is true for a body it laid
 void LeaveFootprints(X86Context& ctx, uint32_t object, uint32_t instance);
 void FeetOnGround(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents);
+// the height of the floor a cutscene walks this character on where the level has a step it forgot (cutscene_actors.cpp)
+std::optional<float> CutsceneFloor(uint32_t object);
 bool BodyFalls(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents);
 // a bullet that went into a body at a place, its way (unit)
 void ShoveBody(uint32_t object, const float at[3], const float way[3]);

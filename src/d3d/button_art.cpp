@@ -1,5 +1,6 @@
 // The button pictures as today's Xbox controller has them: A B X Y as coloured letters on dark discs, White and Black as
-// LB and RB, the triggers as LT and RT, Start and Back as Menu and View, the d-pads with the arms meant lit white. Each
+// LB and RB, the triggers as LT and RT, Start and Back as Menu and View, the d-pads with the arms meant lit white. The
+// codename keyboard keeps its look, its marks drawn anew. Each
 // exe keeps all its pictures in one atlas, known by its bytes; the pictures are drawn into their own boxes of its
 // enlarged copy (sharp_art.cpp), so the game's memory stays as it is. The atlases' layout and the pictures are from 007
 // Nightfire Remastered (MIT, third_party/nightfire_remastered).
@@ -21,7 +22,7 @@ constexpr Colour kDark{30, 30, 30, 255}, kWhite{255, 255, 255, 255}, kEdge{150, 
 struct Box {
     int x0, y0, x1, y1;  // texels, inclusive
 };
-enum class Art { A, B, X, Y, Lb, Rb, Lt, Rt, Menu, View, Stick, DPad };
+enum class Art { A, B, X, Y, Lb, Rb, Lt, Rt, Menu, View, Stick, DPad, Left, Right, Tick, Dot, Corner, Frame };
 struct Picture {
     Box box;
     Art art;
@@ -48,7 +49,10 @@ const Atlas kAtlases[] = {
       {{52, 48, 65, 70}, Art::Lt, 0, 17.0f / 14 * 23 / 20}, {{70, 48, 83, 70}, Art::Rt, 0, 17.0f / 14 * 23 / 20},
       {{54, 25, 74, 45}, Art::Stick, 0, 17.0f / 20}, {{77, 25, 97, 45}, Art::Stick, 0, 17.0f / 20},
       {{210, 1, 231, 22}, Art::DPad, 15, 17.0f / 20}, {{1, 48, 22, 69}, Art::DPad, 3, 17.0f / 20},
-      {{26, 48, 47, 69}, Art::DPad, 12, 17.0f / 20}},
+      {{26, 48, 47, 69}, Art::DPad, 12, 17.0f / 20},
+      // the codename keyboard's: its arrows, tick and full stop, its name bar's round corner and its frame
+      {{102, 50, 119, 66}, Art::Left}, {{135, 50, 165, 66}, Art::Right}, {{176, 57, 191, 68}, Art::Tick},
+      {{198, 59, 205, 65}, Art::Dot}, {{102, 25, 130, 47}, Art::Corner}, {{122, 51, 129, 58}, Art::Frame}},
      {}},
     // Driving.xbe's, its HUD and menus: each box is the part of the sheet the game shows, as data\gfx\data\hudNTSC.gal
     // gives it (pauseN2.fsh's pictures, by their names), so none of the console's picture is left round ours
@@ -178,6 +182,42 @@ void Stick(Canvas& c, Area box) {
     Fill(c, a, kRing, [&](float x, float y) { return std::abs(EllipseDistance(x, y, dish)) - rim * 0.75f; });
 }
 
+// the codename keyboard's marks, in texels of the picture they take the place of
+constexpr Colour kSand{250, 219, 179, 224}, kMint{218, 242, 218, 240}, kBlack{0, 0, 0, 255}, kGlass{0, 0, 0, 163};
+
+// to the left with its tip at the area's left edge, to the right with it at the right one
+void Arrow(Canvas& c, Area a, bool left) {
+    constexpr float kHead = 9.2f, kHalf = 4.4f;
+    const float middle = (a.y0 + a.y1) / 2, tall = (a.y1 - a.y0) / 2 - 0.2f;
+    const float tip = left ? a.x0 + 0.3f : a.x1 - 0.3f, back = left ? tip + kHead : tip - kHead, end = left ? a.x1 - 0.3f : a.x0 + 1.3f;
+    const std::vector<Pt> head = left ? std::vector<Pt>{{tip, middle}, {back, middle - tall}, {back, middle + tall}}
+                                      : std::vector<Pt>{{tip, middle}, {back, middle + tall}, {back, middle - tall}};
+    const Area shaft{std::min(back, end), middle - kHalf, std::max(back, end), middle + kHalf};
+    Fill(c, a, kSand, [&](float x, float y) { return std::min(PolygonDistance(x, y, head), BoxDistance(x, y, shaft, 0, 0)); });
+}
+
+// heavy at its foot and running out to a point
+void Tick(Canvas& c, Area a) {
+    const auto at = [&](float x, float y) { return Pt{a.x0 + x, a.y0 + y}; };
+    const std::vector<Pt> down = {at(0.1f, 5.0f), at(4.4f, 8.2f), at(4.3f, 11.9f), at(0.1f, 7.7f)};
+    const std::vector<Pt> up = {at(4.4f, 8.2f), at(15.8f, 0.2f), at(11.2f, 5.6f), at(4.3f, 11.9f)};
+    Fill(c, a, kMint, [&](float x, float y) { return std::min(PolygonDistance(x, y, down), PolygonDistance(x, y, up)); });
+}
+
+void KeyboardCorner(Canvas& c, Area a) {
+    const float w = a.x1 - a.x0, h = a.y1 - a.y0;
+    Fill(c, a, kBlack, [&](float x, float y) { return EllipseDistance(x, y, {a.x0 - w, a.y0, a.x1, a.y1 + h}); });
+}
+
+void KeyboardFrame(Canvas& c, Area a) {
+    constexpr float kLine = 2, kRight = 1.75f;  // the game stretches the middle right up to the line
+    Fill(c, a, kBlack, [&](float x, float y) {
+        const Area in{a.x0 + kLine, a.y0 + kLine, a.x1 - kRight, a.y1 - kLine};
+        return -BoxDistance(x, y, in, 0, 0);
+    });
+    Fill(c, {a.x0 + kLine, a.y0 + kLine, a.x1 - kRight, a.y1 - kLine}, kGlass, [](float, float) { return -1.0f; });
+}
+
 Area Inset(const Box& b) { return {float(b.x0), float(b.y0), float(b.x1 + 1), float(b.y1 + 1)}; }
 
 void Draw(Canvas& c, Area a, const Picture& p) {
@@ -200,6 +240,12 @@ void Draw(Canvas& c, Area a, const Picture& p) {
         case Art::View: return View(c, a);
         case Art::Stick: return Stick(c, a);
         case Art::DPad: return DPad(c, a, p.lit);
+        case Art::Left: return Arrow(c, a, true);
+        case Art::Right: return Arrow(c, a, false);
+        case Art::Tick: return Tick(c, a);
+        case Art::Dot: return Fill(c, a, kSand, [&](float x, float y) { return CircleDistance(x, y, a.x0 + 4.5f, (a.y0 + a.y1) / 2, 3.2f); });
+        case Art::Corner: return KeyboardCorner(c, a);
+        case Art::Frame: return KeyboardFrame(c, a);
     }
 }
 

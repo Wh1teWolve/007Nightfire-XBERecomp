@@ -1,5 +1,6 @@
 #include "d3d/wall_light.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <fstream>
@@ -21,8 +22,8 @@ constexpr uint32_t kLargest = 4096, kDxt1 = 0x0C;
 constexpr uint32_t kLaid = 0x4C57464E;  // in a setting of stage 3 that only bump maps read
 constexpr uint32_t kLinear = 2, kClamp = 3;
 
-uint32_t g_header = 0, g_pixels = 0;
-bool g_there = false;
+uint32_t g_header = 0, g_pixels = 0, g_side = 0;
+bool g_there = false, g_no_wall = false;
 std::unordered_set<uint32_t> g_walls;
 
 bool InsertAfter(std::string& s, std::string_view at, std::string_view text) {
@@ -38,6 +39,25 @@ constexpr const char* kOut = "    float3 wall_at : TEXCOORD13;  // the place in 
 
 bool Loaded() { return g_there; }
 void SetWalls(std::unordered_set<uint32_t> textures) { g_walls = std::move(textures); }
+
+void NoWall(bool so) { g_no_wall = so; }
+
+uint32_t At(float across, float down) {
+    if (!g_there) return 0xFF808080;
+    const auto texel = [](float at) { return uint32_t(std::clamp(at, 0.0f, 0.9999f) * float(g_side)); };
+    const uint32_t x = texel(across), y = texel(down);
+    uint8_t block[8];
+    std::memcpy(block, static_cast<const uint8_t*>(kernel::HostPtr(g_pixels)) + (size_t(y / 4) * (g_side / 4) + x / 4) * 8, sizeof block);
+    const uint32_t two[2] = {uint32_t(block[0] | block[1] << 8), uint32_t(block[2] | block[3] << 8)};
+    const uint32_t which = block[4 + y % 4] >> (x % 4 * 2) & 3;
+    const auto channel = [&](int shift, uint32_t most) {
+        const uint32_t a = (two[0] >> shift & most) * 255 / most, b = (two[1] >> shift & most) * 255 / most;
+        if (which < 2) return which ? b : a;
+        if (two[0] <= two[1]) return which == 2 ? (a + b) / 2 : 0;
+        return which == 2 ? (a * 2 + b) / 3 : (a + b * 2) / 3;
+    };
+    return 0xFF000000 | channel(11, 31) << 16 | channel(5, 63) << 8 | channel(0, 31);
+}
 
 void Load(const std::wstring& file) {
     g_there = false;
@@ -65,11 +85,12 @@ void Load(const std::wstring& file) {
     for (uint32_t i = 0; i < std::size(words); i++) kernel::W32(g_header + i * 4, words[i]);
     MarkDirty(g_header);
     g_there = bool(in);
+    g_side = side;
     LOGR("wall light: a picture %u wide%s", side, g_there ? "" : ", cut short");
 }
 
 Lay::Lay(State& s) {
-    if (!g_there || s.textures[kStage] || !g_walls.contains(s.textures[0])) return;
+    if (!g_there || g_no_wall || s.textures[kStage] || !g_walls.contains(s.textures[0])) return;
     on_ = &s;
     texture_ = s.textures[kStage];
     stage_ = s.tss[kStage];

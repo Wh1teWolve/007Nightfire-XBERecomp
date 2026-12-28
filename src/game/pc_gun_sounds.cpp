@@ -101,6 +101,7 @@ struct FamasSample {
 std::vector<FamasSample> g_famas;  // its own shot (mission_hands.h)
 Sample g_silenced{};  // the MP9's silenced shot in the missions, the MP5K's (mission_hands.h)
 std::vector<FamasSample> g_phone;  // its opening and closing (mission_hands.h)
+std::vector<FamasSample> g_parts;  // those of a level's further parts (mission_hands.h)
 // the match knife's own, from sounds\knife beside the exe, which the build copies from
 // third_party/knife_sounds (Pixabay's). Any missing leaves the game's own sound where it would play.
 struct KnifeSamples {
@@ -125,7 +126,7 @@ constexpr ULONGLONG kLongestWait = 100;  // ms, for a shot: the game drops some
 std::vector<Waiting> g_waiting;
 bool g_read = false;  // the file
 bool g_ours = false;  // a sound we ask for ourselves
-save::Keep g_keep{g_samples, g_good, g_famas, g_silenced, g_phone, g_knife, g_none, g_waiting, g_read};
+save::Keep g_keep{g_samples, g_good, g_famas, g_silenced, g_phone, g_parts, g_knife, g_none, g_waiting, g_read};
 
 uint32_t Keep(const uint8_t* from, uint32_t size) {
     uint32_t to = mem::AllocContiguous(size, 0, 0xFFFFFFFF, 4);
@@ -601,6 +602,21 @@ bool PhoneSound(uint32_t object, uint32_t& id) {
     return false;
 }
 
+// what the animations of a level's further parts ask for, which that level lacks as it lacked them: played as the phone's
+bool PartSound(uint32_t object, uint32_t& id) {
+    const std::span<const game::FamasSound> sounds = game::LevelPartSounds();
+    if (std::ranges::find(sounds, id, &game::FamasSound::id) == sounds.end() || !LivingPlayer(object)) return false;
+    if (g_parts.empty())
+        for (const game::FamasSound& sound : sounds)
+            if (const uint32_t data = Keep(sound.data.data(), uint32_t(sound.data.size())))
+                g_parts.push_back({sound.id, {data, uint32_t(sound.data.size()), sound.rate}});
+    const auto kept = std::ranges::find(g_parts, id, &FamasSample::id);
+    if (kept == g_parts.end()) return false;
+    id = kRaise;
+    g_waiting.push_back({kOthers, kRaise, &kept->sample, GetTickCount64()});
+    return true;
+}
+
 void AskFor(X86Context& ctx, uint8_t* base) {
     constexpr uint32_t kBounce = 0x51C, kOfBounce = 0x21F87;  // a grenade's, by who asks
     constexpr size_t kExplosive = game::kPcGuns + 13, kGrenade = game::kAllGuns + 4;  // the AW50F, the K400
@@ -621,7 +637,7 @@ void AskFor(X86Context& ctx, uint8_t* base) {
         return __imp__sub_000CB8C0(ctx, base);
     }
     const uint32_t from = R32(ctx.esp);
-    if (from == kOfAnimation && PhoneSound(ctx.esi, G<uint32_t>(ctx.esp + 4))) return __imp__sub_000CB8C0(ctx, base);
+    if (from == kOfAnimation && (PhoneSound(ctx.esi, G<uint32_t>(ctx.esp + 4)) || PartSound(ctx.esi, G<uint32_t>(ctx.esp + 4)))) return __imp__sub_000CB8C0(ctx, base);
     if (!g_ours && KnifeSound(ctx, from, R32(ctx.esp + 4), R32(ctx.esp + 8))) return __imp__sub_000CB8C0(ctx, base);
     if (g_ours || (!game::PcGunsInPlay() && !game::MissionGuns())) return __imp__sub_000CB8C0(ctx, base);
     uint32_t id = R32(ctx.esp + 4);

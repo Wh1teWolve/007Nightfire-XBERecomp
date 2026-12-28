@@ -79,6 +79,7 @@ struct Part {
     {"Slide", 121, false, true},
     {"Slide1", 121, false, true},
     {"Clip", 70, false, false, false, {-0.09f, 0.100f, 0.0527f}},
+    {"Clip1", 70, false, false, false, {-0.09f, 0.100f, 0.0527f}},  // of the second of two
     {"Glock_3rd_LOD0", 508, true, true, true, {-0.0745f, 0.060f, 0.0314f}},
     {"Glock_3rd_LOD0", 508, true, true, true, {-0.0745f, 0.060f, 0.0314f}, 0.060f},
 };

@@ -25,6 +25,7 @@
 #include "d3d/surfaces.h"
 #include "game/auto_switch.h"
 #include "game/bones.h"
+#include "game/exploding_arrows.h"
 #include "game/explosions.h"
 #include "game/knife.h"
 #include "game/weapon_sway.h"
@@ -1674,7 +1675,11 @@ uint32_t game::FlashOwner(uint32_t object) {
     constexpr uint32_t kFlash = 0x804;  // in the controller
     for (uint32_t i = 0; i < 4 && object; i++) {
         const uint32_t player = R32(kPlayerObjects + i * 4), controller = player ? R32(player + kPlayerController) : 0;
-        if (controller && R32(controller + kFlash) == object) return g_hands[i].gun ? R32(controller + kControllerHand) : 0;
+        if (!controller || R32(controller + kFlash) != object) continue;
+        constexpr int kWatchLaser = 0x4E, kStrongWatchLaser = 0x4F;  // the glow on the watch goes with its beam
+        const uint32_t held = R32(player + kPlayerCharacter);
+        const int weapon = held ? G<int8_t>(held + kWeaponInHand) : 0;
+        return g_hands[i].gun || weapon == kWatchLaser || weapon == kStrongWatchLaser ? R32(controller + kControllerHand) : 0;
     }
     return 0;
 }
@@ -2090,6 +2095,7 @@ uint32_t game::OwnWeaponWord(uint32_t weapon, uint32_t offset) { return OwnWord(
 void game::TakeBackPcGuns() {
     TakeBack();
     TakeBackKnife();
+    TakeBackExpBow();
     SilenceMp9(Record(kMp9Silenced));
 }
 
@@ -2102,6 +2108,7 @@ X86_FUNC(sub_000B9D40) {
     constexpr uint32_t kGlock = 0x0A, kOtherGlock = 0x0D;
     const uint32_t weapon = kernel::R32(ctx.esp + 8);
     __imp__sub_000B9D40(ctx, base);
+    if (game::IsExpBow(uint16_t(weapon))) ctx.eax = weapon;
     if (!g_active) return;
     if (uint16_t(weapon) == kOtherGlock && game::PcGunAt(kGlock) >= 0) ctx.eax = kGlock;
     else if (game::PcGunAt(uint16_t(weapon)) >= 0 || game::PcGunAt(uint16_t(ctx.eax)) >= 0 ||
@@ -2119,14 +2126,27 @@ X86_FUNC(sub_0001EDB0) {
     const int gun = game::PcGunAt(uint16_t(weapon));
     if (gun >= 0 && g_active) W32(arg, (weapon & 0xFFFF0000u) | g_guns[gun].lender);
     if (uint16_t(weapon) == game::kKnifeRecord && game::KnifeInPlay()) W32(arg, (weapon & 0xFFFF0000u) | 1);  // the fists'
+    if (game::IsExpBow(uint16_t(weapon))) W32(arg, (weapon & 0xFFFF0000u) | game::kBow);
     __imp__sub_0001EDB0(ctx, base);
     W32(arg, weapon);
+}
+
+// The grapple has nothing in others' hands, which aimed empty: it is our gun there in a match.
+void game::LendGrapple() {
+    constexpr uint32_t kGrapple = 0x50;  // and the longer one after it
+    if (std::ranges::find(g_lent, kGrapple, &Lent::record) != g_lent.end() || !LookFor(kGrapple, -1)) return;
+    for (const uint32_t record : {kGrapple, kGrapple + 1}) {
+        const uint8_t* at = &G<uint8_t>(Record(record));
+        g_lent.push_back({record, {at, at + kRecordSize}});
+        W32(Record(record) + kRecordWorldMesh, kSpareMesh + uint32_t(kGuns) + kLookGrapple);
+    }
 }
 
 void game::LendPcGuns(std::span<uint32_t> weapons) {
     if (std::ranges::find(g_lent, kMp9Silenced, &Lent::record) == g_lent.end()) SilenceMp9(Record(kMp9Silenced));
     std::ranges::transform(weapons, weapons.begin(), WithoutPcMp9);
     const std::vector<uint32_t> loadouts = LoadoutConsoleWeapons();
+    LendExpBow(weapons);
     auto taken = [&](uint32_t record) {
         uint32_t mesh = R32(Record(record) + kRecordWorldMesh);
         if (IsSpare(record)) mesh = 0;  // it gets one of ours
@@ -2165,6 +2185,7 @@ void game::LendPcGuns(std::span<uint32_t> weapons) {
         LOGR("pc guns: %s in play as weapon %X", gun.traits.name, record);
     }
     LendKnife(weapons);
+    LendGrapple();
 }
 
 void game::FreePcGuns(X86Context& ctx) {
@@ -2210,6 +2231,7 @@ const Lender* LenderOf(X86Context& ctx, size_t gun, uint32_t& resource) {
 void game::LendMissionGuns(X86Context& ctx) {
     constexpr uint32_t kLevel = 0x1F6588, kShot = 0x60, kAmmo = 0x90;
     TakeBackKnife();  // whose record is one of theirs
+    TakeBackExpBow();
     TakeBack();
     SilenceMp9(Record(kMp9Silenced));
     if (R32(kMultiplayer)) return;
@@ -2329,8 +2351,9 @@ void game::ShowPcGunRounds(X86Context& ctx, uint32_t panel, uint32_t player) {
 // the mesh resource of a gun in a spare record, as the knife has one (knife.cpp): 0 for any other id
 uint32_t SpareResource(X86Context& ctx, uint32_t id) {
     const uint32_t g = id - kSpareMesh;
-    if (g >= kGuns || !g_guns[g].record) return 0;
+    if (g != kGuns + kLookGrapple && (g >= kGuns || !g_guns[g].record)) return 0;
     Gun& gun = g_guns[g];
+    if (!gun.good) return 0;
     const uint32_t slot = kSpareSlot + g;
     if (gun.resource && gun.world.data && R32(kMeshes + slot * 4) == gun.world.data) return gun.resource;
     if (!pcmodel::Build(ctx, gun.world, 1)) return 0;
@@ -2393,6 +2416,11 @@ X86_FUNC(sub_000BA5E0) {
     // the XM29's launcher comes loaded: its mode cannot be chosen without a grenade, and those lie about as a pickup of
     // their own. A player who starts with it gets them from the game right after.
     constexpr uint32_t kAims = 0x1A, kAimsGrenade = 0x1B, kOfSpawn = 0x9D617, kGiveRounds = 0xBA790;  // cdecl (its own, weapon, rounds)
+    // a crossbow laid out has two loads, one with exploding arrows more
+    if (game::IsExpBow(R32(ctx.esp + 8) & 0xFFFF)) {
+        const uint32_t laid = G<uint16_t>(Record(game::kExpBow) + 0x92) * 2u, rounds = ctx.esp + 12;
+        if ((R32(rounds) & 0xFFFF) == laid) W32(rounds, laid / 2 + game::kExpBowSpare);
+    }
     const uint32_t own = R32(ctx.esp + 4), has = own + kRounds + kAims * 12 + 2;
     const bool first = R32(kMultiplayer) && (R32(ctx.esp + 8) & 0xFFFF) == kAims && R32(ctx.esp) != kOfSpawn && !G<uint8_t>(has);
     {

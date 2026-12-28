@@ -233,5 +233,6 @@ void game::AddFamasHands(uint32_t package) {
 }
 
 std::span<const game::FamasSound> game::SilencerSounds() { return Silencer().sounds; }
+std::span<const game::FamasSound> game::LevelPartSounds() { return g_level ? std::span<const FamasSound>(g_parts.sounds) : std::span<const FamasSound>(); }
 std::span<const game::FamasSound> game::PhoneSounds() { return Phone().sounds; }
 std::span<const game::FamasSound> game::FamasSounds() { return Hands().sounds; }

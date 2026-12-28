@@ -9,10 +9,12 @@
 #include <cstdint>
 
 #include "game/crouch_height.h"
+#include "game/exploding_arrows.h"
 #include "game/explosions.h"
 #include "game/feats.h"
 #include "game/knife.h"
 #include "game/lan_match.h"
+#include "game/match_poses.h"
 #include "game/match_stats.h"
 #include "game/pc_guns.h"
 #include "game/pc_water.h"
@@ -175,6 +177,7 @@ X86_FUNC(sub_000211F0) {
     __imp__sub_000211F0(ctx, base);
     game::KnifeStruck(record, ctx.eax);
     game::LanShot(shot);
+    game::MatchRound(ctx.eax, shot.shooter, record, shot.origin);
     game::ScopeShot(shot.shooter, record);
     game::PcGunShot(shot.shooter);
     game::NoteGunfire(shot.shooter, shot.record);
@@ -230,6 +233,7 @@ X86_EXTERN_FUNC(__imp__sub_00023670);
 X86_FUNC(sub_00023670) {
     uint32_t object = R32(ctx.esp + 4);
     ChargeShot(object);
+    game::ArrowStep(ctx, object);
     Heavier heavier(Grenade(object) || Frag(object), Frag(object) ? kFragGravity : kGravityScale);
     __imp__sub_00023670(ctx, base);
 }

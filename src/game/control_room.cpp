@@ -15,10 +15,13 @@
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "core/log.h"
+#include "game/broken_draws.h"
 #include "game/control_room_art.h"
+#include "game/countdown_screens.h"
 #include "game/drawn_texture.h"
 #include "game/gadget_body.h"
 #include "game/mission_time.h"
+#include "game/screen_breaks.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -28,9 +31,11 @@ using game::FoundTexture;
 using game::control_room_art::Page;
 using kernel::G;
 using kernel::R32;
+using kernel::W32;
 using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kLevel = 0x1F658C, kPhoenixBase = 0x07000026;
+constexpr uint32_t kItemMesh = 4;
 constexpr uint32_t kVertexCount = 0x08, kGroupCount = 0x10, kGroups = 0x54, kVertices = 0x60, kVertexSize = 28;
 
 // ---- the files' parts
@@ -99,7 +104,8 @@ bool JettiesLonger(uint32_t ship) {
 
 bool On() { return game::Opt().modern_terminals && g_bodies.Here() && g_screens.Here(); }
 
-// ---- the map's lamps: the groups of the room's mesh with their picture wear ours while it is drawn
+// ---- the map's lamps: the groups of the room's mesh with their picture wear ours while it is drawn, and all shine as
+// brightly as the desk's: the level lights theirs like the wall, some at a third of others
 
 constexpr char kLampPicture[] = "LIGHTbluestrip";
 constexpr uint32_t kGroupSize = 12, kGroupTriangles = 4;
@@ -110,6 +116,34 @@ struct Worn {
     uint16_t own;
 };
 std::vector<Worn> g_worn;  // only from ControlRoom to ControlRoomDrawn
+struct Lit {
+    uint32_t colour;  // of a corner
+    uint32_t own;
+};
+// For as long as ours are up: the renderer reads the corners only after the draw is recorded.
+std::vector<Lit> g_lit;
+save::Keep g_keep_lit{g_lit};
+constexpr uint32_t kFullLight = 0xFF808080;
+
+void OwnLight() {
+    for (const Lit& l : g_lit)
+        if (R32(l.colour) == kFullLight) W32(l.colour, l.own);
+    g_lit.clear();
+}
+
+// a group's corners in the light our picture is made for
+void LightLamp(uint32_t ship, uint32_t first, uint32_t triangles) {
+    constexpr uint32_t kIndexCount = 0x0C, kColour = 0x10;
+    const uint32_t vertices = R32(ship + kVertexCount), indices = R32(ship + kIndexCount);
+    const uint32_t strip = R32(ship + kGroups) - 2 - indices * 2;
+    if (strip - (ship + kVertices + vertices * kVertexSize) > 16 || first + triangles + 2 > indices) return;
+    for (uint32_t i = first; i < first + triangles + 2; i++) {
+        const uint32_t vertex = G<uint16_t>(strip + i * 2), colour = ship + kVertices + vertex * kVertexSize + kColour;
+        if (vertex >= vertices || R32(colour) == kFullLight) continue;
+        g_lit.push_back({colour, R32(colour)});
+        W32(colour, kFullLight);
+    }
+}
 struct Strip {
     uint32_t first, triangles;  // none: 0 triangles
 } g_bars;                       // as long
@@ -127,6 +161,7 @@ void WearLamps(X86Context& ctx, uint32_t ship) {
         if (i == kBars) g_bars = {first, triangles};
         g_worn.push_back({group, slot});
         G<uint16_t>(group) = lamp;
+        LightLamp(ship, first, triangles);
     }
 }
 
@@ -225,31 +260,119 @@ bool Meets(const Shape& shape, V from, V way, float& length, V& normal) {
     return met;
 }
 
+// ---- the screens that shots broke
+
+// The two small ones on the middle desk are part of its body: each a flat face with its own part of the bodies' picture,
+// as tools/control_room/kit.py's SMALL has them, and what is left of one lies over it.
+struct Small {
+    size_t body;
+    std::array<float, 4> picture;
+};
+constexpr float kAtlas = 2048;
+constexpr Small kSmall[] = {{kCentreLeft, {1040 / kAtlas, 540 / kAtlas, 1520 / kAtlas, 900 / kAtlas}},
+                            {kCentreRight, {1530 / kAtlas, 540 / kAtlas, 2010 / kAtlas, 900 / kAtlas}}};
+
+// null if the file has none there
+const game::Pane* SmallPane(size_t which) {
+    static const auto panes = [] {
+        std::array<game::Pane, std::size(kSmall)> all;
+        std::array<bool, std::size(kSmall)> whole{};
+        for (size_t n = 0; n < all.size(); n++) {
+            const auto& [body, p] = kSmall[n];
+            const pcmodel::Model& m = g_bodies.Shape(body);
+            const float at[4][2] = {{p[0], p[1]}, {p[2], p[1]}, {p[2], p[3]}, {p[0], p[3]}};
+            uint32_t found = 0;
+            for (uint32_t i = 0; i < pcmodel::Word(m, 8); i++) {
+                game::BrokenLayer::Vertex v;
+                std::memcpy(&v, m.mesh.data() + pcmodel::kHeader + size_t(i) * sizeof v, sizeof v);
+                for (size_t c = 0; c < 4; c++) {
+                    if (std::abs(v.u - at[c][0]) > 0.5f / kAtlas || std::abs(v.v - at[c][1]) > 0.5f / kAtlas) continue;
+                    all[n].corners[c] = v.at, all[n].normal = v.normal, all[n].colour = v.colour;
+                    found |= 1u << c;
+                }
+            }
+            all[n].picture = p;
+            whole[n] = found == 0xF;
+            const auto& c = all[n].corners;
+            constexpr float kOver = 0.0015f;
+            const V out = bones::Unit(bones::Cross(c[1] - c[0], c[0] - c[3])) * kOver;
+            if (whole[n]) for (V& corner : all[n].corners) corner = corner + out;
+        }
+        return std::pair{all, whole};
+    }();
+    return panes.second[which] ? &panes.first[which] : nullptr;
+}
+
+size_t SmallScreens(X86Context& ctx, uint32_t matrix, uint32_t item, uint32_t* draws, size_t count) {
+    for (size_t n = 0; n < std::size(kSmall); n++) {
+        const game::Pane* glass = SmallPane(n);
+        if (!glass) continue;
+        const size_t screen = game::SeeScreen(*glass, matrix, item);
+        const game::Broken state = game::StateOf(screen);
+        if (state == game::Broken::No) continue;
+        if (state == game::Broken::Cracked) {
+            game::BrokenLayer torn = game::Torn(screen, *glass, *glass);
+            for (auto& v : torn.vertices) v.u = std::clamp(v.u, glass->picture[0], glass->picture[2]);  // others are beside it
+            if (const uint32_t ours = game::BrokenRecord(ctx, torn, game::Blend::Opaque, g_bodies.PictureSlot(ctx, kSideA), count)) draws[count++] = ours;
+        }
+        count = game::BrokenGlass(ctx, screen, *glass, draws, count);
+    }
+    return count;
+}
+
+// one of the others in place of its page and what moves on it; how many draws there are with it
+size_t BrokenScreen(X86Context& ctx, size_t page, uint32_t matrix, uint32_t item, uint32_t* draws, size_t count) {
+    using game::Blend;
+    const game::Pane glass = game::PaneOf(g_screens.Shape(Still(page)));
+    const size_t screen = game::SeeScreen(glass, matrix, item);
+    const auto layer = [&](size_t part, Blend blend) {
+        if (const uint32_t ours = game::BrokenRecord(ctx, game::Torn(screen, glass, game::PaneOf(g_screens.Shape(part))), blend, g_screens.PictureSlot(part), count))
+            draws[count++] = ours;
+    };
+    if (game::StateOf(screen) == game::Broken::Cracked) {
+        layer(Still(page), Blend::Opaque);
+        if (g_shown[page]) layer(Moving(page), Blend::Added);
+    }
+    return game::BrokenGlass(ctx, screen, glass, draws, count);
+}
+
 }  // namespace
 
-std::span<const uint32_t> game::ControlRoom(X86Context& ctx, uint32_t mesh) {
-    if (R32(kLevel) != kPhoenixBase) return {};
-    const uint32_t record = MeshRecord(mesh);
+std::span<const uint32_t> game::ControlRoom(X86Context& ctx, uint32_t item, uint32_t matrix) {
+    if (R32(kLevel) != kPhoenixBase || !item) return {};
+    const uint32_t record = MeshRecord(R32(item + kItemMesh));
     const Own* own = OwnOf(record);
     if (!own) return {};
-    static uint32_t draws[8];
+    static uint32_t draws[2 + 3 * 5];  // most: two bodies and three broken screens
     size_t count = 0;
     const bool ship = own == &kShip;
     if (ship) draws[count++] = record;
+    if (ship && !On()) OwnLight();
     if (On()) {
         size_t made = 0;
+        bool broken[kPages] = {};
+        StartBroken(record);
         for (size_t i = 0; i < own->bodies; i++)
             if (const uint32_t ours = g_bodies.Made(ctx, own->body + i, record)) draws[count++] = ours, made++;
-        for (size_t i = 0; i < own->pages; i++)
-            if (const uint32_t ours = g_screens.Made(ctx, Still(own->page + i), record)) draws[count++] = ours, made++;
+        for (size_t i = 0; i < own->pages; i++) {
+            const size_t page = own->page + i;
+            const uint32_t ours = g_screens.Made(ctx, Still(page), record);
+            if (!ours) continue;
+            made++;
+            broken[page] = StateOf(SeeScreen(PaneOf(g_screens.Shape(Still(page))), matrix, item)) != Broken::No;
+            if (!broken[page]) draws[count++] = ours;
+        }
         if (made != own->bodies + own->pages) {
             if (!ship) return {};  // not all could be: the level's own
             count = 1;
         }
         for (size_t i = 0; i < own->pages; i++) {
-            const uint32_t ours = g_screens.Made(ctx, Moving(own->page + i), record);
-            if (ours && g_shown[own->page + i]) draws[count++] = ours;
+            const size_t page = own->page + i;
+            const uint32_t ours = g_screens.Made(ctx, Moving(page), record);
+            if (broken[page]) count = BrokenScreen(ctx, page, matrix, item, draws, count);
+            else if (ours && g_shown[page]) draws[count++] = ours;
         }
+        if (own->body == kSmall[0].body) count = SmallScreens(ctx, matrix, item, draws, count);
         if (ship) {
             const X86Context before = ctx;
             WearLamps(ctx, record);
@@ -260,6 +383,12 @@ std::span<const uint32_t> game::ControlRoom(X86Context& ctx, uint32_t mesh) {
         if (const uint32_t ours = g_stripes.Made(ctx, 0, record)) draws[count++] = ours;
     if (ship && count == 1 && g_worn.empty()) return {};
     return {draws, count};
+}
+
+bool game::HasControlRoomScreens(uint32_t mesh) {
+    if (R32(kLevel) != kPhoenixBase || !On() || !BrokenPicturesHere()) return false;
+    const Own* own = OwnOf(MeshRecord(mesh));
+    return own && own->pages;
 }
 
 void game::ControlRoomDrawn() {
@@ -273,7 +402,7 @@ bool game::ControlRoomLeavesOut(uint32_t first, uint32_t triangles) {
 }
 
 bool game::OnControlRoom(uint32_t thing, V from, V way, float length, V& at, V& normal) {
-    constexpr uint32_t kItem = 0xB4, kItemMesh = 4;
+    constexpr uint32_t kItem = 0xB4;
     constexpr float kBefore = 0.6f, kPast = 0.15f;  // of where it was stopped
     if (R32(kLevel) != kPhoenixBase) return false;
     const Own* own = nullptr;
@@ -334,6 +463,7 @@ void game::FreeControlRoom(X86Context& ctx) {
         g_moving[i] = {}, g_shown[i] = false;
     }
     g_worn.clear();
+    g_lit.clear();
     g_bars = {};
     g_bodies.Free(ctx);
     g_screens.Free(ctx);

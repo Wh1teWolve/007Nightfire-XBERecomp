@@ -81,7 +81,9 @@ BOUNDS = {"b_alpha", "ship_alpha_fm106"}
 # road blocks can be jumped, and past them (stairs to a terrace, a passage) its players get out of the map.
 SHUT = {"BlueStorm": [([(94.4, 185.9), (94.4, 188.7), (93.3, 189.3), (93.3, 201)], 11, 21),
                       ([(188.8, 164.3), (188.8, 169.7)], 4.8, 9.6)]}
-DRAWN, SOLID, FENCE, BOUND = range(4)
+# Beringia's oil drums with the sign for danger of fire: they explode when shot, as the PC version's red barrels
+BARRELS = {"fm106_obj_drum"}
+DRAWN, SOLID, FENCE, BOUND, BARREL = range(5)
 # Meshes called ladders are climbed from the side their own y points away from. This one is a flight of steps on wheels
 STEPS = "ob_ladder"
 GROUNDS = {"snow": "snow", "desert": "grnd", "urban": "cobble"}  # what the terrain sets are, as convert.py's MATERIALS
@@ -449,7 +451,7 @@ def bsp_from_map(assets, folder, bsp, pictures):
     for prop in props:
         light.picture(prop["Name"].lower(), vector(prop["Position"]))
     light.pack()
-    for part in (SOLID, FENCE, BOUND, DRAWN):
+    for part in (SOLID, FENCE, BOUND, DRAWN, BARREL):
         first = len(level.faces)
         for prop in props:
             name = prop["Name"].lower()
@@ -472,12 +474,15 @@ def bsp_from_map(assets, folder, bsp, pictures):
                     on_light = light.by_side((normals / length)[mesh.indices])
                 for slot in np.unique(mesh.material):
                     path, rgb, masked, stops = slots[min(int(slot), len(slots) - 1)]
-                    if part != (DRAWN if climbed else stops):
+                    if part != (BARREL if name in BARRELS else DRAWN if climbed else stops):
                         continue
                     faces = mesh.material == slot
                     texture, size = pictures.get(assets.root / path if path else None, rgb, masked)
                     add_geometry(level, xyz, mesh.indices[faces], mesh.uv[faces], texture, size,
                                  normals, masked, light_uv=on_light[faces])
+            if part == BARREL and len(level.faces) != first:  # each is a thing of its own
+                level.entities.append({"classname": "func_imported_barrel", "model": f"*{level.model(first)}"})
+                first = len(level.faces)
         if part == SOLID:
             level.model(0)
         elif len(level.faces) != first:

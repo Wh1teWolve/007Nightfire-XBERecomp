@@ -5,6 +5,7 @@
 
 #include "common/guest_call.h"
 #include "d3d/occlusion.h"
+#include "game/exploding_arrows.h"
 #include "game/glock.h"
 #include "game/pc_guns.h"
 #include "game/watch_press.h"
@@ -46,7 +47,7 @@ constexpr Steel kSteel[] = {
 
 constexpr uint32_t kFamasSteel = 20;  // percent
 
-constexpr int kGlock = 0x0A, kGlockBursts = 0x0B;  // glock.h
+constexpr int kGlock = 0x0A, kGlockBursts = 0x0B, kTwoGlocks = 0x0D;  // glock.h
 // has the AT-420 Sentinel's model, and a band of its own
 constexpr int kScorpion = 0x2E, kScorpionUnguided = 0x2F;
 
@@ -92,7 +93,7 @@ int PickupWeapon(uint32_t object) {
     return data ? G<int16_t>(data + kWeapon) : 0;
 }
 
-bool IsGlock(int weapon) { return weapon == kGlock || weapon == kGlockBursts; }
+bool IsGlock(int weapon) { return weapon == kGlock || weapon == kGlockBursts || weapon == kTwoGlocks; }
 
 d3d::Detail DetailOf(int weapon, bool own) {
     if (weapon > 0 && (game::PcGunAt(uint32_t(weapon)) >= 0 || game::HasRetroLook(uint32_t(weapon)))) return d3d::Detail::None;  // of ours in that record
@@ -278,6 +279,7 @@ X86_FUNC(sub_000BB300) {
         if (const uint8_t index = G<uint8_t>(hooks + kPlayerIndex); index < 4) g_holds_nothing[index] = lent;
     }
     ModeClick(ctx, player);
+    game::ShowArrows(ctx, player);
     uint32_t controller = held && HoldsAims(player) ? R32(player + kPlayerController) : 0;
     uint32_t model = controller ? R32(controller + kControllerModel) : 0;
     if (!model) return;

@@ -579,6 +579,8 @@ constexpr Entry kEntries[] = {
     {"Unmute", {u"Rétablir le son", u"Stummschaltung aufheben", u"Riattiva", u"Activar sonido", u"Dempen opheffen", u"Slå på ljud"}},
     {"MUTED", {u"MUET", u"STUMM", u"SILENZIATO", u"SILENCIADO", u"GEDEMPT", u"TYST"}},
     {"Kick", {u"Exclure", u"Rauswerfen", u"Espelli", u"Expulsar", u"Verwijderen", u"Sparka ut"}},
+    {"Leave this game?", {u"Quitter cette partie ?", u"Dieses Spiel verlassen?", u"Abbandonare questa partita?", u"¿Abandonar esta partida?", u"Dit spel verlaten?", u"Lämna det här spelet?"}},
+    {"Leave and end this game for everyone?", {u"Quitter et terminer cette partie pour tous ?", u"Verlassen und dieses Spiel für alle beenden?", u"Abbandonare e terminare la partita per tutti?", u"¿Salir y terminar esta partida para todos?", u"Verlaten en dit spel voor iedereen beëindigen?", u"Lämna och avsluta spelet för alla?"}},
     {"The host removed you from the game.", {u"L'hôte vous a exclu de la partie.", u"Der Host hat dich aus dem Spiel entfernt.", u"L'host ti ha rimosso dalla partita.", u"El anfitrión te ha expulsado de la partida.", u"De host heeft je uit het spel verwijderd.", u"Värden tog bort dig från spelet."}},
     {"List view", {u"Vue en liste", u"Listenansicht", u"Vista a elenco", u"Vista de lista", u"Lijstweergave", u"Listvy"}},
     {"Use cheat", {u"Utiliser le code", u"Cheat benutzen", u"Usa trucco", u"Usar truco", u"Cheat gebruiken", u"Använd fusk"}},

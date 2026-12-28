@@ -4,6 +4,8 @@
 
 struct X86Context;
 
+namespace lan { struct Event; }
+
 namespace game {
 
 // the converted PC level that takes the place of the next level's own map, "" for none: a file name in maps\, no folder
@@ -13,6 +15,9 @@ uint32_t PcMapsHere();   // whose files are there, a bit each from the first
 uint32_t PcMapNumber();  // the one chosen, from 1, 0 for none: all are played as one level of the game
 
 // whether a grapple point is in sight of a view, as the game asks before it marks one
+inline constexpr uint32_t kGrappleRule = 0x260068;  // of a match's setup: agents start with it. On by default (lan_screen.cpp)
+inline constexpr uint32_t kExplosiveRule = 0x26006C;  // Explosive Scenery: without it a match has no barrels that go off
+void SetPcMapRules();  // as a map is picked: that rule is on for the PC version's and RetroWars's
 bool SeesGrapplePoint(X86Context& ctx, uint32_t point, uint32_t view, uint32_t player);
 float GrappleReach();  // how far the grapple goes, in metres
 bool OnCustomMap();      // the one chosen is the player's own, from custom_maps, or one of RetroWars's
@@ -23,7 +28,11 @@ bool RetroMapsHere();    // all of RetroWars's but Artifact, which few have
 constexpr uint32_t kRetroOwnMapNumber = 25;  // Artifact: with other copies only while all of them have it
 uint32_t RetroMadeAs();  // the number its files were made as, 0 for none
 void PcMapFrame();       // tells the renderer which of a RetroWars map's walls have light of their own
+void TakePlate(const lan::Event& event);  // someone of another copy stands on a plate of the game's own maps
+void SharePcMapDoors(X86Context& ctx);  // each frame of a match over the network: its doors as the host has them
 bool PcMapPods();        // Caviar: its water is its fish farm's pods, which the renderer draws as such
+float PcMapLake();       // Caviar's water level, which the renderer draws on to the hills past the map, or kNoPcWater
+float PcMapColdSea();  // Beringia's sea level, or kNoPcWater: who falls in dies (pc_water.cpp)
 float PcMapSea();        // Beringia's sea level, which the renderer draws out to the horizon, or kNoPcWater (pc_water.h)
 bool PcMapSky(uint32_t mesh);    // a mesh of the map's sky, by its number
 bool PcMapHides(uint32_t mesh);  // the map's own sheet of water, by its number, while the renderer draws the sea

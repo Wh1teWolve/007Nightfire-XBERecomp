@@ -37,9 +37,12 @@ namespace {
 
 using namespace lan;
 
-constexpr uint32_t kMagic = 0x4E4C464E;  // NFLN: NFL and the version: copies of another do not meet
+constexpr uint32_t kMagic = 0x4F4C464E;  // NFLO: NFL and the version: copies of another do not meet
 constexpr uint16_t kPort = 27788;
-constexpr int64_t kThingsEvery = 50, kTouchKept = 250;  // ms
+constexpr int64_t kThingsEvery = 50, kTouchKept = 250, kHookKept = 400;  // ms
+constexpr int64_t kDoorsEvery = 50, kDoorsAtRest = 400, kDoorsLate = 1500, kUseTold = 1500;  // ms
+constexpr size_t kMostUses = 16;
+constexpr int64_t kVehiclesEvery = 33, kVehicleKept = 600;  // ms
 constexpr int64_t kBodiesEvery = 33, kListsEvery = 400, kPingEvery = 500, kHelloEvery = 500, kQueryEvery = 1000;  // ms
 constexpr int64_t kGone = 5000, kHostQuiet = 2500, kGameGone = 3500;
 constexpr int64_t kResend = 120, kResendOnline = 250, kGiveUp = 4800;  // less than until a copy is gone
@@ -60,7 +63,7 @@ constexpr double kChatEachSecond = 1, kChatAtOnce = 4;  // of one copy's
 constexpr double kPassedEachSecond = 8, kPassedAtOnce = 24;  // of all the others', from the host
 constexpr size_t kMostChatWaiting = 8, kMostSaid = 64;
 
-enum class Type : uint8_t { Hello = 1, Welcome, Bodies, Ping, Pong, Players, Lobby, Match, Event, Ack, Query, Answer, Bye, Chat, ChatAck, Kick, Things, Touches };
+enum class Type : uint8_t { Hello = 1, Welcome, Bodies, Ping, Pong, Players, Lobby, Match, Event, Ack, Query, Answer, Bye, Chat, ChatAck, Kick, Things, Touches, Doors, DoorUses, Vehicles };
 
 struct Header {
     uint32_t magic;
@@ -93,6 +96,13 @@ struct Answer {
 struct ThingsHead {
     uint32_t match;
     uint16_t target, assassin;
+};
+struct UseTold {
+    uint32_t match, number;  // from 1, in the order they were done
+    DoorUse use;
+};
+struct VehiclesHead {
+    uint32_t match;
 };
 struct MatchHead {
     uint32_t number;
@@ -149,6 +159,7 @@ struct Peer {
     std::vector<Player> players;
     int trip = -1;  // ms there and back, as the guest last measured it, -1 not yet
     uint32_t content = 0;  // its extra content, 0 until it tells
+    uint32_t uses = 0;     // the last door use taken from it
 };
 struct Unacknowledged {
     Event event;
@@ -170,9 +181,25 @@ struct Session {
     int64_t objectives_heard = -kGone, objectives_heard_time = 0;
     std::vector<Touch> touches;                         // a guest's, to send
     std::vector<std::pair<Touch, int64_t>> touched;     // the host's, and when heard
+    std::vector<Door> doors;
+    int64_t doors_moved = 0;                            // the host's: when they last did
+    int64_t doors_heard = -kGone, doors_time = 0;       // a guest's
+    std::vector<DoorUse> used;                          // the host's, not asked for yet
+    std::deque<std::pair<UseTold, int64_t>> uses;       // a guest's, and until when it tells them
+    uint32_t next_use = 0;
+    std::vector<Vehicle> vehicles;                      // to send
+    struct HeardVehicle {
+        Vehicle vehicle;
+        uint8_t from;
+        uint32_t match;
+        int64_t when;
+    };
+    std::vector<HeardVehicle> heard_vehicles;
     bool has_rules = false;
     std::vector<Player> mine, everyone;
     std::vector<std::pair<uint8_t, Body>> bodies;
+    std::vector<Hook> hooks;                            // this copy's
+    std::vector<std::pair<Hook, int64_t>> heard_hooks;  // and when
     std::map<uint8_t, Peer> peers;  // the host's
     std::set<uint8_t> left;
     std::map<uint16_t, Entry> latest;  // the host's, to pass on
@@ -202,6 +229,7 @@ Session g_session;
 std::thread g_thread;
 std::atomic<bool> g_on{false}, g_hosting{false}, g_online{false}, g_quit{false};
 std::atomic<int> g_me{-1};
+std::atomic<uint32_t> g_sessions{0};
 std::atomic<int64_t> g_ahead{0};  // the host's clock over ours
 std::atomic<bool> g_kicked{false};  // a guest's: the host sent it away
 
@@ -374,6 +402,17 @@ bool Sound(const Body& b) {
     return b.posture < kPostures && std::abs(b.yaw) < 100 && std::abs(b.pitch) <= 1 && b.crouch >= 0 && b.crouch <= 1;
 }
 
+// after the bodies, where copies from before take no notice of them: all that are out of the copy that tells
+void TakeHooks(Session& s, const Header& h, Reader& in) {
+    const std::vector<Hook> hooks = in.TakeAll<Hook>(std::min<size_t>(in.Take<uint8_t>(), kLocals));
+    std::erase_if(s.heard_hooks, [&](const auto& o) { return !g_hosting || o.first.peer == h.peer; });
+    for (Hook hook : hooks) {
+        if (g_hosting) hook.peer = h.peer;
+        const bool sound = std::ranges::all_of(hook.at, [](float at) { return std::abs(at) < kFar; });
+        if (sound && hook.local < kFirstComputer && hook.peer != uint8_t(g_me.load())) s.heard_hooks.push_back({hook, Now()});
+    }
+}
+
 void KeepPlace(Session& s, const Entry& e) {
     if (e.peer == uint8_t(g_me.load()) || !Sound(e.body)) return;
     if (!s.tracks.count(Key(e.peer, e.local)) && s.tracks.size() >= kMostTracks) return;
@@ -430,7 +469,7 @@ bool Own(const Event& e) {
     auto place = [](uint8_t peer, uint8_t local) { return local < kLocals || (peer == kNobody && local == kNobody); };
     if (!place(e.victim_peer, e.victim_local) || !place(e.by_peer, e.by_local)) return false;
     if (e.kind == Kind::Death) return e.victim_peer == e.origin;
-    return (e.kind == Kind::Hit || e.kind == Kind::Shot) && e.by_peer == e.origin;
+    return (e.kind == Kind::Hit || e.kind == Kind::Shot || e.kind == Kind::VehicleHit || e.kind == Kind::Break || e.kind == Kind::Plate) && e.by_peer == e.origin;
 }
 
 void TakeEvent(Session& s, const Event& e, const sockaddr_in& from) {
@@ -619,6 +658,33 @@ void TellHostInfo(Session& s, const sockaddr_in& to) {
     packet.SendTo(s.socket, to);
 }
 
+// from the host, or a guest's own
+void TakeVehicles(Session& s, const Header& h, Reader& in) {
+    const VehiclesHead head = in.Take<VehiclesHead>();
+    const std::vector<Vehicle> vehicles = in.TakeAll<Vehicle>(std::min<size_t>(h.count, kMostVehicles));
+    if (!in.Good() || !s.match.number || head.match != s.match.number) return;
+    const uint8_t from = g_hosting ? h.peer : 0;
+    for (Vehicle v : vehicles) {
+        const bool sound = std::ranges::all_of(v.at, [](float at) { return std::isfinite(at) && std::abs(at) < kFar; }) &&
+                           std::abs(v.turret_turn) < 100 && std::abs(v.turret_tilt) < 100;
+        if (!sound || v.index >= kMostVehicles || v.state > Vehicle::Gone) continue;
+        if (g_hosting && (v.state == Vehicle::Idle || v.local >= kFirstComputer)) continue;
+        if (g_hosting) v.peer = from;
+        auto old = std::ranges::find_if(s.heard_vehicles, [&](const auto& o) { return o.from == from && o.vehicle.index == v.index; });
+        constexpr int64_t kClockSetBack = 1500;  // ms, as KeepPlace has it
+        if (old == s.heard_vehicles.end()) s.heard_vehicles.push_back({v, from, head.match, Now()});
+        else if (const int64_t back = int64_t(old->vehicle.time) - int64_t(v.time); old->match != head.match || back <= 0 || back > kClockSetBack)
+            *old = {v, from, head.match, Now()};
+    }
+}
+
+Packet VehiclesPacket(const Session& s) {
+    Packet packet(Type::Vehicles, Now(), s.vehicles.size());
+    packet.Add(VehiclesHead{s.match.number});
+    for (const Vehicle& v : s.vehicles) packet.Add(v);
+    return packet;
+}
+
 void HostTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from) {
     if (h.type == Type::Query) return g_online ? void() : TellHostInfo(s, from);  // it has this PC's name
     if (h.type == Type::Hello) return Welcome(s, from);
@@ -651,6 +717,7 @@ void HostTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from)
             KeepPlace(s, e);
             s.latest[Key(e.peer, e.local)] = e;
         }
+        TakeHooks(s, h, in);
     } else if (h.type == Type::Touches) {
         for (Touch t : in.TakeAll<Touch>(std::min<size_t>(h.count, kMostThings))) {
             t.peer = h.peer;
@@ -658,6 +725,16 @@ void HostTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from)
             std::erase_if(s.touched, [&](const auto& o) { return o.first.local == t.local && o.first.peer == t.peer && o.first.index == t.index; });
             if (s.touched.size() < 4 * kMostThings) s.touched.push_back({t, Now()});
         }
+    } else if (h.type == Type::DoorUses) {
+        for (UseTold t : in.TakeAll<UseTold>(std::min<size_t>(h.count, kMostUses))) {
+            if (t.number <= peer.uses) continue;
+            peer.uses = t.number;
+            t.use.peer = h.peer;
+            if (t.match == s.match.number && t.use.local < kFirstComputer && t.use.index < kMostDoors && s.used.size() < kMostDoors)
+                s.used.push_back(t.use);
+        }
+    } else if (h.type == Type::Vehicles) {
+        TakeVehicles(s, h, in);
     } else if (h.type == Type::Chat) {
         ChatLine line;
         if (TakeChat(s, peer.chat, in, from, line)) PassOn(s, h.peer, line.local, line.team, CleanChat({line.text, line.size}));
@@ -709,6 +786,7 @@ void GuestTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from
         fine &= head.scores.why_player < kMostPlayers || head.scores.why_player == kNobody;
         if (!in.Good() || players.size() != h.count || !fine) return;
         s.scores = head.scores;
+        if (head.number != s.match.number) s.doors.clear(), s.doors_heard = -kGone;
         s.match = {head.number, head.rules, std::move(players)};
         s.played = head.played;
         s.limit = head.limit;
@@ -716,6 +794,7 @@ void GuestTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from
     } else if (h.type == Type::Bodies) {
         for (const Entry& e : in.TakeAll<Entry>(h.count))
             if (e.local < kLocals) KeepPlace(s, e);
+        TakeHooks(s, h, in);
     } else if (h.type == Type::Things) {
         ThingsHead head = in.Take<ThingsHead>();
         std::vector<Thing> things = in.TakeAll<Thing>(std::min<size_t>(h.count, kMostThings));
@@ -727,6 +806,15 @@ void GuestTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from
         s.objectives_heard_time = int64_t(h.time);
         s.objectives = {head.target, head.assassin, std::move(things)};
         s.objectives_heard = Now();
+    } else if (h.type == Type::Doors) {
+        uint32_t match = in.Take<uint32_t>();
+        std::vector<Door> doors = in.TakeAll<Door>(std::min<size_t>(h.count, kMostDoors));
+        if (!in.Good() || doors.size() != h.count || match != s.match.number || int64_t(h.time) < s.doors_time) return;
+        s.doors_time = int64_t(h.time);
+        s.doors = std::move(doors);
+        s.doors_heard = Now();
+    } else if (h.type == Type::Vehicles) {
+        TakeVehicles(s, h, in);
     } else if (h.type == Type::Chat) {
         ChatLine line;
         if (!TakeChat(s, s.chat, in, from, line)) return;
@@ -791,9 +879,15 @@ std::vector<Entry> MyBodies(const Session& s) {
     return all;
 }
 
-Packet BodiesPacket(const std::vector<Entry>& entries) {
+Packet BodiesPacket(const Session& s, const std::vector<Entry>& entries) {
     Packet packet(Type::Bodies, Now(), entries.size());
     for (const Entry& e : entries) packet.Add(e);
+    std::vector<Hook> hooks = s.hooks;
+    for (Hook& hook : hooks) hook.peer = uint8_t(g_me.load());
+    for (const auto& [hook, when] : s.heard_hooks)
+        if (g_hosting && Now() - when < kHookKept) hooks.push_back(hook);
+    packet.Add(uint8_t(hooks.size()));
+    for (const Hook& hook : hooks) packet.Add(hook);
     return packet;
 }
 
@@ -841,6 +935,18 @@ void HostTells(Session& s, Every& bodies, Every& lists) {
         for (const Thing& t : s.objectives.things) packet.Add(t);
         for (const auto& [number, peer] : s.peers) packet.SendTo(s.socket, peer.address);
     }
+    static Every doors(kDoorsEvery), doors_at_rest(kDoorsAtRest);
+    if (Running(s) && !s.doors.empty() && (Now() - s.doors_moved < 3 * kDoorsEvery ? doors : doors_at_rest).Due()) {
+        Packet packet(Type::Doors, Now(), s.doors.size());
+        packet.Add(s.match.number);
+        for (const Door& d : s.doors) packet.Add(d);
+        for (const auto& [number, peer] : s.peers) packet.SendTo(s.socket, peer.address);
+    }
+    static Every vehicles(kVehiclesEvery);
+    if (Running(s) && !s.vehicles.empty() && vehicles.Due()) {
+        Packet packet = VehiclesPacket(s);
+        for (const auto& [number, peer] : s.peers) packet.SendTo(s.socket, peer.address);
+    }
     for (auto it = s.peers.begin(); it != s.peers.end();) {
         auto peer = it++;
         if (Now() - peer->second.heard > kGone) Drop(s, peer->first);
@@ -849,7 +955,7 @@ void HostTells(Session& s, Every& bodies, Every& lists) {
     if (bodies.Due()) {
         std::vector<Entry> all = MyBodies(s);
         for (const auto& [key, entry] : s.latest) all.push_back(entry);
-        Packet packet = BodiesPacket(all);
+        Packet packet = BodiesPacket(s, all);
         for (const auto& [number, peer] : s.peers) packet.SendTo(s.socket, peer.address);
     }
     if (!lists.Due(s.tell_now)) return;
@@ -870,13 +976,22 @@ void GuestTells(Session& s, Every& bodies, Every& lists, Every& pings) {
     }
     if (Now() - s.host_heard > kHostQuiet && hellos.Due()) Packet(Type::Hello, Now()).SendTo(s.socket, s.host);
     s.chat_lost |= SendChat(s, s.chat, s.host);
-    if (bodies.Due()) BodiesPacket(MyBodies(s)).SendTo(s.socket, s.host);
+    if (bodies.Due()) BodiesPacket(s, MyBodies(s)).SendTo(s.socket, s.host);
     static Every touches(kThingsEvery);
     if (!s.touches.empty() && touches.Due()) {
         Packet packet(Type::Touches, Now(), s.touches.size());
         for (const Touch& t : s.touches) packet.Add(t);
         packet.SendTo(s.socket, s.host);
     }
+    static Every uses(kDoorsEvery);
+    while (!s.uses.empty() && Now() > s.uses.front().second) s.uses.pop_front();
+    if (!s.uses.empty() && uses.Due()) {
+        Packet packet(Type::DoorUses, Now(), s.uses.size());
+        for (const auto& [use, until] : s.uses) packet.Add(use);
+        packet.SendTo(s.socket, s.host);
+    }
+    static Every vehicles(kVehiclesEvery);
+    if (!s.vehicles.empty() && vehicles.Due()) VehiclesPacket(s).SendTo(s.socket, s.host);
     if (pings.Due()) {
         Packet ping(Type::Ping, Now());
         ping.Add(uint16_t(s.trip < 0 ? 0xFFFF : std::min(s.trip, 0xFFFE)));
@@ -930,6 +1045,7 @@ void Open(bool host, uint32_t ip, uint16_t port, bool over_internet = false) {
     g_online = over_internet;
     g_me = host ? 0 : -1;
     g_ahead = 0;
+    g_sessions++;
     g_quit = false;
     g_on = true;
     g_thread = std::thread(Run);
@@ -1024,6 +1140,7 @@ bool lan::Online() { return g_on && g_online; }
 bool lan::Hosting() { return g_on && g_hosting; }
 uint8_t lan::Me() { return uint8_t(std::max(0, g_me.load())); }
 int64_t lan::Clock() { return Now() + g_ahead; }
+uint32_t lan::SessionCount() { return g_sessions; }
 
 bool lan::Connected() {
     std::lock_guard lock(g_lock);
@@ -1153,9 +1270,10 @@ void lan::SetPlayers(const std::vector<Player>& players) {
     g_session.mine = players;
 }
 
-void lan::SetBodies(const std::vector<std::pair<uint8_t, Body>>& bodies) {
+void lan::SetBodies(const std::vector<std::pair<uint8_t, Body>>& bodies, const std::vector<Hook>& hooks) {
     std::lock_guard lock(g_lock);
     g_session.bodies = bodies;
+    g_session.hooks = hooks;
 }
 
 void lan::SetRules(const Rules& rules, const std::string& map) {
@@ -1170,6 +1288,8 @@ void lan::StartMatch(const Rules& rules) {
     g_session.played = g_session.limit = 0;
     g_session.scores = {};
     g_session.objectives = {};
+    g_session.doors.clear();
+    g_session.used.clear();
     g_session.touched.clear();
     g_session.left.clear();
     g_session.latest.clear();
@@ -1235,10 +1355,51 @@ void lan::SetObjectives(const Objectives& objectives) {
     if (g_session.objectives.things.size() > kMostThings) g_session.objectives.things.resize(kMostThings);
 }
 
+void lan::SetDoors(const std::vector<Door>& doors) {
+    std::lock_guard lock(g_lock);
+    auto same = [](const Door& a, const Door& b) { return a.index == b.index && a.state == b.state && a.phase == b.phase; };
+    if (!std::ranges::equal(doors, g_session.doors, same)) g_session.doors_moved = Now();
+    g_session.doors = doors;
+    if (g_session.doors.size() > kMostDoors) g_session.doors.resize(kMostDoors);
+}
+
+void lan::UseDoor(uint8_t local, uint8_t index, bool opens) {
+    std::lock_guard lock(g_lock);
+    UseTold told{g_session.match.number, ++g_session.next_use, {Me(), local, index, opens}};
+    g_session.uses.push_back({told, Now() + kUseTold});
+    if (g_session.uses.size() > kMostUses) g_session.uses.pop_front();
+}
+
+bool lan::HostDoors(std::vector<Door>& doors, float& ago) {
+    std::lock_guard lock(g_lock);
+    doors = g_session.doors;
+    ago = std::clamp(float(Clock() - g_session.doors_time) / 1000, 0.0f, float(kDoorsLate) / 1000);
+    return g_session.match.number && Now() - g_session.doors_heard < kDoorsLate;
+}
+
+std::vector<DoorUse> lan::DoorUses() {
+    std::lock_guard lock(g_lock);
+    return std::exchange(g_session.used, {});
+}
+
 void lan::SetTouches(const std::vector<Touch>& touches) {
     std::lock_guard lock(g_lock);
     g_session.touches = touches;
     if (g_session.touches.size() > kMostThings) g_session.touches.resize(kMostThings);
+}
+
+void lan::SetVehicles(const std::vector<Vehicle>& vehicles) {
+    std::lock_guard lock(g_lock);
+    g_session.vehicles = vehicles;
+    if (g_session.vehicles.size() > kMostVehicles) g_session.vehicles.resize(kMostVehicles);
+}
+
+std::vector<Vehicle> lan::Vehicles() {
+    std::lock_guard lock(g_lock);
+    std::erase_if(g_session.heard_vehicles, [](const auto& v) { return v.match != g_session.match.number || Now() - v.when > kVehicleKept; });
+    std::vector<Vehicle> all;
+    for (const auto& v : g_session.heard_vehicles) all.push_back(v.vehicle);
+    return all;
 }
 
 bool lan::HostObjectives(Objectives& objectives) {
@@ -1284,6 +1445,19 @@ bool lan::Where(uint16_t key, int64_t ago, Body& body) {
     float part = float(std::min(time, b.time + kMostGuess) - a.time) / float(std::max<int64_t>(1, b.time - a.time));
     body = Between(a.body, b.body, part);
     return true;
+}
+
+bool lan::HookOf(uint16_t key, float at[3]) {
+    std::lock_guard lock(g_lock);
+    for (const auto& [hook, when] : g_session.heard_hooks)
+        if (Key(hook.peer, hook.local) == key && Now() - when < kHookKept) return std::memcpy(at, hook.at, sizeof hook.at), true;
+    return false;
+}
+
+int64_t lan::Behind(uint16_t key) {
+    std::lock_guard lock(g_lock);
+    auto found = g_session.tracks.find(key);
+    return found == g_session.tracks.end() ? 0 : int64_t(found->second.delay);
 }
 
 void lan::Forget(uint16_t key) {

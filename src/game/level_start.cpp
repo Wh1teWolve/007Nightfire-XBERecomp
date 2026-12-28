@@ -5,6 +5,7 @@
 
 #include "game/blood.h"
 #include "game/dossier.h"
+#include "game/loading_hints.h"
 #include "game/pistol_choice.h"
 #include "game/weapon_fixes.h"
 #include "xdk/hle.h"
@@ -20,7 +21,7 @@ uint32_t game::LevelStarts() { return g_starts; }
 X86_EXTERN_FUNC(__imp__sub_000BEC90);
 X86_FUNC(sub_000BEC90) {
     g_starts++;
-    gpu::store::Warmed();  // the effects' shaders made while it loads, not at their first show
+    if (!game::LoadingScreen()) gpu::store::Warmed();  // else that waits, moving (loading_wait.cpp)
     game::PrepareBlood();  // and the blood's pictures
     game::ChoosePistols();
     game::TuneWeapons();

@@ -45,14 +45,18 @@ void SeenCombiners(const uint32_t* def);
 // moves on each time a starter shader is made; WaitMade waits up to ms for it to move past since
 uint64_t Made();
 void WaitMade(uint64_t since, uint32_t ms);
-// pipelines being made ahead (ahead.h), which a level's loading waits for
+// pipelines being made ahead (ahead.h), which Making counts
 void AheadBusy(int change);
 
 // The effects' shaders (occlusion, lights, surfaces, haze, visor, ice, explosions: AoHlsl) and the passes over the
-// frame (motion, TAA, CAS, SMAA, bloom, blits) compiled on a thread of their own from the renderer's start, those not kept from before: after an update they would each stop the game a
-// moment at their first show. Warm starts it once, and the starter shaders' threads; Warmed waits for it, as a level
-// loads (spirv: Vulkan's code), and for the starter shaders and pipelines being made, a few seconds at most.
+// frame (motion, TAA, CAS, SMAA, bloom, blits) compiled on threads of their own from the renderer's start, those that
+// the build doesn't carry (effect_shaders.h) and that aren't kept from before: they would each stop the game a moment
+// at their first show. Warm starts it once, and the starter shaders' threads (spirv: Vulkan's code).
 void Warm(bool spirv);
+// For a loading screen, which keeps moving while it is true: those are being made, or the starter shaders and pipelines
+// of the level, these a few seconds at most.
+bool Making();
+// Waits for the effects' shaders, for a level that loads without such a screen.
 void Warmed();
 
 }  // namespace gpu::store

@@ -5,7 +5,7 @@
 //
 // maps\NAME.vis, made along with the map by tools\pc_maps: the planes that part the map (a side below 0 is leaf -1 - it), a
 // row of bits for each leaf (bit 0 is leaf 1), lists of leaves, and of each mesh the runs of its indices with the list
-// each belongs to.
+// each belongs to. How the map's props break may follow (pc_props.h).
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "core/log.h"
+#include "game/pc_props.h"
 #include "game/pc_sight.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -179,6 +180,7 @@ bool Good() {
 
 void game::LoadPcSight(const std::wstring& path) {
     g_meshes.clear();
+    LoadPcProps({});
     g_from = kNothingDrawn;
     if (path.empty()) return;
     std::ifstream in(path, std::ios::binary);
@@ -210,9 +212,16 @@ void game::LoadPcSight(const std::wstring& path) {
         m.name[kNameSize - 1] = 0;
     }
     g_seen.assign(g_ends.size(), 1);
+    if (r.ok) LoadPcProps(std::span(file).subspan(r.at));
     if (r.ok && Good()) return;
     LOGR("pc maps: the list of what can be seen from where is damaged, so everything is drawn");
     g_meshes.clear();
+}
+
+std::span<const uint16_t> game::WholeIndices(uint32_t record) {
+    for (const Mesh& m : g_meshes)
+        if (m.record == record) return m.whole;
+    return {};
 }
 
 void game::SeeFrom(uint32_t view) {

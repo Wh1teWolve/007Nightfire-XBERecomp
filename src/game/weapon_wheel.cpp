@@ -16,6 +16,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/weapon_wheel.h"
+#include "game/exploding_arrows.h"
 #include "game/knife.h"
 #include "game/pc_guns.h"
 #include "game/phone_gadget.h"
@@ -150,7 +151,9 @@ std::string Ammo(uint32_t controller, int base, int r) {
 }
 
 void Add(X86Context& ctx, uint32_t controller, int in_hand, int first, int last, std::vector<wheel::Item>& items) {
+    const int away = int(game::PutAwayBow(controller));  // the bow is one, whatever its arrows
     for (int base = first; base <= last; base++) {
+        if (away && base == away) continue;
         if (G<uint8_t>(Record(base) + kRecordSteps) != 1) continue;
         if (G<uint8_t>(Record(base) + kRecordBase) != base) continue;  // a mode, which its weapon stands for
         if (!G<uint8_t>(Slot(controller, base) + kSlotHas)) continue;
@@ -172,6 +175,7 @@ void Add(X86Context& ctx, uint32_t controller, int in_hand, int first, int last,
         item.silenced = R32(Record(r) + kRecordMode) == kSilenced;
         item.pc_gun = game::GunPictureAt(uint32_t(base));
         item.knife = base == int(game::kKnifeRecord) && game::KnifeInPlay();
+        item.pair = base == wheel::kPairOfGlocks;
         item.scoped = base == kScopedSg5 && item.pc_gun < 0;
         if (item.silenced) item.name += " Silenced";
         if (item.scoped) item.name += " Scoped";

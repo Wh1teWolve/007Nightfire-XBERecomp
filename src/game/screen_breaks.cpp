@@ -9,7 +9,9 @@
 #include "common/explosion_fx.h"
 #include "common/options.h"
 #include "common/save_keep.h"
+#include "game/control_room.h"
 #include "game/countdown_screens.h"
+#include "game/lan_breaks.h"
 #include "game/level_start.h"
 #include "kernel/memory.h"
 
@@ -38,10 +40,19 @@ struct Screen {
     Clock::time_point died;
     uint32_t seed = 0;
     uint32_t item = 0;
+    bool always = false;
 };
 std::vector<Screen> g_screens;
 uint32_t g_level = 0;  // LevelStarts() of theirs: a quick load brings both back
 save::Keep g_keep{g_screens, g_level};
+
+struct Told {
+    V middle;
+    int hits;
+    float u, v;
+};
+std::vector<Told> g_told;  // of screens not seen yet
+constexpr float kSamePlace = 0.03f;
 
 uint32_t Mixed(uint32_t n) {
     n ^= n >> 16, n *= 0x7feb352du;
@@ -51,13 +62,15 @@ uint32_t Mixed(uint32_t n) {
 float Part(uint32_t n) { return float(Mixed(n) & 0xFFFFFF) / 16777216.0f; }  // 0 to 1
 
 void Fresh() {
-    if (std::exchange(g_level, game::LevelStarts()) != game::LevelStarts()) g_screens.clear();
+    if (std::exchange(g_level, game::LevelStarts()) != game::LevelStarts()) g_screens.clear(), g_told.clear();
 }
 
 // one of ours is what is there now, and not the level's own snow
 bool Shown(const Screen& s) {
     constexpr uint32_t kItemMesh = 4;
-    return game::Opt().modern_terminals && s.item && game::HasCountdownScreens(kernel::R32(s.item + kItemMesh));
+    if (s.always) return game::Opt().modern_terminals;
+    const uint32_t mesh = game::Opt().modern_terminals && s.item ? kernel::R32(s.item + kItemMesh) : 0;
+    return mesh && (game::HasCountdownScreens(mesh) || game::HasControlRoomScreens(mesh));
 }
 
 V Middle(const std::array<V, 4>& c) { return (c[0] + c[1] + c[2] + c[3]) * 0.25f; }
@@ -136,7 +149,7 @@ void Bits(X86Context& ctx, uint32_t room, V at, V facing) {
     }
 }
 
-void Hit(X86Context& ctx, Screen& s, float u, float v, uint32_t room, int count) {
+void Crackle(Screen& s, float u, float v) {
     if (s.cracks.size() < kMostCracks) {
         const uint32_t seed = s.seed + uint32_t(s.cracks.size() + 1) * 7001;
         const float high = bones::Length(s.corners[3] - s.corners[0]);
@@ -147,8 +160,13 @@ void Hit(X86Context& ctx, Screen& s, float u, float v, uint32_t room, int count)
         if (which % 4 == last % 4) which = (which + 1) % 8;
         s.cracks.push_back({std::clamp(u, 0.02f, 0.98f), std::clamp(v, 0.02f, 0.98f), 6.2831853f * Part(seed + 3), side, which});
     }
+}
+
+void Hit(X86Context& ctx, Screen& s, float u, float v, uint32_t room, int count) {
+    Crackle(s, u, v);
     if (s.hits >= kDies) return;
     s.hits = std::min(s.hits + count, kDies);
+    game::ScreenBreaks(Middle(s.corners), s.hits, s.cracks.back().u, s.cracks.back().v);
     if (s.hits < kDies) return;
     s.died = Clock::now();
     const X86Context before = ctx;
@@ -178,18 +196,26 @@ game::Pane game::PaneOf(const pcmodel::Model& quad) {
     return p;
 }
 
-size_t game::SeeScreen(const Pane& glass, uint32_t matrix, uint32_t item) {
-    constexpr float kSamePlace = 0.03f;
+size_t game::SeeScreen(const Pane& glass, uint32_t matrix, uint32_t item, size_t last, bool always) {
     Fresh();
     Screen s;
     const bones::M m = matrix ? bones::Load(matrix) : bones::kSame;
     for (size_t i = 0; i < 4; i++) s.corners[i] = bones::Turned(glass.corners[i], m) + m.t;
     const V middle = Middle(s.corners);
+    const auto there = [&](size_t i) { return i < g_screens.size() && bones::Length(Middle(g_screens[i].corners) - middle) < kSamePlace; };
+    if (there(last)) return g_screens[last].item = item, last;
     for (size_t i = 0; i < g_screens.size(); i++)
-        if (bones::Length(Middle(g_screens[i].corners) - middle) < kSamePlace) return g_screens[i].item = item, i;
+        if (there(i)) return g_screens[i].item = item, i;
     s.item = item;
+    s.always = always;
     s.facing = Facing(s.corners);
     s.seed = Mixed(uint32_t(int32_t(middle.x * 100)) * 73856093u ^ uint32_t(int32_t(middle.y * 100)) * 19349663u ^ uint32_t(int32_t(middle.z * 100)) * 83492791u);
+    std::erase_if(g_told, [&](const Told& t) {
+        if (bones::Length(t.middle - middle) >= kSamePlace) return false;
+        s.hits = std::max(s.hits, t.hits);
+        Crackle(s, t.u, t.v);
+        return true;
+    });
     g_screens.push_back(std::move(s));
     return g_screens.size() - 1;
 }
@@ -302,6 +328,37 @@ bool game::ScreenShot(X86Context& ctx, V at, V facing, uint32_t room, bool heavy
     return false;
 }
 
+bool game::ScreenOnLine(V from, V way, float length, V& at, V& facing) {
+    constexpr float kBefore = 0.3f, kPast = 0.6f;
+    Fresh();
+    float best = length + kBefore;
+    bool met = false;
+    for (const Screen& s : g_screens) {
+        const float slope = bones::Dot(way, s.facing);
+        if (!s.always || slope > -0.05f) continue;
+        const float far = bones::Dot(s.corners[0] - from, s.facing) / slope;
+        if (far < std::max(length - kPast, 0.0f) || far >= best) continue;
+        const V p = Place(s.corners, from + way * far);
+        if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1 || !Shown(s)) continue;
+        best = far, met = true;
+        at = from + way * far, facing = s.facing;
+    }
+    return met;
+}
+
+void game::ScreenBrokenElsewhere(X86Context& ctx, V middle, int hits, float u, float v) {
+    constexpr size_t kMost = 1024;
+    Fresh();
+    if (!bones::Finite(middle) || !std::isfinite(u) || !std::isfinite(v)) return;
+    hits = std::clamp(hits, 1, kDies);
+    for (Screen& s : g_screens) {
+        if (bones::Length(Middle(s.corners) - middle) >= kSamePlace) continue;
+        if (s.hits < hits) Hit(ctx, s, u, v, 0, hits - s.hits);
+        return;
+    }
+    if (g_told.size() < kMost) g_told.push_back({middle, hits, u, v});
+}
+
 void game::ScreensBlasted(X86Context& ctx, const float (&place)[3], float radius) {
     constexpr float kKills = 0.4f, kCracks = 0.7f, kMost = 3.5f;  // of its reach; metres that it kills at the most
     const V at{place[0], place[1], place[2]};
@@ -312,14 +369,19 @@ void game::ScreensBlasted(X86Context& ctx, const float (&place)[3], float radius
     uint32_t room = 0;
     for (Screen& s : g_screens) {
         const V p = Place(s.corners, at);
-        if (p.z < -0.02f) continue;  // behind it
+        constexpr float kOnItsBody = 0.6f;  // one that stands free; the others are in a wall or a desk
+        const bool behind = p.z < -0.02f, body = s.always && behind && bones::Length(Middle(s.corners) - at) < kOnItsBody;
+        if (behind && !body) continue;
         const float u = std::clamp(p.x, 0.1f, 0.9f), v = std::clamp(p.y, 0.1f, 0.9f);
         const V glass = On(s.corners, u, v) + s.facing * 0.08f;
         const float far = bones::Length(glass - at);
         if (far > cracks || !Shown(s)) continue;
-        if (far > 0.2f) {
+        if (far > 0.2f && !body) {
             if (!room) room = bones::RoomAt(ctx, at);
-            if (room >= 0x10000 && bones::RayFrom(ctx, room, at, glass, bones::kLevelOnly).met) continue;  // a wall between
+            // a wall between; a box round the screen's own body is none
+            constexpr float kBody = 0.35f;
+            const bones::Hit wall = room >= 0x10000 ? bones::RayFrom(ctx, room, at, glass, bones::kLevelOnly) : bones::Hit{};
+            if (wall.met && !(s.always && bones::Length(wall.at - glass) < kBody)) continue;
         }
         Hit(ctx, s, u, v, 0, far < kills ? kDies : 1);
     }

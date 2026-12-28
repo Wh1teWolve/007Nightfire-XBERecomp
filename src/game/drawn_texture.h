@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -27,6 +28,7 @@ struct OwnPixels {
 };
 
 bool TextureNamed(uint32_t record, const char* name);
+std::string_view TextureName(uint32_t record);  // none for what is no texture
 bool FindTexture(FoundTexture& found, const char* name);  // false when the level has none
 bool StillThere(const FoundTexture& found, const char* name);
 uint32_t TextureOf(const FoundTexture& found, uint32_t picture);  // a picture's D3D texture header

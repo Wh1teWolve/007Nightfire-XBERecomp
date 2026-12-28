@@ -1,6 +1,6 @@
 """The PC version's characters on the Xbox version's: each PC mesh stretched to its console character and skinned from
 the nearest of its vertices, so the game animates it as its own. Dressed (.pc), in underwear for the x-ray glasses
-(.pcxray), as a skeleton (.bones) with its pistol (.gun), and the console's own girls undressed (.xray)."""
+(.pcxray), as a skeleton (.bones) with its pistol (.gun), and the console's own women undressed (.xray; see bodies)."""
 import os
 import struct
 
@@ -58,20 +58,6 @@ def dxt1(i):
         w, h = max(w // 2, 1), max(h // 2, 1)
 
 
-def box_texture(package, number):
-    """One of a package's textures, by its place in it."""
-    at, w, h = package.textures()[number]
-    blocks = np.frombuffer(package.data, [("c", "<u2", 2), ("i", "<u4")], w * h // 16, at + 0x58)
-    c = blocks["c"].astype(np.int32)
-    ends = np.stack([(c >> 11 & 31) * 255 // 31, (c >> 5 & 63) * 255 // 63, (c & 31) * 255 // 31], -1)
-    a, b = ends[:, 0], ends[:, 1]
-    four = (c[:, 0] > c[:, 1])[:, None]
-    colours = np.stack([a, b, np.where(four, (2 * a + b) // 3, (a + b) // 2), np.where(four, (a + 2 * b) // 3, 0)], 1)
-    chosen = blocks["i"].astype(np.int64)[:, None] >> 2 * np.arange(16) & 3
-    texels = colours[np.arange(len(blocks))[:, None], chosen]
-    return texels.reshape(h // 4, w // 4, 4, 4, 3).transpose(0, 2, 1, 3, 4).reshape(h, w, 3)
-
-
 # --- files ------------------------------------------------------------------------------------------------------------
 
 
@@ -82,8 +68,8 @@ def fingerprint(data):  # what the game knows the mesh by
     return h
 
 
-def write(path, use, box, vertices, groups, pictures, textures=None):
-    """textures: the picture of each group, -1 to keep the console's."""
+def packed(use, box, vertices, groups, pictures, textures=None):
+    """An .xrm file. textures: the picture of each group, -1 to keep the console's."""
     strips = np.array([i for _, s in groups for i in s], "<u2")
     head = bytearray(box.header)
     struct.pack_into("<3I", head, 8, len(vertices), len(strips), len(groups))
@@ -94,8 +80,12 @@ def write(path, use, box, vertices, groups, pictures, textures=None):
     for p in pictures:
         data = dxt1(p)
         out += struct.pack("<3I", *p.size, len(data)) + data
+    return out
+
+
+def write(path, *what):
     with open(path, "wb") as f:
-        f.write(out)
+        f.write(packed(*what))
 
 
 # --- fitting ----------------------------------------------------------------------------------------------------------
@@ -351,15 +341,27 @@ def open_edges(places, tris):
         yield [vertex[w] for w in loop]
 
 
-def neck_opening(places, tris):
-    """The open edge round the neck: the widest one on the middle line, as vertices in order."""
-    best = 0, None
+def neck_openings(places, tris):
+    """The open edges round the middle line at the neck's height, each as vertices in order."""
     for loop in open_edges(places, tris):
         p = places[loop]
-        if (len(loop) > 6 and abs(p[:, 0].mean()) < 0.03 and p[:, 1].mean() > 0.44 and np.ptp(p[:, 2]) > 0.05
-                and np.ptp(p[:, 0]) > best[0]):
-            best = np.ptp(p[:, 0]), loop
-    return best[1]
+        if len(loop) > 6 and abs(p[:, 0].mean()) < 0.03 and p[:, 1].mean() > 0.44 and np.ptp(p[:, 2]) > 0.05:
+            yield loop
+
+
+def collar_of(places, tris):
+    """The body's open edge round the neck: the widest."""
+    return max(neck_openings(places, tris), key=lambda loop: np.ptp(places[loop][:, 0]))
+
+
+def neck_of(places, tris):
+    """The head's: the lowest of those that go all the way round, as a face or a bun of hair has open edges of its own."""
+    def round_it(loop):
+        p = places[loop]
+        middle = p.mean(0)
+        a = np.sort(np.arctan2(p[:, 0] - middle[0], p[:, 2] - middle[2]))
+        return np.diff(np.r_[a, a[0] + 2 * np.pi]).max() < 1.5 and np.ptp(p[:, 1]) < 0.06
+    return min(filter(round_it, neck_openings(places, tris)), key=lambda loop: places[loop][:, 1].mean(), default=None) or collar_of(places, tris)
 
 
 def texels_at(pixels, uv):
@@ -374,7 +376,7 @@ def toned(i, gain):
     return Image.fromarray(np.clip(a * (1 + skin * (gain - 1)), 0, 255).astype(np.uint8))
 
 
-def put_body(box, pc, stay, slot_of):
+def put_body(box, pc, stay, slot_of, jewels=True):
     """The console mesh with its clothes swapped for the PC's underwear body."""
     body = next(meshes for name, meshes in pc.parts["skeleton"] if name.endswith("_underwear"))
     places = fitted(pc.places, vertices_of(body), box.places)  # by the whole body, the head too
@@ -414,7 +416,7 @@ def put_body(box, pc, stay, slot_of):
             texture = order.index(box.slot(g))
             strip = models.strip_of(strips.pop(box.slot(g)))
         elif box.slot(g) not in stay:
-            strip = models.strip_of(head_pieces(box.places, models.triangles(strip))) or [strip[0]] * 3
+            strip = models.strip_of(head_pieces(box.places, models.triangles(strip)) if jewels else []) or [strip[0]] * 3
         groups.append((models.with_count(entry, strip), strip))
         textures.append(texture)
     return np.vstack(vertices), groups, textures
@@ -494,70 +496,15 @@ def join_wrists(box, v, groups, textures):
     return v
 
 
-def match_arms(v, groups, textures, pictures, hand_texture):
-    """The arms' pictures take the colours of the console's hands at the wrist, and lose them towards the elbow."""
-    p, uv = floats(v[:, :3]), floats(v[:, 5:7])
-    reach = np.abs(p[:, 0]).max()
-    tris = [np.array(models.triangles(s), int).reshape(-1, 3) for _, s in groups]
-
-    def soft(pixels, at):  # the mean of a few texels
-        h, w = pixels.shape[:2]
-        return np.mean([texels_at(pixels, at + [i / w, j / h]) for i in (-1, 0, 1) for j in (-1, 0, 1)], axis=0)
-
-    hands = np.unique(np.concatenate([t.ravel() for t, k in zip(tris, textures) if k < 0]))
-    hands = hands[np.abs(p[hands, 0]) > 0.6 * reach]
-    for k in sorted({k for k in textures if k >= 0}):
-        own = np.concatenate([t for t, at in zip(tris, textures) if at == k])
-        used = np.unique(own)
-        used = used[np.abs(p[used, 0]) > 0.6 * reach]
-        if not len(used):
-            continue
-        apart = np.linalg.norm(p[used][:, None] - p[hands][None], axis=2)
-        joined = apart.min(1) < 1e-4
-        if not joined.any():
-            continue
-        wrist, beside = used[joined], hands[apart.argmin(1)[joined]]
-        pixels = np.asarray(pictures[k].convert("RGB")).astype(float)
-        h, w = pixels.shape[:2]
-        gain = np.clip(soft(hand_texture.astype(float), uv[beside]) / np.maximum(soft(pixels, uv[wrist]), 1), 0.65, 1.35)
-        elbow, end = 0.5 * reach, np.abs(p[wrist, 0]).mean()
-        total, count, elsewhere = np.zeros((h, w, 3)), np.zeros((h, w)), np.zeros((h, w), bool)
-        for t in own:
-            corners = uv[t] * [w, h] - 0.5
-            low, high = np.floor(corners.min(0) - 1).astype(int), np.ceil(corners.max(0) + 1).astype(int)
-            x, y = np.meshgrid(np.arange(low[0], high[0] + 1), np.arange(low[1], high[1] + 1))
-            m = np.vstack([corners.T, np.ones(3)])
-            size = abs(np.linalg.det(m))
-            if size < 1e-9:
-                continue
-            share = np.einsum("ij,jkl->ikl", np.linalg.inv(m), np.stack([x, y, np.ones_like(x)]).astype(float))
-            longest = np.linalg.norm(corners - np.roll(corners, 1, 0), axis=1).max()
-            inside = share.min(0) > -1.5 / max(size / longest, 1.5)  # and a texel round it
-            if not inside.any():
-                continue
-            share = np.clip(share[:, inside], 0, 1)
-            at = (share / share.sum(0)).T @ p[t]
-            rows, columns = y[inside] % h, x[inside] % w
-            if np.abs(at[:, 0]).max() < elbow:
-                elsewhere[rows, columns] = True
-                continue
-            near = np.clip((np.abs(at[:, 0]) - elbow) / (end - elbow), 0, 1)
-            near = near * near * (3 - 2 * near)
-            weight = 1 / (((at[:, None, 1:] - p[wrist][None, :, 1:]) ** 2).sum(-1) + 2e-5)
-            np.add.at(total, (rows, columns), 1 + (weight @ gain / weight.sum(1, keepdims=True) - 1) * near[:, None])
-            np.add.at(count, (rows, columns), 1)
-        mine = (count > 0) & ~elsewhere
-        pixels[mine] *= total[mine] / count[mine][:, None]
-        pictures[k] = Image.fromarray(np.clip(pixels, 0, 255).round().astype(np.uint8))
-    return pictures
-
-
-def undressed(disc, box, pc, names, head_texture, hand_texture):
+def undressed(disc, box, pc, names, head_texture, bare=None, jewels=True):
     """The console's head and hands on the PC's body: the collar drawn up to the head's edge, a band of skin between
     them, the arms joined to the hands, and the body's skin in the head's tone."""
     stay, clothes = sort_slots(box)
-    v, groups, textures = put_body(box, pc, stay, dict(zip(names, clothes)))
+    v, groups, textures = put_body(box, pc, stay, dict(zip(names, clothes)), jewels)
     p, uv = floats(v[:, :3]), floats(v[:, 5:7])
+    mine = np.arange(len(box.places), len(v))
+    if bare:  # her skirt is a long one
+        v[mine, 7] = bare.weights(p[mine], v[mine, 7], box)
     tris = [models.triangles(s) for _, s in groups]
     skin = textures.index(0)
 
@@ -571,13 +518,13 @@ def undressed(disc, box, pc, names, head_texture, hand_texture):
         return np.stack([np.interp(at, np.r_[angles - turn, angles, angles + turn], np.tile(values[loop][:, k], 3))
                          for k in range(3)], 1)
 
-    is_head = [struct.unpack_from("<H", entry)[0] == 0 for entry, _ in groups]
-    head, head_at = in_order(neck_opening(p, [t for g, h in enumerate(is_head) if h for t in tris[g]]))
-    body, body_at = in_order(neck_opening(p, [t for g, x in enumerate(textures) if x >= 0 for t in tris[g]]))
+    near = [t for g in range(len(groups)) if box.slot(g) in stay for t in tris[g]
+            if p[list(t), 1].min() > 0.3 and np.abs(p[list(t), 0]).max() < 0.3]
+    head, head_at = in_order(neck_of(p, near))
+    body, body_at = in_order(collar_of(p, [t for g, x in enumerate(textures) if x >= 0 for t in tris[g]]))
     # the collar most of the way to the head's edge, what is near it following
     collar = p[body].copy()
     move = (along(head, head_at, p, body_at) - collar) * 0.6
-    mine = np.arange(len(box.places), len(v))
     apart = np.linalg.norm(p[mine][:, None] - collar[None], axis=2)
     pull = np.clip(1 - apart.min(1) / 0.07, 0, 1)
     p[mine] += move[apart.argmin(1)] * (pull * pull * (3 - 2 * pull))[:, None]
@@ -626,10 +573,8 @@ def undressed(disc, box, pc, names, head_texture, hand_texture):
         band.append(t if outward else (t[0], t[2], t[1]))
     strip = models.strip_of(tris[skin] + band)
     groups[skin] = models.with_count(groups[skin][0], strip), strip
-    v = join_wrists(box, v, groups, textures)
     gain = np.clip(np.median(texels_at(head_texture.astype(float), uv[head]), axis=0) / body_tone, 0.6, 1.5)
-    pictures = [toned(picture(disc, n), gain) for n in names]
-    return v, groups, textures, match_arms(v, groups, textures, pictures, hand_texture)
+    return v, groups, textures, [toned(picture(disc, n), gain) for n in names]
 
 
 # --- who is who -------------------------------------------------------------------------------------------------------
@@ -686,14 +631,21 @@ BY_COUNT = ("security", "blackops", "snowguard", "yakuza", "phoenix", "hazmat") 
 GOWNS = ("kiko_party", "kiko_party_b", "dominique", "dominique_b")
 TROUSERS = (3000, 6413)  # Kiko's combat suit
 
-# the girls whose console heads go on the PC's bodies: a level with them, their head's and hands' textures there, the underwear's
-GIRLS = {
-    "partygirl01": ("01000097", 242, 210, ("underwear_girl_01_skin", "underwear_girl_01_bra")),
-    "partygirl02": ("01000097", 259, 210, ("underwear_girl_02_skin", "underwear_girl_02_bra")),
-    "partygirl03": ("01000097", 269, 210, ("underwear_girl_03_skin", "underwear_girl_03_bra")),
-    "partygirl04": ("01000097", 202, 210, ("underwear_girl_01_skin", "underwear_girl_01_bra")),
-    "servant": ("01000093", 293, 296, ("servant_skin_underwear", "servant_dress_underwear")),
+# the women whose console heads, hands and feet go on the PC's bodies in underwear: the PC model with the body, and her skin's
+# colour where the picture of her head is another
+WOMEN = {
+    "partygirl01": ("party_girl_01", None), "partygirl02": ("party_girl_02", None),
+    "partygirl03": ("party_girl_03", None), "partygirl04": ("party_girl_01", None),
+    "servant": ("servant_girl_01", None), "reporter": ("party_girl_01", None),
+    "business_a": ("party_girl_03", None), "business_b": ("party_girl_02", None),
+    "zoe_party": ("zoe_snow", None), "kiko_tokyo": ("kiko_party", (184, 139, 107)),
+    "dominique": ("party_girl_01", (216, 149, 124)), "dominique_b": ("party_girl_01", (216, 149, 124)),
+    "dominique_party": ("party_girl_01", (216, 149, 124)), "dominique_jacket": ("party_girl_01", (216, 149, 124)),
 }
+KIKO_LIMBS = ["kikoarmtemp", "kikofeet"]  # her arms and feet have pictures of their own
+LONG_SKIRT, NO_EARRINGS = ("dominique_b", "dominique_party"), ("dominique", "dominique_b")
+AS_PC_FIGURE = ("partygirl01", "partygirl02", "partygirl03", "partygirl04", "servant", "kiko_party", "kiko_party_b")
+KIKO_COMBAT = ("kiko_combat", "kiko_combat_b")
 
 # the PC's multiplayer Q and Zoe, each on the console fighter nearest in build
 FIGHTERS = [("mp_q", "player/MP_Q/MP_q", 0x2000857), ("mp_zoe", "player/MP_Zoe/mp_zoe", 0x200089C)]
@@ -722,13 +674,6 @@ def make(disc, xbox, out):
                 base = c.name + (str(key[0]) if c.name in BY_COUNT else "") + (f"_{n}" if n else "")
                 print("character", base, flush=True)
                 make_one(disc, box, pcs[c.model], c, os.path.join(out, base), bare)
-    for name, (level, head, hands, names) in GIRLS.items():
-        package, c = xbox.level(level), next(c for c in CHARACTERS if c.name == name)
-        print("x-ray view of", name, flush=True)
-        box = models.BoxMesh(package.data, package.mesh(*c.meshes[0]))
-        v, groups, textures, pictures = undressed(disc, box, pcs[c.model], names, box_texture(package, head),
-                                             box_texture(package, hands))
-        write(os.path.join(out, name + ".xray.xrm"), XBOX_XRAY, box, v, groups, pictures, textures)
 
 
 NECK = frozenset(range(48, 62))  # the vertices round the back and the sides of Kiko's neck, in her combat model
@@ -803,6 +748,57 @@ def fit_combat(out):
     for name, data in fitted.items():
         with open(os.path.join(out, name), "wb") as f:
             f.write(data)
+
+
+def underwear_of(pc):
+    """The textures of a PC body's underwear and the skin with it, the larger first."""
+    size = {}
+    for t, tris in next(meshes for name, meshes in pc.parts["skeleton"] if name.endswith("_underwear")):
+        if "underwear" in pc.textures[t].lower():
+            size[pc.textures[t]] = size.get(pc.textures[t], 0) + len(tris)
+    return sorted(size, key=lambda n: -size[n])[:2]
+
+
+def put_together(disc, console, name, bare):
+    """One of the WOMEN's x-ray bodies before it is fitted: her head and hands on the PC's body."""
+    model, tone = WOMEN[name]
+    box, pc = console.mesh(name), models.PcModel(disc.model(model))
+    names = underwear_of(pc) + (KIKO_LIMBS if name == "kiko_tokyo" else [])
+    head = np.full((4, 4, 3), tone) if tone else console.pictures(name)[0][..., :3]
+    v, groups, textures, pictures = undressed(disc, box, pc, names, head, bare if name in LONG_SKIRT else None,
+                                              name not in NO_EARRINGS)
+    v = join_wrists(box, v, groups, textures)
+    return packed(XBOX_XRAY, box, v, groups, pictures, textures)
+
+
+def make_bodies(disc, xbox, out):
+    """The women's x-ray bodies, fitted under their outfits. Those characters.make wrote are fitted too: last, after fit_combat."""
+    import bodies  # it uses this module
+
+    def path(name, kind):
+        return os.path.join(out, f"{name}.{kind}.xrm")
+
+    console = bodies.use(xbox)
+    bare, jobs = BareLegs(copies(xbox, TROUSERS)[0]), {}
+    for name in WOMEN:
+        print("x-ray view of", name, flush=True)
+        jobs[name, "xray"] = bodies.on_arms(name, put_together(disc, console, name, bare))
+    for name in KIKO_GOWN:
+        with open(path(name, "xray"), "rb") as f:
+            jobs[name, "xray"] = f.read()
+    for name in AS_PC_FIGURE:
+        with open(path(name, "pcxray"), "rb") as f:
+            jobs[name, "pcxray"] = f.read()
+    done = bodies.fit_all(console, jobs)
+    for name in KIKO_COMBAT:
+        with open(path(name, "pcxray"), "rb") as f:
+            done.update(bodies.for_combat(name, done["kiko_party", "xray"], f.read()))
+    for (name, kind), data in done.items():
+        with open(path(name, kind), "wb") as f:
+            f.write(data)
+        if kind == "xray" and name in WOMEN and name not in AS_PC_FIGURE:  # the same with the PC version's characters
+            with open(path(name, "pcxray"), "wb") as f:
+                f.write(data[:4] + struct.pack("<I", PC_XRAY) + data[8:])
 
 
 def make_fighters(disc, xbox, out):

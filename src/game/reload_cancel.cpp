@@ -12,6 +12,7 @@
 #include <cstdint>
 
 #include "game/auto_switch.h"
+#include "game/exploding_arrows.h"
 #include "game/weapon_sway.h"
 #include "game/decryptor_model.h"
 #include "game/mp9_silencer.h"
@@ -65,6 +66,7 @@ bool OtherWeaponWanted(uint32_t weapon) {
 X86_EXTERN_FUNC(__imp__sub_000BA280);
 X86_FUNC(sub_000BA280) {
     const game::PhoneStep phone(R32(ctx.esp + 4), int8_t(G<uint8_t>(ctx.esp + 8)), G<uint8_t>(ctx.esp + 12) == 1);
+    const game::OneBow bow(R32(ctx.esp + 4) ? R32(R32(ctx.esp + 4) + kPlayerController) : 0);
     uint32_t hand = ReloadingHand(R32(ctx.esp + 4));
     if (!hand) {
         __imp__sub_000BA280(ctx, base);

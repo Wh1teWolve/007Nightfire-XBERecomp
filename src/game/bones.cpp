@@ -10,10 +10,12 @@
 #include "game/fpsfixes/step.h"
 #include "game/knife.h"
 #include "game/lan_match.h"
+#include "game/match_poses.h"
 #include "game/decryptor_model.h"
 #include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
 #include "game/phone_gadget.h"
+#include "game/weapon_holds.h"
 #include "game/weapon_models.h"
 
 namespace bones {
@@ -220,8 +222,9 @@ X86_FUNC(sub_000DD290) {
     bool cold = game::Cold();
     const bool fist = !inner && game::HoldsKnife(object);
     const bool mp5k = !inner && game::HoldsMp5k(object);
-    bool changes = !inner && (o.feet_on_ground || o.snow || o.ragdolls || cold || fist || mp5k || game::LanCrouch(object) ||
-                              game::LanPoses(object)) && object && instance &&
+    const bool hold = !inner && game::HasHold(object);
+    bool changes = !inner && (o.feet_on_ground || game::CutsceneFloor(object) || o.snow || o.ragdolls || cold || fist || mp5k || hold || game::LanCrouch(object) ||
+                              game::LanPoses(object) || game::PosedInMatch(object)) && object && instance &&
                    !(G<uint32_t>(instance + bones::kMade) & bones::kWorldMade) && bones::Human(instance, parents);
     bool arms = !inner && instance && game::PosesHeldArms(object);
     bool knife = !inner && instance && !arms && game::PosesKnifeArms(object);
@@ -263,11 +266,15 @@ X86_FUNC(sub_000DD290) {
         bool made = G<uint32_t>(instance + bones::kMade) & bones::kWorldMade && R32(instance + bones::kWorld);
         if (made && !game::BodyFalls(ctx, object, instance, parents)) {
             game::LanPose(object, instance, parents);
+            game::PoseInMatch(ctx, object, instance, parents);
             game::FeetOnGround(ctx, object, instance, parents);
             game::LeaveFootprints(ctx, object, instance);
             if (cold) game::NoteFace(object, instance);
             if (fist) game::CloseFist(object, instance);
             if (mp5k) game::GripMp5k(instance);
+            if (hold) game::HoldWeapon(object, instance);
+        } else if (hold) {
+            game::ForgetHold(object);
         }
         ctx = saved;
     }

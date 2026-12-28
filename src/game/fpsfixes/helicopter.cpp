@@ -3,6 +3,7 @@
 #include <unordered_map>
 
 #include "game/fpsfixes/step.h"
+#include "game/lan_vehicles.h"
 #include "game/vehicle_detonate.h"
 #include "xdk/hle.h"
 
@@ -160,6 +161,6 @@ X86_FUNC(sub_00026F50) {
         g_driven.erase(vehicle);
     }
     g_updating = vehicle;
-    __imp__sub_00026F50(ctx, base);
+    game::VehicleFrame(ctx, base, vehicle, __imp__sub_00026F50);
     g_updating = 0;
 }

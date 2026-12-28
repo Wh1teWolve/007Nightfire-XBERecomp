@@ -17,6 +17,10 @@ void Load(const std::wstring& file);  // a level's, or none
 bool Loaded();
 void SetWalls(std::unordered_set<uint32_t> textures);  // the D3D textures that are such walls' own
 
+uint32_t At(float across, float down);  // the light at a place in the picture, as a corner's colour
+// what is drawn next is no wall, whatever its picture: its corners' colours are colours
+void NoWall(bool so);
+
 // Round a draw, on the game's thread: puts the light's picture on stage 3 if what is drawn is such a wall.
 class Lay {
 public:
