@@ -20,10 +20,12 @@ struct View {  // a player's
     bool choosing = false, shop = false, attacks = false, pad = false, carries = false;  // shop: open over it; the last: the bomb, shown by the score
     std::string title, role, note, news, open_key, open_text;
     // news: of the match, under the line while the shop is open
+    float share = 0;  // of the time, still left
     int seconds = 0, wins = 0, losses = 0;
     std::vector<Label> labels;
     std::string key, prompt;  // the key first
     float part = -1;          // of a bar, none below 0
+    std::string paid;         // credits just given
     char site = 0;            // the one stood at
 };
 struct Shown {

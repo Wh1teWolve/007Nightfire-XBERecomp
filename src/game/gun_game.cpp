@@ -667,6 +667,17 @@ void game::ModeList(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, ui
         const bool infection_before = RoundModeChosen() == RoundMode::Infection;
         const bool bomb_before = RoundModeChosen() == RoundMode::Bomb;
         SetRoundMode(row == kInfectionRow ? RoundMode::Infection : row == kChamberRow ? RoundMode::Chamber : row == kBombRow ? RoundMode::Bomb : RoundMode::None);
+        // Bomb Defusal has limits of its own, which the other modes' wait for: 12 rounds, which the points are there, of 2
+        // minutes, until the host chooses others
+        constexpr uint32_t kRoundLimit = 0x260034, kMinuteLimit = 0x260038, kNone = ~0u, kMostMinutes = 60;
+        static uint32_t bomb_rounds = kBombRounds, bomb_minutes = kBombMinutes, other_points = 10, other_minutes = 10;
+        if (row != kBombRow && bomb_before) {
+            const uint32_t minutes = R32(kMinuteLimit);
+            bomb_rounds = R32(kRoundLimit);
+            bomb_minutes = minutes == kNone || minutes <= kMostMinutes ? minutes : kBombMinutes;
+            W32(kRoundLimit, other_points);
+            W32(kMinuteLimit, other_minutes);
+        }
         // Infection's rounds are 5 minutes unless the host chooses: the menus keep the time limit in minutes, the game's
         // own 10 at first
         constexpr uint32_t kTimeLimit = 0x260038, kGameDefault = 10, kInfectionMinutes = 5;
@@ -676,13 +687,10 @@ void game::ModeList(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, ui
         constexpr uint32_t kPointLimit = 0x260034, kSharpshooterPoints = 20;
         if (g_sharpshooter && !sharpshooter_before && R32(kPointLimit) == kGameDefault) W32(kPointLimit, kSharpshooterPoints);
         if (!g_sharpshooter && sharpshooter_before && R32(kPointLimit) == kSharpshooterPoints) W32(kPointLimit, kGameDefault);
-        // Bomb Defusal: 12 rounds, which the points are there, of 2 minutes
         if (row == kBombRow && !bomb_before) {
-            if (R32(kPointLimit) == kGameDefault) W32(kPointLimit, kBombRounds);
-            if (R32(kTimeLimit) == kGameDefault) W32(kTimeLimit, kBombMinutes);
-        } else if (row != kBombRow && bomb_before) {
-            if (R32(kPointLimit) == kBombRounds) W32(kPointLimit, kGameDefault);
-            if (R32(kTimeLimit) == kBombMinutes) W32(kTimeLimit, kGameDefault);
+            other_points = R32(kRoundLimit), other_minutes = R32(kMinuteLimit);
+            W32(kRoundLimit, bomb_rounds);
+            W32(kMinuteLimit, bomb_minutes);
         }
         ctx = before;
     }

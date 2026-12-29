@@ -2,7 +2,7 @@
 // they go, and have none for a jump or for a shot fired on the move. A person seen by the other half of a split screen
 // (object type 3) has its own small set, a computer player and another PC's player (type 2) the guards'.
 //  - The first kWalksFor of a run, and of each new way one goes, show the walk, which then fades into the run; backwards
-//    it stays the walk. Who stops, stands at once: the game plays a step to its end first. For type 2 the run's place in the game's
+//    it stays the walk, and so it does while one fires: the run holds the gun low. Who stops, stands at once: the game plays a step to its end first. For type 2 the run's place in the game's
 //    table of animations (0x169338) holds the walk's while its actions are updated; for type 3 the table its steps are
 //    mixed from (0x18BB0) is changed for one that ends in the run, as the game's ends in the walk.
 //  - The rest is posed on the finished bones (0xDD290): while one fires on the move its upper body takes the way it
@@ -49,7 +49,8 @@ uint32_t Entry(uint32_t row, uint32_t column) { return kAnimations + (row * kCol
 
 constexpr float kWalksFor = 1.0f;  // seconds from setting off, or from turning another way
 constexpr float kGoes = 0.7f, kStops = 0.35f;  // m/s
-constexpr uint32_t kToRun = 14;                // frames of the fade
+constexpr uint32_t kToRun = 14, kToWalk = 7;   // frames of the fade
+constexpr float kFiresFor = 1.0f;              // seconds after a shot that one still walks with the gun up
 
 constexpr uint32_t kLegs[2][4] = {{49, 50, 51, 52}, {53, 54, 55, 56}};  // thigh, shin, foot, toes
 constexpr uint32_t kHead = 5;
@@ -238,7 +239,7 @@ bool PosedInMatch(uint32_t object) {
 
 void PoseInMatch(X86Context& ctx, uint32_t object, uint32_t instance, uint32_t parents) {
     if (!PosedInMatch(object)) return;
-    constexpr float kFiresFor = 0.8f, kGunUp = 14, kGunDown = 5, kIntoJump = 13, kOutOfJump = 11;
+    constexpr float kGunUp = 14, kGunDown = 5, kIntoJump = 13, kOutOfJump = 11;
     constexpr float kKick = 0.07f, kNone = 0.004f;
     const uint32_t world = R32(instance + kWorld);
     Mover& m = Seen(object);
@@ -321,7 +322,7 @@ MatchSteps::MatchSteps(uint32_t pair) {
     pair_ = pair;
     const Mover& m = Seen(object);
     stops_ = m.going <= 0;
-    walks_ = m.going < kWalksFor || m.backwards || LanBackwards(object);
+    walks_ = m.going < kWalksFor || m.fired < kFiresFor || m.backwards || LanBackwards(object);
     if (!walks_) return;
     for (uint32_t row : {kRunRow, kSprintRow}) G<uint16_t>(Entry(row, column)) = uint16_t(walk_);
 }
@@ -347,7 +348,7 @@ void MatchSteps::After(X86Context& ctx) {
         constexpr uint32_t kPlay = 0x33F20;  // (animation, flags, from frame, data, frames of the fade, rate)
         const uint32_t start = R32(data_ + kOnStart), end = R32(data_ + kOnEnd);
         const X86Context keep = ctx;
-        kernel::CallGuest(ctx, kPlay, {wanted + kAnimationIds, R32(data_ + kFlags), 0, data_, kToRun, R32(data_ + kPlayRate)});
+        kernel::CallGuest(ctx, kPlay, {wanted + kAnimationIds, R32(data_ + kFlags), 0, data_, walks_ ? kToWalk : kToRun, R32(data_ + kPlayRate)});
         ctx = keep;
         W32(data_ + kOnStart, start);
         W32(data_ + kOnEnd, end);
@@ -435,7 +436,7 @@ X86_FUNC(sub_00018BB0) {
             uint32_t run = 0;
             for (uint32_t c = 0; c < kColumns && !run; c++)
                 if (G<uint16_t>(Entry(kWalkRow, c)) == fastest) run = G<uint16_t>(Entry(kRunRow, c));
-            const bool runs = run && ahead > 0 && Seen(object).going >= kWalksFor && !Seen(object).backwards;
+            const bool runs = run && ahead > 0 && Seen(object).going >= kWalksFor && Seen(object).fired >= kFiresFor && !Seen(object).backwards;
             if (runs) {
                 for (uint32_t i = 0; i < kTableSize; i++) W32(o->at + i * 4, R32(o->games + i * 4));
                 W32(o->at + kFastest * 4, run + kAnimationIds);

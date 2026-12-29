@@ -90,6 +90,9 @@ void StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound kind,
                    uint32_t place);  // in place of that player's last
 void PlayOthersGunSound(X86Context& ctx, size_t gun, GunSound kind, uint32_t place);  // once, from someone else's
 // Bomb Defusal's, made here: the bomb's beep, a key pressed as the code goes in, and the wire cut
+void PlayTakenOut(X86Context& ctx, uint32_t place);  // as the pistols sound
+enum class ShopSound { Buys, Returns, Refuses };
+void PlayShopSound(X86Context& ctx, ShopSound sound);
 enum class BombSound { Beep, Key, Cut };
 void PlayBombSound(X86Context& ctx, BombSound sound, uint32_t place);
 void PlayPhoneNotice(X86Context& ctx);  // a call comes in on the phone that is put away: the radio's tone, and a buzz

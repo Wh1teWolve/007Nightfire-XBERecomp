@@ -43,6 +43,10 @@ bool InMenu();            // a game menu is up, the pause among them
 bool CursorShown();       // in a menu with the keyboard or mouse used last
 // the cursor in the shown frame, 0 to 1 across and down; false while it is not shown
 bool Cursor(float& x, float& y);
+// Windows' own arrow over a list of ours in play, each frame it is open: where it is in the window, 0 to 1 across and
+// down; false without it. It starts at from, as far across and down, when it was not there the frame before.
+bool Pointer(const float (&from)[2], float& x, float& y);
+bool PointerShown();
 bool LeftButton();  // held in the game window
 bool ClickHeld(bool second);  // the first button or the second as Windows has them, whatever they are bound to
 // game thread: a frame of the menu action with that value as the keys give it, from the next frame on (a click on a

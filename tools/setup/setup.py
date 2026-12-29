@@ -84,7 +84,7 @@ def steps(args, assets):
         Step("flashes", "extras", "Muzzle flashes", 1.5, "1", [tool("hd_textures", "flashes.py"), "--assets", assets]),
         Step("famas", "extras", "The FAMAS", 1, "1", [tool("famas", "make_famas.py"), "--assets", assets]),
         Step("famas_hands", "extras", "The FAMAS and the phone in the missions", 0.4, "5", [tool("famas", "make_hands.py"), "--assets", assets]),
-        Step("pc", "pc", "The PC version's characters, guns and sounds", 5, "4",
+        Step("pc", "pc", "The PC version's characters, guns and sounds", 5, "5",
              content + ["--only", "characters", "guns"] + (["--esrgan", ESRGAN] if os.path.isdir(ESRGAN) else [])),
         # apart from the characters, so that new ones don't make those again
         Step("pc_portraits", "pc", "Q's and Zoe's portraits", 0.3, "2", content + ["--only", "portraits"]),
@@ -109,7 +109,7 @@ def steps(args, assets):
         # with RetroWars' AK-47 where it is there, so after it, else the FAMAS
         Step("sharpshooter", "extras", "Sharpshooter's picture", 0.3, "1" + ("+retrowars" if has["retrowars"] else ""),
              [tool("mode_icon", "make_sharpshooter.py"), "--xray", xray, "--assets", assets]),
-        Step("hd", "hd", "HD textures", 25, "5" + ("+maps2" if has["maps"] else ""),
+        Step("hd", "hd", "HD textures", 25, "6" + ("+maps2" if has["maps"] else ""),
              [tool("hd_textures", "make_pack.py"), "--assets", assets, "--esrgan", ESRGAN] + (["--maps", maps] if has["maps"] else []),
              r"^(\d+) of (\d+) done"),
         Step("famas_hd", "hd", "HD textures for the FAMAS", 0.5, "1",

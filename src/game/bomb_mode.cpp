@@ -76,7 +76,7 @@ constexpr uint32_t kIsDown = 0x1A190;
 
 // the players' input and views, as loadouts.cpp has them
 constexpr uint32_t kActions = 0x1FE6E4, kPlayerBlock = 0x158, kStart = 30, kAction = 14;
-constexpr uint32_t kViews = 0x1F661C, kViewLeft = 0xDC, kViewRight = 0xE0, kViewTop = 0xE4, kViewBottom = 0xE8;
+constexpr uint32_t kViews = 0x1F661C, kViewLeft = 0xDC, kViewRight = 0xE0, kViewTop = 0xE4, kViewBottom = 0xE8, kViewWorld = 0x108;
 
 // the list of starts: a place, how one there looks, and a word that is set for one that may be used
 constexpr uint32_t kStarts = 0x261D58, kStartSize = 0x1C, kStartTurn = 0x0C, kStartUsed = 0x18, kStartCount = 64;
@@ -84,6 +84,7 @@ constexpr float kStartHigh = 1.07f;  // above the floor
 
 constexpr float kPlantReach = 4, kDefuseReach = 1.6f, kPickReach = 1.2f, kBotDefuseReach = 2.6f, kBotFarReach = 5.5f;  // metres
 constexpr float kDropWait = 1.5f;  // seconds before the one who dropped it may take it up again
+constexpr float kLateFuse = 6;  // seconds at most once the round is won and nobody can defuse it
 constexpr float kBlast = 13, kBlastDamage = 400;
 
 struct Places {
@@ -105,6 +106,7 @@ struct Bomb {
     bool flying = false;
     float flown = 0;
     uint32_t thrower = 0;
+    float choosing_for = 0;  // seconds
     float drop_age = 0, left = 0, beep = 0, turn = 0, blast_age = 0;
     int bursts = 0;
     bool out_of_way = false;  // computer players have no way right to it
@@ -141,6 +143,8 @@ struct Bomb {
 };
 Bomb b;
 bool g_ready = false;
+std::optional<game::Overview> g_first_view;  // over the map before the first round
+bool g_waiting = false;
 std::array<float, slots::kAll> g_full{};  // a computer player's health as it first came in, which its settings decide
 bool g_second_first = false;  // the second team attacks first in this match
 
@@ -604,15 +608,15 @@ void Drop(X86Context& ctx) {
 }
 
 // pushed off from the chest, to come down some three steps ahead
-void Throw(uint32_t slot) {
-    constexpr float kAhead = 4.4f, kUpward = 1.9f;
+void Throw(uint32_t slot, std::optional<V> from = {}) {
+    constexpr float kAhead = 4.4f, kUpward = 1.4f;
     const uint32_t who = ObjectIn(slot);
     if (b.is != BombIs::Carried || b.carrier != int(slot) || !who) return;
     const float yaw = G<float>(who + kYaw);
     const V way{std::sin(yaw), 0, std::cos(yaw)};
-    b.at = At(who) + kUp * 0.3f;
+    b.at = from ? *from : At(who) + kUp * 0.55f + way * 0.45f;
     b.flies = way * kAhead + kUp * kUpward;
-    b.flying = true, b.flown = 0, b.thrower = who, b.turn = yaw;
+    b.flying = true, b.flown = 0, b.thrower = who, b.turn = yaw + 3.1415927f;  // as it was held
     b.last_carrier = int(slot), b.drop_age = 0;
     b.is = BombIs::Dropped, b.carrier = -1;
     LOGR("bomb: slot %u throws it", slot);
@@ -692,7 +696,7 @@ BombEnd Finish(X86Context& ctx, uint32_t slot) {
     const V way{std::sin(yaw), 0, std::cos(yaw)};
     const std::optional<V> wall = Meets(ctx, at, at + way * 0.9f, who);
     Place(ctx, wall ? at : at + way * 0.55f, yaw, who, BombIs::Planted);
-    b.left = game::kBombFuse;
+    b.left = b.phase == 2 ? kLateFuse : game::kBombFuse;
     b.out_of_way = false;
     b.beep = 0;
     LOGR("bomb: slot %u has planted it at %c, %.1f %.1f %.1f", slot, "AB"[b.site], b.at.x, b.at.y, b.at.z);
@@ -1040,8 +1044,21 @@ bomb_ui::Rect ViewOf(uint32_t p) {
             G<float>(view + kViewBottom) / 480};
 }
 
+// where the hands let go of it (bomb_hands.cpp), short of a wall
+std::optional<V> FromHands(X86Context& ctx, uint32_t p, uint32_t who) {
+    constexpr uint32_t kUpRow = 0x10, kAheadRow = 0x20, kAtRow = 0x30;
+    constexpr float kAhead = 0.56f, kDown = 0.055f + 0.0425f, kShort = 0.16f;
+    const uint32_t view = R32(kViews + p * 4);
+    if (!view) return {};
+    const uint32_t m = view + kViewWorld;
+    const V eyes = G<V>(m + kAtRow), ahead = G<V>(m + kAheadRow), up = G<V>(m + kUpRow);
+    const V at = eyes + ahead * kAhead - up * kDown;
+    if (const std::optional<V> wall = Meets(ctx, eyes, at + ahead * kShort, who)) return *wall - ahead * kShort;
+    return at;
+}
+
 // a player here has the bomb in hand: out of the wheel, or on its way out of their hands
-constexpr float kRaises = 0.3f;  // seconds
+constexpr float kLowers = 0.18f;  // seconds until the weapon before it is down (bomb_props.cpp)
 void HandFrame(X86Context& ctx, uint32_t p, bool carries, bool throws) {
     constexpr uint32_t kHandWeapon = 0xB8, kWanted = 0x53;
     Bomb::InHand& h = b.hand[p];
@@ -1052,13 +1069,14 @@ void HandFrame(X86Context& ctx, uint32_t p, bool carries, bool throws) {
         h.at += Step();
         if (h.at >= game::kThrowLetsGo && !std::exchange(h.thrown, true)) {
             if (b.guest) Ask(p, 3);
-            else Throw(p);
+            else Throw(p, FromHands(ctx, p, who));
         }
         if (h.at >= game::kThrowTakes) h = {};
         return;
     }
     if (!h.out) return;
-    h.up += Step();
+    const float was = std::exchange(h.up, h.up + Step());
+    if (was < kLowers && h.up >= kLowers) game::PlayTakenOut(ctx, who + kPosition);
     if (G<uint8_t>(hand + kWanted) != h.weapon) h.out = false;  // another weapon by its button
 }
 
@@ -1094,9 +1112,10 @@ void Show(X86Context& ctx, const std::array<BombAct, slots::kPeople>& may) {
             if (b.rounds > 1 && b.round == b.rounds / 2 + 1) v.news = Words("Half-time. The sides change");
             v.title = line;
             v.role = Words(attacks ? "Attack A or B" : "Defend A and B");
-            v.open_key = keyboard ? input::FirstKey("loadout") : input::PadButtonOf("change_loadout");
+            if (game::BombShopOffered(p)) v.open_key = keyboard ? input::FirstKey("loadout") : input::PadButtonOf("change_loadout");
             v.open_text = Words("Open your loadout");
             v.attacks = attacks;
+            v.share = game::BombChoosingShare();
             v.seconds = int(std::ceil((std::max)(b.left, 0.0f)));
             v.wins = b.wins[TeamOf(p) & 1], v.losses = b.wins[~TeamOf(p) & 1];
             v.labels = {LabelAt(b.places->site[0] + kUp * 1.5f, "A", true), LabelAt(b.places->site[1] + kUp * 1.5f, "B", true),
@@ -1122,16 +1141,28 @@ void Show(X86Context& ctx, const std::array<BombAct, slots::kPeople>& may) {
                     if (Across(b.places->site[s], at) < 9 && std::fabs(b.places->site[s].y - at.y) < 4) v.site = "AB"[s];
             }
         }
+        v.paid = game::BombShopPaid(p);
         shown.views.push_back(std::move(v));
     }
     bomb_ui::Show(std::move(shown));
 }
 
-void ShowProps() {
+void ShowProps(X86Context& ctx) {
     game::BombPlace place;
     const bool lies = b.is == BombIs::Dropped || b.is == BombIs::Planted || b.is == BombIs::Defused;
     if (lies) place.at = {b.at.x, b.at.y, b.at.z}, place.turn = b.turn;
-    game::ShowBomb(lies ? &place : nullptr);
+    if (lies && b.flying) {  // from its tilt in the hands to level
+        constexpr float kLevels = 0.35f, kTilt = 0.445f;  // seconds; of 24 degrees
+        const V way{b.flies.x, 0, b.flies.z}, up = kUp - Unit(way) * (kTilt * std::clamp(1 - b.flown / kLevels, 0.0f, 1.0f));
+        if (Length(way) > 0.1f) place.up = {up.x, up.y, up.z};
+    }
+    // dropped, and still for a second: it begins to glow
+    static V still_at;
+    static float still = 0;
+    still = b.is == BombIs::Dropped && still_at.x == b.at.x && still_at.y == b.at.y && still_at.z == b.at.z ? still + Step() : 0;
+    still_at = b.at;
+    place.glows = std::clamp(still - 1, 0.0f, 1.0f);
+    game::ShowBomb(ctx, lies ? &place : nullptr);
     game::CarryBomb(b.is == BombIs::Carried ? b.carrier : -1);
     char text[8] = "----";
     const bool lit = b.is != BombIs::Defused;
@@ -1146,7 +1177,7 @@ void ShowProps() {
         const Bomb::InHand none, &hand = slot < slots::kPeople && b.Goes() ? b.hand[slot] : none;
         if (acts) game::SetBombAct(int(slot), b.act, std::clamp(b.done / Takes(), 0.0f, 1.0f), b.quick);
         else if (hand.throws) game::SetBombAct(int(slot), BombAct::Throw, (std::min)(hand.at / game::kThrowTakes, 1.0f));
-        else if (hand.out) game::SetBombAct(int(slot), BombAct::Hold, (std::min)(hand.up / kRaises, 1.0f));
+        else if (hand.out) game::SetBombAct(int(slot), BombAct::Hold, std::clamp((hand.up - kLowers) / game::kHoldTakes, 0.0f, 1.0f));
         else if (acted[slot]) game::SetBombAct(int(slot), BombAct::None, 0);
         acted[slot] = acts || hand.throws || hand.out;
     }
@@ -1230,6 +1261,8 @@ void game::ReadyBombMatch() {
     g_posts = {};
     g_full = {};
     g_posts_found = false;
+    g_first_view.reset();
+    g_waiting = false;
     g_ready = true;
     g_records_old = true;
     ReadyBombProps();
@@ -1237,6 +1270,7 @@ void game::ReadyBombMatch() {
 
 void game::ForgetBombMatch() {
     if (!std::exchange(g_ready, false)) return;
+    g_waiting = false;
     SetOverview(nullptr);
     bomb_ui::Hide();
     ForgetBombProps();
@@ -1269,6 +1303,8 @@ void game::BombRound(X86Context& ctx, int round, int rounds, bool guest) {
     b.winner = last.winner;
     b.round = round, b.rounds = rounds, b.guest = guest;
     FindPlaces(ctx);
+    g_waiting = false;
+    SetOverview(b.places ? &b.places->camera : nullptr);  // before anyone is seen where they were put back
     MakeDishes(ctx);
     PlaceDishes(false);
     g_next = {};
@@ -1286,6 +1322,27 @@ void game::BombRound(X86Context& ctx, int round, int rounds, bool guest) {
     }
     LOGR("bomb: round %d of %d, team %d attacks, the bots go for %c", round, rounds, BombAttacks(0) ? 0 : 1, "AB"[b.target]);
 }
+
+// until the first round is set, which waits for everyone: nobody sees their own character before the map
+void game::BombWait(X86Context& ctx) {
+    if (!g_ready || b.round) return;
+    if (!g_first_view) {
+        std::optional<Places> places = b.places ? b.places : FromFile();
+        if (!places) places = FromTable();
+        if (!places) FindPlaces(ctx), places = b.places;  // by the level's starts
+        if (!places) return;
+        g_first_view = places->camera;
+        LOGR("bomb: the camera is over the map before the first round");
+    }
+    g_waiting = true;
+    SetOverview(&*g_first_view);
+}
+
+void game::BombWaitsNoMore() {
+    if (std::exchange(g_waiting, false)) SetOverview(nullptr);
+}
+
+bool game::BombWaiting() { return g_waiting; }
 
 void game::BombPlayed(X86Context& ctx) {
     SetOverview(nullptr);
@@ -1308,6 +1365,7 @@ BombEnd game::BombFrame(X86Context& ctx, int phase, float left, const std::array
     if (phase == 0) {
         if (!b.guest) b.left = left, DrawCarrier();  // a person may come in after the round was drawn
         else b.left -= Step();
+        b.choosing_for += Step();
         HoldStill(ctx);
         if (b.places) SetOverview(&b.places->camera);
     } else {
@@ -1367,6 +1425,7 @@ BombEnd game::BombFrame(X86Context& ctx, int phase, float left, const std::array
         if (b.is == BombIs::Planted && end == BombEnd::None) b.left -= Step();
         WorkSounds(ctx);
         Beep(ctx);
+        if (phase == 2 && !b.guest && b.is == BombIs::Planted && b.left <= 0) BombTimeUp(ctx);  // nobody was left to defuse it
         if (phase != 1) end = BombEnd::None;
         else if (!b.guest && end == BombEnd::None) {
             if (b.is == BombIs::Planted && b.left <= 0) end = BombTimeUp(ctx);
@@ -1386,7 +1445,7 @@ BombEnd game::BombFrame(X86Context& ctx, int phase, float left, const std::array
     if (phase >= 1) StopAtSites(ctx);
     b.may = may;
     Blast(ctx);
-    ShowProps();
+    ShowProps(ctx);
     Show(ctx, may);
     return end;
 }
@@ -1405,9 +1464,17 @@ bool game::BombWantsKey(uint32_t player) { return g_ready && player < slots::kPe
 
 void game::BombWon(uint32_t team, bool may_plant) {
     if (team > 1) return;
-    b.late = may_plant && b.is != BombIs::Planted;
+    b.late = may_plant;
+    if (b.late && b.is == BombIs::Planted) b.left = (std::min)(b.left, kLateFuse);
     b.wins[team]++;
     b.winner = int(team) + 1;
+}
+
+float game::BombLasts() {
+    constexpr float kAfter = 3;  // seconds to see it go off
+    if (!b.late) return 0;
+    if (b.is == BombIs::Planted) return (std::max)(b.left, 0.0f) + kAfter;
+    return b.act == BombAct::Plant && b.actor >= 0 ? Takes() - b.done + 0.5f : 0;
 }
 
 bool game::BombPlanted() { return b.is == BombIs::Planted; }
@@ -1455,6 +1522,7 @@ void game::TakeBombWish(uint32_t slot, uint8_t wish) {
 }
 
 bool game::BombChoosing() { return g_ready && b.phase == 0; }
+float game::BombChoosingFor() { return b.phase == 0 ? b.choosing_for : 0; }
 float game::BombChoosingShare() { return std::clamp(b.left / kBombChoosing, 0.0f, 1.0f); }
 int game::BombChoosingLeft() { return int(std::ceil((std::max)(b.left, 0.0f))); }
 bool game::BombCarriedBy(uint32_t slot) { return g_ready && b.is == BombIs::Carried && b.carrier == int(slot); }
@@ -1474,6 +1542,12 @@ void game::BombKeys(bool choosing) {
     constexpr uint32_t kTurns = 0, kPitch = 5, kFire = 9, kAltFire = 12, kAim = 19;
     for (uint32_t p = 0; g_ready && p < (std::min)(R32(kHumans), slots::kPeople); p++) {
         const Bomb::InHand& h = b.hand[p];
+        // the trigger that planted it fires nothing until it is let go
+        static std::array<bool, slots::kPeople> held{};
+        const float fire = G<float>(kActions + p * kPlayerBlock + kFire * 4), other = G<float>(kActions + p * kPlayerBlock + kAltFire * 4);
+        const bool pulls = fire > 0.1f || other > 0.1f || (int(p) == input::KeyboardPlayer() && (input::Held("fire") || input::Held("alt_fire")));
+        held[p] = h.out || h.throws || h.works || b.actor == int(p) || (held[p] && pulls);
+        if (held[p]) G<float>(kActions + p * kPlayerBlock + kFire * 4) = G<float>(kActions + p * kPlayerBlock + kAltFire * 4) = 0;
         for (uint32_t v = 0; v < input::kActionValues; v++) {
             const bool stays = v == kStart || (!choosing && (v == kTurns || v == kPitch || (!h.works && v != kFire && v != kAltFire && v != kAim)));
             if (!stays && (choosing || h.works || h.out || h.throws)) G<float>(kActions + p * kPlayerBlock + v * 4) = 0;

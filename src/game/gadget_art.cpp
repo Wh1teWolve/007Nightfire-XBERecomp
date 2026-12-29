@@ -297,20 +297,46 @@ void Fit(Screen& s, const std::string& text, float cx, float cy, float height, f
     Text(s, text, cx, cy, height * k, half * std::max(k, 0.7f), c);
 }
 
-// a call that waits, in the map's place: who it is from in a ring that sounds, and the key that answers
-void CallWaits(Screen& s, const Moment& m, Area a) {
-    constexpr float kRing = 48, kKeys = 60;  // the ring's radius, how high the key's row is
-    const float in = Ease((m.on - 0.30f) / 0.5f), t = float(std::fmod(m.time, 3600.0));
-    const float cx = a.x0 + 92, cy = a.y0 + 92, beat = 0.5f + 0.5f * std::sin(t * 5);
+// the caller's letter in its ring, where it stands while the call waits and while it is heard
+struct Ring {
+    float x, y, r, half, high, thick;  // the ring, then the letter
+};
+constexpr float kVoice = 112, kUnder = 172;  // while it is heard: the row of the voice, and the line under it
+constexpr Ring WaitsRing(Area a) { return {a.x0 + 92, a.y0 + 92, 48, 1.6f, 50, 4.4f}; }
+constexpr Ring kSpeaksRing{kPhoneEdge + 40, kVoice, 38, 1.4f, 40, 3.6f};
+void Letter(Screen& s, const Moment& m, const Ring& ring, float in) {
+    Arc(s, ring.x, ring.y, ring.r, 0, kTurn, ring.half, kGold * in);
+    Text(s, m.call.who, ring.x, ring.y, ring.high, ring.thick, kPale * in);
+}
+
+// it shakes once as the call comes up, as a telephone that rings
+float Shake(const Moment& m) {
+    constexpr float kFrom = 0.25f, kWide = 4, kTurns = 6;
+    const float at = (m.call.age - kFrom) / (Call::kRingMoves - kFrom);
+    return at <= 0 || at >= 1 ? 0 : kWide * std::sin(m.call.age * kTurn * kTurns) * (1 - at) * Clamp(at * 8);
+}
+
+float Beat(const Moment& m) { return 0.7f + 0.3f * (0.5f + 0.5f * std::sin(float(std::fmod(m.time, 3600.0)) * 5)); }
+
+// a call that waits, in the map's place: who it is from in a ring that sounds, and the key that answers. Without its
+// window and its letter while those move by themselves
+void CallWaits(Screen& s, const Moment& m, Area a, float in, bool whole) {
+    constexpr float kKeys = 60;  // how high the key's row is
+    const float t = float(std::fmod(m.time, 3600.0));
+    Ring ring = WaitsRing(a);
+    const float cx = ring.x, cy = ring.y, kRing = ring.r;
     const Light gold = kGold * in, pale = kPale * in;
-    Box(s, a, 10, gold * 0.07f);
-    Frame(s, a, 10, 1.6f, gold * (0.7f + 0.3f * beat));
-    Arc(s, cx, cy, kRing, 0, kTurn, 1.6f, gold);
+    if (whole) {
+        Box(s, a, 10, gold * 0.07f);
+        Frame(s, a, 10, 1.6f, gold * Beat(m));
+        ring.x += Shake(m);
+        Letter(s, m, ring, in);
+    }
     for (float half : {0.0f, 0.5f}) {
+        if (m.call.turn > 0) break;  // its ring has left
         const float out = std::fmod(t / 1.6f + half, 1.0f);
         Arc(s, cx, cy, kRing + 28 * out, 0, kTurn, 1, gold * (0.7f * (1 - out)));
     }
-    Text(s, m.call.who, cx, cy, 50, 4.4f, pale);
     const float left = cx + 80, right = a.x1 - 14, middle = (left + right) / 2;
     Fit(s, m.call.rings, middle, cy - 20, 19, 1.6f, right - left, gold);
     Text(s, m.call.from, middle, cy + 20, 24, 2.1f, pale);
@@ -332,18 +358,50 @@ void CallWaits(Screen& s, const Moment& m, Area a) {
     Fit(s, m.call.answer, x + key + kApart + word / 2, y, 20, 1.6f, room, pale);
 }
 
-// a call that is heard: who speaks, their voice and their words
-Image CallSpeaks(const Moment& m) {
-    constexpr float kVoice = 112, kUnder = 172, kBottom = 490, kRing = 38, kMost = 21, kLeast = 11, kLineHigh = 1.62f;
+// While a call's window moves the picture is drawn half as fine, or there would be a handful of them on its way.
+thread_local uint32_t t_map_fine = kMapFine;
+
+Image Doubled(const Image& half) {
+    Image out{half.width * 2, half.height * 2, std::vector<uint32_t>(half.px.size() * 4)};
+    const auto mix = [](uint32_t a, uint32_t b) {  // three parts to one, by channels
+        const uint32_t odd = ((a & 0xFF00FF) * 3 + (b & 0xFF00FF) + 0x20002) >> 2 & 0xFF00FF;
+        return odd | (((a >> 8 & 0xFF00FF) * 3 + (b >> 8 & 0xFF00FF) + 0x20002) >> 2 & 0xFF00FF) << 8;
+    };
+    std::vector<uint32_t> row(half.width);
+    for (uint32_t y = 0; y < out.height; y++) {
+        const uint32_t near = y / 2, far = y % 2 ? std::min(near + 1, half.height - 1) : near ? near - 1 : 0;
+        const uint32_t *a = &half.px[size_t(near) * half.width], *b = &half.px[size_t(far) * half.width];
+        uint32_t* to = &out.px[size_t(y) * out.width];
+        for (uint32_t x = 0; x < half.width; x++) row[x] = mix(a[x], b[x]);
+        for (uint32_t x = 0; x < half.width; x++) {
+            to[x * 2] = mix(row[x], row[x ? x - 1 : 0]);
+            to[x * 2 + 1] = mix(row[x], row[std::min(x + 1, half.width - 1)]);
+        }
+    }
+    return out;
+}
+
+// the glass alone
+const Screen& BareGlass() {
+    static thread_local Screen glasses[kMapFine]{{0, 0}, {0, 0}};
+    Screen& glass = glasses[t_map_fine - 1];
+    if (!glass.w) glass = Screen(kMapSide, kMapSide, int(t_map_fine)), Glass(glass, float(kMapWide) / float(kMapSide));
+    t_fine = glass.fine;  // the empty ones of a thread's first picture change it
+    return glass;
+}
+
+// the glass and the words of a call that is heard
+const Screen& Spoken(const Moment& m) {
+    constexpr float kBottom = 490, kMost = 21, kLeast = 11, kLineHigh = 1.62f;
     struct Still {
         std::string of;
         Screen screen{0, 0};
     };
-    static thread_local Still still;  // the glass and the words
+    static thread_local Still stills[kMapFine];
+    Still& still = stills[t_map_fine - 1];
     if (!still.screen.w || still.of != m.call.words) {
         still.of = m.call.words;
-        still.screen = Screen(kMapSide, kMapSide, kMapFine);
-        Glass(still.screen, float(kMapWide) / float(kMapSide));
+        still.screen = BareGlass();
         float height = kMost;
         std::vector<std::string> lines;
         for (;; height -= 0.5f) {
@@ -356,20 +414,98 @@ Image CallSpeaks(const Moment& m) {
             y += height * kLineHigh;
         }
     }
-    Screen s = still.screen;
-    t_fine = s.fine;
-    PhoneTop(s, m);
-    Arc(s, kPhoneEdge + kRing + 2, kVoice, kRing, 0, kTurn, 1.4f, kGold);
-    Text(s, m.call.who, kPhoneEdge + kRing + 2, kVoice, 40, 3.6f, kPale);
+    return still.screen;
+}
+
+// the voice beside the caller's letter
+void Voice(Screen& s, const Moment& m, float in) {
     const float t = float(std::fmod(m.time, 3600.0));
     constexpr float kFirst = kPhoneEdge + 100, kApart = 7.4f;
     for (int i = 0; kFirst + float(i) * kApart <= kPhoneRight; i++) {
         const float x = kFirst + float(i) * kApart, wave = std::fabs(std::sin(t * 6 + float(i) * 0.55f) * std::sin(float(i) * 0.31f + t * 2.3f));
         const float h = 3 + 34 * wave * (0.35f + 0.65f * Chance(uint32_t(t * 12), uint32_t(i)));
-        Line(s, x, kVoice - h, x, kVoice + h, 1.7f, kGold);
+        Line(s, x, kVoice - h, x, kVoice + h, 1.7f, kGold * in);
     }
-    Line(s, kPhoneEdge, kUnder, kPhoneRight, kUnder, 0.8f, kGold * 0.55f);
+    Line(s, kPhoneEdge, kUnder, kPhoneRight, kUnder, 0.8f, kGold * (0.55f * in));
+}
+
+// a call that is heard: who speaks, their voice and their words
+Image CallSpeaks(const Moment& m) {
+    Screen s = Spoken(m);
+    t_fine = s.fine;
+    PhoneTop(s, m);
+    Letter(s, m, kSpeaksRing, 1);
+    Voice(s, m, 1);
     return Finish(s, m);
+}
+
+// A call's window on its way: a line runs out from its middle and parts up and down, as the missions' messages do
+// (src/common/mission_notice.cpp), and what is in it comes last. Answered, the window grows from the notice's place to all
+// that is below the clock, and what it holds changes over.
+void CallMoves(Screen& s, const Moment& m, Area notice) {
+    constexpr Area kPage{-8, 54, float(kMapWide) + 8, float(kMapSide) + 8};  // its sides are out of sight
+    const Call& call = m.call;
+    const float turn = Ease(call.turn), across = Ease(call.up / 0.45f), open = Ease((call.up - 0.35f) / 0.45f);
+    const float words = Clamp((call.up - 0.7f) / 0.3f);
+    const auto mix = [&](float a, float b) { return a + (b - a) * turn; };
+    const Area to{mix(notice.x0, kPage.x0), mix(notice.y0, kPage.y0), mix(notice.x1, kPage.x1), mix(notice.y1, kPage.y1)};
+    const float cx = (to.x0 + to.x1) / 2, cy = (to.y0 + to.y1) / 2, wide = (to.x1 - to.x0) / 2 * across, high = (to.y1 - to.y0) / 2 * open;
+    if (wide < 1) return;
+    const Area now{cx - wide, cy - high, cx + wide, cy + high};
+    const float corner = std::min({10.0f, wide, high});
+    const Light edge = kGold * std::max(Beat(m) * (1 - turn), 1 - Ease((call.up - 0.6f) / 0.4f));
+    if (high < 2) return Line(s, now.x0, cy, now.x1, cy, 1.6f, edge);
+
+    Screen in = BareGlass();
+    const float old = words * (1 - Ease(turn / 0.55f)), fresh = words * Ease((turn - 0.45f) / 0.55f);
+    Box(in, now, corner, kGold * (0.07f * (1 - turn)));
+    if (old > 0) CallWaits(in, m, notice, old, false);
+    if (fresh > 0) {
+        const Screen &glass = BareGlass(), &spoken = Spoken(m);
+        for (size_t i = 0; i < in.px.size(); i++) {
+            Light& p = in.px[i];
+            p.r += (spoken.px[i].r - glass.px[i].r) * fresh;
+            p.g += (spoken.px[i].g - glass.px[i].g) * fresh;
+            p.b += (spoken.px[i].b - glass.px[i].b) * fresh;
+        }
+        Voice(in, m, fresh);
+    }
+    const Ring a = WaitsRing(notice), b = kSpeaksRing;
+    Letter(in, m, {mix(a.x, b.x) + Shake(m) * (1 - turn), mix(a.y, b.y), mix(a.r, b.r), mix(a.half, b.half), mix(a.high, b.high), mix(a.thick, b.thick)}, words);
+    // the window lies over what was there
+    const float unit = 1 / s.fine;
+    const int y0 = std::max(0, int(now.y0 * s.fine) - 1), y1 = std::min(s.h, int(now.y1 * s.fine) + 2);
+    const int x0 = std::max(0, int(now.x0 * s.fine) - 1), x1 = std::min(s.w, int(now.x1 * s.fine) + 2);
+    for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
+            const float k = Edge(BoxDistance((float(x) + 0.5f) * unit, (float(y) + 0.5f) * unit, now, corner));
+            const size_t i = size_t(y) * s.w + x;
+            Light& p = s.px[i];
+            const Light c = in.px[i];
+            p = {p.r + (c.r - p.r) * k, p.g + (c.g - p.g) * k, p.b + (c.b - p.b) * k};
+        }
+    }
+    Frame(s, now, corner, 1.6f, edge);
+}
+
+// the map, and beside it the compass and how many are on it
+void MapRow(Screen& s, const Moment& m, Area row) {
+    const float in = Ease((m.on - 0.35f) / 0.35f);
+    const Area map{row.x0, row.y0, row.x0 + row.y1 - row.y0, row.y1};
+    Map(s, m, map);
+    const float left = map.x1 + 20, middle = (left + row.x1) / 2;
+    Compass(s, m, {middle - 56, map.y0 + 6, middle + 56, map.y0 + 118});
+    const int near = int(std::count_if(m.pips.begin(), m.pips.end(), [](const Pip& p) { return std::max(std::fabs(p.right), std::fabs(p.ahead)) < kMapReach; }));
+    const Light red = Light{1.0f, 0.16f, 0.08f} * in;
+    const Light c = near ? red : kGold * (0.5f * in);
+    const Area box{left, map.y1 - 92, row.x1, map.y1};
+    Frame(s, box, 8, 1.1f, near ? c * 0.8f : c);
+    const float x = box.x0 + 46, y = (box.y0 + box.y1) / 2;  // a head and shoulders, and their number
+    Disc(s, x, y - 15, 10, c, 4);
+    s.Add({x - 21, y - 2, x + 21, y + 24}, c, [&](float px, float py) {
+        return Edge(std::max(std::hypot(px - x, (py - (y + 20)) * 0.95f) - 20, py - (y + 20)));
+    });
+    Text(s, std::to_string(near), (x + 21 + box.x1) / 2, y, 40, 3.0f, near ? kPale * in : c);
 }
 
 }  // namespace
@@ -395,48 +531,35 @@ std::string Plain(const std::string& latin1) {
 }
 
 Image PhoneMap(const Moment& m) {
-    if (m.call.state == Call::State::Speaks) return CallSpeaks(m);
+    t_map_fine = m.call.Moves() ? 1 : kMapFine;
+    t_fine = float(t_map_fine);
+    if (m.call.state == Call::State::Speaks && m.call.up >= 1 && m.call.turn >= 1) return CallSpeaks(m);
     constexpr float kEdge = kPhoneEdge, kTop = 56, kMap = 236, kBottom = 490, kRight = kPhoneRight;
     // the glass and the list once they are still, which is most of the work
     struct Still {
         std::string of;
         Screen screen{0, 0};
     };
-    static thread_local Still still;
+    static thread_local Still stills[kMapFine];
+    Still& still = stills[t_map_fine - 1];
     constexpr float kStill = 2.5f;  // seconds after it was taken out
     std::string of;
     for (const Goal& goal : m.goals) of += goal.text + char('0' + int(goal.state));
     const bool moves = m.on < kStill;
     if (moves || !still.screen.w || still.of != of) {
         still.of = moves ? "" : of;
-        still.screen = Screen(kMapSide, kMapSide, kMapFine);
-        Glass(still.screen, float(kMapWide) / float(kMapSide));
+        still.screen = BareGlass();
         Goals(still.screen, m, {kEdge, kTop + 6, kRight, kBottom - kMap - 12});
     }
     Screen s = still.screen;
     t_fine = s.fine;
     PhoneTop(s, m);
-    if (m.call.state == Call::State::Waits) {
-        CallWaits(s, m, {kEdge, kBottom - kMap, kRight, kBottom});
-        return Finish(s, m);
-    }
-    const float in = Ease((m.on - 0.35f) / 0.35f);
-    const Area map{kEdge, kBottom - kMap, kEdge + kMap, kBottom};
-    Map(s, m, map);
-    // beside it, the compass and how many are on it
-    const float left = map.x1 + 20, middle = (left + kRight) / 2;
-    Compass(s, m, {middle - 56, map.y0 + 6, middle + 56, map.y0 + 118});
-    const int near = int(std::count_if(m.pips.begin(), m.pips.end(), [](const Pip& p) { return std::max(std::fabs(p.right), std::fabs(p.ahead)) < kMapReach; }));
-    const Light red = Light{1.0f, 0.16f, 0.08f} * in;
-    const Light c = near ? red : kGold * (0.5f * in);
-    const Area box{left, map.y1 - 92, kRight, map.y1};
-    Frame(s, box, 8, 1.1f, near ? c * 0.8f : c);
-    const float x = box.x0 + 46, y = (box.y0 + box.y1) / 2;  // a head and shoulders, and their number
-    Disc(s, x, y - 15, 10, c, 4);
-    s.Add({x - 21, y - 2, x + 21, y + 24}, c, [&](float px, float py) {
-        return Edge(std::max(std::hypot(px - x, (py - (y + 20)) * 0.95f) - 20, py - (y + 20)));
-    });
-    Text(s, std::to_string(near), (x + 21 + box.x1) / 2, y, 40, 3.0f, near ? kPale * in : c);
+    const Area row{kEdge, kBottom - kMap, kRight, kBottom};
+    const bool calls = m.call.state != Call::State::None, still_up = m.call.up >= 1;
+    if (!calls || !still_up) MapRow(s, m, row);
+    if (m.call.state == Call::State::Waits && still_up) CallWaits(s, m, row, Ease((m.on - 0.30f) / 0.5f), true);
+    else if (calls) CallMoves(s, m, row);
+    if (t_map_fine < kMapFine) return Doubled(Finish(s, m));
     return Finish(s, m);
 }
 

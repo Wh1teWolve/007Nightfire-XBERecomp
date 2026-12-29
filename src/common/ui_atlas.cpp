@@ -214,6 +214,20 @@ bool Ready() { return g_height && g_fonts[0]; }
 float Unit() { return ImGui::GetIO().DisplaySize.y / kLines; }
 ImFont* Font(Letters letters) { return g_fonts[size_t(letters)]; }
 
+ImVec2 Centred(ImFont* font, float size, const char* text, ImVec2 middle) {
+    const float scale = size / font->FontSize;
+    float x = 0, left = 1e9f, right = -1e9f, top = 1e9f, bottom = -1e9f;
+    for (const char* c = text; *c; c++) {
+        const ImFontGlyph* g = font->FindGlyph(ImWchar(uint8_t(*c)));
+        if (!g) continue;
+        left = (std::min)(left, x + g->X0), right = (std::max)(right, x + g->X1);
+        top = (std::min)(top, g->Y0), bottom = (std::max)(bottom, g->Y1);
+        x += g->AdvanceX;
+    }
+    if (left > right) return middle;
+    return {std::round(middle.x - (left + right) / 2 * scale), std::round(middle.y - (top + bottom) / 2 * scale)};
+}
+
 // while the window is dragged the letters are stretched to it
 float Size(Letters letters) {
     float made = Font(letters)->FontSize;

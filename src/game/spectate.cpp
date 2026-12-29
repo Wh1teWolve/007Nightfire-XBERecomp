@@ -228,6 +228,21 @@ void game::SpectateKeys(const float* actions) {
     }
 }
 
+namespace {
+
+std::array<bool, slots::kPeople> g_score_hidden{};
+
+// The score's panel again once they play on: a new round brings them back with the HUD they had, and the game shows its
+// panels only as it makes them.
+void ShowScore(uint32_t player) {
+    if (!std::exchange(g_score_hidden[player], false)) return;
+    const uint32_t who = ObjectIn(player), controller = who ? R32(who + kOwn) : 0, hud = controller ? R32(controller + kHud) : 0;
+    for (uint32_t n = 0; hud && n < kHudSlots; n++)
+        if (R32(hud + 8 + n * kSlotSize) == kScorePanel) G<uint8_t>(hud + 8 + n * kSlotSize + kSlotShows) = 1;
+}
+
+}  // namespace
+
 bool game::Spectating(uint32_t player) { return player < slots::kPeople && g_watch[player].on && g_watch[player].target >= 0; }
 
 void game::SpectateBeforeViews(X86Context& ctx) {
@@ -237,6 +252,7 @@ void game::SpectateBeforeViews(X86Context& ctx) {
         k.view = 0;
         Watch& w = g_watch[i];
         uint32_t view = R32(kViews + i * 4);
+        if (!Spectating(i)) ShowScore(i);
         if (!Spectating(i) || !view) continue;
         uint32_t target = ObjectIn(uint32_t(w.target));
         if (!target) continue;
@@ -284,8 +300,11 @@ void game::SpectateBeforeViews(X86Context& ctx) {
         kernel::W32(view + kViewRoom, room ? room : R32(target + kRoom));
         uint32_t controller = R32(ObjectIn(i) + kOwn), hud = controller ? R32(controller + kHud) : 0;
         for (uint32_t n = 0; hud && n < kHudSlots; n++)
-            if (uint32_t d = R32(hud + 8 + n * kSlotSize); d == kBloodPanel || d == kScorePanel)
-                G<uint8_t>(hud + 8 + n * kSlotSize + kSlotShows) = 0;
+            if (uint32_t d = R32(hud + 8 + n * kSlotSize); d == kBloodPanel || d == kScorePanel) {
+                uint8_t& shows = G<uint8_t>(hud + 8 + n * kSlotSize + kSlotShows);
+                if (d == kScorePanel && shows) g_score_hidden[i] = true;
+                shows = 0;
+            }
     }
 }
 

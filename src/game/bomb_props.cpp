@@ -20,6 +20,7 @@
 #include "game/fpsfixes/step.h"
 #include "game/gadget_body.h"
 #include "game/gun_look.h"
+#include "game/knife.h"
 #include "game/weapon_sets.h"
 #include "game/weapon_sway.h"
 #include "kernel/memory.h"
@@ -34,7 +35,7 @@ constexpr uint32_t kMeshes = 0x2A0E68, kDrawMesh = 0xDDE50, kFindResource = 0x6B
 constexpr uint32_t kViews = 0x1F661C, kPlayers = 0x1F6654, kFirstObject = 0x1DF34C, kNextObject = 0x14, kFirstRoom = 0x1F6674;
 constexpr uint32_t kViewWorld = 0x108;
 // an object
-constexpr uint32_t kOwner = 0x1C, kMatrix = 0x70, kObjectModel = 0xB4, kDrawing = 0xCC, kCentre = 0x60, kRadius = 0x6C, kScale = 0xC4;
+constexpr uint32_t kOwner = 0x1C, kMatrix = 0x70, kObjectModel = 0xB4, kDrawing = 0xCC, kColour = 0xDC, kCentre = 0x60, kRadius = 0x6C, kScale = 0xC4;
 constexpr uint32_t kHidden = 0x10, kInAnyRoom = 0x8000;
 constexpr uint32_t kController = 0xBC, kFigure = 0x778, kInstance = 0x58, kInHand = 0x52;
 constexpr uint32_t kSkeletons = 0x1D7578, kModelSkeleton = 0x2C, kSkeletonBones = 2;  // bytes, the last two
@@ -72,6 +73,8 @@ struct World {
     game::BombPlace place;
     M at = kSame;
     uint32_t object = 0, model = 0;
+    std::array<uint8_t, 3> light{};  // its room's
+    bool glowed = false;
 };
 struct Doing {
     BombAct act = BombAct::None;
@@ -88,6 +91,8 @@ struct Hands {
     float part = 0, down = 0;
     uint32_t frame = 0;
     bool kit = false;
+    bool redrawn = false;  // the weapon after it is being taken out
+    float waits = 0;       // seconds for that
     game::BombHands pose;
 };
 World g_world;
@@ -117,6 +122,26 @@ bool Told(const Doing& d) { return d.act != BombAct::None && Frame() - d.frame <
 bool HasKit(const Doing& d) { return d.kit && d.act == BombAct::Defuse && g_kit.Here(); }
 bool Works(const Doing& d) { return Told(d) && (d.act == BombAct::Plant || d.act == BombAct::Defuse); }
 
+// The weapon comes back as any is taken out, with its motion and sound: another one once the game has put this away, out
+// of sight, and the same one again by the same step of the game's (0xBCAA0).
+enum class Weapon { Waits, Drawn, Rises };
+Weapon TakeOutWeapon(uint32_t player, Hands& h, float seconds) {
+    constexpr uint32_t kHandWeapon = 0xB8, kWanted = 0x53, kHandState = 0xD0;
+    constexpr int16_t kIdle = 0, kPutsAway = 2, kTakesOut = 3, kTakingOut = 4;
+    constexpr float kMost = 0.8f;
+    const uint32_t who = R32(kPlayers + player * 4), controller = who ? R32(who + kController) : 0;
+    const uint32_t figure = controller ? R32(controller + kFigure) : 0, weapon = who ? R32(who + kHandWeapon) : 0;
+    if (!figure || !weapon || (h.waits += seconds) > kMost) return Weapon::Rises;
+    const bool same = G<uint8_t>(weapon + kWanted) == G<uint8_t>(weapon + kInHand);
+    int16_t& state = G<int16_t>(figure + kHandState);
+    if (state == kTakingOut && same) return Weapon::Drawn;
+    if (!same || (state > kIdle && state <= kTakesOut)) return Weapon::Waits;
+    if (state != kIdle || std::exchange(h.redrawn, true)) return Weapon::Rises;  // it has no such motion, or is busy
+    if (G<uint8_t>(weapon + kInHand) == game::kKnifeRecord) game::KnifeOutAgain(who);
+    state = kTakesOut;
+    return Weapon::Waits;
+}
+
 // what a player's hands do, once a frame
 Hands& Tick(uint32_t player) {
     constexpr float kDown = 0.18f, kUp = 0.24f;  // seconds
@@ -136,8 +161,12 @@ Hands& Tick(uint32_t player) {
         h.down = std::max(0.0f, h.down - seconds / kUp);
         if (wanted != BombAct::None) h.part = d.part, h.down = 0;
     } else if ((h.down += seconds / kDown) >= 1) {
+        h.down = 1;
+        const Weapon back = wanted == BombAct::None ? TakeOutWeapon(player, h, seconds) : Weapon::Rises;
+        if (back == Weapon::Waits) return h;
         h.shown = wanted, h.part = d.part;
-        h.down = wanted == BombAct::None ? 1.0f : 0.0f;
+        h.down = wanted == BombAct::None && back == Weapon::Rises ? 1.0f : 0.0f;
+        h.redrawn = false, h.waits = 0;
     }
     return h;
 }
@@ -169,6 +198,8 @@ void Put(X86Context& ctx) {
     }
     ctx = keep;
     if (const uint32_t o = g_world.object) {
+        if (std::exchange(g_world.glowed, false))
+            for (uint32_t i = 0; i < 3; i++) G<uint8_t>(o + kColour + i) = g_world.light[i];
         Store(o + kMatrix, g_world.at);
         G<V>(o + kPosition) = G<V>(o + kCentre) = g_world.at.t + g_world.at.r[2] * 0.03f;
         G<float>(o + kRadius) = 0.24f;
@@ -177,9 +208,24 @@ void Put(X86Context& ctx) {
         if (!(kernel::CallGuest(ctx, kToRoom, {o, 0, R32(kFirstRoom)}) & 0xFF)) W32(o + kDrawing, R32(o + kDrawing) | kInAnyRoom);
         static const uint32_t nothing = mem::AllocSystem(0x40);
         game::LightPickup(o, nothing);  // by its room, and to be found in a dark one
+        for (uint32_t i = 0; i < 3; i++) g_world.light[i] = G<uint8_t>(o + kColour + i);
         ctx = keep;
     }
     g_world.placed = true;
+}
+
+// very slightly, brighter and dimmer in turn, from the light of its room
+void Glow() {
+    constexpr float kTurn = 2.2f, kLeast = 0.62f, kMost = 0.96f;  // seconds, and of 255: its pictures as they are at a half
+    const uint32_t o = g_world.object;
+    if (!o || !g_world.placed || !Lives() || (g_world.place.glows <= 0 && !g_world.glowed)) return;
+    const double turns = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() / kTurn;
+    const float light = 255 * (kLeast + (kMost - kLeast) * (0.5f + 0.5f * float(std::sin((turns - std::floor(turns)) * 6.283185307))));
+    for (uint32_t i = 0; i < 3; i++) {
+        const float room = g_world.light[i];
+        G<uint8_t>(o + kColour + i) = uint8_t(std::lerp(room, (std::max)(room, light), g_world.place.glows));
+    }
+    g_world.glowed = g_world.place.glows > 0;
 }
 
 int WiresCut() {
@@ -369,17 +415,20 @@ void game::ForgetBombProps() {
     g_lit = false;
 }
 
-void game::ShowBomb(const BombPlace* place) {
+void game::ShowBomb(X86Context& ctx, const BombPlace* place) {
     if (!place) {
         if (g_world.shown && Lives()) W32(g_world.object + kDrawing, R32(g_world.object + kDrawing) | kHidden);
         g_world.shown = g_world.placed = false;
         return;
     }
     const BombPlace& was = g_world.place;
-    if (g_world.shown && was.at == place->at && was.up == place->up && was.turn == place->turn) return;
-    g_world.shown = true, g_world.placed = false;
+    if (!g_world.shown || was.at != place->at || was.up != place->up || was.turn != place->turn) g_world.placed = false;
+    g_world.shown = true;
     g_world.place = *place;
     g_world.at = Placed(*place);
+    // here and not as a figure is drawn: that spoiled the arms being drawn then, each frame it flew
+    if (!g_world.placed && g_bomb.Here()) Put(ctx);
+    Glow();
 }
 
 void game::CarryBomb(int slot) { g_carrier = slot; }
@@ -399,7 +448,6 @@ void game::SetBombAct(int slot, BombAct act, float part, bool kit) {
 
 game::BombDraw::BombDraw(X86Context& ctx, uint32_t object, uint32_t view) : before_(g_drawing) {
     g_drawing = {object, view, PlayerOf(object), SlotOf(object)};
-    if (g_world.shown && !g_world.placed && g_bomb.Here()) Put(ctx);
     if (g_drawing.player < 4) {
         Hands& h = Tick(g_drawing.player);
         g_drawing.slot = SlotOf(R32(kPlayers + g_drawing.player * 4));

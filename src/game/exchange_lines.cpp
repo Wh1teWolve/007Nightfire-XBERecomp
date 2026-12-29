@@ -21,6 +21,8 @@
 //
 // Mayhew's women, who cower on the floor of the second and third parts of Double Cross, have six cries that nothing asks
 // for. The action button beside one of them plays one, in a mixed order. They have no words in the game's text table.
+//
+// None of these but the guards' has a talk on the disc to move a mouth with: the others go to MouthSays (mouths.h).
 #include "game/exchange_lines.h"
 
 #include <algorithm>
@@ -39,6 +41,7 @@
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/drake_line.h"
+#include "game/mouths.h"
 #include "game/pc_lines.h"
 #include "kernel/memory.h"
 
@@ -123,7 +126,7 @@ Mixed g_mixed[] = {
 };
 
 // Mayhew's remarks: his lines in the table of people's lines, and the PC's, each played as the one of those nearest its
-// length, for his mouth
+// length
 struct Remark {
     uint32_t row, sound;
     bool pc = false;
@@ -154,14 +157,15 @@ constexpr float kRemarkHeard = 15;                           // metres
 constexpr uint32_t kWomensLevels[] = {0x07000002, 0x07000003};
 constexpr uint32_t kWomen[] = {0x05000034, 0x0500002B};  // the bath girls, and the servants
 constexpr uint32_t kWho = 0xC4, kState = 0xF0;          // in a character's data
-constexpr uint16_t kPanics = 0xE, kCowers = 0x13;       // on the floor with enemies about, and from then on
-constexpr uint32_t kMarks = 0x3F4, kSaved = 0x800000;   // Bond has freed her, for which she thanks him
+// On the floor while enemies are near, and for good once frightened. She gets to the last by way of kFrightened alone
+// (0x508C0), which always marks her with 0x800000 at +0x3F4: no reason to keep her silent.
+constexpr uint16_t kPanics = 0xE, kFrightened = 0x12, kCowers = 0x13;
 Mixed g_cries{0, {}, {0x2C7, 0x2C8, 0x2CC, 0x348, 0x349, 0x34A}};
 
 constexpr float kNear = 2.4f, kLevelWith = 1.2f;  // metres, across the floor and up or down
 constexpr float kFacing = 0.75f;                  // cosine
 constexpr float kLeft = 6.0f;                     // Bond walked away: he answers no more
-constexpr float kHearing = 8.0f;
+constexpr float kHearing = 8.0f, kOwnVoice = 1.0f;
 constexpr float kPause = 0.3f, kSeenLately = 0.5f;  // seconds, between the two and since she was drawn
 
 struct Talk {
@@ -238,7 +242,10 @@ bool InFrontOf(uint32_t player, uint32_t who) {
 
 bool Speaks(uint32_t who) {
     const uint32_t says = R32(R32(who + kData) + kSays);
-    return says && AnyRequest([says](uint32_t request, uint32_t) { return request == says; });
+    // what they said last stays noted, and its place in the list may be another sound's since
+    return says && AnyRequest([=](uint32_t request, uint32_t) {
+        return request == says && Across(request + kAskedPlace, who + kPlace) < kOwnVoice;
+    });
 }
 
 // her own talk to Bond goes on after ours
@@ -274,9 +281,14 @@ uint32_t NextOf(Mixed& lines) {
 }
 
 bool Panics(uint32_t woman) {
-    const uint32_t data = R32(woman + kData);
-    const uint16_t state = G<uint16_t>(data + kState);
-    return (state == kPanics || state == kCowers) && !(R32(data + kMarks) & kSaved);
+    const uint16_t state = G<uint16_t>(R32(woman + kData) + kState);
+    return state == kPanics || state == kFrightened || state == kCowers;
+}
+
+// spoken by someone there, with no talk of the game's for their mouth
+bool WithoutTalk(uint32_t sound) {
+    constexpr uint32_t kLines[] = {kHerView, 0x1BE, kMarksmanship, kDamages, kFirstWife, kAiming};
+    return std::ranges::find(kLines, sound) != std::end(kLines) || game::WomansCry(sound);
 }
 
 bool Alone(uint32_t player) { return player && G<uint8_t>(player + kType) == kAlive && !R32(kMultiplayer); }
@@ -345,18 +357,26 @@ uint32_t game::AskedLine(uint32_t sound) {
 X86_EXTERN_FUNC(__imp__sub_000CB750);
 X86_FUNC(sub_000CB750) {
     const uint32_t sound = uint32_t(ctx.eax) & kIdMask, marks = uint32_t(ctx.eax) & ~kIdMask;
+    bool talk = false;
     if (!R32(kMultiplayer)) {
+        talk = game::SpeakAsWaits(sound) || WithoutTalk(sound);
         game::SpokenLineAsked(sound);
         game::DrakeLineAsked(sound);
         for (Mixed& lines : g_mixed) {
             if (lines.level != R32(kLevel) || std::ranges::find(lines.asked, sound) == lines.asked.end()) continue;
             ctx.eax = NextOf(lines) | marks;
             LOGI("lines: %X for %X", uint32_t(ctx.eax) & kIdMask, sound);
-            return __imp__sub_000CB750(ctx, base);
+            const bool same = (uint32_t(ctx.eax) & kIdMask) == sound;
+            __imp__sub_000CB750(ctx, base);
+            if (!same) game::MouthSays(uint32_t(ctx.eax));  // the game's talk is the asked one's
+            return;
         }
     }
-    if ((sound != kHideWeapons[0] && sound != kGuards[0]) || R32(kLevel) != kPartyLevel || R32(kMultiplayer))
-        return __imp__sub_000CB750(ctx, base);
+    if ((sound != kHideWeapons[0] && sound != kGuards[0]) || R32(kLevel) != kPartyLevel || R32(kMultiplayer)) {
+        __imp__sub_000CB750(ctx, base);
+        if (talk) game::MouthSays(uint32_t(ctx.eax));
+        return;
+    }
     const bool hide = sound == kHideWeapons[0];
     const std::span<const uint32_t> takes = hide ? kHideWeapons : kGuards;
     uint32_t& last = hide ? game::Opt().exchange_weapons_line : game::Opt().exchange_guards_line;
@@ -381,7 +401,8 @@ X86_FUNC(sub_00037530) {
         return __imp__sub_00037530(ctx, base);
     if (last > now) last = 0;  // the clock began again
     const uint32_t speaker = R32(args), data = R32(speaker + 4);
-    if ((last && now - last < Steps(kBetweenRemarks)) || R32(data + kFace) || Across(R32(speaker) + kPlace, player + kPlace) > kRemarkHeard)
+    if ((last && now - last < Steps(kBetweenRemarks)) || R32(data + kFace) || Speaks(R32(speaker)) ||
+        Across(R32(speaker) + kPlace, player + kPlace) > kRemarkHeard)
         return kernel::Return(ctx, 0, 0);
     if (g_remarks.takes.empty())
         for (uint32_t i = 0; i < std::size(kRemarks); i++)
@@ -390,7 +411,9 @@ X86_FUNC(sub_00037530) {
     const Remark& remark = kRemarks[which];
     if (remark.pc) game::SpeakNextAs(remark.sound, remark.line);
     else game::ForgetSpeakAs();
-    W32(args + 4, remark.row), W32(args + 12, 1), W32(args + 16, 1);
+    // As a sound alone: the disc has no talks for these, and asked for one the game says each line only the first time.
+    // The one before stays noted as his, so over another.
+    W32(args + 4, remark.row), W32(args + 8, 1), W32(args + 12, 1), W32(args + 16, 0);
     __imp__sub_00037530(ctx, base);
     if (ctx.eax || R32(data + kFace)) {
         last = now;

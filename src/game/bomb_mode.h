@@ -19,7 +19,7 @@ namespace game {
 
 constexpr uint32_t kBombRounds = 12;  // unless the host chooses, and of 2 minutes; one more when they are even
 constexpr uint32_t kBombMinutes = 2;
-constexpr float kBombChoosing = 15, kBombFuse = 40, kPlantFor = 3.2f, kDefuseFor = 7, kDefuseQuick = 3.5f;  // seconds, the last with a kit
+constexpr float kBombChoosing = 20, kBombFuse = 40, kPlantFor = 3.2f, kDefuseFor = 7, kDefuseQuick = 3.5f;  // seconds, the last with a kit
 
 enum class BombIs : uint8_t { Nowhere, Carried, Dropped, Planted, Exploded, Defused };
 
@@ -49,6 +49,7 @@ BombEnd BombFrame(X86Context& ctx, int phase, float left, const std::array<bool,
 BombEnd BombTimeUp(X86Context& ctx);  // the clock has run out: the round's, or the bomb's once planted
 void BombWon(uint32_t team, bool may_plant);  // the round is this team's; whether its bomb may still be planted, for credits
 int BombRoundNow();
+float BombLasts();                    // seconds a won round goes on for the bomb: until it has gone off
 bool BombPlanted();                   // and its time runs
 int BombWins(uint32_t team);
 BombShare HostBombShare();
@@ -59,6 +60,10 @@ void TakeBombShare(const BombShare& share);
 void TakeBombWish(uint32_t slot, uint8_t wish);
 
 bool BombChoosing();
+float BombChoosingFor();  // seconds since it began
+void BombWait(X86Context& ctx);  // the match is on and its first round is not: the camera over the map already
+void BombWaitsNoMore();
+bool BombWaiting();
 float BombChoosingShare();  // of the time, still left
 int BombChoosingLeft();  // seconds
 bool BombCarriedBy(uint32_t slot);

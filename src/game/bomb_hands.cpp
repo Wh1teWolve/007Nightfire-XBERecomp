@@ -106,7 +106,11 @@ Grip Between(const Grip& a, const Grip& b, float k) {
 // the forearm on from the wrist, partly straight behind the hand and partly to where the elbow is, and the upper arm on
 // from there, out of the view
 void Place(BombHands& out, const Hand& hand, bool left, V drift = {}, float straight = 0.85f) {
-    const V elbow = bones::Mix({left ? 0.26f : -0.26f, -0.36f, 0.02f}, hand[0].t - bones::Unit(hand[0].r[2]) * kFore, straight) + drift;
+    V elbow = bones::Mix({left ? 0.26f : -0.26f, -0.36f, 0.02f}, hand[0].t - bones::Unit(hand[0].r[2]) * kFore, straight) + drift;
+    // with the hands out at the height of the eyes the arm straight behind them ends right before these, which then look
+    // through its open sleeve: it comes from below
+    constexpr float kBelow = 0.15f;  // of what is ahead, how far under it the elbow stays
+    elbow.y = (std::min)(elbow.y, -kBelow - 0.4f * (std::max)(elbow.z, 0.0f));
     const size_t at = left ? 1 : 19;
     const V wrist = hand[0].t, way = bones::Unit(elbow - wrist), bend = wrist + way * kFore;
     const V back = bones::Unit({left ? 0.35f : -0.35f, 0.05f, -1});
@@ -224,14 +228,28 @@ BombHands Plant(float t) {
 constexpr Stand kCarried{{0, -0.150f, 0.365f}, 38}, kUnder{{0, -0.55f, 0.30f}, 20};
 
 // both hands under its ends, the elbows in, as one carries a box
+float Now() { return float(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), 1000.0)); }
+
+// The right hand swings it up from the side, turned, a little too high; the left comes after it and takes its end, and
+// it gives under that hand and settles.
 BombHands Hold(float part) {
+    constexpr Stand kBeside{{-0.150f, -0.54f, 0.25f}, 2, -34};
+    constexpr float kUp = 0.42f, kJoins = 0.17f, kJoined = 0.44f;  // seconds
     BombHands out{};
     out.arms[0] = bones::kSame;
-    const float up = Ease(part);
-    const float t = float(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), 1000.0));
-    out.bomb = bones::Between(Standing(kUnder), Standing(Alive(kCarried, t * 0.8f, 1)), up);
-    Place(out, Holding(Living(kEnd, t, 0.7f, 0.7f), out.bomb), false, Elbow(t, 0.3f));
-    Place(out, Holding(Living(kEnd, t, 2.1f, 0.7f), out.bomb, true), true, Elbow(t, 2.2f));
+    const float s = part * game::kHoldTakes, swing = std::clamp(s / kUp, 0.0f, 1.0f);
+    const float joins = Ease((s - kJoins) / (kJoined - kJoins)), given = Rings(s - kJoined + 0.05f, 21, 10) * (1 - Ease((part - 0.85f) / 0.15f));
+    const float t = Now();
+    Stand held = Alive(kCarried, t * 0.8f, 1);
+    held.at = held.at + V{0.0025f, -0.0085f, 0.0030f} * given;
+    held.tilt += 2.6f * given, held.turned += 2.0f * given;
+    out.bomb = bones::Between(Standing(kBeside), Standing(held), Over(swing));
+    out.bomb.t = out.bomb.t + V{-0.030f, 0.012f, -0.030f} * (std::sin(swing * 3.14159f));  // round, not straight up
+    M left = out.bomb;
+    left.t = left.t + V{0.085f, -0.200f, -0.060f} * (1 - joins);
+    const V trails = V{-0.020f, -0.045f, 0} * (1 - Ease(swing));  // the elbow comes after the hand
+    Place(out, Holding(Living(kEnd, t, 0.7f, 0.7f), out.bomb), false, Elbow(t, 0.3f) + trails);
+    Place(out, Holding(Living(Between(kOpen, kEnd, 0.45f + 0.55f * joins), t, 2.1f, 0.7f), left, true), true, Elbow(t, 2.2f));
     return out;
 }
 
@@ -243,10 +261,11 @@ BombHands Throw(float t) {
     out.arms[0] = bones::kSame;
     auto between = [](const Stand& a, const Stand& b, float k) { return bones::Between(Standing(a), Standing(b), k); };
     const float raised = game::kThrowRaises, let_go = game::kThrowLetsGo, drawn = raised + kDrawn, follows = let_go + kFollows;
+    const float now = Now(), calm = 1 - Ease((t - raised) / (kDrawn * 0.7f));  // from how it was held (Hold)
     M hands;
     float open = 0;
     if (t < raised) hands = between(kUnder, kCarried, Ease(t / raised));
-    else if (t < drawn) hands = between(kCarried, kChest, Ease((t - raised) / kDrawn));
+    else if (t < drawn) hands = between(Alive(kCarried, now * 0.8f, 1), kChest, Ease((t - raised) / kDrawn));
     else if (t < let_go) {
         const float k = (t - drawn) / (let_go - drawn);
         hands = between(kChest, kAway, k * k * (1.6f - 0.6f * k));  // faster and faster
@@ -259,8 +278,8 @@ BombHands Throw(float t) {
     const Grip grip = Between(kEnd, kOpen, open * 0.55f);
     M left = hands, right = hands;
     left.t = left.t + V{0.045f, 0.01f, 0} * open, right.t = right.t + V{-0.045f, 0.01f, 0} * open;
-    Place(out, Holding(grip, right), false);
-    Place(out, Holding(grip, left, true), true);
+    Place(out, Holding(Living(grip, now, 0.7f, 0.7f * calm), right), false, Elbow(now, 0.3f) * calm);
+    Place(out, Holding(Living(grip, now, 2.1f, 0.7f * calm), left, true), true, Elbow(now, 2.2f) * calm);
     return out;
 }
 

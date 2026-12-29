@@ -39,6 +39,7 @@
 #include "game/match_banner.h"
 #include "game/pc_guns.h"
 #include "game/scoreboard.h"
+#include "game/scene_pass.h"
 #include "game/stains.h"
 #include "kernel/memory.h"
 
@@ -106,6 +107,7 @@ struct State {
     Phase phase = Phase::Off;
     int round = 0;
     bool extra = false;  // Bomb Defusal: the sides were even after the last round, and one more decides
+    float alone = 0;  // seconds before the first round with nobody to play against
     float left = 0;  // of the pause after a round, or before the first
     uint32_t level = 0;
     std::array<bool, slots::kAll> out{};             // waits for the next round
@@ -461,6 +463,7 @@ void StartRound(X86Context& ctx, int round) {
     G<float>(kPlayed) = 0;
     G<uint8_t>(kTimeUp) = 0;
     G<uint8_t>(kReached) = 0;
+    game::ForgetFootprints();
     if (round > 1) {  // a clean map: last round's blood on the ground and on everyone goes
         game::ClearAllBlood();
         game::ForgetAllStains();
@@ -750,6 +753,12 @@ void game::RoundModeFrame(X86Context& ctx) {
         if (!LanMatchOn()) g_host_heard = false;
     }
     g_friendly_fire_played = true;
+    if (BombDefusal() && g.phase == Phase::Off && !g.round && R32(kMatchStep) != kWon && R32(kMatchStep) != kTimeOver) {
+        constexpr float kAlone = 5;  // seconds until someone with nobody to play against may look around
+        if (InTheMatch().size() < 2) g.alone += G<float>(kStepTime);
+        if (g.alone < kAlone) BombWait(ctx);
+        else BombWaitsNoMore();
+    }
     if (R32(kMatchStep) != kPlaying) {
         game::HideMatchBanner(ctx);
         return;
@@ -831,6 +840,7 @@ void game::RoundModeFrame(X86Context& ctx) {
         }
         if (!guest) {
             EndBombRound(ctx, end);
+            if (g.phase == Phase::Over) g.left = std::max(g.left, BombLasts());
             for (uint32_t team = 0; team < 2; team++) G<float>(kTeamScores + team * 4) = float(BombWins(team));
         }
     }

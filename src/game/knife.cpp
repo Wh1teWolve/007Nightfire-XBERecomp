@@ -418,6 +418,11 @@ struct Held {
 };
 std::array<Held, match_slots::kAll> g_held{};  // who was in each place, last frame, and whether with the knife in hand
 
+void game::KnifeOutAgain(uint32_t object) {
+    for (Held& h : g_held)
+        if (h.who == object) h.knife = false;
+}
+
 void game::KnifeFrame(X86Context& ctx) {
     constexpr uint32_t kTakeOut = 0x1E470;  // a computer player's (its own, weapon, 0, 1: that one)
     if (!KnifeInPlay()) return;

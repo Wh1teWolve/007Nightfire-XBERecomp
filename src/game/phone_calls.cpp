@@ -4,9 +4,10 @@
 //
 // Here the same flags are watched on every difficulty. A hint whose flag was set waits on the phone as a call until it is
 // answered with the alternate fire, or until it has nothing more to say: what it is about is done, or he is past it.
-// Where several wait, the latest comes first. One that rings on the open phone is given up after ten seconds. One the game plays by itself has its words on the phone as well, and
-// waits there afterwards, unless the phone was out as it was heard.
-// With the phone away a call makes itself heard once, by a tone and a buzz (HINT NOTIFICATIONS).
+// Only the latest waits: those before it that were not answered are dismissed as it comes. One that rings on the open phone
+// is given up after ten seconds. One the game plays by itself has its words on the phone as well, and waits there
+// afterwards, unless the phone was out as it was heard.
+// Each that waits makes itself heard once, by a tone and a buzz (HINT NOTIFICATIONS): one the game played, after that.
 #include "game/phone_calls.h"
 
 #include <algorithm>
@@ -95,13 +96,18 @@ constexpr uint32_t kRequests = 0x29A134, kNextRequest = 4, kAskedId = 0x24, kAsk
 constexpr uint32_t kIdMask = 0xFFFFF;
 constexpr uint8_t kOver = 2;  // and what comes after
 
+struct Line {
+    size_t hint = kNone;
+    uint32_t sound = 0;  // or another take of it
+};
+
 struct Calls {
     uint32_t level_start = 0;
     uint32_t count = 0;                                 // of flags set so far
     std::array<uint32_t, std::size(kHints)> came{};     // that count as its flag was set, 0 before
-    std::array<bool, std::size(kHints)> done{};          // answered, or left to ring out
+    std::array<bool, std::size(kHints)> done{};          // answered, left to ring out, or a later one came
     uint32_t request = 0, sound = 0;  // the one that is heard since it was answered
-    uint32_t noticed = 0;             // the latest of came that was made known, or needed no notice
+    uint32_t noticed = 0;             // the latest of came that was made known
     float quiet = 0;                  // for how long no one is on the radio, seconds
     float wait = 0;                   // since a call came that was not made known, seconds
     size_t rings = kNone;             // the one on the phone's screen
@@ -110,8 +116,11 @@ struct Calls {
 };
 Calls g_calls;
 save::Keep g_keep{g_calls};
-Call g_call;                // for the phone's screen
-uint32_t g_shows = 0;       // the line its words are of
+Call g_call;                // for the phone's screen, still there while its window closes
+Line g_shows;               // what it is of
+float g_out = 0;            // for how long the phone is out, seconds
+size_t g_next = kNone;      // the one that waits, and for how long, seconds
+float g_waited = 0;
 
 bool Flag(uint8_t flag) { return flag && G<uint8_t>(kFlags + flag); }
 bool Over(const Hint& hint) { return Flag(hint.ends[0]) || Flag(hint.ends[1]); }
@@ -125,10 +134,6 @@ bool AnyRequest(F&& is) {
     return false;
 }
 
-struct Line {
-    size_t hint = kNone;
-    uint32_t sound = 0;  // or another take of it
-};
 // the hint heard now, ours or the game's own
 Line Heard(uint32_t level) {
     Line heard;
@@ -156,23 +161,41 @@ std::string Words(X86Context& ctx, uint32_t sound) {
     return {};
 }
 
-void Show(X86Context& ctx, Line line, Call::State state) {
-    if (line.hint == kNone) {
-        g_call = {}, g_shows = 0;
-        return;
-    }
-    const Caller caller = kHints[line.hint].caller;
-    if (g_shows != line.sound || g_call.state != state) {
-        g_shows = line.sound;
-        g_call.who = caller == Caller::M ? "M" : caller == Caller::Q ? "Q" : "A";
-        g_call.from = caller == Caller::Alura ? "ALURA" : "MI6";
-        g_call.rings = game::gadget_art::Plain(game::GameText("INCOMING CALL"));
-        g_call.answer = game::gadget_art::Plain(game::GameText("ANSWER"));
-        g_call.words = Words(ctx, line.sound);
-    }
+void Clear() { g_call = {}, g_shows = {}, g_out = 0, g_next = kNone, g_waited = 0; }
+
+void Fill(X86Context& ctx, Line line, Call::State state) {
+    g_shows = line;
     g_call.state = state;
+    const Caller caller = kHints[line.hint].caller;
+    g_call.who = caller == Caller::M ? "M" : caller == Caller::Q ? "Q" : "A";
+    g_call.from = caller == Caller::Alura ? "ALURA" : "MI6";
+    g_call.rings = game::gadget_art::Plain(game::GameText("INCOMING CALL"));
+    g_call.answer = game::gadget_art::Plain(game::GameText("ANSWER"));
+    g_call.words = Words(ctx, line.sound);
+}
+
+// The screen follows what there is to show: a call's window opens, the one that waits turns into the one that is heard,
+// and it closes before another opens. In the game's time, so a pause holds it.
+void Show(X86Context& ctx, Line line, Call::State state, bool out, float step) {
+    constexpr float kOpens = 0.42f, kCloses = 0.26f, kTurns = 0.32f;  // seconds
+    constexpr float kScreenOn = 0.25f;                                // the phone is out before a window opens on it
+    using enum Call::State;
+    if (line.hint == kNone) state = None;
+    g_out = out ? g_out + step : 0;
+    if (g_call.state == None) {
+        if (state == None || g_out < kScreenOn) return;
+        Fill(ctx, line, state);
+        g_call.up = 0, g_call.turn = state == Speaks ? 1.0f : 0.0f, g_call.age = 0;
+    }
+    const bool answered = g_call.state == Waits && state == Speaks, same = g_call.state == state && g_shows.hint == line.hint;
+    if (answered || (state == Speaks && g_call.state == Speaks && g_shows.sound != line.sound)) Fill(ctx, line, state);
+    const bool turns = g_call.state == Speaks && g_call.turn < 1;
+    if (turns) g_call.turn = std::min(1.0f, g_call.turn + step / kTurns);
+    g_call.age += step;
+    if (answered || same || turns || state == Speaks) g_call.up = std::min(1.0f, g_call.up + step / kOpens);
+    else if ((g_call.up -= step / kCloses) <= 0) g_call = {}, g_shows = {};
     constexpr char kAnswers[] = "alt_fire";
-    g_call.key = game::gadget_art::Plain(input::KeyboardActive() ? input::FirstKey(kAnswers) : input::PadButtonOf(kAnswers));
+    if (g_call.state != None) g_call.key = game::gadget_art::Plain(input::KeyboardActive() ? input::FirstKey(kAnswers) : input::PadButtonOf(kAnswers));
 }
 
 bool AnswerHeld() {
@@ -181,14 +204,15 @@ bool AnswerHeld() {
     return G<uint8_t>(kPlayer1AltFire) & kHeld;
 }
 
-// the phone is away and a new call waits on it: heard once nobody has spoken for a moment, unless the game says it itself
-void Notify(X86Context& ctx, uint32_t level, size_t waits, float step) {
-    constexpr float kMoment = 1;
-    if (const size_t heard = Heard(level).hint; heard != kNone) g_calls.noticed = std::max(g_calls.noticed, g_calls.came[heard]);
+// A new call waits: heard once nobody has spoken for a moment, or on the open phone as its window opens. One the game says
+// itself is made known as well, once that is over: in most of The Exchange there are no others.
+void Notify(X86Context& ctx, size_t waits, bool in_hand, float step) {
+    constexpr float kMoment = 1, kOnScreen = 0.25f;
     g_calls.quiet = R32(kOnTheRadio) || R32(kCutscene) ? 0 : g_calls.quiet + step;
     if (waits == kNone || g_calls.came[waits] <= g_calls.noticed) return g_calls.wait = 0, void();
     g_calls.wait += step;
-    if (std::min(g_calls.quiet, g_calls.wait) < kMoment) return;
+    if (std::min(g_calls.quiet, g_calls.wait) < (in_hand ? kOnScreen : kMoment)) return;
+    if (in_hand && (g_call.state != Call::State::Waits || g_shows.hint != waits)) return;
     g_calls.noticed = g_calls.came[waits];
     if (!game::Opt().hint_notifications) return;
     LOGI("phone: a notice of line %X", kHints[waits].sound);
@@ -200,22 +224,24 @@ void Notify(X86Context& ctx, uint32_t level, size_t waits, float step) {
 void game::PhoneCallsFrame(X86Context& ctx, uint32_t player) {
     constexpr uint32_t kPlayer1 = 0x1F6654;
     if (R32(kMultiplayer)) {
-        g_call = {}, g_shows = 0;
+        Clear();
         return;
     }
     if (!player || player != R32(kPlayer1)) return;
-    if (g_calls.level_start != LevelStarts()) g_calls = {.level_start = LevelStarts()};
+    if (g_calls.level_start != LevelStarts()) g_calls = {.level_start = LevelStarts()}, Clear();
     const uint32_t level = R32(kLevel);
     size_t waits = kNone;
     for (size_t i = 0; i < std::size(kHints); i++) {
         const Hint& hint = kHints[i];
         if (hint.level != level) continue;
         if (!g_calls.came[i] && Flag(hint.starts) && !Over(hint)) {
+            for (size_t k = 0; k < std::size(kHints); k++) g_calls.done[k] |= g_calls.came[k] != 0;
             g_calls.came[i] = ++g_calls.count;
             LOGI("phone: a call with line %X waits", hint.sound);
         }
-        if (g_calls.came[i] && !g_calls.done[i] && !Over(hint) && (waits == kNone || g_calls.came[i] > g_calls.came[waits])) waits = i;
     }
+    for (size_t i = 0; i < std::size(kHints); i++)
+        if (g_calls.came[i] && !g_calls.done[i] && !Over(kHints[i])) waits = i;
     if (g_calls.request && !AnyRequest([](uint32_t request, uint32_t sound) { return request == g_calls.request && sound == g_calls.sound; })) {
         if (R32(kOnTheRadio) == g_calls.request) W32(kOnTheRadio, 0);
         g_calls.request = 0;
@@ -229,10 +255,10 @@ void game::PhoneCallsFrame(X86Context& ctx, uint32_t player) {
     last = now;
     if (!PhoneInHand(player)) {
         g_calls.rings = kNone;
-        if (HasPhone(player)) Notify(ctx, level, waits, step);
+        Clear();
+        if (HasPhone(player)) Notify(ctx, waits, false, step);
         return;
     }
-    g_calls.noticed = g_calls.count;
 
     const X86Context before = ctx;
     Line heard = Heard(level);
@@ -253,11 +279,18 @@ void game::PhoneCallsFrame(X86Context& ctx, uint32_t player) {
         if (!R32(kOnTheRadio) && !R32(kCutscene)) g_calls.rung += step;  // while it can be answered
         if (g_calls.rung >= kRings) {
             LOGI("phone: the call with line %X was not answered", kHints[waits].sound);
-            g_calls.done[waits] = true, waits = kNone;  // an earlier one rings from the next frame
+            g_calls.done[waits] = true, waits = kNone;
         }
     }
-    if (heard.hint != kNone) Show(ctx, heard, Call::State::Speaks);
-    else Show(ctx, waits == kNone ? Line{} : Line{waits, kHints[waits].sound}, Call::State::Waits);
+    if (heard.hint != kNone) waits = kNone;  // it is that one, or it rings once this one is over
+    // not in the moment before the game says it itself
+    constexpr float kSettles = 0.15f;
+    g_waited = waits != g_next ? 0 : g_waited + step;
+    g_next = waits;
+    const bool out = PhoneIsOut(player);
+    if (heard.hint != kNone) Show(ctx, heard, Call::State::Speaks, out, step);
+    else Show(ctx, waits == kNone || g_waited < kSettles ? Line{} : Line{waits, kHints[waits].sound}, Call::State::Waits, out, step);
+    Notify(ctx, waits, true, step);
     ctx = before;
 }
 

@@ -87,7 +87,7 @@ Up to eight people and eight computer players in one match, over LAN or online, 
 - **[Counter-Strike map support](docs/FEATURES.md#characters)** (**`Needs PC files`**): put a `.bsp` map from Counter-Strike: Source, CS:GO, 1.6 or Condition Zero in a folder and play it here. Weapons, computer players and the menu picture are added by themselves. No Counter-Strike maps are included.
 
 > [!WARNING]
-> LAN and online play have only been tested by a few players, so you may still run into problems. Everyone in a match needs the same release: 1.9 does not find or join games of earlier versions.
+> LAN and online play have only been tested by a few players, so you may still run into problems. Everyone in a match needs the same release: 1.9.2 does not find or join games of earlier versions.
 
 | Scoreboard | Split screen | LAN and online |
 |---|---|---|

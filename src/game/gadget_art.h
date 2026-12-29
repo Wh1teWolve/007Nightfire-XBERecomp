@@ -27,6 +27,12 @@ struct Call {
     std::string rings, answer;  // "INCOMING CALL" and "ANSWER", in the game's language
     std::string key;            // the one that answers
     std::string words;
+    // how it stands on the screen, seconds and 0 to 1
+    float up = 1;    // its window opens from a line at its middle, and closes back to it
+    float turn = 0;  // from the call that waits, 0, to the one that is heard, 1
+    float age = 10;  // since it came up
+    static constexpr float kRingMoves = 0.9f;
+    bool Moves() const { return state != State::None && (up < 1 || age < kRingMoves || (state == State::Speaks && turn < 1)); }
 };
 
 struct Moment {

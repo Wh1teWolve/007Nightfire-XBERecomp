@@ -47,6 +47,8 @@ void Remake(uint32_t height);
 bool Ready();
 float Unit();  // a 1080th of the display's height
 ImFont* Font(Letters letters);
+// where text starts for its figures themselves, not their line, to be in the middle of a place: for a number in a ring
+ImVec2 Centred(ImFont* font, float size, const char* text, ImVec2 middle);
 float Size(Letters letters);
 float Width(Letters letters, std::string_view text);
 enum class Side { Left, Middle, Right };

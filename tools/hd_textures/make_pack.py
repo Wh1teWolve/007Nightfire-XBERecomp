@@ -6,7 +6,7 @@ It reads the textures of the world and all in it from the game's files (assets/ 
 from the PC maps when --maps names their folder. It leaves out the pictures of the menus
 and the loading screens, but for the frame round the pause menu, text, HUD, blood and effects, lens flares and glows,
 and writes the words of some small signs again (signs.py) and draws the keys of Bond's phone (phone.py) and the
-electrical cabinets of Atlantis (cabinets.py). It enlarges each four times with Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the
+electrical cabinets of Atlantis (cabinets.py), and gives a face the colour of its body (skins.py). It enlarges each four times with Real-ESRGAN (https://github.com/xinntao/Real-ESRGAN/releases, the
 ncnn-vulkan download for Windows, unpacked into DIR), and saves it compressed under the name the game's HD Textures
 setting looks for. Run again it makes only what is missing, and takes out what it no longer makes. The pack is the
 game's art: it stays on your PC and out of git. Needs numpy and Pillow, and outside a release Visual Studio's C++ tools
@@ -31,6 +31,7 @@ import phone
 import racks
 import safety
 import signs
+import skins
 import textures
 
 MODEL = "realesrgan-x4plus"
@@ -57,6 +58,7 @@ CABINET_MARK = b"CAB1"  # the same, for cabinets made before they were drawn
 KEYS_MARK = b"KEY1"  # and for keyboards
 RACK_MARK = b"RCK1"  # and for the control units in racks
 SIGN_MARK = b"SGN1"  # and for escape signs and fire blankets
+SKIN_MARK = b"SKN1"  # and for faces toned to their bodies
 RIM_AT = 32  # where: the first of the header's unused bytes
 
 # blood, flashes, explosions, smoke, sparks and bullet holes: soft shapes seen for a moment, which look wrong sharpened
@@ -174,12 +176,14 @@ def marked(t):
         return RACK_MARK
     if t.stem in safety.DRAWN:
         return SIGN_MARK
+    if t.stem in skins.DRAWN:
+        return SKIN_MARK
     return RIM_MARK if any(ends(t, textures.picture(t))) else b""
 
 
 def older(t, path):
     """Whether a file is from before its edges were kept (a sky, a driving tile) or before it was drawn (a cabinet, a
-    keyboard, a sign)."""
+    keyboard, a sign) or toned (a face)."""
     mark = marked(t)
     if not mark:
         return False
@@ -241,6 +245,7 @@ def enlarged(t, folder):
     out = keyboards.redraw(t.stem, px, out)
     out = safety.redraw(t.stem, px, out)
     out = racks.redraw(t.stem, px, out)
+    out = skins.redraw(t.stem, px, out)
     h, w = out.shape[:2]
     if max(w, h) > MAX_SIDE:
         small = MAX_SIDE / max(w, h)

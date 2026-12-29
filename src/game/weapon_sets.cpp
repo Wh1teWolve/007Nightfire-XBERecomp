@@ -506,8 +506,38 @@ std::string_view SuppliesSays(uint32_t supplies) {
                                                         : "Armor lies about the map.";
 }
 
+// Bomb Defusal has a radar by gunfire and nothing lying about: those two are not for the host to choose there
+bool RuleShown(const RuleRow& row) {
+    return !game::BombDefusal() || (&row != &kRules[kRadarRule] && &row != &kRules[kSuppliesRule]);
+}
+
+// Bomb Defusal's rounds in place of the points, whose list has no 12: even, as the sides change after half of them
+void ListRounds(X86Context& ctx, uint32_t player) {
+    constexpr uint32_t kPoints = 0x260034;
+    constexpr uint32_t kChoices[] = {2, 4, 6, 8, 10, game::kBombRounds, 14, 16, 20, 24, 30};
+    if (std::ranges::find(kChoices, R32(kPoints)) == std::end(kChoices)) W32(kPoints, game::kBombRounds);
+    kernel::CallGuest(ctx, kTellWidget, {player, kPointsWidget, kClearRows, 0, 0});
+    for (uint32_t rounds : kChoices) kernel::CallGuest(ctx, kTellWidget, {player, kPointsWidget, kAddRow, Text(std::to_string(rounds)), rounds});
+    kernel::CallGuest(ctx, kTellWidget, {player, kPointsWidget, kSelect, R32(kPoints), 0});
+}
+
 void ShowRuleRows(X86Context& ctx, uint32_t player, uint32_t page) {
+    if (game::BombDefusal()) ListRounds(ctx, player);
+    int y = kModsTop + 2 * kRulesPitch;
     for (const RuleRow& row : kRules) {
+        if (!RuleShown(row)) {
+            ShowOwnRow(ctx, page, row.widget, false);
+            continue;
+        }
+        PlaceRow(page, row.widget, y);
+        y += kRulesPitch;
+    }
+    for (uint32_t music : {0x10000A70u, 0x10000A71u}) {  // match_music.cpp's, below them
+        PlaceRow(page, music, y);
+        y += kRulesPitch;
+    }
+    for (const RuleRow& row : kRules) {
+        if (!RuleShown(row)) continue;
         if (&row == &kRules[kRadarRule]) {
             ShowRadarRow(ctx, player, page);
             continue;
@@ -523,6 +553,7 @@ void ShowRuleRows(X86Context& ctx, uint32_t player, uint32_t page) {
 
 void KeepRuleRows(X86Context& ctx, uint32_t player) {
     for (const RuleRow& row : kRules) {
+        if (!RuleShown(row)) continue;
         uint32_t chosen = kernel::CallGuest(ctx, kTellWidget, {player, row.widget, kSelected, 0, 0});
         if (row.value) W32(row.value, chosen != 0);
         else if (&row == &kRules[kRadarRule]) g_radar = game::RadarMode(chosen);
@@ -1125,9 +1156,9 @@ uint32_t game::WeaponSetText(uint32_t id, uint32_t from) {
 
 uint32_t game::MatchWeaponName(X86Context& ctx, uint32_t weapon) { return NameOf(ctx, weapon); }
 
-game::RadarMode game::OwnMatchRadar() { return g_radar; }
+game::RadarMode game::OwnMatchRadar() { return BombDefusal() ? RadarMode::Gunfire : g_radar; }
 void game::SetMatchRadar(std::optional<RadarMode> mode) { g_given_radar = mode; }
-game::RadarMode game::MatchRadar() { return g_given_radar.value_or(g_radar); }
+game::RadarMode game::MatchRadar() { return BombDefusal() ? RadarMode::Gunfire : g_given_radar.value_or(g_radar); }
 
 bool game::OwnMatchAutoSwitch() { return g_switch; }
 void game::SetMatchAutoSwitch(std::optional<bool> on) { g_given_switch = on; }

@@ -33,6 +33,7 @@ void ForgetKnifeBuffers();        // the engine let every buffer go
 
 // a match's frame: whoever has the knife has no punch, and puts the fists away for it
 void KnifeFrame(X86Context& ctx);
+void KnifeOutAgain(uint32_t object);  // it comes up from below the view once more (after the bomb)
 // a character can strike with the knife, or has nothing else (the modes' rules, bots' brains)
 bool HasKnife(uint32_t object);
 void GiveKnife(X86Context& ctx, uint32_t object);

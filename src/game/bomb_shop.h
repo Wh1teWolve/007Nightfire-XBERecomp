@@ -16,6 +16,8 @@ uint32_t BombShopFirstWeapon(uint32_t slot);     // the record a player comes in
 // each frame, once the players' input is read: whatever they press while everyone chooses is the shop's alone
 void BombShopFrame(X86Context& ctx, bool match);
 bool BombShopOpen(uint32_t player);
+std::string BombShopPaid(uint32_t player);  // the credits they were just given, with more than one player here
+bool BombShopOffered(uint32_t player);  // it has opened by itself, a moment into the choosing
 bool BombShopTakesMouse(int player);
 
 void BombShopKilled(X86Context& ctx, uint32_t by, uint32_t who);  // whose gun falls there

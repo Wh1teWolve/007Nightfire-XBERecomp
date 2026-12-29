@@ -311,10 +311,13 @@ void game::UpdateGadgetScreens() {
     Artist& a = TheArtist();
     std::call_once(a.started, [] { std::thread(Draw).detach(); });
     {
-        constexpr std::chrono::milliseconds kEach{33}, kEachMap{66};  // the map is a large picture
-        static Clock::time_point next;
+        constexpr std::chrono::milliseconds kEach{33}, kEachMap{66}, kEachMove{16};  // the map is a large picture
+        static Clock::time_point next, last;
         std::lock_guard l(a.lock);
+        // a call's window opens and closes too fast for the map's pace
+        if (gadget == kPhone && moment.call.Moves()) next = std::min(next, last + kEachMove);
         if (!a.wanted && now >= next) {
+            last = now;
             next = now + (gadget == kPhone ? kEachMap : kEach);
             a.gadget = gadget, a.moment = moment, a.wanted = true;
             a.wake.notify_one();

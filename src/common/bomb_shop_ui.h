@@ -42,9 +42,9 @@ struct View {
     std::vector<std::string> back;  // what each there brings then, empty for what is not to be replaced
     std::vector<std::pair<std::string, std::string>> keys;  // as overlay_keys::Legend has them
     bool pad = false;
-    bool pointer = false;
-    float px = 0, py = 0;
 };
+// a point of the display, 0 to 1 across and down, as the boxes have it, in the view with these edges
+void FromDisplay(const View& v, float x, float y, float& px, float& py);
 void Show(std::vector<View> views);  // game thread, each frame; none hides them
 bool Open();                         // one is drawn
 

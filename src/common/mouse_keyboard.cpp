@@ -45,6 +45,7 @@ std::atomic<bool> g_settle{false};
 std::atomic<bool> g_from_menu{false};
 std::atomic<bool> g_keyboard{true};
 std::atomic<bool> g_menu{false};
+std::atomic<uint64_t> g_pointer_ms{0};  // when a list over play last asked for the arrow
 std::atomic<uint8_t> g_reload_bits{0};
 std::atomic<uint8_t> g_action_bits{0};
 constexpr uint8_t kHeld = 1;
@@ -706,6 +707,27 @@ bool Cursor(float& x, float& y) {
     if (!GetCursorPos(&p) || !ScreenToClient(g_hwnd, &p) || !ShownFrame(s)) return false;
     x = (float(p.x) - s.left) / s.width;
     y = (float(p.y) - s.top) / s.height;
+    return true;
+}
+
+bool PointerShown() { return NowMs() - g_pointer_ms < kPlayMs && KeyboardActive() && !g_menu; }
+
+bool Pointer(const float (&from)[2], float& x, float& y) {
+    RECT r;
+    if (!Active() || !KeyboardActive() || !GetClientRect(g_hwnd, &r) || r.right <= 0 || r.bottom <= 0) return false;
+    const uint64_t now = NowMs();
+    const bool fresh = now - g_pointer_ms.exchange(now) >= kPlayMs;
+    g_take_ms = now;  // it stays in the window
+    g_dx = 0, g_dy = 0;  // and the view does not turn by it afterwards
+    POINT p;
+    if (fresh) {
+        p = {LONG(from[0] * float(r.right)), LONG(from[1] * float(r.bottom))};
+        if (ClientToScreen(g_hwnd, &p)) SetCursorPos(p.x, p.y);
+        app::RefreshCursor();
+    }
+    if (!GetCursorPos(&p) || !ScreenToClient(g_hwnd, &p)) return false;
+    x = float(p.x) / float(r.right);
+    y = float(p.y) / float(r.bottom);
     return true;
 }
 

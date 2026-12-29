@@ -9,17 +9,19 @@
 namespace game {
 
 enum class BombAct : uint8_t { None, Plant, Defuse, Hold, Throw };  // the last two a player's here alone
+inline constexpr float kHoldTakes = 0.62f;  // seconds it takes to come up into the hands
 inline constexpr float kThrowRaises = 0.28f, kThrowLetsGo = 0.60f, kThrowTakes = 0.95f;  // seconds of a throw: in hand, let go, over
 
 struct BombPlace {
     std::array<float, 3> at{};      // the ground under it
     std::array<float, 3> up{0, 1, 0};
     float turn = 0;                 // about up, radians
+    float glows = 0;                // 0 to 1: faintly, to be found by, as a medic box does
 };
 
 void ReadyBombProps();              // a match of the mode is set up: its models lent
 void ForgetBombProps();             // it is over, or another level came
-void ShowBomb(const BombPlace* place);     // in the level; nullptr while carried, planted yet or gone
+void ShowBomb(X86Context& ctx, const BombPlace* place);  // in the level, each frame; nullptr while carried, planted yet or gone
 void CarryBomb(int slot);                  // on this one's back, -1 on nobody's
 // up to four of 0-9, "-" and ":", wherever the bomb is seen, none for a dark one; lit is four of the lamps over it. While
 // it is planted the screen has the figures pressed instead, until the red key at two thirds of the way

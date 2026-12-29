@@ -1,4 +1,4 @@
-// The guns lying about in Bomb Defusal: see bomb_guns.h. Each is a pickup of the game's own, laid on its side on the floor.
+// The guns lying about in Bomb Defusal: see bomb_guns.h. Each is a pickup of the game's own.
 #include "game/bomb_guns.h"
 
 #include <algorithm>
@@ -22,7 +22,7 @@ using kernel::R32;
 using bones::V;
 
 constexpr uint32_t kBorn = 0xC8, kFlagsOut = 0xDA, kData = 0xBC;
-constexpr uint32_t kTurns = 0x30, kLife = 0x26;  // of the pickup's data: whether it turns about, and its frames, 0 for ever
+constexpr uint32_t kLife = 0x26;  // of the pickup's data: its frames, 0 for ever
 constexpr uint8_t kPickup = 0x2F;
 
 struct Lies {
@@ -41,10 +41,24 @@ std::vector<uint16_t> g_gone;  // the round's taken ones: word of one laid may c
 
 bool Here(const Lies& l) { return l.object && G<uint8_t>(l.object + bones::kObjectType) == kPickup && R32(l.object + kBorn) == l.born; }
 
-// flat on the floor under where it is, with its weapon's mesh for others' hands
+// what it can lie on there: not the one who dropped it, who still falls, nor anyone else or a gun
+bones::Hit FloorUnder(X86Context& ctx, uint32_t room, V from, V to) {
+    constexpr uint8_t kComputer = 2, kPlayer = 3, kOut = 0x11;
+    constexpr int kMost = 24;
+    constexpr float kStep = 0.06f;
+    for (int i = 0; i < kMost && from.y > to.y; i++) {
+        const bones::Hit hit = bones::RayFrom(ctx, room, from, to, bones::kFloorPasses);
+        const uint8_t type = hit.met && hit.on ? G<uint8_t>(hit.on + bones::kObjectType) : 0;
+        if (type != kComputer && type != kPlayer && type != kOut && type != kPickup) return hit;
+        from.y = (std::min)(from.y, hit.at.y) - kStep;
+    }
+    return bones::RayFrom(ctx, room, from, to, bones::kLevelOnly);
+}
+
+// over the floor under where it is, with its weapon's mesh for others' hands
 void Lay(X86Context& ctx, game::BombGun gun) {
-    constexpr uint32_t kLay = 0xA7380, kMeshOf = 0x6B610, kRecordMesh = 0x80, kMeshBox = 0x1C, kSound = 0xF5;
-    constexpr float kDeep = 6, kOver = 0.012f;
+    constexpr uint32_t kLay = 0xA7380, kMeshOf = 0x6B610, kRecordMesh = 0x80, kSound = 0xF5;
+    constexpr float kDeep = 6;
     const uint32_t record = game::BombWareRecord(gun.ware);
     if (!record || !R32(game::arms::Record(record) + kRecordMesh)) return;
     const X86Context before = ctx;
@@ -52,25 +66,24 @@ void Lay(X86Context& ctx, game::BombGun gun) {
     if (mesh) {
         const V from{gun.at[0], gun.at[1], gun.at[2]};
         const uint32_t room = bones::RoomAt(ctx, from + bones::kUp * 0.1f);
-        const bones::Hit floor = room ? bones::RayFrom(ctx, room, from + bones::kUp * 0.1f, from - bones::kUp * kDeep, bones::kFloorPasses) : bones::Hit{};
-        const V up = floor.met && floor.normal.y > 0.3f ? floor.normal : bones::kUp;
-        const V ahead = bones::Unit(bones::Cross(bones::Cross(up, V{std::sin(gun.turn), 0, std::cos(gun.turn)}), up));
+        const bones::Hit floor = room ? FloorUnder(ctx, room, from + bones::kUp * 0.1f, from - bones::kUp * kDeep) : bones::Hit{};
+        // upright from where it was held: the game lets it fall and turns it about, as what the dead leave in any match
+        const V ahead{std::sin(gun.turn), 0, std::cos(gun.turn)};
         bones::M m;
-        m.r[0] = up, m.r[2] = ahead, m.r[1] = bones::Cross(ahead, up);
-        m.t = floor.met ? floor.at : from;
-        m.t = m.t + up * (kOver - bones::Lowest(G<bones::Box>(mesh + kMeshBox), m) / (std::max)(up.y, 0.3f));
+        m.r[0] = bones::Cross(bones::kUp, ahead), m.r[1] = bones::kUp, m.r[2] = ahead;
+        m.t = from;
         static const uint32_t at = mem::AllocSystem(0x40);
         std::memset(&G<uint8_t>(at), 0, 0x40);
         bones::Store(at, m);
         g_laying = true;
-        const uint32_t object = kernel::CallGuest(ctx, kLay, {0, 0, at, mesh, 0, record, 1, 0, kSound, floor.met ? 1u : 0u, 0, 0, 0});  // on a floor it lies as it is, else it falls
+        const uint32_t object = kernel::CallGuest(ctx, kLay, {0, 0, at, mesh, 0, record, 1, 0, kSound, 0, 0, 0, 0});
         g_laying = false;
         if (object) {
-            G<uint16_t>(R32(object + kData) + kTurns) = 0;
             G<uint16_t>(R32(object + kData) + kLife) = 0;
-            gun.at = {m.t.x, m.t.y, m.t.z};
+            const V rest = floor.met ? floor.at : from;  // taken from there
+            gun.at = {rest.x, rest.y, rest.z};
             g_lie.push_back({gun, object, R32(object + kBorn)});
-            LOGR("bomb guns: ware %u (weapon %X) lies at %.1f %.1f %.1f with %u and %u", gun.ware, record, m.t.x, m.t.y, m.t.z, gun.rounds, gun.spare);
+            LOGR("bomb guns: ware %u (weapon %X) lies at %.1f %.1f %.1f with %u and %u", gun.ware, record, rest.x, rest.y, rest.z, gun.rounds, gun.spare);
         }
     }
     ctx = before;

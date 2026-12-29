@@ -197,6 +197,13 @@ bool game::PhoneInHand(uint32_t player) {
     return player && !NoPhone() && G<uint8_t>(player + bones::kObjectType) == kLivingPlayer && Held(player) == kPhoneRecord;
 }
 
+bool game::PhoneIsOut(uint32_t player) {
+    if (!PhoneInHand(player)) return false;
+    const uint32_t controller = R32(player + kController), hand = controller ? R32(controller + kHand) : 0;
+    const int16_t state = hand ? G<int16_t>(hand + kHandState) : 0;
+    return hand && !(state >= 1 && state <= 4);
+}
+
 bool game::HasPhone(uint32_t player) {
     if (!player || NoPhone() || G<uint8_t>(player + bones::kObjectType) != kLivingPlayer) return false;
     const uint32_t controller = R32(player + kController);

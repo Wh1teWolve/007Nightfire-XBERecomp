@@ -65,7 +65,11 @@ struct Pen {
             list->PathArcTo(At(x, y), r * u, kTop + kTurn * (1 - (std::min)(share, 1.0f)), kTop + kTurn, 64);
             list->PathStroke(colour, 0, line);
         }
-        Text(x, y, 32, colour, seconds, 0);
+        ImFont* font = FontOf(seconds);
+        const ImVec2 at = ui::Centred(font, 32 * u, seconds.c_str(), At(x, y));
+        const float shadow = (std::max)(1.0f, 2 * u);
+        list->AddText(font, 32 * u, {at.x + shadow, at.y + shadow}, IM_COL32(0, 0, 0, 190), seconds.c_str());
+        list->AddText(font, 32 * u, at, colour, seconds.c_str());
     }
     void Icon(float cx, float cy, float high, const wheel::Item& item, ImU32 colour) const {
         const ImVec2 at = At(cx, cy);
@@ -74,16 +78,17 @@ struct Pen {
 };
 
 void DrawWare(const Pen& pen, const View& v, const Box& b, const Ware& w, bool chosen, bool large) {
-    pen.Fill(b, chosen ? IM_COL32(225, 225, 225, 120) : IM_COL32(34, 33, 32, 200), 6);
+    pen.Fill(b, w.owned ? chosen ? IM_COL32(176, 142, 66, 190) : IM_COL32(92, 72, 30, 225) : chosen ? IM_COL32(225, 225, 225, 120) : IM_COL32(34, 33, 32, 200), 6);
+    if (w.owned) pen.Rim(b, kGold, 6, 3);  // theirs already: not to be bought again
     if (chosen) pen.Fill({b.x, b.y, 6, b.high}, IM_COL32(250, 250, 250, 255), 0);
     const bool lit = w.can || w.owned;
     const ImU32 name = lit ? IM_COL32(255, 255, 255, 255) : chosen ? IM_COL32(206, 202, 196, 255) : kGrey;
-    const std::string price = w.owned ? w.price ? v.owned_text : v.free_text : w.price ? [&] {
+    const std::string price = w.owned ? v.owned_text : w.price ? [&] {
         std::string s = std::to_string(w.price);
         if (s.size() > 3) s.insert(s.size() - 3, ",");
         return s;
     }() : v.free_text;
-    const ImU32 cost = w.owned || !w.price ? kGold : chosen && lit ? IM_COL32(255, 222, 130, 255) : lit ? kGold : chosen ? IM_COL32(255, 132, 108, 255) : kRed;
+    const ImU32 cost = w.owned ? IM_COL32(255, 232, 160, 255) : !w.price ? kGold : chosen && lit ? IM_COL32(255, 222, 130, 255) : lit ? kGold : chosen ? IM_COL32(255, 132, 108, 255) : kRed;
     const float size = large ? 24 : 21;
     const float cost_wide = Pen::Wide(size, price);
     if (large) {
@@ -138,13 +143,6 @@ void DrawView(const View& v) {
     }
     const ImVec2 at = pen.At(kX0 + 34, legend);
     overlay_keys::Legend(pen.list, v.keys, v.pad, at.x, at.y, 30 * u);
-    if (v.pointer) {
-        const ImVec2 shape[] = {{0, 0}, {0, 30}, {8, 23}, {14, 35}, {19, 33}, {13, 21}, {23, 21}};
-        ImVec2 points[std::size(shape)];
-        for (size_t i = 0; i < std::size(shape); i++) points[i] = pen.At(v.px + shape[i].x, v.py + shape[i].y);
-        pen.list->AddConcavePolyFilled(points, int(std::size(points)), IM_COL32(255, 255, 255, 255));
-        pen.list->AddPolyline(points, int(std::size(points)), IM_COL32(0, 0, 0, 255), ImDrawFlags_Closed, (std::max)(1.0f, 1.5f * u));
-    }
 }
 
 }  // namespace
@@ -158,6 +156,14 @@ Box WareBox(size_t columns, size_t column, size_t count, size_t row) {
 Box EquippedBox(size_t count, size_t i) {
     const float n = float((std::max)(count, size_t(1))), wide = (std::min)(236.0f, (kX1 - kX0 - 60 - kGap * (n - 1)) / n);
     return {kX0 + 30 + float(i) * (wide + kGap), kEquippedTop, wide, kEquippedHigh};
+}
+
+void FromDisplay(const View& v, float x, float y, float& px, float& py) {
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    const float wide = (v.right - v.left) * display.x, high = (v.bottom - v.top) * display.y, u = (std::min)(wide / kWide, high / kHigh);
+    if (!(u > 0)) return;
+    px = (x * display.x - v.left * display.x - (wide - kWide * u) / 2) / u;
+    py = (y * display.y - v.top * display.y - (high - kHigh * u) / 2) / u;
 }
 
 void Show(std::vector<View> views) {

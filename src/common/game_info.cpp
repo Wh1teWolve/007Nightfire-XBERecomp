@@ -103,7 +103,7 @@ bool PanelKeyDown(uint32_t msg, uintptr_t key, intptr_t lp, intptr_t* result) {
 
 // the arrow over the panel, the menu cursor over the game's menus, none in play
 void* MenuCursor() {
-    if (app::MenuOpen()) return LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));  // IDC_ARROW
+    if (app::MenuOpen() || input::PointerShown()) return LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));  // IDC_ARROW
     return input::CursorShown() ? app::CursorImage() : nullptr;
 }
 

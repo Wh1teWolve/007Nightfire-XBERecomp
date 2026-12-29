@@ -21,6 +21,7 @@
 #include "common/match_slots.h"
 #include "common/menu.h"
 #include "common/chat.h"
+#include "common/captions.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "common/pad_binds.h"
@@ -134,7 +135,7 @@ constexpr size_t kWareCount = std::size(kWares);
 std::array<uint32_t, kWareCount> g_records{};  // 0 for what is not sold in this match
 std::array<wheel::Item, kWareCount> g_items;
 bool g_named = false;
-bool g_hooks = false;  // this level has places for the grapple, and the match its rule
+bool g_hooks = false;  // this level has places for the grapple
 
 struct Has {
     size_t ware;
@@ -152,6 +153,9 @@ struct Buyer {
     size_t column = 0, row = 0;
     bool pointer = false;
     float px = bomb_shop_ui::kWide / 2, py = bomb_shop_ui::kHigh / 2;
+    std::string paid;  // what they were last given, shown until then
+    Clock::time_point paid_until{};
+    float at_x = -1, at_y = -1;  // the arrow as last seen, of the window
     size_t swap = kNone, swap_for = 0;  // a third gun is being bought: which, and the place in has of the one it may replace
     std::string note;
     Clock::time_point note_until{};
@@ -211,8 +215,24 @@ uint32_t Best(const Buyer& b) {
     return best ? g_records[best->ware] : 0;
 }
 
+std::string Thousands(int n) {
+    std::string s = std::to_string(n);
+    if (s.size() > 3) s.insert(s.size() - 3, ",");
+    return s;
+}
+
 void Pay(uint32_t slot, int credits) {
-    if (slot < slots::kAll) g_buyers[slot].credits = std::clamp(g_buyers[slot].credits + credits, 0, kMostCredits);
+    if (slot >= slots::kAll) return;
+    Buyer& b = g_buyers[slot];
+    const int before = std::exchange(b.credits, std::clamp(b.credits + credits, 0, kMostCredits)), got = b.credits - before;
+    const uint32_t who = ObjectIn(slot), people = R32(kHumans);
+    if (got <= 0 || slot >= (std::min)(people, slots::kPeople) || !who || game::LanPuppet(who)) return;
+    char text[96];
+    std::snprintf(text, sizeof text, game::GameText("%s credits").c_str(), ("+" + Thousands(got)).c_str());
+    if (people == 1) return captions::Pickup(text, 3);  // where the game says what is picked up
+    const bool more = Clock::now() < b.paid_until;  // each in their own view (bomb_mode.cpp)
+    b.paid = more ? b.paid + "  " + text : text;
+    b.paid_until = Clock::now() + std::chrono::seconds(3);
 }
 
 void Say(Buyer& b, std::string_view words) {
@@ -289,19 +309,19 @@ bool Buy(X86Context& ctx, uint32_t slot, size_t ware, uint32_t who, size_t inste
 }
 
 // what was bought this round, for all of its price
-void GiveBack(X86Context& ctx, uint32_t slot, size_t ware, uint32_t who) {
+bool GiveBack(X86Context& ctx, uint32_t slot, size_t ware, uint32_t who) {
     Buyer& b = g_buyers[slot];
     const auto it = Find(b, ware);
     const Ware& w = kWares[ware];
-    if (it == b.has.end()) return;
+    if (it == b.has.end()) return false;
     const bool gun = IsGun(w.kind), player = who && G<uint8_t>(who + kType) == kPlayer;
-    if (gun && !w.price && Guns(b) == 1) return;  // never without one
-    if (!it->bought) return Say(b, "Only what you bought this round can be given back");
+    if (gun && !w.price && Guns(b) == 1) return false;  // never without one
+    if (!it->bought) return Say(b, "Only what you bought this round can be given back"), false;
     const size_t instead = it->instead;
     b.credits = (std::min)(b.credits + PaidBack(*it), kMostCredits);
     b.has.erase(it);
     if (who && g_records[ware]) PackOf(who, player).Take(g_records[ware]);
-    if (!gun) return;
+    if (!gun) return true;
     if (instead != kNone && !Owns(b, instead)) {
         Add(b, {instead});
         if (who) GiveWare(ctx, who, player, instead);
@@ -312,6 +332,7 @@ void GiveBack(X86Context& ctx, uint32_t slot, size_t ware, uint32_t who) {
         if (who) GiveWare(ctx, who, player, free);
     }
     if (who) TakeOut(ctx, who, player, b, Best(b));
+    return true;
 }
 
 // those of hands a computer player knows how to use: nothing to guide, nor what bursts at its own feet
@@ -504,20 +525,23 @@ Pressed Read(uint32_t p, Buyer& b) {
     return r;
 }
 
-void MovePointer(Buyer& b, bool moved, float dx, float dy) {
-    if (!moved) return;
-    const game::Options& o = game::Opt();  // the pointer goes the way the mouse does
-    constexpr float kSpeed = 1.6f;
-    b.pointer = true;
-    b.px = std::clamp(b.px + (o.invert_mouse_x ? -dx : dx) * kSpeed, 0.0f, bomb_shop_ui::kWide - 10);
-    b.py = std::clamp(b.py + (o.invert_mouse ? -dy : dy) * kSpeed, 0.0f, bomb_shop_ui::kHigh - 10);
+// Windows' own arrow: it chooses what is under it once it moves, until a key or the pad does
+void MovePointer(Buyer& b, uint32_t p) {
+    const uint32_t view = R32(kViews + p * 4);
+    if (!view) return;
+    bomb_shop_ui::View v;
+    v.left = G<float>(view + kViewLeft) / 640, v.right = G<float>(view + kViewRight) / 640;
+    v.top = G<float>(view + kViewTop) / 480, v.bottom = G<float>(view + kViewBottom) / 480;
+    float x, y;
+    if (!input::Pointer({(v.left + v.right) / 2, (v.top + v.bottom) / 2}, x, y)) return;
+    if (b.at_x >= 0 && (x != b.at_x || y != b.at_y)) b.pointer = true;
+    b.at_x = x, b.at_y = y;
+    bomb_shop_ui::FromDisplay(v, x, y, b.px, b.py);
 }
 
 void Shop(X86Context& ctx, uint32_t p, Buyer& b, uint32_t who) {
     const Pressed pressed = Read(p, b);
     const bool keyboard = int(p) == input::KeyboardPlayer();
-    float dx = 0, dy = 0;
-    const bool moved = keyboard && input::TakeMouse(dx, dy);
     const bool clicked = Edge(keyboard && (input::LeftButton() || input::ClickHeld(false)), b.click);
     const bool clicked_back = Edge(keyboard && input::ClickHeld(true), b.click_back);
     if (b.open && pressed.close && b.swap != kNone) return void(b.swap = kNone);
@@ -526,7 +550,8 @@ void Shop(X86Context& ctx, uint32_t p, Buyer& b, uint32_t who) {
         b.open = !b.open;
         return;
     }
-    if (!b.open) return;
+    if (!b.open) return void(b.at_x = -1);
+    if (keyboard) MovePointer(b, p);
     if (keyboard) input::KeepKeys({VK_LBUTTON, VK_RBUTTON, VK_RETURN, VK_BACK}, {"action", "reload", "loadout", "fire", "aim"});
 
     if (b.swap != kNone) {  // which of the two goes for the new one
@@ -537,7 +562,6 @@ void Shop(X86Context& ctx, uint32_t p, Buyer& b, uint32_t who) {
         size_t at = size_t(std::ranges::find(guns, b.swap_for) - guns.begin()) % guns.size();
         const int step = pressed.across ? pressed.across : pressed.along;
         if (step) at = (at + guns.size() + size_t(step + int(guns.size()))) % guns.size(), b.pointer = false;
-        MovePointer(b, moved, dx, dy);
         bool on = false;
         for (size_t i = 0; b.pointer && i < guns.size(); i++)
             if (bomb_shop_ui::EquippedBox(b.has.size() + game::BombCarriedBy(p), guns[i]).Has(b.px, b.py)) at = i, on = true;
@@ -545,7 +569,7 @@ void Shop(X86Context& ctx, uint32_t p, Buyer& b, uint32_t who) {
         if (pressed.back || clicked_back) return void(b.swap = kNone);
         if (pressed.buy || (clicked && on)) {
             const size_t ware = std::exchange(b.swap, kNone);
-            Buy(ctx, p, ware, who, b.swap_for);
+            game::PlayShopSound(ctx, Buy(ctx, p, ware, who, b.swap_for) ? game::ShopSound::Buys : game::ShopSound::Refuses);
         }
         return;
     }
@@ -569,15 +593,17 @@ void Shop(X86Context& ctx, uint32_t p, Buyer& b, uint32_t who) {
     if (pressed.along) b.row = size_t(int(b.row) + int(count) + pressed.along) % count, b.pointer = false;
     b.row = (std::min)(b.row, count - 1);
     bool over = false;
-    MovePointer(b, moved, dx, dy);
     if (b.pointer)
         for (size_t c = 0; c < kColumns; c++)
             for (size_t r = 0; r < columns[c].size(); r++)
                 if (bomb_shop_ui::WareBox(kColumns, c, columns[c].size(), r).Has(b.px, b.py)) b.column = c, b.row = r, over = true;
     if (columns[b.column].empty()) return;
     const size_t ware = columns[b.column][b.row];
-    if (pressed.buy || (clicked && over)) Buy(ctx, p, ware, who);
-    if (pressed.back || (clicked_back && over)) GiveBack(ctx, p, ware, who);
+    if (pressed.buy || (clicked && over)) {
+        if (Buy(ctx, p, ware, who)) game::PlayShopSound(ctx, game::ShopSound::Buys);
+        else if (b.swap == kNone) game::PlayShopSound(ctx, game::ShopSound::Refuses);  // else it asks which gun goes
+    }
+    if ((pressed.back || (clicked_back && over)) && Owns(b, ware)) game::PlayShopSound(ctx, GiveBack(ctx, p, ware, who) ? game::ShopSound::Returns : game::ShopSound::Refuses);
 }
 
 void Name(X86Context& ctx) {
@@ -589,12 +615,6 @@ void Name(X86Context& ctx) {
         if (kWares[i].kind == Kind::Kit) item.bomb = bomb_icons::kKit;
         if (kWares[i].name) item.name = game::GameText(kWares[i].name);
     }
-}
-
-std::string Thousands(int n) {
-    std::string s = std::to_string(n);
-    if (s.size() > 3) s.insert(s.size() - 3, ",");
-    return s;
 }
 
 // keys of one letter each as a single one: WASD
@@ -661,8 +681,6 @@ bomb_shop_ui::View ViewOf(uint32_t p, const Buyer& b) {
     } else {
         v.keys = {{"D-PAD", GameText("Choose")}, {"A", GameText("Buy")}, {"X", GameText("Give back")}, {"B", GameText("Close")}};
     }
-    v.pointer = b.pointer && keyboard;
-    v.px = b.px, v.py = b.py;
     return v;
 }
 
@@ -701,7 +719,6 @@ void game::ReadyBombShop() {
 static bool Hooks() {
     constexpr uint32_t kFirstThing = 0x1DF34C, kNext = 0x14, kUsed = 0xD8;
     constexpr uint8_t kHook = 0x51;
-    if (!R32(game::kGrappleRule)) return false;
     for (uint32_t thing = R32(kFirstThing); thing; thing = R32(thing + kNext))
         if (G<uint8_t>(thing + kUsed) && G<uint8_t>(thing + kType) == kHook) return true;
     return false;
@@ -736,7 +753,7 @@ void game::BombShopRound(X86Context& ctx, int round) {
         b.alive = b.from_spawn = b.open = b.offered = false;
         b.hold = 0, b.swap = b.out = kNone;
         b.lies.clear();
-        b.column = kRifles, b.row = 0, b.pointer = false;
+        b.column = kRifles, b.row = 0, b.pointer = false, b.at_x = -1;
         b.px = bomb_shop_ui::kWide / 2, b.py = bomb_shop_ui::kHigh / 2;
         if (!here) continue;
         const int before = b.credits;
@@ -756,6 +773,7 @@ uint32_t game::BombShopFirstWeapon(uint32_t slot) {
 }
 
 void game::BombShopFrame(X86Context& ctx, bool match) {
+    constexpr float kMenuAfter = 1;  // seconds of the map alone
     std::vector<bomb_shop_ui::View> views;
     const uint32_t people = (std::min)(R32(kHumans), slots::kPeople);
     const bool choosing = match && BombChoosing();
@@ -800,21 +818,26 @@ void game::BombShopFrame(X86Context& ctx, bool match) {
                 held();
                 continue;
             }
-            if (!std::exchange(b.offered, true)) b.open = true, held();
+            if (!b.offered && !b.open && BombChoosingFor() >= kMenuAfter) b.open = true, held();
+            b.offered |= b.open;
             if (chat::Typing() && int(slot) == input::KeyboardPlayer()) held();
             else Shop(ctx, slot, b, who);
             if (b.open) views.push_back(ViewOf(slot, b));
         }
         ctx = before;
     }
-    BombKeys(choosing);
+    BombKeys(choosing || BombWaiting());
     if (!views.empty() || g_shown) {
         g_shown = !views.empty();
         bomb_shop_ui::Show(std::move(views));
     }
 }
 
+std::string game::BombShopPaid(uint32_t player) { return player < slots::kPeople && Clock::now() < g_buyers[player].paid_until ? g_buyers[player].paid : std::string(); }
+
 bool game::BombShopOpen(uint32_t player) { return player < slots::kAll && g_buyers[player].open; }
+
+bool game::BombShopOffered(uint32_t player) { return player < slots::kAll && g_buyers[player].offered; }
 
 bool game::BombShopTakesMouse(int player) {
     return player >= 0 && player < int(slots::kPeople) && BombDefusal() && BombChoosing();

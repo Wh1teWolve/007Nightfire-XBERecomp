@@ -419,6 +419,39 @@ void game::PlayOthersGunSound(X86Context& ctx, size_t gun, GunSound kind, uint32
     ctx = before;
 }
 
+void game::PlayTakenOut(X86Context& ctx, uint32_t place) {
+    const X86Context before = ctx;
+    g_ours = true;
+    kernel::CallGuest(ctx, kPlayAt, {kRaise, place, kLevel, kLevel, 0, 0, 0, 0});
+    g_ours = false;
+    ctx = before;
+}
+
+void game::PlayShopSound(X86Context& ctx, ShopSound sound) {
+    constexpr uint32_t kPlayEverywhere = 0xCB940;  // cdecl (sound, level, 0, 0)
+    static Sample no;
+    static save::Keep keep{no};
+    if (sound == ShopSound::Refuses && !no.data) {  // two short low tones
+        constexpr uint32_t kHz = 22050;
+        constexpr float kEach = 0.075f, kApart = 0.105f, kCircle = 6.2831853f;
+        std::vector<int> x(size_t((kApart + kEach) * kHz));
+        for (size_t i = 0; i < x.size(); i++) {
+            const float t = float(i) / kHz, at = t < kApart ? t : t - kApart, w = kCircle * 165 * at;
+            const float fade = std::max(0.0f, (std::min)({at * 250, (kEach - at) * 120, 1.0f}));
+            x[i] = int((std::sin(w) + 0.45f * std::sin(w * 2) + 0.3f * std::sin(w * 3)) * fade * 11000);
+        }
+        no = Encode(std::move(x), kHz);
+        no.steady = true;
+    }
+    if (sound == ShopSound::Refuses) {
+        if (!no.data) return;
+        g_waiting.push_back({kOthers, kRaise, &no, GetTickCount64()});
+    }
+    const X86Context before = ctx;
+    kernel::CallGuest(ctx, kPlayEverywhere, {sound == ShopSound::Returns ? kLower : kRaise, kLevel, 0, 0});
+    ctx = before;
+}
+
 void game::PlayBombSound(X86Context& ctx, BombSound sound, uint32_t place) {
     static Sample made[3];
     static save::Keep keep{made};
@@ -435,7 +468,7 @@ void game::PlayBombSound(X86Context& ctx, BombSound sound, uint32_t place) {
                 noise = noise * 1664525 + 1013904223;
                 v = (float(noise >> 16) / 32768 - 1) * std::exp(-t * 70) + 0.5f * std::sin(t * 6.2831853f * 3400) * std::exp(-t * 45);
             } else {  // a small piezo: its tone and the odd ones above it
-                const float w = t * 6.2831853f * (sound == BombSound::Beep ? 2350.0f : 1500.0f);
+                const float w = t * 6.2831853f * (sound == BombSound::Beep ? 1650.0f : 1500.0f);
                 v = 0.75f * std::sin(w) + 0.2f * std::sin(w * 3);
             }
             x[i] = int(std::clamp(v * fade, -1.0f, 1.0f) * 26000);

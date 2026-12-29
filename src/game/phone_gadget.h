@@ -16,6 +16,7 @@ constexpr uint32_t kPhoneRecord = 0x49;  // of the weapon records, which the gam
 void PhoneFrame(X86Context& ctx, uint32_t player);  // the player's first-person weapon was updated (0xBCAA0)
 void PhoneInMatches(bool there);  // the matches have it as well, if their level has the grapple: to try it
 bool PhoneInHand(uint32_t player);
+bool PhoneIsOut(uint32_t player);  // in hand, and neither being taken out nor put away
 bool HasPhone(uint32_t player);  // in hand or not, and alive to hear it
 bool PhoneRaised(uint32_t player);  // it is on its way to the eyes or there
 void FillPhone(gadget_art::Moment& moment);  // what its screen shows now, as PhoneFrame has it

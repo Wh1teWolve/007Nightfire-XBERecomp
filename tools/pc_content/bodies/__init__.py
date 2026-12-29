@@ -6,7 +6,7 @@ import traceback
 
 import numpy as np
 
-from . import combat, feet, figure, hands, lace, limbs, mesh, repair, ribs, top
+from . import combat, feet, figure, halter, hands, lace, limbs, mesh, repair, ribs, tone, top
 
 ZOE, KIKO = ("zoe_party", "dominique_party"), ("kiko_party", "kiko_party_b", "kiko_tokyo")
 DOMINIQUE = ("dominique", "dominique_b", "dominique_jacket")
@@ -136,6 +136,9 @@ def fitted(name, data, zoe=None):
         repair.seams(b)
         repair.straps(b)
         lace.dress(b)
+    if name == "servant":
+        tone.even(b)
+        halter.straps(b)
     return b.packed()
 
 

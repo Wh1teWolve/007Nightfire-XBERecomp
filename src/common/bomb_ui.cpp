@@ -39,6 +39,13 @@ struct Pen {
     }
 };
 
+// a site's, in the middle of its ring
+void Letter(const Pen& pen, float x, float y, const std::string& letter) {
+    ImFont* font = ui::Font(Letters::Body);
+    const float size = ui::Size(Letters::Body);
+    pen.list->AddText(font, size, ui::Centred(font, size, letter.c_str(), {x, y}), kGold, letter.c_str());
+}
+
 void DrawLabels(const Pen& pen, const View& v) {
     const float half = (pen.bottom - pen.top) / 2, x0 = pen.Middle(), y0 = (pen.top + pen.bottom) / 2;
     for (const Label& l : v.labels) {
@@ -52,7 +59,7 @@ void DrawLabels(const Pen& pen, const View& v) {
             const float r = 21 * pen.unit;
             pen.list->AddCircleFilled({x, y}, r, IM_COL32(16, 14, 12, 200), 40);
             pen.list->AddCircle({x, y}, r, kGold, 40, 2.5f * pen.unit);
-            ui::Text(pen.list, Letters::Body, x, y, kGold, l.text, Side::Middle, 1);
+            Letter(pen, x, y, l.text);
         } else {
             const ImU32 colour = v.attacks ? kRed : kBlue;
             const float wide = ui::Width(Letters::Small, l.text) + 20 * pen.unit;
@@ -89,9 +96,12 @@ void DrawChoosing(const Pen& pen, const View& v) {
     }
     const float below = top + high + 44 * u, r = 28 * u;
     pen.list->AddCircleFilled({x, below}, r, kBack, 40);
-    pen.list->PathArcTo({x, below}, r, -1.5707963f, -1.5707963f + 6.2831853f * std::clamp(float(v.seconds) / 15, 0.0f, 1.0f), 40);
+    pen.list->PathArcTo({x, below}, r, -1.5707963f, -1.5707963f + 6.2831853f * std::clamp(v.share, 0.0f, 1.0f), 40);
     pen.list->PathStroke(v.seconds <= 5 ? kRed : kGold, 0, 3 * u);
-    text(x, below, 28 * u, v.seconds <= 5 ? kRed : kWords, std::to_string(v.seconds), 0);
+    const std::string left = std::to_string(v.seconds);
+    const ImVec2 at = ui::Centred(font, 28 * u, left.c_str(), {x, below});
+    pen.list->AddText(font, 28 * u, {at.x + 1.5f, at.y + 1.5f}, IM_COL32(0, 0, 0, 190), left.c_str());
+    pen.list->AddText(font, 28 * u, at, v.seconds <= 5 ? kRed : kWords, left.c_str());
     if (!v.note.empty()) text(x, below + 52 * u, 26 * u, kGold, v.note, 0);
     if (v.open_key.empty()) return;
     const float foot = pen.bottom - 90 * u, key_high = 32 * u, key = overlay_keys::Width(v.open_key, v.pad, key_high);
@@ -104,10 +114,10 @@ void DrawChoosing(const Pen& pen, const View& v) {
 void DrawPlaying(const Pen& pen, const View& v) {
     const float x = pen.Middle(), u = pen.unit, tall = pen.bottom - pen.top;
     const float y = pen.top + tall * (v.part >= 0 ? 0.36f : 0.70f);  // clear of the hands
-    if (v.carries) {  // right of the score
+    if (v.carries) {  // over the health: the kills are told under the score
         wheel::Item bomb;
         bomb.bomb = bomb_icons::kBomb;
-        const float high = tall * 0.052f, at = pen.left + (pen.right - pen.left) * 0.115f, middle = pen.top + tall * 0.121f, shade = (std::max)(1.0f, tall * 0.0018f);
+        const float high = tall * 0.052f, at = pen.left + (pen.right - pen.left) * 0.0588f + high * 0.8f, middle = pen.top + tall * 0.845f, shade = (std::max)(1.0f, tall * 0.0018f);
         wheel::DrawItemIcon(pen.list, at + shade, middle + shade, high, bomb, IM_COL32(0, 0, 0, 170));
         wheel::DrawItemIcon(pen.list, at, middle, high, bomb, kGold);
     }
@@ -131,7 +141,7 @@ void DrawPlaying(const Pen& pen, const View& v) {
         const float sy = pen.top + tall * 0.20f, r = 21 * u;
         pen.list->AddCircleFilled({x, sy}, r, kBack, 40);
         pen.list->AddCircle({x, sy}, r, kGold, 40, 2.5f * u);
-        ui::Text(pen.list, Letters::Body, x, sy, kGold, std::string(1, v.site), Side::Middle);
+        Letter(pen, x, sy, std::string(1, v.site));
     }
 }
 
@@ -162,6 +172,7 @@ void Draw() {
                 v.rect.bottom * display.y};
         if (v.choosing) DrawChoosing(pen, v);
         else DrawPlaying(pen, v);
+        if (!v.paid.empty()) ui::Text(pen.list, Letters::Small, pen.Middle(), pen.top + (pen.bottom - pen.top) * 0.80f, kGold, v.paid, Side::Middle, 1);
     }
 }
 

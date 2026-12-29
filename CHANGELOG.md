@@ -2,6 +2,44 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.9.2
+
+### New
+- **Phone call animations**: a call opens on screen, turns into the call when you answer, and closes when it ends.
+- **Last 30 seconds**: the match clock turns red with animated lines, in every mode.
+- **Firing on the move**: other players switch from the run to the walk with their gun raised while they fire, and for a second after.
+
+### Changed
+- **Bomb Defusal** (still in beta):
+    - Each round opens on the view of the map, with the buy menu a second later.
+    - You have 20 seconds to buy, up from 15.
+    - The buy menu uses the Windows cursor, highlights the weapons you own and has sounds.
+    - Credits you earn show on screen.
+    - The bomb has a new equip animation and sound, a lower beep, and glows slightly when it lies on the ground.
+    - The bomb's icon is now above the health bar.
+    - Radar, Health and Armor, and Grapple are no longer in the match setup, as the mode decides them.
+- **Hint calls**: only the newest hint waits on the phone.
+- **Mini Vehicles** is hidden in the modes that don't have them, instead of locked.
+
+### Fixed
+- **Bomb Defusal**:
+    - The match setup could show 1 round instead of 12.
+    - A planted bomb didn't go off if all the defenders died first.
+    - Holding fire to plant the bomb fired a shot afterwards.
+    - Switching from the bomb to another weapon had no animation or sound.
+    - Your arms were cut off for a moment when you threw the bomb.
+    - Dropped guns floated above bodies.
+    - The score could disappear.
+    - Snow footprints stayed between rounds.
+- Hint Notifications often made no sound.
+- Kiko's and Mayhew's restored lines didn't move their mouths.
+- The frightened servants in Double Cross didn't answer the action key.
+- With HD Textures, the servant's face in The Exchange didn't match her neck.
+
+### When updating
+- Everyone needs the same version to play online.
+- The setup makes the PC version's characters and a few HD textures again. Keep your PC disc where it was.
+
 ## 1.9.1
 
 ### New

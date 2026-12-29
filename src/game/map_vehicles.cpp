@@ -1,6 +1,7 @@
 // Gun Game, Infection and One in the Chamber are played without the maps' remote controlled tanks and helicopters.
-// The setup's Mini Vehicles row (0x10000228, on the page whose handler is 0x8A0A0) shows Off and cannot be changed
-// while one of them is chosen; the choice the player made stays kept for the other modes.
+// The setup's Mini Vehicles row (0x10000228, on the page whose handler is 0x8A0A0) is not there while one of them is
+// chosen; the choice the player made stays kept for the other modes. It showed Off and could not be reached, which looked
+// broken. Bomb Defusal sells the grapple gun, so the page's row for it (0x10000227) is not there either.
 // The page's Fixed Gun Emplacements row (0x1000009F), Off and On in the game, gets a row for each gun. The game picks the
 // gun by the weapon set, and at random with Random, which every set of ours is to it: each copy of a match over the
 // network then drew its own, as it did for Mini Vehicles' Random. There both are drawn from the match's seed and the
@@ -28,6 +29,7 @@ using kernel::W32;
 constexpr uint32_t kMiniVehicles = 0x260064;  // 0 Off, 1 tanks, 2 helicopters, 3 random
 constexpr uint32_t kRow = 0x10000228;
 constexpr uint32_t kTellWidget = 0x72820;  // (player, id, message, a, b)
+constexpr uint32_t kGrappleRow = 0x10000227;
 constexpr uint32_t kSelect = 0x1E;         // value
 constexpr uint32_t kConfirmed = 0x4B, kOpened = 0x4C;
 
@@ -77,6 +79,19 @@ uint32_t Draw(uint32_t place, uint32_t kind, uint32_t below) {
     return std::mt19937(which)() % below;
 }
 
+// a row of the page, its label and its choice, there or not
+void ShowRow(X86Context& ctx, uint32_t page, uint32_t id, bool shown) {
+    using namespace game::widgets;
+    constexpr uint32_t kFirstChild = 0x94, kChildLink = 0xA0, kId = 0x18, kClass = 0x7B;
+    const uint32_t first = R32(page + kFirstChild);
+    for (uint32_t w = first ? first - R32(page + kChildLink) * 4 : 0; w; w = R32(w)) {
+        if (R32(w + kId) != id) continue;
+        const uint8_t kind = kernel::G<uint8_t>(w + kClass);
+        if (kind == Type::kText) Post(ctx, w, kSetFlags, shown ? kStill : kAway);
+        if (kind == Type::kSelector) Post(ctx, w, kSetFlags, shown ? kSelectable : kAway);
+    }
+}
+
 bool NoVehicles() { return game::GunGame() || game::Sharpshooter() || game::RoundModeOn(); }
 
 }  // namespace
@@ -84,18 +99,16 @@ bool NoVehicles() { return game::GunGame() || game::Sharpshooter() || game::Roun
 // the setup page with Mini Vehicles, cdecl (player, ..., message at the fourth)
 X86_EXTERN_FUNC(__imp__sub_0008A0A0);
 X86_FUNC(sub_0008A0A0) {
-    const uint32_t player = R32(ctx.esp + 4), message = R32(ctx.esp + 0x10);
+    const uint32_t player = R32(ctx.esp + 4), page = R32(ctx.esp + 8), message = R32(ctx.esp + 0x10);
     const uint32_t kept = R32(kMiniVehicles);
     __imp__sub_0008A0A0(ctx, base);
-    if (message == kOpened) ListFixedGuns(ctx, player);
-    if (!NoVehicles()) return;
-    if (message == kConfirmed) W32(kMiniVehicles, kept);  // the row said Off: the player's own choice stays
+    if (message == kConfirmed && NoVehicles()) W32(kMiniVehicles, kept);
     if (message != kOpened) return;
+    ListFixedGuns(ctx, player);
     const X86Context keep = ctx;
-    kernel::CallGuest(ctx, kTellWidget, {player, kRow, kSelect, 0, 0});
-    kernel::CallGuest(ctx, kTellWidget, {player, kRow, game::widgets::kSetFlags, game::widgets::kStill, 0});
+    ShowRow(ctx, page, kRow, !NoVehicles());
+    ShowRow(ctx, page, kGrappleRow, !game::BombDefusal());
     ctx = keep;
-    LOGR("vehicles: Mini Vehicles row locked at Off");
 }
 
 // places a remote controlled vehicle of a match's level, cdecl (place, ...); none when the setting is 0
