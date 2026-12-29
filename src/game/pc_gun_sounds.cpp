@@ -18,6 +18,7 @@
 #include "game/knife.h"
 #include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
+#include "game/pc_lines.h"
 #include "game/phone_gadget.h"
 #include "game/wall_hook.h"
 #include "kernel/memory.h"
@@ -48,6 +49,7 @@ constexpr uint32_t kAsking = 0x29A134;   // the first of the list of those, the 
 constexpr uint32_t kAskedPlace = 8;
 constexpr uint32_t kAskedId = 0x24;
 constexpr uint32_t kAskedState = 0x40;  // byte, 2: to stop
+constexpr uint32_t kSilencedShot = 0x1FB;    // the MP5K's
 constexpr uint32_t kOfAnimation = 0x1810D;  // who asks for an animation's sound (0x17E75), the object it plays for in esi
 constexpr uint32_t kLevel = 0x42C80000;  // 100.0f
 constexpr uint32_t kAimsShot = 0x40D;     // in the player's hands, where the FAMAS is held as the AIMS-20
@@ -93,6 +95,7 @@ uint32_t MissionShotLike(size_t gun) {
 
 struct Sample {
     uint32_t data, size, rate;
+    bool steady = false;  // the same each time it is heard
 };
 std::vector<Sample> g_samples[game::kAllGuns + game::kRetroLooks][size_t(game::GunSound::kCount)];  // none of the FAMAS
 bool g_good = false;
@@ -102,6 +105,7 @@ struct FamasSample {
 };
 std::vector<FamasSample> g_famas;  // its own shot (mission_hands.h)
 Sample g_silenced{};  // the MP9's silenced shot in the missions, the MP5K's (mission_hands.h)
+std::vector<FamasSample> g_silencer;  // it goes on and off (mission_hands.h)
 std::vector<FamasSample> g_phone;  // its opening and closing, and the grapple's (mission_hands.h)
 std::vector<FamasSample> g_parts;  // those of a level's further parts (mission_hands.h)
 // the match knife's own, from sounds\knife beside the exe, which the build copies from
@@ -128,7 +132,7 @@ constexpr ULONGLONG kLongestWait = 100;  // ms, for a shot: the game drops some
 std::vector<Waiting> g_waiting;
 bool g_read = false;  // the file
 bool g_ours = false;  // a sound we ask for ourselves
-save::Keep g_keep{g_samples, g_good, g_famas, g_silenced, g_phone, g_parts, g_knife, g_none, g_waiting, g_read};
+save::Keep g_keep{g_samples, g_good, g_famas, g_silenced, g_silencer, g_phone, g_parts, g_knife, g_none, g_waiting, g_read};
 
 uint32_t Keep(const uint8_t* from, uint32_t size) {
     uint32_t to = mem::AllocContiguous(size, 0, 0xFFFFFFFF, 4);
@@ -242,8 +246,12 @@ void Read() {
     for (const game::FamasSound& sound : game::FamasSounds())
         if (uint32_t data = Keep(sound.data.data(), uint32_t(sound.data.size())))
             g_famas.push_back({sound.id, {data, uint32_t(sound.data.size()), sound.rate}});
-    for (const game::FamasSound& sound : game::SilencerSounds())
-        if (uint32_t data = Keep(sound.data.data(), uint32_t(sound.data.size()))) g_silenced = {data, uint32_t(sound.data.size()), sound.rate};
+    for (const game::FamasSound& sound : game::SilencerSounds()) {
+        const uint32_t data = Keep(sound.data.data(), uint32_t(sound.data.size()));
+        const Sample kept{data, uint32_t(sound.data.size()), sound.rate};
+        if (data && sound.id == kSilencedShot) g_silenced = kept;
+        else if (data) g_silencer.push_back({sound.id, kept});
+    }
     for (const game::FamasSound& sound : game::PhoneSounds())
         if (uint32_t data = Keep(sound.data.data(), uint32_t(sound.data.size())))
             g_phone.push_back({sound.id, {data, uint32_t(sound.data.size()), sound.rate}});
@@ -433,6 +441,7 @@ void game::PlayBombSound(X86Context& ctx, BombSound sound, uint32_t place) {
             x[i] = int(std::clamp(v * fade, -1.0f, 1.0f) * 26000);
         }
         sample = Encode(std::move(x), kHz);
+        sample.steady = true;
     }
     if (!sample.data) return;
     // played as the fists' swing, which every match has loaded
@@ -442,6 +451,38 @@ void game::PlayBombSound(X86Context& ctx, BombSound sound, uint32_t place) {
     kernel::CallGuest(ctx, kPlayAt, {kSwing, place, kLevel, kLevel, 0, 0, 0, 0});
     g_ours = false;
     ctx = before;
+}
+
+void game::PlayPhoneNotice(X86Context& ctx) {
+    constexpr uint32_t kTone = 0xFFFFE, kPlayEverywhere = 0xCB940;  // tools/famas/make_hands.py; cdecl (sound, level, 0, 0)
+    static Sample buzz;
+    static save::Keep keep{buzz};
+    Read();
+    const auto tone = std::ranges::find(g_phone, kTone, &FamasSample::id);
+    if (!buzz.data) {  // a small motor that rattles, from when the tone is heard: its first part is all but silent
+        constexpr uint32_t kHz = 22050;
+        constexpr float kLate = 0.2f, kLong = 0.17f, kTurns = 205, kRattle = 29, kLoud = 3800, kCircle = 6.2831853f;
+        std::vector<int> x(size_t((kLate + kLong) * kHz));
+        uint32_t noise = 0x1234567;
+        for (size_t i = size_t(kLate * kHz); i < x.size(); i++) {
+            const float t = float(i) / kHz - kLate, fade = std::max(0.0f, (std::min)({t * 50, (kLong - t) * 25, 1.0f}));
+            const float w = kCircle * kTurns * (t - 0.012f * (1 - std::exp(-t * 25)));  // it spins up
+            const float knock = 0.75f - 0.25f * std::cos(kCircle * kRattle * t);
+            noise = noise * 1664525 + 1013904223;
+            const float dry = (float(noise >> 16) / 32768 - 1) * std::pow(std::max(0.0f, std::sin(w)), 4.0f);
+            const float hum = std::sin(w) + 0.6f * std::sin(w * 2 + 0.6f) + 0.45f * std::sin(w * 3) + 0.3f * std::sin(w * 5 + 1);
+            x[i] = int((std::tanh(1.3f * hum) + 0.15f * dry) * knock * fade * kLoud);
+        }
+        buzz = Encode(std::move(x), kHz);
+        buzz.steady = true;
+    }
+    const X86Context before = ctx;
+    for (const Sample* sample : {tone == g_phone.end() ? nullptr : &tone->sample, buzz.data ? &buzz : nullptr}) {
+        if (!sample) continue;
+        g_waiting.push_back({kOthers, kRaise, sample, GetTickCount64()});  // which every mission has loaded
+        kernel::CallGuest(ctx, kPlayEverywhere, {kRaise, kLevel, 0, 0});
+        ctx = before;
+    }
 }
 
 void game::StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound kind, uint32_t place) {
@@ -642,6 +683,17 @@ bool PhoneSound(uint32_t object, uint32_t& id) {
     return false;
 }
 
+// the MP9's silencer goes on or off with the MP5K's animation, whose sounds the missions without that gun lack
+bool SilencerSound(uint32_t object, uint32_t& id) {
+    if (R32(kMultiplayer) || !LivingPlayer(object)) return false;
+    Read();
+    const auto own = std::ranges::find(g_silencer, id, &FamasSample::id);
+    if (own == g_silencer.end()) return false;
+    id = kRaise;
+    g_waiting.push_back({kOthers, kRaise, &own->sample, GetTickCount64()});
+    return true;
+}
+
 // the grapple's shot and its hook where it hits, which The Exchange lacks as its grapple point is ours (wall_hook.h)
 bool GrappleSound(uint32_t& id) {
     constexpr uint32_t kShot = 0x1F5, kHits = 0x28D, kLevelNow = 0x1F6588;
@@ -689,7 +741,8 @@ void AskFor(X86Context& ctx, uint8_t* base) {
         return __imp__sub_000CB8C0(ctx, base);
     }
     const uint32_t from = R32(ctx.esp);
-    if (from == kOfAnimation && (PhoneSound(ctx.esi, G<uint32_t>(ctx.esp + 4)) || PartSound(ctx.esi, G<uint32_t>(ctx.esp + 4)))) return __imp__sub_000CB8C0(ctx, base);
+    if (from == kOfAnimation && (PhoneSound(ctx.esi, G<uint32_t>(ctx.esp + 4)) || PartSound(ctx.esi, G<uint32_t>(ctx.esp + 4)) ||
+                                  SilencerSound(ctx.esi, G<uint32_t>(ctx.esp + 4)))) return __imp__sub_000CB8C0(ctx, base);
     if (!g_ours && GrappleSound(G<uint32_t>(ctx.esp + 4))) return __imp__sub_000CB8C0(ctx, base);
     if (!g_ours && KnifeSound(ctx, from, R32(ctx.esp + 4), R32(ctx.esp + 8))) return __imp__sub_000CB8C0(ctx, base);
     if (g_ours || (!game::PcGunsInPlay() && !game::MissionGuns())) return __imp__sub_000CB8C0(ctx, base);
@@ -739,9 +792,11 @@ X86_FUNC(sub_000C9E20) {
         W32(row + kRowData, data), W32(row + kRowData + 4, size);
         return;
     }
-    if ((g_waiting.empty() && !game::PcGunsInPlay() && !game::MissionGuns() && !game::RetroGrenades() && !game::KnifeInPlay()) || int32_t(R32(what)) < 0) return __imp__sub_000C9E20(ctx, base);
+    const game::SpokenSample spoken = game::SpokenAsSample(R32(sound + kSoundId) & kIdMask);
+    if ((!spoken.data && g_waiting.empty() && !game::PcGunsInPlay() && !game::MissionGuns() && !game::RetroGrenades() && !game::KnifeInPlay()) || int32_t(R32(what)) < 0) return __imp__sub_000C9E20(ctx, base);
     Read();
-    const Sample* sample = g_good || !g_famas.empty() || !g_waiting.empty() || game::KnifeInPlay() ? InPlaceOf(R32(sound + kSoundId) & kIdMask) : nullptr;
+    const Sample line{spoken.data, spoken.size, spoken.rate};
+    const Sample* sample = line.data ? &line : g_good || !g_famas.empty() || !g_waiting.empty() || game::KnifeInPlay() ? InPlaceOf(R32(sound + kSoundId) & kIdMask) : nullptr;
     if (!sample) return __imp__sub_000C9E20(ctx, base);
     uint32_t row = R32(kBanks + bank * kRowSize) + R32(what) * kRowSize;
     uint32_t own[kRowSize / 4];
@@ -751,6 +806,18 @@ X86_FUNC(sub_000C9E20) {
     W32(row + kRowData + 4, sample->size);
     W32(row + kRowData + 8, sample->rate);
     W32(row + kRowFormat, 1);
+    // the lender's pitch, loudness and side differ from one time to the next; the bomb's are the same each time
+    constexpr uint32_t kLook[] = {0x04, 0x08, 0x0C, 0x10, 0x14, 0x18}, kDiffers[] = {0x08, 0x10, 0x18};
+    uint32_t looks[std::size(kLook)];
+    static uint32_t steady[std::size(kLook)];
+    static bool known = false;
+    for (size_t i = 0; i < std::size(kLook); i++) looks[i] = R32(what + kLook[i]);
+    if (sample->steady) {
+        if (!std::exchange(known, true)) std::copy_n(looks, std::size(kLook), steady);
+        for (size_t i = 0; i < std::size(kLook); i++) W32(what + kLook[i], steady[i]);
+        for (uint32_t at : kDiffers) W32(what + at, 0);
+    }
     __imp__sub_000C9E20(ctx, base);
+    for (size_t i = 0; i < std::size(kLook); i++) W32(what + kLook[i], looks[i]);
     for (uint32_t i = 0; i < std::size(own); i++) W32(row + i * 4, own[i]);
 }

@@ -3,6 +3,8 @@
 #include <vector>
 
 #include "common/options.h"
+#include "game/exchange_lines.h"
+#include "game/phone_calls.h"
 #include "xdk/hle.h"
 
 // The spoken lines are the sounds with a subtitle (0xCBD10's table) and the characters' own lines, the guards' calls
@@ -43,6 +45,8 @@ X86_FUNC(sub_000C50D0) {
     uint32_t sound = kernel::R32(ctx.esp + 8);
     __imp__sub_000C50D0(ctx, base);
     int64_t voice = std::min<int64_t>(game::Opt().voice_volume, kFull);
-    if (voice == kFull || !sound || !Spoken(kernel::R32(sound + kSoundId))) return;
+    if (voice == kFull || !sound) return;
+    const uint32_t id = kernel::R32(sound + kSoundId);
+    if (!Spoken(id) && !game::UnusedLine(id) && !game::WomansCry(id) && !game::PhoneLine(id)) return;
     ctx.eax = uint32_t(int64_t(int32_t(ctx.eax)) * voice * voice / (kFull * kFull));
 }

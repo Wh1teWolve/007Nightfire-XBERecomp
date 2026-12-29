@@ -25,6 +25,8 @@
 #include "game/pc_maps.h"
 #include "game/photo_mode.h"
 #include "game/match_music.h"
+#include "game/drake_line.h"
+#include "game/exchange_lines.h"
 #include "game/piano.h"
 #include "game/ravine.h"
 #include "game/xray.h"
@@ -144,6 +146,8 @@ void DebugFrame(X86Context& ctx, uint8_t*) {
     game::FeatsFrame();
     game::HeadshotsFrame();
     game::PianoFrame();
+    game::ExchangeLinesFrame(ctx);
+    game::DrakeLineFrame(ctx);
     game::XrayFrame();
     game::MatchMusicFrame();
     constexpr uint32_t kLevel = 0x1F658C, kMenusLevel = 0x07000048;

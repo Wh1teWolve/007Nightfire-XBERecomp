@@ -132,7 +132,10 @@ wheel::Item ItemOf(X86Context& ctx, uint32_t weapon) {
     return item;
 }
 
-uint32_t KillWeapon(uint32_t by, uint32_t victim) {
+}  // namespace
+
+uint32_t game::KillWeapon(uint32_t by, uint32_t victim) {
+    if (by >= slots::kAll || victim >= slots::kAll) return 0;
     const LastHit& hit = g_match.landed[by][victim];
     uint32_t weapon = hit.weapon;
     if (!weapon || Clock::now() - hit.when > kHitCounts) {  // by hand, as no round says
@@ -141,6 +144,8 @@ uint32_t KillWeapon(uint32_t by, uint32_t victim) {
     }
     return weapon <= kLastWeapon ? weapon : 0;
 }
+
+namespace {
 
 void CountKill(X86Context& ctx, uint32_t by, uint32_t victim, uint32_t weapon) {
     Counted& killer = g_match.players[by];
@@ -177,7 +182,7 @@ void game::MatchStatsFrame(X86Context& ctx) {
         int by = G<int16_t>(kKiller + At(s));
         // a kill of one's own side takes one away
         bool killed = by >= 0 && by < int(slots::kAll) && uint32_t(by) != s && kills[size_t(by)] != 0;
-        uint32_t weapon = killed ? KillWeapon(uint32_t(by), s) : 0;
+        uint32_t weapon = killed ? game::KillWeapon(uint32_t(by), s) : 0;
         const LastHit* last = killed ? &g_match.landed[size_t(by)][s] : nullptr;
         bool head = last && last->head && Clock::now() - last->when <= kHitCounts;
         game::FeedDeath(ctx, killed ? by : -1, s, weapon ? ItemOf(ctx, weapon) : wheel::Item{}, head);

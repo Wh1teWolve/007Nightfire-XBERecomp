@@ -17,11 +17,12 @@ struct Label {
 };
 struct View {  // a player's
     Rect rect;
-    bool choosing = false, attacks = false, pad = false, quiet = false;
-    std::string title, role, note;
+    bool choosing = false, shop = false, attacks = false, pad = false, carries = false;  // shop: open over it; the last: the bomb, shown by the score
+    std::string title, role, note, news, open_key, open_text;
+    // news: of the match, under the line while the shop is open
     int seconds = 0, wins = 0, losses = 0;
     std::vector<Label> labels;
-    std::string key, prompt;  // the key first, after the words when quiet
+    std::string key, prompt;  // the key first
     float part = -1;          // of a bar, none below 0
     char site = 0;            // the one stood at
 };

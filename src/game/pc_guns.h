@@ -92,6 +92,7 @@ void PlayOthersGunSound(X86Context& ctx, size_t gun, GunSound kind, uint32_t pla
 // Bomb Defusal's, made here: the bomb's beep, a key pressed as the code goes in, and the wire cut
 enum class BombSound { Beep, Key, Cut };
 void PlayBombSound(X86Context& ctx, BombSound sound, uint32_t place);
+void PlayPhoneNotice(X86Context& ctx);  // a call comes in on the phone that is put away: the radio's tone, and a buzz
 void MoveGunSound(uint32_t player, uint32_t place);
 void StopGunSound(uint32_t player);
 void PlayClang(X86Context& ctx, uint32_t place);  // metal struck hard, from a sound of the game's own

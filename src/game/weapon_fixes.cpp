@@ -2,6 +2,7 @@
 // - The MP5K's two modes both fired bursts of three. Its first, silenced mode fires as long as the trigger is held; the
 //   second stays the burst.
 // - A player's punch reaches the one nearest the aim within its reach, as the round the game makes for it is thin.
+// - A player's knife strikes whoever a wide ball swept forward from the eyes meets, however near.
 // - The knife's strike at someone a few steps ahead carries the player there first, as Halo's sword does.
 // - The frag, stun and smoke grenades are thrown sooner, and a press only takes the pin out and the arm back: held, the arm stays back
 //   until fire is let go, a press and release throws at once.
@@ -15,6 +16,7 @@
 #include <array>
 #include <cmath>
 #include <random>
+#include <utility>
 
 #include "common/guest_call.h"
 #include "common/match_slots.h"
@@ -128,6 +130,74 @@ Aimed Nearest(X86Context& ctx, uint32_t shooter, V from, V way, float reach, flo
         if (along <= most || met) continue;
         most = along;
         best = {object, off * (1 / far), far};
+    }
+    ctx = before;
+    return best;
+}
+
+// ---- the knife's strike: a ball this wide goes from the eyes along the view as far as the knife reaches, and who it meets
+// first by their back, neck or legs, as they are posed, is struck there. The round the game makes is a line, and from the
+// fist, which passed those right in front, crouching or leaning.
+
+constexpr float kBall = 0.65f;          // metres, with the thickness of a body
+constexpr float kStrikesFrom = 0.9f;    // a knife's reach is counted from the fist, this far from the eyes
+
+// how near the lines a to b and c to d come: where on each, 0 to 1
+struct Near {
+    float apart = 1e9f, on_first = 0, on_second = 0;
+};
+Near Between(V a, V b, V c, V d) {
+    const V u = b - a, v = d - c, w = a - c;
+    const float uu = Dot(u, u), vv = std::max(Dot(v, v), 1e-6f), uv = Dot(u, v), uw = Dot(u, w), vw = Dot(v, w), det = uu * vv - uv * uv;
+    float s = det > 1e-6f ? std::clamp((uv * vw - vv * uw) / det, 0.0f, 1.0f) : 0;
+    const float t = std::clamp((uv * s + vw) / vv, 0.0f, 1.0f);
+    s = std::clamp((uv * t - uw) / std::max(uu, 1e-6f), 0.0f, 1.0f);
+    return {Length(w + u * s - v * t), s, t};
+}
+
+struct Met {
+    uint32_t object = 0;
+    V at{};
+    float far = 0;
+};
+Met Sweep(X86Context& ctx, uint32_t shooter, V eyes, V along, float reach) {
+    constexpr uint32_t kInstance = 0x58, kNeck = 5;
+    constexpr float kSane = 2, kHead = 0.16f, kPrefersNearer = 0.15f;
+    Met best;
+    float least = 1e9f;
+    const X86Context before = ctx;
+    for (uint32_t object = R32(kObjects); object; object = R32(object + kNextObject)) {
+        if (!Fair(object, shooter)) continue;
+        const V place = G<V>(object + kPosition);
+        if (Length(place - eyes) > reach + kSane) continue;
+        std::array<std::pair<V, V>, 12> lines;
+        size_t count = 0;
+        uint32_t parents = 0;
+        const uint32_t holder = R32(object + bones::kHolder), instance = holder ? holder + kInstance : 0;
+        const uint32_t world = instance && bones::Human(instance, parents) ? R32(instance + bones::kWorld) : 0;
+        const auto bone = [&](uint32_t i) { return bones::Load(world + i * bones::kMatrixSize).t; };
+        if (world && Length(bone(0) - place) < kSane) {
+            const V neck = bone(kNeck);
+            lines[count++] = {neck, neck + Unit(neck - bone(bones::Parent(parents, kNeck))) * kHead};
+            for (uint32_t i = kNeck; i && i < bones::kBones && count < 7; i = bones::Parent(parents, i)) lines[count++] = {bone(i), bone(bones::Parent(parents, i))};
+            for (uint32_t i : {49u, 50u, 53u, 54u}) lines[count++] = {bone(i), bone(i + 1)};
+        } else {
+            lines[count++] = {place - kUp * kBelow, place + kUp * kAbove};
+        }
+        Met here;
+        float nearest = 1e9f;
+        for (size_t i = 0; i < count; i++) {
+            const auto& [a, b] = lines[i];
+            const Near n = Between(eyes, eyes + along * reach, a, b);
+            const V at = a + (b - a) * n.on_second;
+            if (n.apart > kBall || n.apart >= nearest || Dot(at - eyes, along) < 0 || !Finite(at)) continue;
+            nearest = n.apart;
+            here = {object, at, Length(at - eyes)};
+        }
+        const float worth = nearest + kPrefersNearer * here.far;
+        if (!here.object || worth >= least || RayOf(ctx, shooter, eyes, here.at, kLevelOnly).met) continue;
+        least = worth;
+        best = here;
     }
     ctx = before;
     return best;
@@ -367,10 +437,10 @@ bool game::AimMelee(X86Context& ctx) {
         static const uint32_t start = mem::AllocSystem(16), heading = mem::AllocSystem(16);
         // a punch's round starts at the fist, about a step ahead, and goes no further than a reach: the same for the
         // knife, short of a wall between
-        constexpr float kAhead = 0.9f;
         const V eyes{knife_from[0], knife_from[1], knife_from[2]}, along{knife_way[0], knife_way[1], knife_way[2]};
+        const Met met = Sweep(ctx, shooter, eyes, along, kStrikesFrom + G<float>(record + kRecordRange));
         // one a few steps ahead: the strike waits for the lunge there
-        if (!g_lunge_strike && !LungeOf(shooter)) {
+        if (!g_lunge_strike && !LungeOf(shooter) && !(met.object && met.far <= reach)) {
             const Aimed a = Nearest(ctx, shooter, eyes, along, kLungeReach + kBodyRadius, kLungeCone);
             Lunge* l = a.object && a.far > reach && MayLunge(ctx, shooter, a.object) ? NewLunge(shooter) : nullptr;
             if (l) {
@@ -381,7 +451,18 @@ bool game::AimMelee(X86Context& ctx) {
                 return true;
             }
         }
-        const V fist = eyes + along * kAhead;
+        if (met.object) {  // the line starts just short of them, where the ball met them
+            constexpr float kShort = 0.6f;
+            const V way = Unit(met.at - eyes);
+            if (Finite(way) && met.far > 1e-3f) {
+                G<V>(start) = eyes + way * std::max(met.far - kShort, 0.0f);
+                G<V>(heading) = way;
+                W32(ctx.esp + 0x14, start);
+                W32(ctx.esp + 0x18, heading);
+                return false;
+            }
+        }
+        const V fist = eyes + along * kStrikesFrom;
         const X86Context saved = ctx;
         const bool blocked = RayOf(ctx, shooter, eyes, fist, kLevelOnly).met;
         ctx = saved;

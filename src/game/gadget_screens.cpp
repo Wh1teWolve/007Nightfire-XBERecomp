@@ -271,6 +271,7 @@ Moment Now(int state, Gadget gadget, Clock::time_point now) {
         if (found != g_digits || Since(g_decrypted, now) > 0.5f) g_digit = now, g_digits = found;
         g_decrypted = now;
         m.digit = Since(g_digit, now);
+        m.decrypted = game::DecryptedPart();
         std::memcpy(m.code, g_last_code, sizeof(m.code));
     } else if (gadget == kPda && Since(g_decrypted, now) < kShowFound) {
         std::memcpy(m.code, g_last_code, sizeof(m.code));

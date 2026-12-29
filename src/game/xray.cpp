@@ -57,6 +57,7 @@
 #include "game/weapon_holds.h"
 #include "game/weapon_models.h"
 #include "game/xray.h"
+#include "game/medic_box.h"
 #include "game/space_laser.h"
 #include "game/vest_size.h"
 #include "gpu/texture.h"
@@ -1246,6 +1247,32 @@ X86_FUNC(sub_000DDE50) {
         ctx = after;
         return;
     }
+    // weapons and boxes with models of ours: whether it was one
+    auto draw_model = [&] {
+        std::span<const game::WeaponDraw> draws;
+        if (!game::WeaponModel(ctx, item, mesh, R32(ctx.esp + 8), draws)) return false;
+        const uint32_t own = R32(kMeshes + mesh * 4);
+        const X86Context before = ctx;
+        const uint32_t back = R32(before.esp), at = R32(before.esp + 8);
+        const bones::M was = bones::Load(at);
+        uint32_t eax = ctx.eax;
+        for (const game::WeaponDraw& d : draws) {
+            ctx = before;
+            W32(before.esp, back);
+            W32(before.esp + 4, item);
+            W32(before.esp + 8, at);
+            bones::Store(at, d.at);
+            W32(kMeshes + mesh * 4, d.mesh);
+            __imp__sub_000DDE50(ctx, base);
+            eax = ctx.eax;
+        }
+        bones::Store(at, was);
+        W32(kMeshes + mesh * 4, own);
+        if (draws.empty()) kernel::Return(ctx, eax, 0);
+        return true;
+    };
+    // before all that goes by the mesh: a medic box may lie with that of a gun of ours (AnyMesh, medic_box.cpp)
+    if (game::IsMedicBox(game::DrawnObject()) && draw_model()) return;
     static bool second = false;
     if (const uint32_t at = second ? 0 : game::SecondPistol(item, R32(ctx.esp + 8))) {
         const X86Context before = ctx;
@@ -1350,27 +1377,7 @@ X86_FUNC(sub_000DDE50) {
         W32(kMeshes + mesh * 4, own);
         return;
     }
-    if (std::span<const game::WeaponDraw> draws; game::WeaponModel(ctx, item, mesh, R32(ctx.esp + 8), draws)) {
-        const uint32_t own = R32(kMeshes + mesh * 4);
-        const X86Context before = ctx;
-        const uint32_t back = R32(before.esp), at = R32(before.esp + 8);
-        const bones::M was = bones::Load(at);
-        uint32_t eax = ctx.eax;
-        for (const game::WeaponDraw& d : draws) {
-            ctx = before;
-            W32(before.esp, back);
-            W32(before.esp + 4, item);
-            W32(before.esp + 8, at);
-            bones::Store(at, d.at);
-            W32(kMeshes + mesh * 4, d.mesh);
-            __imp__sub_000DDE50(ctx, base);
-            eax = ctx.eax;
-        }
-        bones::Store(at, was);
-        W32(kMeshes + mesh * 4, own);
-        if (draws.empty()) return kernel::Return(ctx, eax, 0);
-        return;
-    }
+    if (draw_model()) return;
     const bool phone = game::PhoneInHand(R32(0x1F6654));
     if (phone || game::DecryptorInHand(R32(0x1F6654))) {
         if (const game::GadgetPart part = phone ? game::PhoneBody(ctx, mesh) : game::DecryptorBody(ctx, mesh); part.changes) {

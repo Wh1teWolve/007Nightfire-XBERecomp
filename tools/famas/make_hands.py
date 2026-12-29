@@ -35,10 +35,13 @@ PHONE_MODEL = "01000101"
 # (src/game/wall_hook.cpp)
 PHONE_FIGURE = {"060004a7", "060004a9", "060004a8", "05000044", "060004a6", "060004a5"}
 PHONE_BANK, PHONE_SOUNDS = 3, (0x5CA, 0x5CB, 0x1F5, 0x28D)  # opening and closing it; the grapple's shot, and its hook on a wall
+# the radio's short tone, which starts each hint of The Nightshift, is heard as a call comes in (src/game/phone_calls.cpp)
+CALL_LEVEL_BANK, CALL_HINT, CALL_TONE, CALL_SECONDS = 19, 0x481, 0xFFFFE, 0.3
 
 SILENCER_LEVEL = "07000004.bin"  # one with the MP5K
 SILENCER_FIGURE = {"0600056d", "0600056e"}  # its silencer goes on, and off
 SILENCED_SHOT = 0x1FB  # its shot with it on, which only the matches' sounds have
+SILENCER_CLICKS = (0x28E, 0x28F, 0x290)  # what those animations play as it goes on and off
 
 ROW = 38  # of the archives' list of files: the name's checksum, then at 0x14 the size, flags, and which archive and where
 
@@ -111,9 +114,11 @@ def bank(archives, number):
     count = struct.unpack_from("<I", table)[0]
     places = {i & 0xFFFFF: at for i, at in (struct.unpack_from("<II", table, 4 + 8 * k) for k in range(count))}
 
-    def sound(number, called, higher=1.0):
+    def sound(number, called, higher=1.0, seconds=None):
         sample = struct.unpack_from("<I", table, places[number] + 68)[0]
         start, size, rate = struct.unpack_from("<3I", rows, 4 + 36 * sample + 4)
+        if seconds:  # its start alone: 64 samples to a block of 36 bytes
+            size = min(size, int(rate * seconds / 64 + 1) * 36)
         return struct.pack("<3I", called, int(rate * higher), size) + data[start:start + size]
 
     return sound
@@ -124,12 +129,14 @@ def sounds(archives):
 
 
 def silencer_sounds(archives):
-    return [bank(archives, BANK)(SILENCED_SHOT, SILENCED_SHOT)]
+    sound = bank(archives, BANK)
+    return [sound(number, number) for number in (SILENCED_SHOT, *SILENCER_CLICKS)]
 
 
 def phone_sounds(archives):
     sound = bank(archives, PHONE_BANK)
-    return [sound(number, number) for number in PHONE_SOUNDS]
+    tone = bank(archives, CALL_LEVEL_BANK)(CALL_HINT, CALL_TONE, seconds=CALL_SECONDS)
+    return [sound(number, number) for number in PHONE_SOUNDS] + [tone]
 
 
 def write(path, archives, level, figure, model, heard):

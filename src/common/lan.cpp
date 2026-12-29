@@ -37,7 +37,7 @@ namespace {
 
 using namespace lan;
 
-constexpr uint32_t kMagic = 0x504C464E;  // NFLP: NFL and the version: copies of another do not meet
+constexpr uint32_t kMagic = 0x514C464E;  // NFLQ: NFL and the version: copies of another do not meet
 constexpr uint16_t kPort = 27788;
 constexpr int64_t kThingsEvery = 50, kTouchKept = 250, kHookKept = 400;  // ms
 constexpr int64_t kDoorsEvery = 50, kDoorsAtRest = 400, kDoorsLate = 1500, kUseTold = 1500;  // ms
@@ -471,7 +471,7 @@ bool Own(const Event& e) {
     auto place = [](uint8_t peer, uint8_t local) { return local < kLocals || (peer == kNobody && local == kNobody); };
     if (!place(e.victim_peer, e.victim_local) || !place(e.by_peer, e.by_local)) return false;
     if (e.kind == Kind::Death) return e.victim_peer == e.origin;
-    return (e.kind == Kind::Hit || e.kind == Kind::Shot || e.kind == Kind::VehicleHit || e.kind == Kind::Break || e.kind == Kind::Plate || e.kind == Kind::Bomb || e.kind == Kind::Medic) && e.by_peer == e.origin;
+    return (e.kind == Kind::Hit || e.kind == Kind::Shot || e.kind == Kind::VehicleHit || e.kind == Kind::Break || e.kind == Kind::Plate || e.kind == Kind::Bomb || e.kind == Kind::Medic || e.kind == Kind::Gun) && e.by_peer == e.origin;
 }
 
 void TakeEvent(Session& s, const Event& e, const sockaddr_in& from) {
@@ -787,7 +787,7 @@ void GuestTakes(Session& s, const Header& h, Reader& in, const sockaddr_in& from
         auto sound = [](float value) { return std::isfinite(value) && std::abs(value) < 1e6f; };
         bool fine = std::isfinite(head.played) && std::isfinite(head.limit);
         fine &= std::ranges::all_of(head.scores.team, sound) && std::ranges::all_of(head.scores.player, sound);
-        fine &= head.scores.round <= 60 && head.scores.phase <= 3 && head.scores.why <= 10 && head.scores.over <= 2;
+        fine &= head.scores.round <= 61 && head.scores.phase <= 3 && head.scores.why <= 10 && head.scores.over <= 2;
         fine &= head.scores.bomb_is <= 5 && head.scores.bomb_act <= 2 && head.scores.bomb_winner <= 2 && sound(head.scores.bomb_left) && sound(head.scores.bomb_turn);
         fine &= std::ranges::all_of(head.scores.bomb_at, sound);
         fine &= head.scores.why_player < kMostPlayers || head.scores.why_player == kNobody;

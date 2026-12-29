@@ -4,11 +4,12 @@
 
 #include "xdk/hle.h"
 
-// Bomb Defusal's bomb and pliers as one sees them (bomb_mode.cpp has the rules): the bomb lying dropped or planted in the
+// Bomb Defusal's bomb, pliers and defuse kit as one sees them (bomb_mode.cpp has the rules): the bomb lying dropped or planted in the
 // level, on the back of who carries it, and in the hands that plant or defuse it.
 namespace game {
 
-enum class BombAct : uint8_t { None, Plant, Defuse };
+enum class BombAct : uint8_t { None, Plant, Defuse, Hold, Throw };  // the last two a player's here alone
+inline constexpr float kThrowRaises = 0.28f, kThrowLetsGo = 0.60f, kThrowTakes = 0.95f;  // seconds of a throw: in hand, let go, over
 
 struct BombPlace {
     std::array<float, 3> at{};      // the ground under it
@@ -26,7 +27,8 @@ void SetBombScreen(const std::string& text, bool lit);
 // each frame for whoever plants or defuses: how far it is, 0 to 1, made for 3.2 and 7 seconds. For a player here the
 // hands and the bomb or the pliers in view, the weapon put away until None or until it is no longer told, which may be
 // midway; for others they kneel to it. The one who defuses the bomb of ShowBomb has it before their eyes, gone from where
-// it lies in their view alone, its wires cut as they go and whole again if they stop
-void SetBombAct(int slot, BombAct act, float part);
+// it lies in their view alone, its wires cut as they go and whole again if they stop. With a kit it takes 3.5 seconds: the
+// Decryptor's leads are clipped to the wires and it finds the figures, and no wire is cut
+void SetBombAct(int slot, BombAct act, float part, bool kit = false);
 
 }  // namespace game

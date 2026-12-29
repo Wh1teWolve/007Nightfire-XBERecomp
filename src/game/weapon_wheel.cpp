@@ -8,6 +8,7 @@
 // bytes a record from +0x15C: the rounds in the clip (u16), whether he has it (byte, +2) and the mode in use (byte,
 // +4, added to the record). Its ammo by kind is at +0x114 (u16 each, the kind the record's +0x90).
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -18,11 +19,16 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/weapon_wheel.h"
+#include "common/bomb_icons.h"
+#include "common/translations.h"
+#include "game/bomb_mode.h"
 #include "game/exploding_arrows.h"
 #include "game/knife.h"
 #include "game/pc_guns.h"
+#include "game/pc_maps.h"
 #include "game/phone_gadget.h"
 #include "game/reload_cancel.h"
+#include "game/round_modes.h"
 #include "game/weapon_wheel.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -207,7 +213,10 @@ void Switch(uint32_t player, uint32_t controller, int r) {
 }  // namespace
 
 bool game::WeaponWheel(X86Context& ctx, uint32_t player, uint32_t controller) {
-    bool held = input::Held("weapon_wheel") && !app::MenuOpen() && CanSwitch(player, controller);
+    constexpr int kBombItem = 0x7F00;  // no record: Bomb Defusal's bomb, for who carries it
+    const uint32_t number = uint32_t(G<int8_t>(controller + kPlayerView));
+    const bool bomb = BombDefusal() && BombCarriedBy(number);
+    bool held = input::Held("weapon_wheel") && !app::MenuOpen() && !(BombDefusal() && BombChoosing()) && CanSwitch(player, controller);
     std::vector<wheel::Item> items;
     float dx = 0.0f;
     float dy = 0.0f;
@@ -217,13 +226,29 @@ bool game::WeaponWheel(X86Context& ctx, uint32_t player, uint32_t controller) {
         Add(ctx, controller, in_hand, kFirstWeapon, kLastWeapon, items);
         // the knife takes the melee slot, the first, at the top
         std::stable_partition(items.begin(), items.end(), [](const wheel::Item& i) { return i.knife; });
+        if (bomb) {
+            wheel::Item item;
+            item.record = kBombItem;
+            item.bomb = bomb_icons::kBomb;
+            item.name = GameText("Bomb");
+            item.usable = true;
+            item.current = BombInHand(number);
+            if (item.current)
+                for (wheel::Item& other : items) other.current = false;
+            items.push_back(std::move(item));
+        }
         Add(ctx, controller, in_hand, kFirstGadget, kLastGadget, items);
         input::TakeMouse(dx, dy);
     }
     bool gadgets = ShowGadgets(items);
     wheel::Update(held, std::move(items), gadgets, dx, dy, ViewOf(controller));
     int pick = wheel::TakePick();
-    if (pick >= 0 && CanSwitch(player, controller)) Switch(player, controller, pick);
+    if (pick == kBombItem) {
+        if (bomb) TakeBombInHand(number, true);
+    } else if (pick >= 0 && CanSwitch(player, controller)) {
+        if (BombDefusal()) TakeBombInHand(number, false);
+        Switch(player, controller, pick);
+    }
     return held;
 }
 
@@ -234,13 +259,18 @@ void game::GadgetKeys(X86Context& ctx, uint32_t player) {
     constexpr uint32_t kReadAction = 0x6C9A0, kAction = 14, kIsHeld = 1;  // cdecl (player, action, state bits)
     constexpr auto kHold = std::chrono::seconds(1);
     using Clock = std::chrono::steady_clock;
-    static std::optional<Clock::time_point> since;  // the action button is held and the card shows
-    static bool taken = false, key_was_down = false;
+    struct Hold {
+        std::optional<Clock::time_point> since;  // the action button is held and the card shows
+        bool taken = false;
+    };
+    static std::array<Hold, 4> holds;
+    static bool key_was_down = false;
     static int before_phone = 0;
 
-    if (R32(kMultiplayer)) return void(since.reset());
     const uint32_t controller = player ? R32(player + kPlayerController) : 0, weapon = player ? R32(player + kPlayerWeapon) : 0;
-    if (!controller || !weapon) return;
+    if (!controller || !weapon || uint32_t(G<int8_t>(controller + kPlayerView)) >= holds.size()) return;
+    const bool match = R32(kMultiplayer);
+    auto& [since, taken] = holds[uint32_t(G<int8_t>(controller + kPlayerView))];
     const X86Context keep = ctx;
     const int in_hand = G<int8_t>(weapon + kWeaponInHand), wanted = G<int8_t>(weapon + kWeaponWanted);
     auto base_of = [](int r) { return r > 0 && r <= kLastGadget ? int(G<uint8_t>(Record(r) + kRecordBase)) : 0; };
@@ -250,17 +280,23 @@ void game::GadgetKeys(X86Context& ctx, uint32_t player) {
     const uint32_t number = uint32_t(G<int8_t>(controller + kPlayerView));
     const bool held = !menu && (kernel::CallGuest(ctx, kReadAction, {number, kAction, kIsHeld}) & 0xFFFF);
     if (!held) taken = false;
-    if (!held || taken || G<uint8_t>(controller + kZone) != kGrappleZone || base_of(wanted) == kGrapple) {
+    // matches have no such places: there it goes by a point ahead, within reach. In Bomb Defusal the button is the bomb's
+    const bool here = match ? GrapplePointAhead(number) && !BombDefusal() : G<uint8_t>(controller + kZone) == kGrappleZone;
+    if (!held || taken || !here || base_of(wanted) == kGrapple) {
         since.reset();
     } else if (!since) {
         since = Clock::now();
     } else if (Clock::now() - *since >= kHold && CanSwitch(player, controller)) {
         since.reset();
         taken = true;  // not again until it is let go
-        if (has(kGrapple)) Switch(player, controller, kGrapple);
+        for (const int grapple : {kGrapple, kGrapple + 1})  // the longer one alone, for who has earned it
+            if (has(grapple)) {
+                Switch(player, controller, grapple);
+                break;
+            }
     }
 
-    const bool key = !menu && input::Held("scoreboard");
+    const bool key = !match && !menu && input::Held("scoreboard");
     if (key && !std::exchange(key_was_down, key) && in_hand == wanted && CanSwitch(player, controller)) {
         constexpr int kPhone = int(kPhoneRecord);
         if (in_hand != kPhone) {

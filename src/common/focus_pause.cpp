@@ -52,8 +52,10 @@ void WaitWhileUnfocused() {
     HoldClock(true);
     StopRumble();
     audio::SetPaused(true);
+    if (g_hold_sounds) g_hold_sounds(true);
     while (Opt().pause_on_focus_loss && Unfocused()) Sleep(kPollMs);
     audio::SetPaused(false);
+    if (g_hold_sounds) g_hold_sounds(false);
     HoldClock(false);
     LOGR("focus back: resumed");
 }

@@ -296,9 +296,12 @@ constexpr uint32_t kOtherLenders[] = {0x16, 0x0E, 0x10, 0x1C, 0x14, 0x12, 0x1E, 
 constexpr uint32_t kTwoModeLenders[] = {0x16, 0x0E, 0x1C, 0x12, 0x14, 0x1E};
 // and for those that these are not enough for, which RetroWars's Gun Game and full loadouts have: records of weapons
 // no match has beside them, enough with the others for every gun a match can ask for. They come without a mesh of their own to tell them by, so a gun in one has a resource and a slot of ours.
+// The last of all, the missions' Korsakov K5 with its sleeping darts: what the game's tables by weapon say of it is of a
+// weapon that does not hurt, so a gun in it borrows its lender's bytes there (LikeLender).
+constexpr uint32_t kSleepRecord = 0x43;
 constexpr uint32_t kSpareRecords[] = {0x19, 0x22, 0x20, 0x28, 0x26, 0x0C, 0x08, 0x04, 0x02, 0x0A,
-                                      0x0F, 0x23, 0x21, 0x29, 0x27, 0x25, 0x09, 0x05, 0x0D};
-// before the last, a pistol no match has: second modes, each free while no weapon in the match has it, as a lent record has no other mode. Every
+                                      0x0F, 0x23, 0x21, 0x29, 0x27, 0x25, 0x09, 0x05, 0x0D, kSleepRecord};
+// before the last two, a pistol no match has: second modes, each free while no weapon in the match has it, as a lent record has no other mode. Every
 // gun there is beside the console's own takes them (the mixed Gun Game).
 constexpr uint32_t kSecondModes[] = {0x0F, 0x23, 0x21, 0x29, 0x27, 0x25, 0x09, 0x05};
 bool IsSecondMode(uint32_t record) { return std::ranges::find(kSecondModes, record) != std::end(kSecondModes); }
@@ -1184,7 +1187,23 @@ const bool g_keep_guns = [] {
     return true;
 }();
 
+// the bytes for one weapon in the game's tables by weapon: how computer players fight with it (two), how others hold it,
+// whether it is drawn in their hands, what one it hits does (as exploding_arrows.cpp has them)
+constexpr uint32_t kByWeapon[] = {0x429B0, 0x1EB18 - 1, 0x1EE0C - 1, 0xB98F4 - 1, 0x36980 - 1};
+std::array<uint8_t, std::size(kByWeapon)> g_sleep_own{};
+bool g_sleep_lent = false;
+void LikeLender(uint32_t lender) {
+    for (size_t t = 0; t < std::size(kByWeapon); t++) {
+        uint8_t& how = G<uint8_t>(kByWeapon[t] + kSleepRecord);
+        if (!g_sleep_lent) g_sleep_own[t] = how;
+        how = G<uint8_t>(kByWeapon[t] + lender);
+    }
+    g_sleep_lent = true;
+}
+
 void TakeBack() {
+    if (std::exchange(g_sleep_lent, false))
+        for (size_t t = 0; t < std::size(kByWeapon); t++) G<uint8_t>(kByWeapon[t] + kSleepRecord) = g_sleep_own[t];
     for (const Lent& l : std::views::reverse(g_lent)) std::memcpy(&G<uint8_t>(Record(l.record)), l.own.data(), kRecordSize);
     g_lent.clear();
     for (Gun& gun : g_guns) gun.record = 0;
@@ -2138,7 +2157,7 @@ X86_FUNC(sub_0001EDB0) {
 // than the game's 50 m, half a map: every point has ground to stand on within 17 m.
 void game::LendGrapple() {
     constexpr uint32_t kGrapple = 0x50;  // and the longer one after it
-    constexpr float kGrappleReach = 30;
+    constexpr float kGrappleReach = 22;
     if (std::ranges::find(g_lent, kGrapple, &Lent::record) != g_lent.end()) return;
     const bool ours = LookFor(kGrapple, -1) != nullptr;
     for (const uint32_t record : {kGrapple, kGrapple + 1}) {
@@ -2187,6 +2206,7 @@ void game::LendPcGuns(std::span<uint32_t> weapons) {
         else LendRecord(gun, record, gun.traits.like);
         W32(Record(record) + kRecordWorldMesh, mesh);
         if (gun.in_parts) W32(Record(record + 1) + kRecordWorldMesh, mesh);
+        if (record == kSleepRecord) LikeLender(gun.lender);
         std::ranges::replace(weapons, kPcGun + uint32_t(g), record);
         g_active = true;
         LOGR("pc guns: %s in play as weapon %X", gun.traits.name, record);

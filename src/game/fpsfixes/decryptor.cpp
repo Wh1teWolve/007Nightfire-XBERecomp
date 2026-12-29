@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <cmath>
 #include <unordered_map>
 
+#include "game/decryptor_model.h"
 #include "game/fpsfixes/step.h"
 #include "xdk/hle.h"
 
@@ -39,6 +41,20 @@ struct Shots {
 constexpr Shots kDecryptor = {0x56, 0x57};
 constexpr Shots kLaser = {0x4E, 0x4F};
 
+// how far it is with a lock: the steps of each digit, which it counts from 0 for the first and from 5 for the others
+constexpr uint32_t kSteps = 0xD2;         // u16, the target's
+constexpr uint32_t kDigitsFound = 0x1F657B;  // u8
+constexpr float kFoundAfter[] = {0, 161, 277, 353, 389};
+float g_lock_part = 0;
+
+void KeepLockPart(uint32_t target) {
+    if (G<uint16_t>(target + kState) != kDecrypting) return;
+    const uint32_t found = G<uint8_t>(kDigitsFound);
+    if (found >= 4) return void(g_lock_part = 1);
+    const float steps = float(G<uint16_t>(target + kSteps)) - (found ? 5.0f : 0.0f), all = kFoundAfter[found + 1] - kFoundAfter[found];
+    g_lock_part = (kFoundAfter[found] + std::clamp(steps, 0.0f, all)) / kFoundAfter[4];
+}
+
 constexpr double kShotGap = 2.0;  // 60 fps frames since the last shot before one counts as none
 
 bool ShotOf(uint32_t object, const Shots& shots) {
@@ -76,6 +92,8 @@ bool UpdateIdle(double& idle, bool touched) {
 
 }  // namespace
 
+float game::DecryptedPart() { return g_lock_part; }
+
 // a keypad's or a laser cut part's update, cdecl (target)
 X86_EXTERN_FUNC(__imp__sub_000D1550);
 X86_FUNC(sub_000D1550) {
@@ -91,4 +109,5 @@ X86_FUNC(sub_000D1550) {
         return;
     }
     __imp__sub_000D1550(ctx, base);
+    KeepLockPart(target);
 }

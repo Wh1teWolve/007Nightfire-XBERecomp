@@ -119,8 +119,12 @@ void UpdateView(uint32_t player) {
     uint32_t view = R32(kViews + uint32_t(index) * 4);
     ViewFov& fov = g_views[size_t(index)];
     if (!view || fov.game_angle == 0) return;
-    // what is flown by remote has no zoom: the scope's it was fired through would stay
-    if (R32(controller + kControllerCraft)) G<float>(view + kViewZoom) = 1.0f;
+    // What is flown by remote has no zoom: the scope's it was fired through would stay. One who died flying it comes back
+    // with the craft still written down, seeing through their own eyes: without a look at the camera no scope of theirs
+    // zoomed until the match was over.
+    const uint8_t camera = G<uint8_t>(controller + kControllerCamera);
+    const bool own_eyes = camera == kCameraEyes || camera == kCameraEyesToo;
+    if (R32(controller + kControllerCraft) && !own_eyes) G<float>(view + kViewZoom) = 1.0f;
     bool play = FirstPersonPlay(controller, view);
     fov.player = play ? player : 0;
     fov.model = play ? R32(controller + kControllerModel) : 0;

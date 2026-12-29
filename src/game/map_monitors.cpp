@@ -49,6 +49,7 @@ struct Kind {
     std::span<const Part> parts = {};  // none: a patch of it is a screen
     float round = 0;          // its corners, of its height
     bool domed = false;       // old glass, not quite flat
+    bool consoles = false;    // Sub Pen's: those in a desk's top as well, and one narrower at its head
 };
 
 constexpr Part kWallA[] = {{.12f, .045f, .475f, .25f}, {.515f, .045f, .885f, .25f}};
@@ -72,10 +73,10 @@ constexpr Kind kKinds[] = {
     {"GLASS_screen02", 0x0D, 0x0D},
     {"GLASS_laptop", 0x0C, 0x0D},
     {"GENERIC_worldsmall", 0x04, 0x04},
-    {"GENERIC_sub", 0x25, 0x25},
-    {"GENERIC_subRED", 0x25, 0x25},
-    {"GENERIC_subcharts", 0x25, 0x25},
-    {"GENERIC_subchartsRED", 0x25, 0x25},
+    {"GENERIC_sub", 0x25, 0x25, {}, 0, false, true},
+    {"GENERIC_subRED", 0x25, 0x25, {}, 0, false, true},
+    {"GENERIC_subcharts", 0x25, 0x25, {}, 0, false, true},
+    {"GENERIC_subchartsRED", 0x25, 0x25, {}, 0, false, true},
     {"GENERIC_bluescreen", 0x25, 0x25},
     {"ice_monitor_exitdoorlocked", 0x09, 0x13},
     {"ice_monitor_exitdoorunlocked", 0x09, 0x13},
@@ -234,6 +235,13 @@ void Put(std::vector<Glass>& to, const Patch& p, Part r, uint32_t group, uint32_
     Glass g{.group = group, .vertex = vertex, .u = p.triangles[0][0].u, .v = p.triangles[0][0].v, .triangle = triangle, .round = kind.round, .wraps = wraps};
     std::array<V, 4>& c = g.pane.corners;
     c = {p.laid.At(r.left, r.top), p.laid.At(r.right, r.top), p.laid.At(r.right, r.bottom), p.laid.At(r.left, r.bottom)};
+    if (kind.consoles) {  // the picture's own corners
+        const Uv at[] = {{r.left, r.top}, {r.right, r.top}, {r.right, r.bottom}, {r.left, r.bottom}};
+        for (size_t i = 0; i < 4; i++)
+            for (const Triangle& t : p.triangles)
+                for (const Corner& corner : t)
+                    if (std::abs(corner.u - at[i].u) + std::abs(corner.v - at[i].v) < 1e-3) c[i] = corner.at;
+    }
     if (domed) {  // each corner where its own part of the glass has it
         const float in = 0.03f * (r.right - r.left);
         const Uv at[] = {{r.left + in, r.top + in}, {r.right - in, r.top + in}, {r.right - in, r.bottom - in}, {r.left + in, r.bottom - in}};
@@ -269,7 +277,7 @@ void Put(std::vector<Glass>& to, const Patch& p, Part r, uint32_t group, uint32_
 
 void Glasses(std::vector<Glass>& to, const Patch& p, const Kind& kind, uint32_t group, uint32_t vertex, uint32_t triangle, bool lit) {
     constexpr float kLies = 0.8f;
-    if (std::abs(p.laid.normal.y) > kLies) return;
+    if (!kind.consoles && std::abs(p.laid.normal.y) > kLies) return;
     float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f, covered = 0;
     for (const Triangle& t : p.triangles) {
         for (const Corner& c : t) left = std::min(left, c.u), right = std::max(right, c.u), top = std::min(top, c.v), bottom = std::max(bottom, c.v);
@@ -326,7 +334,7 @@ std::vector<Glass> Find(uint32_t record) {
             for (size_t c = 0; c < 3; c++) tri[c] = G<Corner>(record + kVertices + n[c] * uint32_t(sizeof(Corner)));
             Laid laid;
             if (!LaidOf(tri, laid)) continue;
-            const float near = kind->domed ? 0.08f : 0.01f, turned = kind->domed ? 0.9f : 0.99f;
+            const float near = kind->consoles ? 0.3f : kind->domed ? 0.08f : 0.01f, turned = kind->domed ? 0.9f : 0.99f;
             Patch* p = nullptr;
             for (Patch& q : patches) {
                 if (bones::Dot(q.laid.normal, laid.normal) < turned) continue;

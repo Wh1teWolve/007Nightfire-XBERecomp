@@ -63,8 +63,9 @@ def fallback_sky(ini):
 METRES = 0.042
 ANYONE = convert.ANYONE
 PC_UNIT = METRES / pcbsp.UNIT  # the intermediate BSP uses inches
-# On Bloc Halloween's wall this panel lies over another of the same picture
-LEFT_OUT = {"BlocHalloween": {"hw_contest01"}}
+# On Bloc Halloween's wall this panel lies over another of the same picture. Cadoro's is an unseen wall across the middle
+# of the map, which shuts its double doors
+LEFT_OUT = {"BlocHalloween": {"hw_contest01"}, "CADORO": {"ghost_wall"}}
 # What is flagged to be cut out is walked through (leaves, curtains, awnings, posters, rubble), but not these pictures:
 # things of one piece whose picture has next to no holes, as metal stairs, a truck and the top of a bell tower,
 WHOLE = {"sm_church_base", "ob_metal_stair", "ob_metal_wire", "ob_ladder", "60-1", "fm105_server", "wh_toolbox02_fm002",
@@ -81,6 +82,11 @@ BOUNDS = {"b_alpha", "ship_alpha_fm106"}
 # road blocks can be jumped, and past them (stairs to a terrace, a passage) its players get out of the map.
 SHUT = {"BlueStorm": [([(94.4, 185.9), (94.4, 188.7), (93.3, 189.3), (93.3, 201)], 11, 21),
                       ([(188.8, 164.3), (188.8, 169.7)], 4.8, 9.6)]}
+# Cadoro: from the woodpile at the defenders' start one gets on the wall round it, and over
+SHUT["CADORO"] = [([(75.5, 112.5), (75.5, 95.5), (76.9, 93.5), (90, 93.5)], 10, 32)]
+# Leaves of doors that are part of a mesh and stand ajar, too little for Nightfire's players: a place on the outer edge of
+# each and on its hinge, on the ground in metres, and by how many degrees it is opened further
+AJAR = {"CADORO": ("t01", [((146.04, 126.86), (145.70, 125.33), -72), ((144.88, 127.14), (145.72, 128.50), -53)])}
 # Beringia's oil drums with the sign for danger of fire: they explode when shot, as the PC version's red barrels
 BARRELS = {"fm106_obj_drum"}
 DRAWN, SOLID, FENCE, BOUND, BARREL = range(5)
@@ -318,6 +324,26 @@ def shut(level, name):
             level.brush(pcwrite.PLAYER_WALL, [(n, d * PC_UNIT / METRES) for n, d in sides])
 
 
+def opened(level, name, xyz, indices):
+    """The corners of a placed mesh with its doors that stand ajar opened."""
+    if AJAR.get(level, ("",))[0] != name:
+        return xyz
+    xyz, same = xyz.copy(), {}
+    welded = np.array([same.setdefault(tuple(p), len(same)) for p in np.round(xyz * METRES, 2)])[indices]
+    for edge, hinge, degrees in AJAR[level][1]:
+        near = np.linalg.norm(xyz[:, :2] * METRES - edge, axis=1) < .15
+        leaf, faces = set(welded[near[indices]]), 0
+        while faces != len(leaf):
+            faces = len(leaf)
+            leaf |= set(welded[np.isin(welded, list(leaf)).any(1)].ravel())
+        turned = np.unique(indices[np.isin(welded, list(leaf))])
+        c, s = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
+        at = np.array(hinge) / METRES
+        xyz[turned, :2] = (xyz[turned, :2] - at) @ np.array([[c, s], [-s, c]]) + at
+        print(f"a door's leaf of {len(turned)} corners opened")
+    return xyz
+
+
 def sea_level(ini):
     if ini.get("Water.Enable", "").lower() != "true":
         return -np.inf
@@ -464,7 +490,7 @@ def bsp_from_map(assets, folder, bsp, pictures):
             if climbed and part == SOLID:
                 add_ladder(level, assets.geometry(name), matrix, position)
             for mesh, slots in assets.geometry(name):
-                xyz = mesh.xyz @ matrix + position[[0, 2, 1]]
+                xyz = opened(folder.name, name, mesh.xyz @ matrix + position[[0, 2, 1]], mesh.indices)
                 normals = mesh.normals @ np.linalg.pinv(matrix).T
                 number = light.picture(name, position) if mesh.light_uv is not None else 0
                 if number:

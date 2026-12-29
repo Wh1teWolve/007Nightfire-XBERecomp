@@ -35,7 +35,7 @@ BARREL_PROPS = (0, 0, 7, 0, 0, 300, 0)
 TURNS, SLIDES = (0, 0, 0, 0, 1, 285, 284, 65535, 1, 2, 0, 0), (2, 0, 0, 0, 1, 23, 24, 65535, 1, 2, 0, 0)
 # Goes up with every change to what the maps are made as. The setup makes the PC version's maps again when it does
 # (tools/setup/setup.py), custom.py the player's own (as the game asks, src/game/pc_maps.cpp)
-MADE_AS = 12
+MADE_AS = 13
 # The PC version's grapple points are on the wall or ceiling they hang from, where the game's look at them and its grapple
 # shots meet the wall first: each stands this far out from it, along the way it faces
 HOOK_OUT = 0.5
@@ -98,7 +98,7 @@ SKY_ORDER = ["skydome", "skyterrain"]  # its clouds are left out: they drift, an
 PROPS = ("item_generic", "item_breakable", "physics_lantern")
 # They stop players and shots by their own triangles, as on the PC, but for what one would only catch on: lamps on walls
 # and ceilings, bushes, signs, and what is smaller than this every way. Of a tree only its trunk stops one.
-LOOSE_PROP = re.compile(r"light|lamp|bush|foliage|plant|grass|flower|ivy|vine|cable|wire|rope|flag|banner|sign|poster|"
+LOOSE_PROP = re.compile(r"light|lamp|bush|clump|foliage|plant|grass|flower|ivy|vine|cable|wire|rope|flag|banner|sign|poster|"
                         r"cork_board|alarm_panel|card|antenna|glow|smoke|steam|cobweb|paper", re.I)
 SMALL_PROP = 0.45  # metres
 BOXED = 2.0  # metres: a prop no bigger stops one by its box, a dozen triangles, not its hundreds

@@ -43,6 +43,7 @@
 #include "common/photo_mode.h"
 #include "common/save_state.h"
 #include "common/scoreboard.h"
+#include "common/bomb_shop_ui.h"
 #include "common/bomb_ui.h"
 #include "common/spectate_line.h"
 #include "common/screenshot.h"
@@ -1006,6 +1007,7 @@ enum RowId {
     kVehicleHudRow,
     kWeaponAutoSwitchRow,
     kWeaponSwayRow,
+    kHintNotificationsRow,
     kSurfaceQualityRow,
     kDynamicLightingRow,
     kExplosionsRow,
@@ -1116,6 +1118,7 @@ constexpr StepFn kSteps[] = {
     StepGroup<game::kVehicleHud>,
     StepToggle<&game::Options::weapon_auto_switch>,
     StepToggle<&game::Options::weapon_sway>,
+    StepToggle<&game::Options::hint_notifications>,
     StepSurfaceQuality,
     StepToggle<&game::Options::dynamic_lighting>,
     StepToggle<&game::Options::explosions>,
@@ -1383,6 +1386,7 @@ const std::vector<Row>& SettingsRows() {
             if (WeaponModelsHere()) out.insert(out.begin() + std::ptrdiff_t(general), {Kind::Value, kWeaponModelsRow, "WEAPON MODELS"});
             out.insert(out.begin() + std::ptrdiff_t(general), std::begin(kOnFoot), std::end(kOnFoot));
             out.insert(out.begin() + std::ptrdiff_t(general), {Kind::Value, kWeaponSwayRow, "WEAPON SWAY"});
+            out.insert(out.begin() + std::ptrdiff_t(general), {Kind::Value, kHintNotificationsRow, "HINT NOTIFICATIONS"});
         }
         out.insert(out.begin() + std::ptrdiff_t(general), {Kind::Value, kWeaponAutoSwitchRow, "WEAPON AUTO SWITCH"});
         InsertGameOptions(out, general, game::OptionPlace::Gameplay);
@@ -1557,6 +1561,7 @@ void RestoreDefaults(int page) {
     game::Opt().retro_looks = game::Options{}.retro_looks;
     game::Opt().weapon_auto_switch = game::Options{}.weapon_auto_switch;
     game::Opt().weapon_sway = game::Options{}.weapon_sway;
+    game::Opt().hint_notifications = game::Options{}.hint_notifications;
     game::Opt().laser_blinds = game::Options{}.laser_blinds;
     game::Opt().space_sky = game::Options{}.space_sky;
     game::Opt().space_flares = game::Options{}.space_flares;
@@ -2366,6 +2371,7 @@ void DrawUi(double fps) {
         killfeed::Draw();
         spectate_line::Draw();
         bomb_ui::Draw();
+        bomb_shop_ui::Draw();
         loadouts_ui::Draw();
         chat::Draw();
         wheel::Draw(input::FirstKey("weapon_wheel"));

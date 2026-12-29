@@ -22,6 +22,7 @@ PlayerStats StatsOf(uint32_t slot);    // in the match, or the last one
 void StatsRound(uint32_t round, uint32_t shooter, uint32_t record);  // one was made
 void StatsContact(uint32_t round, uint32_t character, uint32_t contact);  // it touched a living character, there
 void StatsBurst(uint32_t what);                                      // something went off
+uint32_t KillWeapon(uint32_t by, uint32_t victim);  // the weapon of a kill just made
 void StatsBlast(uint32_t shooter, uint32_t character);               // and reached a character
 
 }  // namespace game

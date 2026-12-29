@@ -10,6 +10,7 @@ namespace game {
 // without the file keeps the game's.
 
 bool DecryptorIsOurs();
+float DecryptedPart();  // how much of its work on a lock is done, 0 to 1
 void DecryptorFrame(uint32_t player);  // each frame of the first-person weapon: drawn and put away without the shake that turns the lid
 bool PosesDecryptor(uint32_t object);
 void PoseDecryptor(uint32_t instance);

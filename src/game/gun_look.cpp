@@ -1,6 +1,7 @@
 #include "game/gun_look.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 #include "common/guest_call.h"
@@ -9,6 +10,7 @@
 #include "game/glock.h"
 #include "game/grapple_card.h"
 #include "game/pc_guns.h"
+#include "game/pc_maps.h"
 #include "game/wall_hook.h"
 #include "game/watch_press.h"
 #include "game/weapon_models.h"
@@ -219,9 +221,10 @@ constexpr uint32_t kGrappleZone = 0x8EF, kHookFlies = 0x110;  // in the controll
 // Whether the zone here is lent one to fire from, till the weapon's input is over (0xBBD09 asks for it).
 static bool LendGrappleZone(uint32_t player) {
     constexpr uint32_t kMatch = 0x260018;
-    constexpr uint8_t kGrapple = 0x50, kMarked = 2;
+    constexpr uint8_t kGrapple = 0x50, kMarked = 2, kNoMark = 0xFF;
     const uint32_t controller = player ? R32(player + kPlayerController) : 0, animation = player ? R32(player + kObjectAnimation) : 0;
-    if (!controller || !animation || R32(kMatch) || G<uint8_t>(controller + kGrappleZone) == kMarked) return false;
+    // only where there is no other mark: the action button asks for the ropes and rails here too, by theirs (0xB86B0)
+    if (!controller || !animation || R32(kMatch) || G<uint8_t>(controller + kGrappleZone) != kNoMark) return false;
     const uint8_t held = G<uint8_t>(animation + kWeaponInHand);
     if (held != kGrapple && held != kGrapple + 1) return false;
     G<uint8_t>(controller + kGrappleZone) = kMarked;
@@ -234,12 +237,19 @@ X86_FUNC(sub_00022BD0) {
     constexpr uint32_t kData = 0xBC, kOwner = 0x24, kRecord = 0x38, kRecordKind = 0x70, kPlayerIndex = 0x8DE, kEnd = 0xD0;
     constexpr uint32_t kHook = 0x40;
     constexpr uint8_t kPlayerKind = 3;
+    constexpr uint32_t kPlace = 0x24, kMatch = 0x260018;
     constexpr uint16_t kStruck = 2;
+    constexpr float kOver = 1.5f;  // m, that the points' own size and the eyes may add
     const uint32_t hook = R32(ctx.esp + 4), data = hook ? R32(hook + kData) : 0, owner = data ? R32(data + kOwner) : 0;
     const uint32_t record = data ? R32(data + kRecord) : 0;
     const uint32_t controller = owner && G<uint8_t>(owner + 0xDB) == kPlayerKind ? R32(owner + kPlayerController) : 0;
     const uint8_t index = controller ? G<uint8_t>(controller + kPlayerIndex) : 0xFF;
-    const bool nothing = record && (R32(record + kRecordKind) & kHook) && index < 4 && g_holds_nothing[index] &&
+    // The hook flies on past the grapple's reach, which only its aim goes by, and held at any point it met
+    float far = 0;
+    if (controller && R32(kMatch))
+        for (uint32_t i = 0; i < 12; i += 4) far += std::pow(G<float>(hook + kPlace + i) - G<float>(owner + kPlace + i), 2.0f);
+    const bool nothing = record && (R32(record + kRecordKind) & kHook) && index < 4 &&
+                         (g_holds_nothing[index] || std::sqrt(far) > game::GrappleReach() + kOver) &&
                          G<uint16_t>(hook + kEnd) == kStruck;
     if (nothing) G<uint16_t>(hook + kEnd) = 0;
     __imp__sub_00022BD0(ctx, base);

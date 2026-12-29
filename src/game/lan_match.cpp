@@ -12,6 +12,7 @@
 #endif
 #include <windows.h>
 
+#include "game/bomb_guns.h"
 #include "game/bot_setup.h"
 #include "game/cable_cars.h"
 #include "game/crouch_height.h"
@@ -631,6 +632,7 @@ void TakeEvents(X86Context& ctx) {
         if (e.kind == lan::Kind::Hit && e.victim_peer == lan::Me()) TakeHit(e);
         if (e.kind == lan::Kind::VehicleHit) game::TakeVehicleHit(e);
         if (e.kind == lan::Kind::Medic) game::TakeMedicEvent(ctx, e);
+        if (e.kind == lan::Kind::Gun) game::TakeBombGunEvent(ctx, e);
         if (e.kind == lan::Kind::Shot) Aside(ctx, [&] { TakeShot(ctx, e); });
         if (e.kind == lan::Kind::Death) Aside(ctx, [&] { TakeDeath(ctx, e); });
     }
@@ -1242,14 +1244,14 @@ void ShareScores() {
             scores.why_player = lan::kNobody;
             const game::BombShare& bomb = share.bomb;
             scores.bomb_is = uint8_t(bomb.is), scores.bomb_act = bomb.act, scores.bomb_part = bomb.part, scores.bomb_site = bomb.site;
-            scores.bomb_winner = bomb.winner, scores.bomb_left = bomb.left, scores.bomb_turn = bomb.turn;
+            scores.bomb_winner = bomb.winner, scores.bomb_quick = bomb.quick, scores.bomb_left = bomb.left, scores.bomb_turn = bomb.turn;
             scores.bomb_carrier = scores.bomb_actor = lan::kNobody;
             std::copy_n(bomb.at.data(), 3, scores.bomb_at);
         } else {
             share = {scores.round, scores.phase, scores.why, -1, {}, {}, {}};
             game::BombShare& bomb = share.bomb;
             bomb.is = game::BombIs(scores.bomb_is), bomb.act = scores.bomb_act, bomb.part = scores.bomb_part, bomb.site = scores.bomb_site;
-            bomb.winner = scores.bomb_winner, bomb.left = scores.bomb_left, bomb.turn = scores.bomb_turn;
+            bomb.winner = scores.bomb_winner, bomb.quick = scores.bomb_quick != 0, bomb.left = scores.bomb_left, bomb.turn = scores.bomb_turn;
             std::copy_n(scores.bomb_at, 3, bomb.at.data());
         }
         for (size_t i = 0; i < count; i++) {
@@ -1776,7 +1778,12 @@ X86_EXTERN_FUNC(__imp__sub_000A1FC0);
 X86_FUNC(sub_000A1FC0) {
     game::GunGameCount count;
     int slot = g_playing ? SlotOf(R32(ctx.esp + 4)) : -1;
-    if (slot < 0) return __imp__sub_000A1FC0(ctx, base);
+    if (slot < 0) {
+        constexpr uint32_t kMultiplayerOn = 0x260018;
+        // Bomb Defusal pays for kills by it
+        if (const int s = R32(kMultiplayerOn) && game::BombDefusal() ? SlotOf(R32(ctx.esp + 4)) : -1; s >= 0) G<int16_t>(ScoreOf(s) + kKiller) = -1;
+        return __imp__sub_000A1FC0(ctx, base);
+    }
     if (Puppet(slot)) {
         std::array<uint8_t, kSlots * kSlotSize> before;
         std::memcpy(before.data(), &G<uint8_t>(kScores), before.size());

@@ -6,7 +6,7 @@
 #include "game/paint.h"
 
 // The pictures on the screens of Bond's phone and of the Decryptor, one for each moment: gold lines on black, as the
-// modern radar has them. No words but the mission's objectives, so they suit every language.
+// modern radar has them. No words but the mission's objectives and a call's, in the game's language.
 namespace game::gadget_art {
 
 // one of the mission's objectives, in the font's own letters (Plain), and someone on the map
@@ -20,6 +20,15 @@ struct Pip {
     float seen = 1;              // how strongly it shows, 0 to 1
 };
 
+// a call on the phone: one that waits to be answered, or the words of one being heard
+struct Call {
+    enum class State { None, Waits, Speaks } state = State::None;
+    std::string who, from;      // the letter in the ring, and the name below
+    std::string rings, answer;  // "INCOMING CALL" and "ANSWER", in the game's language
+    std::string key;            // the one that answers
+    std::string words;
+};
+
 struct Moment {
     double time = 0;     // seconds, for what always moves
     float on = 10;       // seconds since it was taken out
@@ -28,8 +37,10 @@ struct Moment {
     int hour = 0, minute = 0;
     char code[5] = {};  // the lock's it is at work on, '*' for a digit not found yet; empty for none
     float digit = 0;    // seconds it has looked for the next of them
+    float decrypted = 0;  // how much of its work on the lock is done, 0 to 1
     std::vector<Goal> goals;
     std::vector<Pip> pips;
+    Call call;
     float heading = 0;  // the way the player looks, radians from north to the east
 };
 
@@ -40,7 +51,7 @@ constexpr uint32_t kMapWide = 482;  // what of PhoneMap our phone's screen shows
 constexpr uint32_t kMapSide = 512, kMapFine = 2;  // PhoneMap's, which is read from near: so many pixels to each of its units
 constexpr float kMapReach = 30;        // metres from its middle to a side
 
-Image PhoneMap(const Moment& m);    // inside, over the keys: the objectives, and a square map of who is near
+Image PhoneMap(const Moment& m);    // inside, over the keys: the objectives, and a square map of who is near or a call that waits
 Image PhoneFront(const Moment& m);  // the small one, half as high: the clock
 Image DecryptorFront(const Moment& m);  // the clock too, and at a lock its code
 Image Decryptor(const Moment& m);   // the code it looks for

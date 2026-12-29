@@ -676,7 +676,7 @@ void game::ModeList(X86Context& ctx, uint8_t* base, void (*tell)(X86Context&, ui
         constexpr uint32_t kPointLimit = 0x260034, kSharpshooterPoints = 20;
         if (g_sharpshooter && !sharpshooter_before && R32(kPointLimit) == kGameDefault) W32(kPointLimit, kSharpshooterPoints);
         if (!g_sharpshooter && sharpshooter_before && R32(kPointLimit) == kSharpshooterPoints) W32(kPointLimit, kGameDefault);
-        // Bomb Defusal: 15 rounds, which the points are there, of 2 minutes
+        // Bomb Defusal: 12 rounds, which the points are there, of 2 minutes
         if (row == kBombRow && !bomb_before) {
             if (R32(kPointLimit) == kGameDefault) W32(kPointLimit, kBombRounds);
             if (R32(kTimeLimit) == kGameDefault) W32(kTimeLimit, kBombMinutes);

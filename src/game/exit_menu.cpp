@@ -236,6 +236,7 @@ X86_FUNC(sub_00092C40) {
     if (opens && game::ShowCheatsInstead(ctx, record, a)) return kernel::Return(ctx, 0, 0);
     if (message == kShowPage && game::ShowBotsInstead(ctx, record, a, R32(ctx.esp + 16))) return kernel::Return(ctx, 0, 0);
     if (message == kGoBack && game::LeaveBot(ctx, record)) return kernel::Return(ctx, 0, 0);
+    if (message == kGoBack && game::HostKeepsGame(ctx, record)) return kernel::Return(ctx, 0, 0);
     if (message == kGoBack && game::AchievementsBackToMenu(ctx, record)) return kernel::Return(ctx, 0, 0);
     if (message == kGoBack) game::RulesPageMessage(ctx, record, message, a, R32(ctx.esp));
     bool finished = message == kFinishWidget && a && a == g_codenames.widget;

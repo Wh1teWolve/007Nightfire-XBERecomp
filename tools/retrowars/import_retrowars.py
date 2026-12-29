@@ -20,11 +20,11 @@ INSTALLER_SHA256 = "ca79abd9a5a612a80c8d014375f65c5df0ff1ffdebf8fedc4d19ef332438
 # What the files are made as, for matches between PCs, which need the same (src/game/pc_content.h). Raise it, up to 4095,
 # with any change to what a match goes by: the maps' shape, their things and bot routes, the fighters or the weapons.
 # Pictures and sounds alone do not count. The setup (tools/setup/setup.py) makes again what CHANGED has for it when it goes up.
-MADE_AS = 7
+MADE_AS = 8
 # Raised when only pictures of the fighters or the weapons change: the setup makes those two again, and matches go on between
 # copies with either. Kept in looks_as.txt, a line for each of the two
 LOOKS_AS = 4
-CHANGED = {5: {"Ravello_2nd_st"}, 6: {"BlueStorm"}, 7: {"BERINGIA"}}  # the parts a number makes otherwise than the one before; all of them for one left out
+CHANGED = {5: {"Ravello_2nd_st"}, 6: {"BlueStorm"}, 7: {"BERINGIA"}, 8: {"CADORO"}}  # the parts a number makes otherwise than the one before; all of them for one left out
 FIGHTERS, WEAPONS = "fighters", "weapons"  # the parts that are no maps
 FOLDER = "retrowars_maps"  # of the maps, beside the game
 PATCHES = REPO / ".local" / "retrowars" / "patches"  # the player's own patch zips, if any, for maps the installer is without

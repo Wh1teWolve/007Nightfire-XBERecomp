@@ -12,15 +12,27 @@ namespace game {
 struct BombHands {
     std::array<bones::M, 37> arms;  // the first-person arms' bones, the root first, to their size
     bones::M bomb;
+    bool gone = false;  // it has left the hands
     std::optional<std::array<bones::M, 2>> pliers;  // its halves
+    // with a kit: the Decryptor, and the clips of its two leads
+    struct Kit {
+        bones::M body;
+        std::array<bones::M, 2> clips;
+    };
+    std::optional<Kit> kit;
 };
 
-inline constexpr float kPlantTakes = 3.2f, kDefuseTakes = 7;  // seconds the motions are made for
+inline constexpr float kPlantTakes = 3.2f, kDefuseTakes = 7, kKitTakes = 3.5f;  // seconds the motions are made for
 
 // ground: where the bomb to defuse lies, from which it comes nearer
-BombHands PoseBombHands(BombAct act, float part, const bones::M& ground);
+BombHands PoseBombHands(BombAct act, float part, const bones::M& ground, bool kit = false);
 int BombWiresCut(float part);                    // of the three, by how far the defusing is
 int BombKeysPressed(float part);                 // by how far the planting is: four figures, then the red key
 inline constexpr char kBombKeys[] = "4196";
+int BombFiguresFound(float part);                // of those, by how far the kit is
+// a lead of the kit, from its clip to its socket in the Decryptor
+inline constexpr size_t kLeadPoints = 13;
+std::array<bones::V, kLeadPoints> BombLead(size_t which, const bones::M& clip, const bones::M& body);
+bones::M KitClipOn(size_t which, const bones::M& bomb);  // where a clip has its wire
 
 }  // namespace game

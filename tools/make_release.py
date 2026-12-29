@@ -81,8 +81,8 @@ def contents():
     OURS.add("models/knife.pcg")
     # our own weapons and gadgets (tools/gadgets makes them): the game says nothing when one is missing
     models = {f"models/{p.name}": p for p in sorted((REPO / "src/data").glob("*.pcg"))}
-    if len(models) != 29:
-        stop(f"src/data has {len(models)} models, not 29")
+    if len(models) != 30:
+        stop(f"src/data has {len(models)} models, not 30")
     OURS.update(models)
     files |= models
     # the hit sound (src/game/impacts.cpp), Pixabay's, beside the exe as the build has it
@@ -94,6 +94,11 @@ def contents():
         stop("third_party/knife_sounds needs its four sounds")
     OURS.update(knife)
     files |= knife
+    announcer = {f"sounds/announcer/{p.name}": p for p in sorted((REPO / "src/data/announcer").glob("*.wav"))}
+    if len(announcer) != 7:
+        stop("src/data/announcer needs its seven lines")
+    OURS.update(announcer)
+    files |= announcer
     files["licenses/knife_sounds.txt"] = REPO / "third_party/knife_sounds/README.txt"
     # the starter shaders (src/d3d/shader_store.h): pipeline keys and templates holding only hashes of the game's shader
     # code, made by tools/shader_seed.py from the seed tour, so that a first play compiles nothing at a draw

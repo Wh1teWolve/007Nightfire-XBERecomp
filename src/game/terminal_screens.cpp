@@ -330,13 +330,15 @@ save::Keep g_keep_turned{g_turned};
 
 bool IsTurnedModel(uint32_t record, const game::terminal_art::TurnedScreen& t) { return IsPenModel(record, {t.model, t.vertices}); }
 
-void TurnScreens(const bool shown[kScreens]) {
+void TurnScreens(const bool shown[kScreens], bool on) {
     bool want[kTurned], missing = false;
     for (size_t i = 0; i < kTurned; i++) {
         const game::terminal_art::TurnedScreen& t = game::terminal_art::kTurnedScreens[i];
         PenQuad& q = g_turned[i];
         want[i] = false;
         for (size_t k = 0; k < kScreens && !want[i]; k++) want[i] = shown[k] && std::string_view(kKinds[k].name) == t.texture;
+        want[i] = want[i] || (on && std::string_view(t.texture) == "GENERIC_keypad");
+        want[i] = want[i] && (!t.level || t.level == R32(kLevel));
         if (q.mesh && !IsTurnedModel(q.mesh, t)) q = {};
         missing |= want[i] && !q.mesh;
     }
@@ -386,7 +388,7 @@ void game::UpdateTerminalScreens() {
         constexpr bool kOff[2] = {};
         if (look) PointPenScreens(kOff);
         constexpr bool kNone[kScreens] = {};
-        if (look) TurnScreens(kNone);
+        if (look) TurnScreens(kNone, false);
         return;
     }
     if (std::ranges::none_of(g_found, [](const FoundTexture& f) { return f.record != 0; })) return;
@@ -427,6 +429,6 @@ void game::UpdateTerminalScreens() {
     static bool shown[kScreens];
     bool changed = false;
     for (size_t i = 0; i < kScreens; i++) changed |= std::exchange(shown[i], g_found[i].record && drawn[i]) != (g_found[i].record && drawn[i]);
-    if (look || changed) TurnScreens(shown);
+    if (look || changed) TurnScreens(shown, true);
     a.wake.notify_one();
 }

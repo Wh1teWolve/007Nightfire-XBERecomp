@@ -1,6 +1,7 @@
 #include "game/bomb_hands.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iterator>
 
@@ -37,6 +38,11 @@ constexpr Grip kOpen{-0.1080f, -0.0649f, -0.0003f, -11.3f, 11.2f, -6.4f, 27.8f, 
 constexpr Grip kShut{-0.1088f, -0.0714f, 0.0351f, -32.7f, 1.5f, -13.4f, 20.0f, -3.0f, 55.9f, 51.2f, 17.0f, -0.7f, 53.0f, 58.6f,
                      13.7f, 6.0f, 45.7f, 67.3f, 13.8f, 13.6f, 48.2f, 40.5f, -3.8f, -6.4f, -22.9f, -12.1f, 46.4f};
 constexpr Grip kPoint{0, 0, 0, 0, 0, 0, 70, 0, 85, 50, 72, 0, 85, 50, 75, 2, 80, 45, 14, -2, 22, 14, -22, 46, -40, 34, 42};
+// round the Decryptor from behind, the thumb over its keys; and a clip between the thumb and the first finger
+constexpr Grip kKeep{0.0739f, -0.0668f, -0.0223f, 4.8f, -7.4f, 69.7f, -2.3f, 9.7f, 69.8f, 38.5f, 19.0f, 4.1f, 50.7f, 35.2f,
+                     7.5f, 1.7f, 45.1f, 49.7f, -12.4f, 4.5f, 53.9f, 30.3f, -16.1f, 34.8f, -60.5f, 17.3f, 68.0f};
+constexpr Grip kPinch{-0.1005f, 0.0015f, 0.0144f, 121.9f, 20.0f, -78.6f, 40.9f, 10.6f, 77.5f, 33.7f, 29.0f, -0.8f, 85.2f, 31.9f,
+                      32.2f, -7.7f, 76.6f, 33.7f, 46.2f, 24.8f, 97.9f, 40.5f, 6.0f, 14.2f, -24.1f, 58.2f, 22.3f};
 constexpr M kAcross{{{0, 0, 1}, {1, 0, 0}, {0, 1, 0}}, {}};  // the hand's axes in the bomb's and the pliers', to begin with
 constexpr V kFingerTip{0.02497f, 0.03255f, 0.14572f};         // of the first finger as it points, in the hand's
 
@@ -99,9 +105,8 @@ Grip Between(const Grip& a, const Grip& b, float k) {
 
 // the forearm on from the wrist, partly straight behind the hand and partly to where the elbow is, and the upper arm on
 // from there, out of the view
-void Place(BombHands& out, const Hand& hand, bool left) {
-    constexpr float kStraight = 0.85f;
-    const V elbow = bones::Mix({left ? 0.26f : -0.26f, -0.36f, 0.02f}, hand[0].t - bones::Unit(hand[0].r[2]) * kFore, kStraight);
+void Place(BombHands& out, const Hand& hand, bool left, V drift = {}, float straight = 0.85f) {
+    const V elbow = bones::Mix({left ? 0.26f : -0.26f, -0.36f, 0.02f}, hand[0].t - bones::Unit(hand[0].r[2]) * kFore, straight) + drift;
     const size_t at = left ? 1 : 19;
     const V wrist = hand[0].t, way = bones::Unit(elbow - wrist), bend = wrist + way * kFore;
     const V back = bones::Unit({left ? 0.35f : -0.35f, 0.05f, -1});
@@ -130,6 +135,35 @@ M Standing(const Stand& s) {
     return m;
 }
 
+// What is held is never quite still: breath, and the small moves of the arms that hold it
+Stand Alive(Stand s, float t, float share) {
+    s.at = s.at + V{std::sin(t * 1.9f + 0.4f) * 0.0030f + std::sin(t * 4.7f) * 0.0007f, std::sin(t * 2.4f) * 0.0034f + std::sin(t * 5.3f + 1) * 0.0008f,
+                    std::sin(t * 1.5f + 2) * 0.0030f} * share;
+    s.tilt += (std::sin(t * 2.1f + 1.3f) * 1.3f + std::sin(t * 5.9f) * 0.3f) * share;
+    s.turned += (std::sin(t * 1.7f + 0.8f) * 1.6f + std::sin(t * 4.3f + 2) * 0.4f) * share;
+    return s;
+}
+// fingers shift a little on what they hold, each in its own time
+Grip Living(Grip g, float t, float from, float share = 1) {
+    for (size_t f = 0; f < kThumb; f++) {
+        const float at = from + float(f) * 1.9f;
+        g[6 + f * 4] += (std::sin(t * (1.3f + 0.31f * float(f)) + at) * 2.0f + std::sin(t * 3.7f + at * 2) * 0.6f) * share;
+        g[8 + f * 4] += std::sin(t * (1.7f + 0.23f * float(f)) + at + 1) * 2.2f * share;
+    }
+    g[6 + kThumb * 4 + 3] += std::sin(t * 1.6f + from) * 2.4f * share;
+    return g;
+}
+// the elbows are looser than the hands
+V Elbow(float t, float from) { return V{std::sin(t * 1.35f + from) * 0.010f, std::sin(t * 1.85f + from * 2) * 0.011f, std::sin(t * 1.15f + from) * 0.007f}; }
+// a knock at a time and how it dies away, -1 to 1
+float Rings(float since, float beats, float dies) { return since < 0 ? 0 : std::sin(since * beats) * std::exp(-since * dies); }
+// as Ease, going a little too far first
+float Over(float x) {
+    x = std::clamp(x, 0.0f, 1.0f) - 1;
+    constexpr float kFar = 1.1f;
+    return 1 + x * x * ((kFar + 1) * x + kFar);
+}
+
 // ---- the plant ----
 struct Key {
     float x, y, at;  // on the bomb's face, and when it is pressed, seconds
@@ -141,33 +175,92 @@ BombHands Plant(float t) {
     constexpr V kBelow{0, -0.55f, 0.34f}, kHeld{0, -0.105f, 0.385f}, kGround{0, -0.62f, 0.52f};
     BombHands out{};
     out.arms[0] = bones::kSame;
-    const float up = Ease(t / 0.60f), down = Ease((t - 2.55f) / 0.62f);
+    const float up = Over(t / 0.60f), down = Ease((t - 2.55f) / 0.62f);
     Stand s{bones::Mix(kBelow, kHeld, up), std::lerp(30.0f, 50.0f, up)};
     if (down > 0) s = {bones::Mix(kHeld, kGround, down * down), std::lerp(50.0f, 8.0f, down)};
-    float lift = 1, given = 0;
+    float lift = 1, given = 0, aims = 0;
     for (const Key& k : kKeys) {
-        lift = std::min(lift, std::fabs(t - k.at) / 0.09f);
+        lift = std::min(lift, Ease(std::fabs(t - k.at) / 0.11f));
+        aims += std::exp(-(t - k.at + 0.17f) * (t - k.at + 0.17f) * 260);  // drawn back before each
         given += std::max(0.0f, 1 - std::fabs(t - k.at) / 0.07f);
     }
-    s.at = s.at + V{0, -0.0022f, 0.0016f} * given;  // a press moves it a little
+    s.at = s.at + V{0, -0.0030f, 0.0022f} * given;  // a press moves it a little, the more on the side of the key
+    s.tilt -= 1.1f * given;
+    for (const Key& k : kKeys) {
+        const float ring = Rings(t - k.at, 24, 9);
+        s.at.y -= 0.0022f * ring, s.tilt -= 0.9f * ring, s.turned += k.x * 45 * ring;
+    }
+    s = Alive(s, t, up * (1 - down));
     out.bomb = Standing(s);
 
     size_t i = 0;
     while (i + 1 < std::size(kKeys) && t >= kKeys[i + 1].at) i++;
     const Key &a = kKeys[i], &b = kKeys[std::min(i + 1, std::size(kKeys) - 1)];
     const float on = b.at > a.at ? Ease((t - a.at - 0.06f) / (b.at - a.at - 0.12f)) : 0;
-    const V tip{std::lerp(a.x, b.x, on), std::lerp(a.y, b.y, on), kKeyTop + 0.013f * lift};
+    const V tip{std::lerp(a.x, b.x, on), std::lerp(a.y, b.y, on), kKeyTop + 0.013f * lift + 0.006f * std::sin(on * 3.14159f) + 0.004f * aims};
     constexpr V kWay{-0.2997f, 0.6594f, -0.6894f}, kPalm{-0.6317f, -0.6787f, -0.3746f};  // the finger's, and the palm's
     M points{{kPalm, bones::Cross(kWay, kPalm), kWay}, {}};
+    // the hand rolls into the way to the next key and dips with each press, about the tip of its finger
+    const float going = std::sin(on * 3.14159f), across = std::clamp((b.x - a.x) * 40, -1.0f, 1.0f);
+    points = Of(points, Of(Turn({0, 0, 1}, (across * 5.0f + 2) * going + std::sin(t * 2.2f) * 1.2f), Turn({1, 0, 0}, 5.5f * given - 3.5f * aims + 2.5f * going)));
     points.t = tip - bones::Turned(kFingerTip, points);
 
     const float free = Ease((t - 0.52f) / 0.28f) * (1 - Ease((t - 2.16f) / 0.34f));
     M wrist = bones::Between(Wrist(kEnd), points, free);
     wrist.t = wrist.t + V{0.03f, -0.02f, 0.05f} * (free * (1 - free) * 4);
-    Hand right = Made(Between(kEnd, kPoint, free), wrist);
+    // the other fingers curl a little with each press and loosen after it
+    Grip pointing = Living(Between(kEnd, kPoint, free), t, 0.7f);
+    for (size_t f : {size_t(0), size_t(1), size_t(2)}) pointing[6 + f * 4] += free * (5 * given - 3 + 2.5f * std::sin(t * 3.1f + float(f)));
+    Hand right = Made(pointing, wrist);
     for (M& m : right) m = bones::Then(m, out.bomb);
-    Place(out, right, false);
-    Place(out, Holding(kEnd, out.bomb, true), true);
+    // the arm comes after the hand
+    const V trails = V{(a.x - b.x) * 0.9f, 0.010f, 0} * (going * free) + V{0, 0.012f, -0.008f} * (given * free);
+    Place(out, right, false, Elbow(t, 0.3f) + trails);
+    Place(out, Holding(Living(kEnd, t, 2.1f, 0.8f), out.bomb, true), true, Elbow(t, 2.2f));
+    return out;
+}
+
+// ---- in hand, and thrown ----
+constexpr Stand kCarried{{0, -0.150f, 0.365f}, 38}, kUnder{{0, -0.55f, 0.30f}, 20};
+
+// both hands under its ends, the elbows in, as one carries a box
+BombHands Hold(float part) {
+    BombHands out{};
+    out.arms[0] = bones::kSame;
+    const float up = Ease(part);
+    const float t = float(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), 1000.0));
+    out.bomb = bones::Between(Standing(kUnder), Standing(Alive(kCarried, t * 0.8f, 1)), up);
+    Place(out, Holding(Living(kEnd, t, 0.7f, 0.7f), out.bomb), false, Elbow(t, 0.3f));
+    Place(out, Holding(Living(kEnd, t, 2.1f, 0.7f), out.bomb, true), true, Elbow(t, 2.2f));
+    return out;
+}
+
+// raised, drawn in to the chest, pushed away and let go; the hands go on after it a little, open, and sink
+BombHands Throw(float t) {
+    constexpr Stand kChest{{0, -0.135f, 0.285f}, 52}, kAway{{0, -0.055f, 0.560f}, 24}, kAfter{{0, -0.075f, 0.600f}, 14}, kSunk{{0, -0.62f, 0.34f}, 20};
+    constexpr float kDrawn = 0.17f, kFollows = 0.10f;
+    BombHands out{};
+    out.arms[0] = bones::kSame;
+    auto between = [](const Stand& a, const Stand& b, float k) { return bones::Between(Standing(a), Standing(b), k); };
+    const float raised = game::kThrowRaises, let_go = game::kThrowLetsGo, drawn = raised + kDrawn, follows = let_go + kFollows;
+    M hands;
+    float open = 0;
+    if (t < raised) hands = between(kUnder, kCarried, Ease(t / raised));
+    else if (t < drawn) hands = between(kCarried, kChest, Ease((t - raised) / kDrawn));
+    else if (t < let_go) {
+        const float k = (t - drawn) / (let_go - drawn);
+        hands = between(kChest, kAway, k * k * (1.6f - 0.6f * k));  // faster and faster
+    } else {
+        hands = t < follows ? between(kAway, kAfter, Ease((t - let_go) / kFollows)) : between(kAfter, kSunk, Ease((t - follows) / (game::kThrowTakes - follows)));
+        open = Ease((t - let_go + 0.03f) / 0.12f);
+    }
+    out.bomb = hands;
+    out.gone = t >= let_go;
+    const Grip grip = Between(kEnd, kOpen, open * 0.55f);
+    M left = hands, right = hands;
+    left.t = left.t + V{0.045f, 0.01f, 0} * open, right.t = right.t + V{-0.045f, 0.01f, 0} * open;
+    Place(out, Holding(grip, right), false);
+    Place(out, Holding(grip, left, true), true);
     return out;
 }
 
@@ -188,6 +281,21 @@ M Pointed(V way) {
     return {{way, up, bones::Cross(way, up)}, {}};
 }
 
+// the bomb in the left hand as the right one works on it: it gives to the jaws, tightens before a cut and jumps with it
+Stand Worked(Stand s, float t) {
+    s = Alive(s, t, 1);
+    for (const Wire& w : kWires) {
+        const float since = t - w.cut, squeeze = Ease((since + 0.30f) / 0.28f) * (since < 0 ? 1.0f : std::exp(-since * 22));
+        const float ring = Rings(since, 27, 8);
+        s.at = s.at + V{0.0035f, -0.0018f, 0} * squeeze + V{-0.0045f, 0.0050f, 0.0020f} * ring;
+        s.turned -= 1.8f * squeeze - 2.6f * ring;
+        s.tilt += 1.2f * ring;
+        // turned toward the next wire between the cuts
+        s.turned += 2.2f * std::exp(-(since - 0.75f) * (since - 0.75f) * 14);
+    }
+    return s;
+}
+
 BombHands Defuse(float t, const M& ground) {
     constexpr Stand kHeld{{0.018f, -0.088f, 0.385f}, 50, 11};
     BombHands out{};
@@ -199,7 +307,7 @@ BombHands Defuse(float t, const M& ground) {
     M hand;  // where the bomb is or would be in it
     if (t < kReached) hand = between(kBelow, kReaching, Ease(t / kReached));
     else if (t < kPulled) hand = between(kReaching, kBelow, Ease((t - kReached) / (kPulled - kReached)));
-    else hand = between(kBelow, kHeld, Ease((t - kRise) / (kRisen - kRise)) * (1 - Ease((t - kBackFrom) / kLower)));
+    else hand = between(kBelow, Worked(kHeld, t), Ease((t - kRise) / (kRisen - kRise)) * (1 - Ease((t - kBackFrom) / kLower)));
     const float laid = Ease((t - kBackFrom - kLower) / kLaid);
     out.bomb = t < kRise ? bones::Between(ground, Standing(kBelow), Ease((t - kPulled) / kPull)) : laid > 0 ? bones::Between(Standing(kBelow), ground, laid) : hand;
 
@@ -228,22 +336,162 @@ BombHands Defuse(float t, const M& ground) {
     }
     way[count++] = {6.75f, away, 0.4f};
     way[count++] = {99, away, 0.4f};
-    size_t i = 0;
-    while (i + 2 < count && t >= way[i + 1].at) i++;
-    const float k = Ease((t - way[i].at) / (way[i + 1].at - way[i].at)), open = std::lerp(way[i].open, way[i + 1].open, k);
-    M pliers = bones::Between(way[i].m, way[i + 1].m, k);
-    pliers.t = pliers.t + V{-0.003f, 0.004f, -0.002f} * kick;
+    auto along = [&](float when, float& open) {
+        size_t i = 0;
+        while (i + 2 < count && when >= way[i + 1].at) i++;
+        const float k = Ease((when - way[i].at) / (way[i + 1].at - way[i].at));
+        open = std::lerp(way[i].open, way[i + 1].open, k);
+        M m = bones::Between(way[i].m, way[i + 1].m, k);
+        // round, not straight, where it goes far
+        const float far = std::min(bones::Length(way[i + 1].m.t - way[i].m.t), 0.3f);
+        m.t = m.t + V{-0.10f, 0.22f, -0.12f} * (far * k * (1 - k) * 4);
+        return m;
+    };
+    // no stop between one leg of its way and the next
+    constexpr float kSoft = 0.075f;
+    float open = 1, unused = 0;
+    M pliers = along(t, open);
+    pliers = bones::Between(pliers, bones::Between(along(t - kSoft, unused), along(t + kSoft, unused), 0.5f), 0.6f);
+    const V trails = (along(t - 0.13f, unused).t - pliers.t) * 0.55f;  // the elbow after the hand
+    pliers = Of(pliers, Of(Turn({1, 0, 0}, std::sin(t * 2.3f) * 2.4f), Turn({0, 1, 0}, std::sin(t * 1.7f + 1) * 1.3f)));
+    pliers.t = pliers.t + V{-0.003f, 0.004f, -0.002f} * kick + V{std::sin(t * 3.7f) * 0.0011f, std::sin(t * 4.9f + 1) * 0.0013f, 0};
+    for (const Wire& w : kWires) {  // the effort shakes them until it gives
+        const float strain = std::clamp((t - w.cut + 0.28f) / 0.2f, 0.0f, 1.0f) * (t < w.cut ? 1.0f : 0.0f);
+        pliers.t = pliers.t + V{std::sin(t * 71), std::cos(t * 83), 0} * (0.0007f * strain);
+    }
     out.pliers = {Of(pliers, Turn({0, 0, 1}, open * kOpens / 2)), Of(pliers, Turn({0, 0, 1}, open * kOpens / -2))};
-    Place(out, Holding(Between(kShut, kOpen, open), pliers), false);
+    Place(out, Holding(Living(Between(kShut, kOpen, open), t, 0.7f, 0.5f), pliers), false, Elbow(t, 0.3f) + trails);
 
-    Place(out, Holding(kEnd, hand, true), true);
+    Place(out, Holding(Living(kEnd, t, 2.1f), hand, true), true, Elbow(t, 2.2f));
+    return out;
+}
+
+// ---- the defusing with a kit ----
+// The left hand brings the bomb up. The right one has both the clips, puts one after the other on a wire, and comes back
+// with the Decryptor they lead to, which finds the figures one by one.
+constexpr Stand kKitHeld{{0.065f, -0.050f, 0.400f}, 50, 9}, kKitBody{{-0.105f, -0.085f, 0.285f}, 70, -4};
+constexpr M kClipOn{{{0.6217f, -0.5014f, 0.6017f}, {0.3603f, 0.8652f, 0.3487f}, {-0.6954f, 0, 0.7186f}}, {}};  // before the eyes
+constexpr V kClipped[] = {{0.098f, -0.0375f, 0.0635f}, {0.106f, 0.004f, 0.0545f}};  // the wires, in the bomb's axes
+constexpr float kClipJaws = 0.008f, kClipAt[] = {0.90f, 1.36f};
+constexpr float kFoundAt[] = {2.16f, 2.40f, 2.64f, 2.90f}, kKitBack = 3.10f, kKitLower = 0.23f, kKitLaid = 0.15f;
+
+BombHands DefuseWithKit(float t, const M& ground) {
+    constexpr Stand kBelow{{0.075f, -0.58f, 0.36f}, 20, 9}, kReaching{{-0.040f, -0.130f, 0.50f}, 45, 9}, kBodyBelow{{-0.13f, -0.42f, 0.27f}, 25, -14};
+    constexpr float kReached = 0.15f, kPulled = 0.28f, kPull = 0.12f, kRise = 0.40f, kRisen = 0.82f;
+    BombHands out{};
+    out.arms[0] = bones::kSame;
+    auto between = [](const Stand& a, const Stand& b, float k) { return bones::Between(Standing(a), Standing(b), k); };
+    float press = 0;
+    for (float at : kFoundAt) press += std::max(0.0f, 1 - std::fabs(t - at) / 0.07f);
+    Stand held = Alive(kKitHeld, t, 1);
+    for (float at : kClipAt) {  // it gives as a clip goes on and swings back
+        const float push = Ease((t - at + 0.10f) / 0.10f) * (t < at ? 1.0f : std::exp((at - t) * 14)), ring = Rings(t - at, 25, 9);
+        held.at = held.at + V{0.0030f, -0.0024f, 0.0020f} * push - V{0.0016f, -0.0022f, 0} * ring;
+        held.turned -= 1.5f * push - 1.4f * ring;
+        held.tilt += 0.9f * ring;
+    }
+    M hand;  // where the bomb is or would be in the left one
+    if (t < kReached) hand = between(kBelow, kReaching, Ease(t / kReached));
+    else if (t < kPulled) hand = between(kReaching, kBelow, Ease((t - kReached) / (kPulled - kReached)));
+    else hand = between(kBelow, held, Over((t - kRise) / (kRisen - kRise)) * (1 - Ease((t - kKitBack) / kKitLower)));
+    const float laid = Ease((t - kKitBack - kKitLower) / kKitLaid);
+    out.bomb = t < kRise ? bones::Between(ground, Standing(kBelow), Ease((t - kPulled) / kPull)) : laid > 0 ? bones::Between(Standing(kBelow), ground, laid) : hand;
+
+    // the clip between the fingers on its way
+    struct Point {
+        float at;
+        M m;
+        float open;
+    };
+    const M on[2] = {game::KitClipOn(0, out.bomb), game::KitClipOn(1, out.bomb)};
+    auto back = [](M m, float by) {
+        m.t = m.t - m.r[0] * by + V{-0.004f, 0.010f, -0.004f};
+        return m;
+    };
+    M away = kClipOn;
+    away.t = {-0.20f, -0.50f, 0.26f};
+    const float a = kClipAt[0], b = kClipAt[1];
+    const Point way[] = {{0, away, 0}, {0.30f, away, 0}, {a - 0.20f, back(on[0], 0.034f), 0}, {a, on[0], 0}, {a + 0.06f, on[0], 1}, {a + 0.24f, back(on[0], 0.030f), 1},
+                         {b - 0.17f, back(on[1], 0.034f), 0}, {b, on[1], 0}, {b + 0.06f, on[1], 1}, {b + 0.20f, back(on[1], 0.030f), 1}, {b + 0.44f, away, 0.5f}, {99, away, 0}};
+    auto along = [&](float when, float& open) {
+        size_t i = 0;
+        while (i + 2 < std::size(way) && when >= way[i + 1].at) i++;
+        const float k = Ease((when - way[i].at) / (way[i + 1].at - way[i].at));
+        open = std::lerp(way[i].open, way[i + 1].open, k);
+        M m = bones::Between(way[i].m, way[i + 1].m, k);
+        const float far = std::min(bones::Length(way[i + 1].m.t - way[i].m.t), 0.3f);
+        m.t = m.t + V{-0.08f, 0.16f, -0.10f} * (far * k * (1 - k) * 4);
+        return m;
+    };
+    constexpr float kSoft = 0.05f;
+    float open = 0, unused = 0;
+    const M exact = along(t, open);
+    M pinched = bones::Between(exact, bones::Between(along(t - kSoft, unused), along(t + kSoft, unused), 0.5f), 0.45f);
+    // the one that waits lies between the next two fingers, and slides forward when the first has gone
+    constexpr V kWaits{-0.0037f, -0.0188f, 0.0277f};
+    M second = pinched;
+    second.t = At(pinched, kWaits * (1 - Ease((t - a - 0.10f) / 0.16f)));
+    game::BombHands::Kit& kit = out.kit.emplace();
+    // onto the wire, whatever the hand's way has rounded off
+    kit.clips[0] = t >= a ? on[0] : bones::Between(pinched, on[0], Ease((t - a + 0.08f) / 0.08f));
+    kit.clips[1] = t >= b ? on[1] : bones::Between(second, on[1], Ease((t - b + 0.08f) / 0.08f));
+
+    constexpr float kChanges = kClipAt[1] + 0.44f, kUp = 0.36f;
+    Stand body = Alive(kKitBody, t + 5, 1);
+    body.at = body.at + V{0, -0.0012f, 0.0010f} * press;
+    body.tilt += 0.7f * press;
+    kit.body = between(kBodyBelow, body, Over((t - kChanges + 0.10f) / kUp) * (1 - Ease((t - kKitBack) / kKitLower)));
+    if (t < kChanges) {
+        Grip g = Living(kPinch, t, 0.7f, 0.4f);
+        g[18] -= 13 * open, g[25] -= 14 * open;
+        const V trails = (along(t - 0.11f, unused).t - pinched.t) * 0.45f;
+        Place(out, Holding(g, pinched), false, Elbow(t, 0.3f) + trails, 0.30f);  // the wrist bent, the elbow low
+    } else {
+        Grip g = Living(kKeep, t, 0.7f, 0.5f);
+        g[25] += 9 * press - 5, g[26] += 8 * press - 4;
+        g[24] += 5 * std::sin(t * 6.5f) * (1 - press);  // from key to key
+        Place(out, Holding(g, kit.body), false, Elbow(t, 0.3f));
+    }
+    Place(out, Holding(Living(kEnd, t, 2.1f), hand, true), true, Elbow(t, 2.2f));
     return out;
 }
 
 }  // namespace
 
-game::BombHands game::PoseBombHands(BombAct act, float part, const bones::M& ground) {
+bones::M game::KitClipOn(size_t which, const bones::M& bomb) {
+    static const std::array<M, 2> own = [] {
+        M held = Standing(kKitHeld), back, m;
+        held.t = {};
+        bones::Inverse(held, back);
+        m = bones::Then(kClipOn, back);
+        std::array<M, 2> both{m, m};
+        for (size_t i = 0; i < 2; i++) both[i].t = kClipped[i] - m.r[0] * kClipJaws;
+        return both;
+    }();
+    return bones::Then(own[which], bomb);
+}
+
+std::array<bones::V, game::kLeadPoints> game::BombLead(size_t which, const bones::M& clip, const bones::M& body) {
+    const V from = At(clip, {-0.022f, 0, 0}), to = At(body, {which ? 0.007f : -0.007f, 0.080f, -0.0015f});
+    const float h = std::min(0.10f, bones::Length(to - from) * 0.45f + 0.012f);
+    const V one = from - bones::Unit(clip.r[0]) * h, two = to + bones::Unit(body.r[1]) * h;
+    std::array<V, kLeadPoints> out;
+    for (size_t i = 0; i < kLeadPoints; i++) {
+        const float u = float(i) / float(kLeadPoints - 1), v = 1 - u;
+        out[i] = from * (v * v * v) + one * (3 * u * v * v) + two * (3 * u * u * v) + to * (u * u * u);
+    }
+    return out;
+}
+
+int game::BombFiguresFound(float part) {
+    return int(std::ranges::count_if(kFoundAt, [&](float at) { return part * kKitTakes >= at; }));
+}
+
+game::BombHands game::PoseBombHands(BombAct act, float part, const bones::M& ground, bool kit) {
     part = std::clamp(part, 0.0f, 1.0f);
+    if (act == BombAct::Hold) return Hold(part);
+    if (act == BombAct::Throw) return Throw(part * kThrowTakes);
+    if (act == BombAct::Defuse && kit) return DefuseWithKit(part * kKitTakes, ground);
     return act == BombAct::Plant ? Plant(part * kPlantTakes) : Defuse(part * kDefuseTakes, ground);
 }
 

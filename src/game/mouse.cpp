@@ -5,6 +5,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "game/bomb_shop.h"
 #include "game/phone_gadget.h"
 #include "game/ladder_climb.h"
 #include "game/scope_recoil.h"
@@ -234,7 +235,7 @@ X86_FUNC(sub_000B7610) {
     bool keyboard = G<int8_t>(controller + kControllerPlayer) == input::KeyboardPlayer();
     if (!keyboard || !input::KeyboardActive()) ScalePadLook(controller, aim, pitch);
     // the weapon wheel takes the mouse while it is open
-    if (keyboard && !game::WeaponWheel(ctx, player, controller)) MouseLook(player, controller, aim);
+    if (keyboard && !game::WeaponWheel(ctx, player, controller) && !game::BombShopTakesMouse(input::KeyboardPlayer())) MouseLook(player, controller, aim);
     if (G<int8_t>(controller + kControllerPlayer) == kPlayer1) GyroLook(player, controller);
     game::AddScopeKick(controller);
     game::LadderStep(player);

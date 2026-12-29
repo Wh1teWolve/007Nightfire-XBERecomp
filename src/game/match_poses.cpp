@@ -1,7 +1,8 @@
 // How the others in a match look as they move. The game made its characters' animations for guards: they run as soon as
 // they go, and have none for a jump or for a shot fired on the move. A person seen by the other half of a split screen
 // (object type 3) has its own small set, a computer player and another PC's player (type 2) the guards'.
-//  - The first kWalksFor of a run show the walk, which then fades into the run. For type 2 the run's place in the game's
+//  - The first kWalksFor of a run, and of each new way one goes, show the walk, which then fades into the run; backwards
+//    it stays the walk. Who stops, stands at once: the game plays a step to its end first. For type 2 the run's place in the game's
 //    table of animations (0x169338) holds the walk's while its actions are updated; for type 3 the table its steps are
 //    mixed from (0x18BB0) is changed for one that ends in the run, as the game's ends in the walk.
 //  - The rest is posed on the finished bones (0xDD290): while one fires on the move its upper body takes the way it
@@ -38,7 +39,7 @@ constexpr uint32_t kColumn = 0xBE, kSteps = 0x42C, kFading = 0x434, kAction = 0x
 constexpr uint32_t kFlags = 0x46C, kAnimation = 0x478, kPlayRate = 0x48C;
 constexpr uint32_t kOnStart = 0x440, kOnEnd = 0x444;  // called as the action goes
 constexpr uint32_t kLayerRate = 0x94;
-constexpr uint16_t kStand = 0x0A, kRun = 0x1E, kSprint = 0x1F;
+constexpr uint16_t kStand = 0x0A, kWalk = 0x08, kRun = 0x1E, kSprint = 0x1F;
 // a type 3's
 constexpr uint32_t kPitch = 0x838, kPostureWord = 0xD2;
 
@@ -46,7 +47,7 @@ constexpr uint32_t kAnimations = 0x169338, kColumns = 0x1B, kAnimationIds = 0x60
 constexpr uint32_t kWalkRow = 0x2D, kRunRow = 0xDC, kSprintRow = 0xE8;
 uint32_t Entry(uint32_t row, uint32_t column) { return kAnimations + (row * kColumns + column) * 4; }
 
-constexpr float kWalksFor = 1.5f;  // seconds from setting off
+constexpr float kWalksFor = 1.0f;  // seconds from setting off, or from turning another way
 constexpr float kGoes = 0.7f, kStops = 0.35f;  // m/s
 constexpr uint32_t kToRun = 14;                // frames of the fade
 
@@ -59,6 +60,9 @@ struct Mover {
     float up = 0, pull = 0;  // its speed upward, and how fast that changes
     float going = 0;     // seconds since it set off, 0 while it stands
     float still = 0;     // and since it stood
+    float ahead = 0, aside = 0;  // the way it goes for where it faces, smoothed (m/s)
+    float way = 0;       // and the one it has kept to since it set off, radians
+    bool backwards = false;
     float air = 0, aims = 0;  // how much of the jump's and the aim's pose it has
     float in_air = 0;    // seconds
     bool off_ground = false, climbs = false;
@@ -117,8 +121,18 @@ Mover& Seen(uint32_t object) {
     const float up = m.up;
     m.up += (went.y / seconds - m.up) * share;
     m.pull += ((m.up - up) / seconds - m.pull) * share;
-    if (m.speed > kGoes || (m.going > 0 && m.speed > kStops)) m.going += seconds, m.still = 0;
-    else m.going = 0, m.still += seconds;
+    const float yaw = G<float>(object + kYaw), c = std::cos(yaw), s = std::sin(yaw);
+    m.ahead += ((went.x * s + went.z * c) / seconds - m.ahead) * share;
+    m.aside += ((went.x * c - went.z * s) / seconds - m.aside) * share;
+    if (m.speed > kGoes || (m.going > 0 && m.speed > kStops)) {
+        constexpr float kOtherWay = 0.9f, kFollows = 1.5f, kTurnsBack = 1.9f, kStaysBack = 1.6f;  // radians, a second, radians
+        const float now = std::atan2(m.aside, m.ahead), off = std::remainder(now - m.way, 2 * kPi);
+        if (m.going <= 0 || std::abs(off) > kOtherWay) m.going = 0, m.way = now;
+        else m.way = std::remainder(m.way + off * std::min(seconds * kFollows, 1.0f), 2 * kPi);
+        m.backwards = std::abs(now) > (m.backwards ? kStaysBack : kTurnsBack);
+        m.going += seconds, m.still = 0;
+    }
+    else m.going = 0, m.backwards = false, m.still += seconds;
     m.fired += seconds;
     m.kick *= std::exp(-seconds * 11);
     m.at = at, m.frame = frame;
@@ -304,7 +318,10 @@ MatchSteps::MatchSteps(uint32_t pair) {
     run_ = G<uint16_t>(Entry(kRunRow, column));
     if (!walk_ || !run_) return;
     data_ = data;
-    walks_ = Seen(object).going < kWalksFor || LanBackwards(object);
+    pair_ = pair;
+    const Mover& m = Seen(object);
+    stops_ = m.going <= 0;
+    walks_ = m.going < kWalksFor || m.backwards || LanBackwards(object);
     if (!walks_) return;
     for (uint32_t row : {kRunRow, kSprintRow}) G<uint16_t>(Entry(row, column)) = uint16_t(walk_);
 }
@@ -315,6 +332,15 @@ void MatchSteps::After(X86Context& ctx) {
     if (walks_)
         for (uint32_t row : {kRunRow, kSprintRow}) G<uint16_t>(Entry(row, column)) = uint16_t(run_);
     const uint16_t action = G<uint16_t>(data_ + kAction);
+    if (stops_) {
+        // It stands, and is asked to: not once the step it is in has been played to its end.
+        constexpr uint32_t kAsked = 0x454, kTake = 0x35DC0;  // (action, part, 0, its object and data)
+        if ((action != kWalk && action != kRun && action != kSprint) || G<uint16_t>(data_ + kAsked) != kStand || R32(data_ + kFading)) return;
+        const X86Context keep = ctx;
+        kernel::CallGuest(ctx, kTake, {kStand, 0, 0, pair_});
+        ctx = keep;
+        return;
+    }
     if (action != kRun && action != kSprint) return;
     const uint32_t plays = R32(data_ + kAnimation) - kAnimationIds, wanted = walks_ ? walk_ : run_;
     if (plays != wanted && (plays == walk_ || plays == run_) && R32(data_ + kSteps) && !R32(data_ + kFading)) {
@@ -409,7 +435,7 @@ X86_FUNC(sub_00018BB0) {
             uint32_t run = 0;
             for (uint32_t c = 0; c < kColumns && !run; c++)
                 if (G<uint16_t>(Entry(kWalkRow, c)) == fastest) run = G<uint16_t>(Entry(kRunRow, c));
-            const bool runs = run && ahead > 0 && Seen(object).going >= kWalksFor;
+            const bool runs = run && ahead > 0 && Seen(object).going >= kWalksFor && !Seen(object).backwards;
             if (runs) {
                 for (uint32_t i = 0; i < kTableSize; i++) W32(o->at + i * 4, R32(o->games + i * 4));
                 W32(o->at + kFastest * 4, run + kAnimationIds);

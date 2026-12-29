@@ -941,19 +941,30 @@ X86_FUNC(sub_000CEC90) {
 }
 
 // The mark on the nearest grapple point in sight, which the game's ammo panel puts up with the grapple in hand (0xB2610) and
-// which has no place in the panel of a match: the same rules here. Only within the grapple's reach, in both.
+// which has no place in the panel of a match: the same rules here. Only within the grapple's reach, in both. With another
+// weapon in hand nothing is marked, but one straight ahead is known all the same (GrapplePointAhead).
+static std::array<bool, 4> g_point_ahead{};
+bool game::GrapplePointAhead(uint32_t index) { return index < g_point_ahead.size() && g_point_ahead[index]; }
+
 static void MarkGrapplePoint(X86Context& ctx, uint32_t index, uint32_t view) {
     constexpr uint32_t kMultiplayer = 0x260018, kObjects = 0x1F6654, kHands = 0xB8, kInHand = 0x52, kKind = 0xDB, kData = 0xBC;
     constexpr uint32_t kFirstThing = 0x1DF34C, kNext = 0x14, kUsed = 0xD8, kPlace = 0x24;
     constexpr uint32_t kProject = 0xDB230;
     constexpr uint32_t kInReach = 0xFF00FF00;
     constexpr uint8_t kGrapple = 0x50, kGrappleToo = 0x51, kPoint = 0x51, kAlive = 3;
-    if (index >= 4 || !view || !kernel::R32(kMultiplayer)) return;
+    constexpr uint32_t kSlots = 0x15C, kSlotSize = 12, kSlotHas = 2;
+    if (index >= 4) return;
+    g_point_ahead[index] = false;
+    if (!view || !kernel::R32(kMultiplayer)) return;
     uint32_t player = kernel::R32(kObjects + index * 4);
     if (!player || kernel::G<uint8_t>(player + kKind) != kAlive) return;
     uint32_t hands = kernel::R32(player + kHands), controller = kernel::R32(player + kData);
     uint8_t held = hands ? kernel::G<uint8_t>(hands + kInHand) : 0;
-    if (!controller || (held != kGrapple && held != kGrappleToo)) return;
+    if (!controller) return;
+    const bool in_hand = held == kGrapple || held == kGrappleToo;
+    if (!in_hand && !kernel::G<uint8_t>(controller + kSlots + kGrapple * kSlotSize + kSlotHas) &&
+        !kernel::G<uint8_t>(controller + kSlots + kGrappleToo * kSlotSize + kSlotHas))
+        return;
     static const uint32_t out = mem::AllocSystem(16);
     const X86Context before = ctx;
     const float reach = game::GrappleReach();
@@ -967,7 +978,11 @@ static void MarkGrapplePoint(X86Context& ctx, uint32_t index, uint32_t view) {
         if (int16_t(kernel::CallGuest(ctx, kProject, {thing + kPlace, out, index})) <= 0) continue;
         nearest = far, x = kernel::G<float>(out), y = kernel::G<float>(out + 4);
     }
-    uint32_t like = nearest < reach ? game::hud::AnyTexture() : 0;
+    const float wide = kernel::G<float>(view + kViewRight) - kernel::G<float>(view + kViewLeft);
+    const float high = std::fabs(kernel::G<float>(view + kViewBottom) - kernel::G<float>(view + kViewTop));
+    constexpr float kAheadX = 0.2f, kAheadY = 0.3f;  // of the view, from its middle
+    g_point_ahead[index] = nearest < reach && std::fabs(x - wide / 2) < wide * kAheadX && std::fabs(y - high / 2) < high * kAheadY;
+    uint32_t like = in_hand && nearest < reach ? game::hud::AnyTexture() : 0;
     if (like) {  // a match has no places to swing from, one may anywhere
         game::PaintGrapplePoint(ctx, like, kernel::G<float>(view + kViewLeft) + x,
                                 kernel::G<float>(view + kViewBottom) - y, kInReach);

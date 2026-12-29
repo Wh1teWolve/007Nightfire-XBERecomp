@@ -116,6 +116,10 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/hitmarker/hitmarker.wav $
 foreach(name draw-03 slash stab-1 swish)
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/knife_sounds/${name}.wav ${CMAKE_BINARY_DIR}/sounds/knife/${name}.wav COPYONLY)
 endforeach()
+# Bomb Defusal's announcer (src/game/bomb_announce.cpp), made by tools/announcer/make_announcer.py
+foreach(name planted defused_mi6 defused_phoenix phoenix_wins mi6_wins half_time match_point)
+    configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/announcer/${name}.wav ${CMAKE_BINARY_DIR}/sounds/announcer/${name}.wav COPYONLY)
+endforeach()
 # the multiplayer knife (src/game/knife.cpp): M9 Bayonet by Michael Karel, CC BY 4.0
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/m9_knife/knife.pcg ${CMAKE_BINARY_DIR}/models/knife.pcg COPYONLY)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/m9_knife/README.txt ${CMAKE_BINARY_DIR}/models/knife-licence.txt COPYONLY)
@@ -141,8 +145,9 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/space_laser.pcg ${CMAKE_BINA
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/countdown_screens.pcg ${CMAKE_BINARY_DIR}/models/countdown_screens.pcg COPYONLY)
 # the Decryptor (src/game/decryptor_model.cpp), made by tools/gadgets/make_decryptor.py
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/decryptor.pcg ${CMAKE_BINARY_DIR}/models/decryptor.pcg COPYONLY)
-# Bomb Defusal's bomb and pliers (src/game/bomb_props.cpp), made by tools/gadgets/make_bomb.py
-foreach(name bomb pliers)
+# Bomb Defusal's bomb and pliers (src/game/bomb_props.cpp), made by tools/gadgets/make_bomb.py, and its defuse kit by
+# make_defuse_kit.py
+foreach(name bomb pliers defuse_kit)
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/${name}.pcg ${CMAKE_BINARY_DIR}/models/${name}.pcg COPYONLY)
 endforeach()
 # the SG 552s and the timed charge (src/game/weapon_models.cpp), made by tools/gadgets/make_weapons.py; the exploding

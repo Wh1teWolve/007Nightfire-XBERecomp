@@ -141,6 +141,8 @@ struct Options {
     // PPK, 3 the P99, 4 the gold P99
     uint32_t mission_pistol = 0;
     bool secrets_warned = false;  // that unlocking from the cheat list skips the progression (src/game/cheats_screen.cpp)
+    // the last of M's takes heard in The Exchange, plus one (src/game/exchange_lines.cpp)
+    uint32_t exchange_weapons_line = 0, exchange_guards_line = 0;
     bool paris_manual = false;  // the last answer to how to drive Paris Prelude (src/game/driving_start.cpp)
     bool first_paris_played = false;  // the first codename's Paris Prelude was started, assisted without asking
     uint32_t driving_mission = 0;  // the level last started from that page, and what was chosen for it:
@@ -183,6 +185,7 @@ struct Options {
     bool pc_pistol = true;  // the PC version's P99 in place of the console's (src/game/pc_pistol.cpp)
     bool modern_terminals = true;  // the computers, keypads and the Q-Worm's work (src/game/terminal_screens.cpp)
     bool weapon_auto_switch = false;  // in missions, to a better weapon picked up; a match has its own (src/game/auto_switch.cpp)
+    bool hint_notifications = true;  // the phone sounds as a hint waits on it as a call (src/game/phone_calls.cpp)
     bool weapon_sway = true;  // the weapon in hand trails a little as the view turns (src/game/weapon_sway.cpp)
     bool laser_blinds = true;  // the laser watch in an enemy's face blinds them a moment (src/game/laser_blind.cpp)
     // the mission in space
@@ -261,6 +264,7 @@ inline std::atomic<bool> g_hud_hidden{false};  // the toggle HUD key's, not save
 void WaitWhileUnfocused();  // focus_pause.cpp: game thread, before the present
 uint64_t GuestTicks();  // focus_pause.cpp: rdtsc ticks less the focus pauses, held while one lasts
 bool FocusPaused();     // focus_pause.cpp: a focus pause holds the game
+inline void (*g_hold_sounds)(bool) = nullptr;  // for a sound with a voice of its own, as such a pause starts and ends
 void StopRumble();      // game_info.cpp: every controller keeps still until the game sets its motors again
 
 }  // namespace game

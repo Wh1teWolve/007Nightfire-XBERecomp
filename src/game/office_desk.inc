@@ -22,7 +22,8 @@ constexpr Run kGone17[] = {{0, 257}, {263, 301}};
 constexpr Run kGone18[] = {{0, 307}};
 constexpr Run kGone19[] = {{0, 257}, {261, 299}};
 constexpr Run kGone20[] = {{0, 232}, {238, 244}};
-constexpr size_t kPlaces = 34;  // the desks of a level: one of the same name has the same place in both
+constexpr Run kGone21[] = {{0, 210}, {216, 240}};
+constexpr size_t kPlaces = 42;  // the desks of a level: one of the same name has the same place in both
 constexpr Desk kDesks[] = {
     {kNightShift, "office-A-obj_03_Computer", 281, 7, 0, kGrey, 0, 0.8730f, 0.8740f, 1, {1, 1}, {-0.00049f, -36.5302f, 22.9204f}, {-0.00049f, -36.5302f, 22.9204f}, {0.06883f, -36.0670f, 23.1062f}, kGone0},
     {kNightShift, "office-A-obj_10_computer", 248, 8, 1, kGrey, 0, 0.8730f, 0.8682f, 1, {1, 1}, {-0.00049f, -31.9898f, 22.9232f}, {-0.00049f, -31.9901f, 22.9066f}, {0.06882f, -31.5078f, 23.0923f}, kGone1},
@@ -81,4 +82,17 @@ constexpr Desk kDesks[] = {
     {kPhoenixFire, "office-N-ob17computer", 312, 9, 21, kDark, 2, 0.8627f, 0.9121f, 0.8547f, {0.7800f, 0.6954f}, {2.33824f, -6.4502f, 7.8587f}, {2.33825f, -6.4899f, 7.9190f}, {2.40756f, -6.6621f, 7.5123f}, kGone10},
     {kPhoenixFire, "office-jk_obj8comp", 244, 7, 20, kGrey, 0, 0.8730f, 0.8740f, 1, {1, 1}, {1.88446f, -19.4012f, -33.3713f}, {1.88446f, -19.4012f, -33.3713f}, {1.95378f, -19.3677f, -33.8692f}, kGone9},
     {kPhoenixFire, "screenflash3", 307, 8, 32, kGrey, 4, 0.8627f, 0.9121f, 0.8547f, {0.7800f, 0.6954f}, {-2.33824f, 5.7912f, 7.8345f}, {-2.33923f, 5.8366f, 7.8888f}, {-2.40756f, 6.0032f, 7.4879f}, kGone18},
+    // the security desk in the lobby, whose monitors show the lasers and the lifts: a mesh for each thing on them
+    {kLobby, "OBJECT_Srceen", 240, 7, 34, kDark, 0, -368.5350f, -368.5355f, 0.8560f, {0.9493f, 0.9493f}, {0, -19.4820f, 24.9185f}, {0, -19.4990f, 24.9000f}, {}, kGone21, false},
+    {kLobby, "SCRIPTPLAYER_Elevators", 252, 9, 35, kGrey, 0, -368.5350f, -368.5355f, 0.8560f, {0.9493f, 0.9493f}, {0, -18.0720f, 24.9185f}, {0, -18.0895f, 24.9000f}, {}, kGone21, false},
+    {kLobby, "SCRIPTPLAYER_Lasers", 252, 9, 36, kGrey, 0, -368.5350f, -368.5355f, 0.8560f, {0.9493f, 0.9493f}, {0, -20.8285f, 24.9185f}, {0, -20.8455f, 24.9000f}, {}, kGone21, false},
+    {kLobby, "SCRIPT_Elevators_OFF", 252, 9, 37, kGrey, 0, -368.5350f, -368.5355f, 0.8560f, {0.9493f, 0.9493f}, {0, -18.0720f, 24.9185f}, {0, -18.0895f, 24.9000f}, {}, kGone21, false},
+    {kLobby, "SCRIPT_Elevators_ON", 252, 9, 38, kGrey, 0, -368.5350f, -368.5355f, 0.8560f, {0.9493f, 0.9493f}, {0, -18.0720f, 24.9185f}, {0, -18.0895f, 24.9000f}, {}, kGone21, false},
+    {kLobby, "SCRIPT_Lasers_OFF", 252, 9, 39, kGrey, 0, -368.5350f, -368.5355f, 0.8560f, {0.9493f, 0.9493f}, {0, -20.8285f, 24.9185f}, {0, -20.8455f, 24.9000f}, {}, kGone21, false},
+    {kLobby, "SCRIPT_Lasers_ON", 252, 9, 40, kGrey, 0, -368.5350f, -368.5355f, 0.8560f, {0.9493f, 0.9493f}, {0, -20.8285f, 24.9185f}, {0, -20.8455f, 24.9000f}, {}, kGone21, false},
+    {kLobby, "SCRIPT_Lasers_AMBER", 252, 9, 41, kGrey, 0, -368.5350f, -368.5355f, 0.8560f, {0.9493f, 0.9493f}, {0, -20.8285f, 24.9185f}, {0, -20.8455f, 24.9000f}, {}, kGone21, false},
+    {kLobbyFire, "OBJECT_Cameras", 258, 10, 34, kDark, 0, -368.5350f, -368.5355f, 0.8560f, {0.9493f, 0.9493f}, {0, -19.4820f, 24.9185f}, {0, -19.4990f, 24.9000f}, {}, kGone21, false},
+    {kLobbyFire, "SCRIPTPLAYER_Elevators", 252, 9, 35, kGrey, 0, -368.5350f, -368.5355f, 0.8560f, {0.9493f, 0.9493f}, {0, -18.0720f, 24.9185f}, {0, -18.0895f, 24.9000f}, {}, kGone21, false},
+    {kLobbyFire, "SCRIPT_SHUTTER_CLOSE", 252, 9, 37, kGrey, 0, -368.5350f, -368.5355f, 0.8560f, {0.9493f, 0.9493f}, {0, -18.0720f, 24.9185f}, {0, -18.0895f, 24.9000f}, {}, kGone21, false},
+    {kLobbyFire, "SCRIPT_SHUTTER_OPEN", 252, 9, 38, kGrey, 0, -368.5350f, -368.5355f, 0.8560f, {0.9493f, 0.9493f}, {0, -18.0720f, 24.9185f}, {0, -18.0895f, 24.9000f}, {}, kGone21, false},
 };

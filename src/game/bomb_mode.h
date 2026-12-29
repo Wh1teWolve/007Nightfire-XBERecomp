@@ -13,14 +13,13 @@
 // carries it. It is planted at a site by standing there with the action key held, and goes off 40 seconds later unless a
 // defender holds the key beside it for 7. The round is the attackers' when it goes off or no defender is left before it is
 // planted or after, the defenders' when it is defused, the time is up without it planted, or no attacker is left and it is
-// not. Everybody plays both sides: they change after half of the rounds. Before each round everyone picks a loadout
-// under a camera over the map: pistols, then submachine guns, then rifles, over and over, each half from the start, with
-// two better ones for the side that won the round before. Which team attacks first is drawn for each match.
+// not. Until the next begins the attackers may still plant it after the last defender fell. Everybody plays both sides: they change after half of the rounds. Before each round everyone buys what they come
+// with under a camera over the map (bomb_shop.h). Which team attacks first is drawn for each match.
 namespace game {
 
-constexpr uint32_t kBombRounds = 15;  // unless the host chooses, and of 2 minutes
+constexpr uint32_t kBombRounds = 12;  // unless the host chooses, and of 2 minutes; one more when they are even
 constexpr uint32_t kBombMinutes = 2;
-constexpr float kBombChoosing = 10, kBombFuse = 40, kPlantFor = 3.2f, kDefuseFor = 7;  // seconds
+constexpr float kBombChoosing = 15, kBombFuse = 40, kPlantFor = 3.2f, kDefuseFor = 7, kDefuseQuick = 3.5f;  // seconds, the last with a kit
 
 enum class BombIs : uint8_t { Nowhere, Carried, Dropped, Planted, Exploded, Defused };
 
@@ -32,6 +31,7 @@ struct BombShare {
     uint8_t part = 0;     // how far, of 255
     uint8_t site = 0;
     uint8_t winner = 0;   // of the round before: 0 none, else the team and 1
+    bool quick = false;   // with the kit
     float left = 0;       // of the time to choose, or the bomb's
     float turn = 0;
     std::array<float, 3> at{};
@@ -47,26 +47,27 @@ void BombPlayed(X86Context& ctx);     // the time to choose is over
 // each frame of a round: phase 0 to choose, 1 played, 2 over; left what the first has. What ends it, on the host alone
 BombEnd BombFrame(X86Context& ctx, int phase, float left, const std::array<bool, match_slots::kAll>& out);
 BombEnd BombTimeUp(X86Context& ctx);  // the clock has run out: the round's, or the bomb's once planted
-void BombWon(uint32_t team);          // the round is this team's
+void BombWon(uint32_t team, bool may_plant);  // the round is this team's; whether its bomb may still be planted, for credits
+int BombRoundNow();
 bool BombPlanted();                   // and its time runs
 int BombWins(uint32_t team);
 BombShare HostBombShare();
 void TakeBombShare(const BombShare& share);
 
-// a guest's player asks for something, which only the host may do: 1 holds the key, 2 no longer, 3 drops the bomb
+// a guest's player asks for something, which only the host may do: 1 holds the key, 2 no longer, 3 throws the bomb,
+// 4 holds the key with a kit
 void TakeBombWish(uint32_t slot, uint8_t wish);
 
-// the loadouts a player may pick in this round, by their place among all of the match's (loadouts.cpp)
-struct BombLoadout {
-    uint32_t first, second;  // Custom's numbers
-};
-std::vector<BombLoadout> BombLoadouts();
-constexpr int kBombTier = 7, kBombBase = 5;  // each tier's, and how many of them are everyone's
-struct BombOffer {
-    int first = 0, count = kBombBase;
-};
-BombOffer BombOffered(uint32_t slot);
 bool BombChoosing();
+float BombChoosingShare();  // of the time, still left
+int BombChoosingLeft();  // seconds
+bool BombCarriedBy(uint32_t slot);
+// a player here has the bomb in hand, as a weapon from the wheel, or puts it away for another
+bool BombInHand(uint32_t player);
+bool BombWantsKey(uint32_t player);  // the action key is the bomb's: it could be planted or defused there
+void TakeBombInHand(uint32_t player, bool take);
+// once the keys have joined: nothing is done while everyone chooses, nor but looking about while one works at the bomb
+void BombKeys(bool choosing);
 
 int BombStart(X86Context& ctx, uint32_t team, uint32_t object);  // the start (0x261D58) a player comes in at, -1 for the game's own
 // computer players: whether one has something to do for its side, and so hunts nobody it does not see

@@ -66,6 +66,7 @@ uint32_t g_minutes = 0;    // the time limit of the match last started, until it
 DWORD g_there = 0;         // and when a page of the session was last shown
 bool g_asked = false;      // that message asks whether to leave
 bool g_leave = false;      // and the answer was yes
+uint32_t g_backs = 0;      // the menus of a host who is asked so on the way back out of the pages before the lobby
 bool g_mapless = false;    // the host's map is not here
 uint32_t g_told_map = 0;   // which was said of this one
 bool g_kick_told = false;  // a guest the host sent away has been told
@@ -111,6 +112,14 @@ bool Teams() { return R32(kOptions) & kTeams; }
 
 uint32_t ShownPage(uint32_t record) {
     uint32_t page = R32(record + kRecordPage);
+    return page ? R32(page + kId) : 0;
+}
+
+// the page before the one shown, 0 for none: where the back key goes
+uint32_t PageBefore(uint32_t record) {
+    constexpr uint32_t kPagesBefore = 0xA8, kHowMany = 0x04;  // u16
+    const uint32_t pages = R32(record + kPagesBefore), count = G<uint16_t>(record + kPagesBefore + kHowMany);
+    const uint32_t entry = pages && count ? R32(pages + (count - 1) * 4) : 0, page = entry ? R32(entry) : 0;
     return page ? R32(page + kId) : 0;
 }
 
@@ -460,6 +469,16 @@ bool game::LobbyOffers() {
 
 bool game::LanLobbyAsks() { return g_asked; }
 
+// The session is there from the network page on: the back key from the first page after it would end it unasked.
+bool game::HostKeepsGame(X86Context& ctx, uint32_t record) {
+    if (!lan::Hosting() || PageBefore(record) != kLanPage) return false;
+    if (g_told) return true;
+    g_player = (record - kRecords) / kRecordSize;
+    g_backs = record;
+    AskToLeave(ctx);
+    return true;
+}
+
 bool game::LanLobbyHolds(uint32_t port, uint32_t action) {
     if (g_reading || !lan::On() || g_told || chat::Typing() || !InLobby()) return false;
     constexpr uint16_t kAnyPort = 0xFFFF;  // the menus then ask each one
@@ -577,6 +596,7 @@ void game::LanLobbyFrame(X86Context& ctx) {
     if (!lan::On()) {
         g_page = 0;
         g_told = g_asked = g_leave = false;
+        g_backs = 0;
         g_told_map = 0;
         g_played = 0;
         g_connected = 0;
@@ -585,11 +605,27 @@ void game::LanLobbyFrame(X86Context& ctx) {
     }
     if (LanMatchOn()) {  // begun with a message up, which went with the pages unanswered
         g_told = g_asked = g_leave = false;
+        g_backs = 0;
         return;
     }
     if (LanJoining()) {
         g_there = GetTickCount();
         return;
+    }
+    if (g_backs && g_asked) {
+        constexpr uint32_t kAnswerYes = 3, kGoBack = 0x5F;
+        const X86Context before = ctx;
+        if (const uint32_t answer = kernel::CallGuest(ctx, kTakeAnswer, {0})) {
+            const uint32_t record = std::exchange(g_backs, 0);
+            g_told = g_asked = false;
+            if (answer == kAnswerYes) {
+                LOGR("lan: the host went back and ended the game");
+                lan::Leave();
+                kernel::CallGuest(ctx, kTellRecord, {record, kGoBack, 0, 0});
+            }
+        }
+        ctx = before;
+        if (!lan::On()) return;
     }
     if (std::exchange(g_leave, false)) {
         LOGR("lan: left from the lobby");

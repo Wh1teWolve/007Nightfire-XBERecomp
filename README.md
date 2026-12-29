@@ -29,7 +29,7 @@ Running the Xbox game on a PC at all, with its renderers, widescreen, mouse and 
 ### New gadgets
 **New in 1.8**, with models of their own too.
 - **Grapple gun**: based on GoldenEye's. The hook flies out on its cable, pulls you up, and comes back if it misses.
-- **Bond's phone**: aim to raise it and read your objectives, with a map that shows the enemies around you. In the missions on foot, except Equinox, with <kbd>Caps Lock</kbd> as a shortcut.
+- **Bond's phone**: aim to raise it and read your objectives, with a map that shows the enemies around you. In the missions on foot, except Equinox, with <kbd>Caps Lock</kbd> as a shortcut. New in 1.9.1: hints from M, Q and Alura wait on it as calls, on every difficulty, and <kbd>F</kbd> answers.
 
 | Grapple gun | Bond's phone |
 |---|---|
@@ -63,7 +63,7 @@ Up to eight people and eight computer players in one match, over LAN or online, 
 - **Sharpshooter**: everyone has the same random weapon, which changes for all at once every 10 to 120 seconds.
 - **Infection**: the infected, with only a knife, turn whoever they kill.
 - **One in the Chamber**: a Golden Gun with one bullet, and a kill gives it back.
-- **Bomb Defusal**, new in 1.9 and **in beta, not thoroughly tested yet**: one side plants a bomb at A or B, the other stops it. You pick a loadout before each round, and the sides swap halfway.
+- **Bomb Defusal**, **in beta, not thoroughly tested yet**: one side plants a bomb at A or B, the other stops it. New in 1.9.1: you earn credits and buy your weapons, armor and defuse kit before each round, an announcer calls the rounds, and the bomb can be held and thrown.
 
 **Online**
 - **[LAN and online play](docs/FEATURES.md#general)** for up to eight PCs, with a list of the games to join. A game is open to everyone online, to friends with its eight-letter code, or to your own network. With a code the PCs connect directly where they can, so the players can learn each other's IP address. OBFUSCATE MY IP hides yours, and adds lag.
@@ -120,6 +120,7 @@ Up to eight people and eight computer players in one match, over LAN or online, 
 - **53 achievements**, with a Bond moment to find in almost every mission, a photo mode and a list of every cheat.
 - **Ways to play the driving missions**: the assisted or the manual Paris drive, an SUV or a bonus race in Enemies Vanquished, and modifiers such as super bullets and double speed for all of them.
 - **Loading screens with the mission's objective and a hint**, as on the PS2 and GameCube.
+- **Unused voice lines**, new in 1.9.1: talk to Kiko at the party in The Exchange, shoot Mayhew's things in Double Cross, and hear more of Drake in Equinox. A few of the lines need your PC version.
 - **Small touches**: the laser watch blinds enemies when its beam hits their face, and its hands tell the mission's time. Breath shows in the cold, and the grand piano in The Exchange's library plays a Bond tune.
 
 | A new objective | Mission complete |
@@ -349,6 +350,7 @@ The window and the taskbar show the game's own icon, read from your copy as it s
 - **[M9 Bayonet Knife](https://sketchfab.com/3d-models/m9-bayonet-knife-eb61a59f65e449d2a2eabbaef76a4a43)** by **[Michael Karel](https://sketchfab.com/michaelkarel)** (CC BY 4.0): the knife's model.
 - **[Salamander Grand Piano](https://tonejs.github.io/audio/salamander/)** by **Alexander Holm** (CC BY 3.0): the library piano's notes.
 - **[Pixabay](https://pixabay.com/)**: the Hit Sound and the knife's sounds (Pixabay Content License).
+- **[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)** by **hexgrad** (Apache 2.0): the voice of Bomb Defusal's announcer.
 - **[AMD FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK)**: FSR 3 (MIT).
 - **[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)** enlarges the textures of the optional HD pack. The release download includes it for the setup.
 

@@ -29,6 +29,7 @@ struct Item {
     bool random = false;    // no weapon but Randomize (game/random_weapons.h): a pair of dice
     bool usable = false;   // has the ammo to be taken out
     bool current = false;  // in hand
+    int bomb = -1;         // no weapon but Bomb Defusal's: its bomb, kit or armour (common/bomb_icons.h)
     bool phone = false;    // the gadget with the objectives (src/game/phone_gadget.cpp)
 };
 

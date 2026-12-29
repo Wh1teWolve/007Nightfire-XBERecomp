@@ -28,7 +28,7 @@ using bones::V;
 using kernel::G;
 using kernel::R32;
 
-constexpr uint32_t kLevel = 0x1F658C, kNightShift = 0x0700000A, kPhoenixFire = 0x07000012, kItemMesh = 4;
+constexpr uint32_t kLevel = 0x1F658C, kNightShift = 0x0700000A, kPhoenixFire = 0x07000012, kLobby = 0x07000009, kLobbyFire = 0x07000013, kItemMesh = 4;
 constexpr uint32_t kVertexCount = 0x08, kGroupCount = 0x10, kFlags = 0x20, kNameEnd = 0x4C, kVertices = 0x60;
 
 struct Run {
@@ -52,6 +52,7 @@ struct Desk {
     } screen_size;  // of the monitor: three desks' had another, smaller glass
     Place monitor_at, keyboard_at, mouse_at;
     std::span<const Run> gone;
+    bool mouse = true;
 };
 #include "game/office_desk.inc"
 
@@ -154,6 +155,7 @@ std::vector<uint8_t> MeshOf(const Desk& desk, uint32_t record) {
     std::vector<uint8_t> groups;
     uint32_t count = 0;
     for (const size_t n : {size_t(kMonitor), size_t(kKeyboard), size_t(kMouse), kFirstCord + desk.cord}) {
+        if (n >= kMouse && !desk.mouse) continue;
         const pcmodel::Model& piece = TheFile().pieces[n];
         const Place& place = n == kMonitor ? desk.monitor_at : n == kKeyboard ? desk.keyboard_at : desk.mouse_at;
         const uint32_t vertices = pcmodel::Word(piece, 8), indices = pcmodel::Word(piece, 12), first = uint32_t(corners.size());
@@ -230,7 +232,7 @@ uint32_t Made(X86Context& ctx, const Desk& desk, uint32_t record) {
 const Desk* DeskOf(uint32_t record) {
     if (!record) return nullptr;
     const uint32_t level = R32(kLevel), vertices = R32(record + kVertexCount), groups = R32(record + kGroupCount);
-    if (level != kNightShift && level != kPhoenixFire) return nullptr;
+    if (level != kNightShift && level != kPhoenixFire && level != kLobby && level != kLobbyFire) return nullptr;
     for (const Desk& d : kDesks)
         if (d.level == level && d.vertices == vertices && d.groups == groups && game::MeshNamed(record, d.name)) return &d;
     return nullptr;

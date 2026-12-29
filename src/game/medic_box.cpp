@@ -48,8 +48,8 @@ constexpr uint32_t kSeconds = 4;  // of ten each, till it comes back, as armor o
 constexpr float kPart = 0.5f;  // of full health
 constexpr size_t kMostBoxes = 2;
 
-game::GadgetBody::Part constexpr kParts[] = {{"box"}, {.mesh = "its sign", .shines = true}};
-game::GadgetBody g_body("medic box", L"medic_box.pcg", 0x3244454D /* "MED2" */, nullptr, kParts);
+game::GadgetBody::Part constexpr kParts[] = {{"box"}};
+game::GadgetBody g_body("medic box", L"medic_box.pcg", 0x3344454D /* "MED3" */, nullptr, kParts);
 
 std::optional<Supplies> g_given;
 
@@ -167,7 +167,7 @@ Health HealthOf(uint32_t who) {
 
 uint32_t Notice() {
     static std::unordered_map<std::string, uint32_t> kept;  // by language
-    const std::string text = game::GameText("Medic Box");
+    const std::string text = game::GameText("+50 Health");
     uint32_t& at = kept[text];
     if (!at) {
         at = mem::AllocSystem(uint32_t(text.size()) + 1);
@@ -271,11 +271,11 @@ void game::LaidSupplies(uint32_t what, uint32_t at, uint32_t pickup) {
 }
 
 float game::MedicBoxGlow() {
-    constexpr float kTurn = 1.8f, kLeast = 0.62f;  // seconds
+    constexpr float kTurn = 2.2f, kLeast = 0.53f, kMost = 0.57f;  // seconds, and of 255: the picture as it is at a half
     using Clock = std::chrono::steady_clock;
     static const Clock::time_point began = Clock::now();
     const double turns = std::chrono::duration<double>(Clock::now() - began).count() / kTurn;
-    return kLeast + (1 - kLeast) * (0.5f + 0.5f * float(std::sin((turns - std::floor(turns)) * 6.283185307)));
+    return kLeast + (kMost - kLeast) * (0.5f + 0.5f * float(std::sin((turns - std::floor(turns)) * 6.283185307)));
 }
 
 bool game::IsMedicBox(uint32_t object) {
@@ -336,8 +336,10 @@ size_t game::DrawMedicBox(X86Context& ctx, uint32_t item, uint32_t record, uint3
     constexpr float kOver = 0.08f, kFromOver = 0.05f, kReach = 1.5f;
     const uint32_t object = DrawnObject(), ours = g_body.Made(ctx, 0, record);
     if (!ours) return 0;
+    constexpr float kSize = 0.8f;  // of the model
     bones::M at = bones::Load(matrix);
     float lowest = bones::Lowest(G<bones::Box>(item + kItemBox), at);  // the game's, over the place
+    for (V& row : at.r) row = row * kSize;
     // turning over the floor, at the height the game's has if that is more
     auto [it, added] = g_floors.try_emplace(object);
     if (added || Apart(it->second.under, at.t) > 0.05f) {
@@ -349,9 +351,7 @@ size_t game::DrawMedicBox(X86Context& ctx, uint32_t item, uint32_t record, uint3
     if (it->second.met) lowest = std::max(lowest, it->second.height + kOver - at.t.y);
     at.t.y += lowest - bones::Lowest(g_body.Extent(0), at);
     draws[0] = {ours, at};
-    const uint32_t sign = g_body.Made(ctx, 1, record);
-    if (sign) draws[1] = {sign, at};
-    return sign ? 2 : 1;
+    return 1;
 }
 
 void game::FreeMedicBox(X86Context& ctx) {

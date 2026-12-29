@@ -199,6 +199,7 @@ void Goals(Screen& s, const Moment& m, Area a) {
     float y = a.y0;
     int i = 0;
     for (const Row& row : rows) {
+        if (y + line * float(row.lines.size()) > a.y1 + 4) return;
         const float in = Ease((m.on - 0.40f - 0.09f * float(i++)) / 0.3f), from = a.x0 + (1 - in) * 18;
         const bool done = row.goal->state == Goal::State::Done, failed = row.goal->state == Goal::State::Failed;
         const Light c = failed ? Light{1.0f, 0.16f, 0.08f} * in : done ? kGold * (0.42f * in) : kPale * in;
@@ -208,7 +209,6 @@ void Goals(Screen& s, const Moment& m, Area a) {
         if (failed) Lines(s, {{{cx - 4, cy - 4}, {cx + 4, cy + 4}}, {{cx + 4, cy - 4}, {cx - 4, cy + 4}}}, 1.3f, c);
         for (const std::string& text : row.lines) {
             const float wide = gpu::strokes::TextWidth(text.c_str(), height);
-            if (y + line > a.y1 + 4) return;
             Text(s, text, from + kMark + wide / 2, y + line / 2, height, done ? 0.75f : 1.0f, c);
             y += line;
         }
@@ -280,6 +280,98 @@ void Compass(Screen& s, const Moment& m, Area a) {
           1.1f, kPale * in);
 }
 
+// the clock's bar, which comes down as the phone opens
+constexpr float kPhoneEdge = 24, kPhoneRight = float(kMapWide) - kPhoneEdge, kPhoneMiddle = float(kMapWide) / 2;
+void PhoneTop(Screen& s, const Moment& m) {
+    constexpr float kLine = 51;
+    const float in = Ease((m.on - 0.35f) / 0.35f), lift = (1 - in) * -24, reach = (kPhoneRight - kPhoneEdge) / 2 * in;
+    Signal(s, m, kPhoneEdge, 17 + lift, 24, 7);
+    Clock(s, m, kPhoneMiddle, 29 + lift, 21, 1.7f, kPale * in);
+    Battery(s, m, {kPhoneRight - 50, 18 + lift, kPhoneRight - 6, 40 + lift});
+    Line(s, kPhoneMiddle - reach, kLine, kPhoneMiddle + reach, kLine, 0.8f, kGold * 0.55f);
+}
+
+// a text as high as that where it fits the width, else smaller
+void Fit(Screen& s, const std::string& text, float cx, float cy, float height, float half, float width, Light c) {
+    const float wide = gpu::strokes::TextWidth(text.c_str(), height), k = wide > width ? width / wide : 1;
+    Text(s, text, cx, cy, height * k, half * std::max(k, 0.7f), c);
+}
+
+// a call that waits, in the map's place: who it is from in a ring that sounds, and the key that answers
+void CallWaits(Screen& s, const Moment& m, Area a) {
+    constexpr float kRing = 48, kKeys = 60;  // the ring's radius, how high the key's row is
+    const float in = Ease((m.on - 0.30f) / 0.5f), t = float(std::fmod(m.time, 3600.0));
+    const float cx = a.x0 + 92, cy = a.y0 + 92, beat = 0.5f + 0.5f * std::sin(t * 5);
+    const Light gold = kGold * in, pale = kPale * in;
+    Box(s, a, 10, gold * 0.07f);
+    Frame(s, a, 10, 1.6f, gold * (0.7f + 0.3f * beat));
+    Arc(s, cx, cy, kRing, 0, kTurn, 1.6f, gold);
+    for (float half : {0.0f, 0.5f}) {
+        const float out = std::fmod(t / 1.6f + half, 1.0f);
+        Arc(s, cx, cy, kRing + 28 * out, 0, kTurn, 1, gold * (0.7f * (1 - out)));
+    }
+    Text(s, m.call.who, cx, cy, 50, 4.4f, pale);
+    const float left = cx + 80, right = a.x1 - 14, middle = (left + right) / 2;
+    Fit(s, m.call.rings, middle, cy - 20, 19, 1.6f, right - left, gold);
+    Text(s, m.call.from, middle, cy + 20, 24, 2.1f, pale);
+    const float beside = gpu::strokes::TextWidth(m.call.from.c_str(), 24) / 2 + 12;
+    for (float side : {-1.0f, 1.0f})
+        for (int i = 0; i < 3; i++) {
+            const float lit = 0.35f + 0.65f * Clamp(std::sin(t * 5 - float(i) * 0.9f));
+            const float r = 4 + 9 * float(i);
+            if (middle + side * (beside + r) > left - 6 && middle + side * (beside + r) < right + 6)
+                Arc(s, middle + side * beside, cy + 20, r, side > 0 ? -0.62f : kPi - 0.62f, 1.24f, 2, gold * lit);
+        }
+    Line(s, a.x0 + 14, a.y1 - kKeys, a.x1 - 14, a.y1 - kKeys, 0.8f, gold * 0.55f);
+    constexpr float kHigh = 34, kApart = 14;
+    const float y = a.y1 - kKeys / 2, key = std::max(kHigh, gpu::strokes::TextWidth(m.call.key.c_str(), 19) + 18);
+    const float room = a.x1 - a.x0 - 40 - key - kApart, word = std::min(gpu::strokes::TextWidth(m.call.answer.c_str(), 20), room);
+    const float x = (a.x0 + a.x1 - key - kApart - word) / 2;
+    Frame(s, {x, y - kHigh / 2, x + key, y + kHigh / 2}, 5, 1.4f, pale);
+    Text(s, m.call.key, x + key / 2, y, 19, 1.9f, pale);
+    Fit(s, m.call.answer, x + key + kApart + word / 2, y, 20, 1.6f, room, pale);
+}
+
+// a call that is heard: who speaks, their voice and their words
+Image CallSpeaks(const Moment& m) {
+    constexpr float kVoice = 112, kUnder = 172, kBottom = 490, kRing = 38, kMost = 21, kLeast = 11, kLineHigh = 1.62f;
+    struct Still {
+        std::string of;
+        Screen screen{0, 0};
+    };
+    static thread_local Still still;  // the glass and the words
+    if (!still.screen.w || still.of != m.call.words) {
+        still.of = m.call.words;
+        still.screen = Screen(kMapSide, kMapSide, kMapFine);
+        Glass(still.screen, float(kMapWide) / float(kMapSide));
+        float height = kMost;
+        std::vector<std::string> lines;
+        for (;; height -= 0.5f) {
+            lines = Wrapped(m.call.words, height, kPhoneRight - kPhoneEdge - 4);
+            if (float(lines.size()) * height * kLineHigh <= kBottom - kUnder - 20 || height <= kLeast) break;
+        }
+        float y = kUnder + 13 + height;
+        for (const std::string& line : lines) {
+            Text(still.screen, line, kPhoneEdge + 2 + gpu::strokes::TextWidth(line.c_str(), height) / 2, y, height, height * 0.076f, kPale);
+            y += height * kLineHigh;
+        }
+    }
+    Screen s = still.screen;
+    t_fine = s.fine;
+    PhoneTop(s, m);
+    Arc(s, kPhoneEdge + kRing + 2, kVoice, kRing, 0, kTurn, 1.4f, kGold);
+    Text(s, m.call.who, kPhoneEdge + kRing + 2, kVoice, 40, 3.6f, kPale);
+    const float t = float(std::fmod(m.time, 3600.0));
+    constexpr float kFirst = kPhoneEdge + 100, kApart = 7.4f;
+    for (int i = 0; kFirst + float(i) * kApart <= kPhoneRight; i++) {
+        const float x = kFirst + float(i) * kApart, wave = std::fabs(std::sin(t * 6 + float(i) * 0.55f) * std::sin(float(i) * 0.31f + t * 2.3f));
+        const float h = 3 + 34 * wave * (0.35f + 0.65f * Chance(uint32_t(t * 12), uint32_t(i)));
+        Line(s, x, kVoice - h, x, kVoice + h, 1.7f, kGold);
+    }
+    Line(s, kPhoneEdge, kUnder, kPhoneRight, kUnder, 0.8f, kGold * 0.55f);
+    return Finish(s, m);
+}
+
 }  // namespace
 
 std::string Plain(const std::string& latin1) {
@@ -291,7 +383,9 @@ std::string Plain(const std::string& latin1) {
         const uint8_t c = uint8_t(latin1[i]);
         if (c >= 'a' && c <= 'z') out += char(c - 32);
         else if (c == '~') i++;  // one of the game's own marks
-        else if (c == 0x92 || c == 0xB4) out += '\'';
+        else if (c == 0x91 || c == 0x92 || c == 0xB4) out += '\'';
+        else if (c == 0x96 || c == 0x97) out += '-';
+        else if (c == 0x85) out += "...";
         else if (c == 0xDF) out += "SS";
         else if (c >= 0xC0) out += kLetters[c < 0xE0 ? c - 0xC0 : c - 0xE0];
         else if (c == '\n' || c == '\r' || c == '\t' || c == 0xA0) out += ' ';
@@ -301,8 +395,8 @@ std::string Plain(const std::string& latin1) {
 }
 
 Image PhoneMap(const Moment& m) {
-    constexpr float kEdge = 24, kTop = 56, kMap = 236, kBottom = 490;
-    constexpr float kRight = float(kMapWide) - kEdge, kMiddle = float(kMapWide) / 2;
+    if (m.call.state == Call::State::Speaks) return CallSpeaks(m);
+    constexpr float kEdge = kPhoneEdge, kTop = 56, kMap = 236, kBottom = 490, kRight = kPhoneRight;
     // the glass and the list once they are still, which is most of the work
     struct Still {
         std::string of;
@@ -321,12 +415,12 @@ Image PhoneMap(const Moment& m) {
     }
     Screen s = still.screen;
     t_fine = s.fine;
-    const float in = Ease((m.on - 0.35f) / 0.35f), lift = (1 - in) * -24;
-    Signal(s, m, kEdge, 17 + lift, 24, 7);
-    Clock(s, m, kMiddle, 29 + lift, 21, 1.7f, kPale * in);
-    Battery(s, m, {kRight - 50, 18 + lift, kRight - 6, 40 + lift});
-    const float reach = (kRight - kEdge) / 2 * in;
-    Line(s, kMiddle - reach, kTop - 5, kMiddle + reach, kTop - 5, 0.8f, kGold * 0.55f);
+    PhoneTop(s, m);
+    if (m.call.state == Call::State::Waits) {
+        CallWaits(s, m, {kEdge, kBottom - kMap, kRight, kBottom});
+        return Finish(s, m);
+    }
+    const float in = Ease((m.on - 0.35f) / 0.35f);
     const Area map{kEdge, kBottom - kMap, kEdge + kMap, kBottom};
     Map(s, m, map);
     // beside it, the compass and how many are on it
@@ -488,7 +582,7 @@ Image DecryptorWhole(const Moment& moment) {
     const float in = Ease((m.on - 0.30f) / 0.5f), t = float(std::fmod(m.time, 3600.0));
     const int found = int(std::count_if(m.code, m.code + 4, [](char c) { return c >= '0' && c <= '9'; }));
     const bool lock = m.code[0] != 0, done = lock && found == 4, busy = lock && !done;
-    const float part = done ? 1 : busy ? (float(found) + 0.95f * (1 - std::exp(-m.digit * 2 / kDigit))) / 4 : 0;
+    const float part = done ? 1 : busy ? std::min(m.decrypted, 0.99f) : 0;
 
     // what it does, and how far it is or the time
     const auto left = [&](const char* text, float y, float height, float half, Light c) {

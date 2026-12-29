@@ -81,7 +81,7 @@ struct Scores {
     uint32_t infected, out;
     int16_t kills[kMostPlayers], deaths[kMostPlayers];  // kNotCounted: not there any more
     // Bomb Defusal's (game::BombShare): the bomb, who carries it and who works at it by the players' order
-    uint8_t bomb_is, bomb_carrier, bomb_actor, bomb_act, bomb_part, bomb_site, bomb_winner, bomb_pad;
+    uint8_t bomb_is, bomb_carrier, bomb_actor, bomb_act, bomb_part, bomb_site, bomb_winner, bomb_quick;
     float bomb_left, bomb_turn, bomb_at[3];
     uint8_t over;  // the match has ended for the host: 1 by points, 2 by time
 };
@@ -139,7 +139,7 @@ struct Vehicle {
     float turret_turn, turret_tilt;
 };
 
-enum class Kind : uint8_t { Hit = 1, Death, Shot, VehicleHit, Break, Plate, Bomb, Medic };
+enum class Kind : uint8_t { Hit = 1, Death, Shot, VehicleHit, Break, Plate, Bomb, Medic, Gun };
 struct Event {
     uint32_t id;
     Kind kind;
@@ -151,7 +151,7 @@ struct Event {
     uint8_t data[0x40];  // a hit's record; a shot's origin, direction and sound; a vehicle's place in the list and the damage; what
                          // breaks: the match and its place in the list (game/lan_breaks.cpp), victim_ who broke it and by_ whose copy tells; a
                          // plate stood on: the match and the channel it sets (game/pc_maps.cpp); a medic box taken: the match and where,
-                         // victim_ by whom (game/medic_box.cpp)
+                         // victim_ by whom (game/medic_box.cpp); a gun laid or taken in Bomb Defusal (game/bomb_guns.cpp)
 };
 
 constexpr uint32_t kGunGame = 1000;  // for a mode, which the game itself has as Arena

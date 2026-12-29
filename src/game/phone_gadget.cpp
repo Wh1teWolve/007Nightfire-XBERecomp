@@ -13,6 +13,7 @@
 #include "game/bones.h"
 #include "game/fpsfixes/step.h"
 #include "game/gadget_art.h"
+#include "game/phone_calls.h"
 #include "game/phone_model.h"
 #include "game/radar_arrows.h"
 #include "kernel/memory.h"
@@ -196,9 +197,16 @@ bool game::PhoneInHand(uint32_t player) {
     return player && !NoPhone() && G<uint8_t>(player + bones::kObjectType) == kLivingPlayer && Held(player) == kPhoneRecord;
 }
 
+bool game::HasPhone(uint32_t player) {
+    if (!player || NoPhone() || G<uint8_t>(player + bones::kObjectType) != kLivingPlayer) return false;
+    const uint32_t controller = R32(player + kController);
+    return controller && G<uint8_t>(controller + kSlots + kPhoneRecord * kSlotSize + kSlotHas);
+}
+
 bool game::PhoneRaised(uint32_t player) { return g_near[0].up > 0 && R32(kObjects) == player && PhoneInHand(player); }
 
 void game::PhoneFrame(X86Context& ctx, uint32_t player) {
+    PhoneCallsFrame(ctx, player);
     if (!player || NoPhone() || R32(kObjects) != player || G<uint8_t>(player + bones::kObjectType) != kLivingPlayer) return;
     const uint32_t controller = R32(player + kController), character = R32(player + kCharacter);
     const uint32_t hand = controller ? R32(controller + kHand) : 0, view = R32(kViews);
@@ -239,6 +247,7 @@ void game::FillPhone(gadget_art::Moment& m) {
     m.goals = g_shown.goals;
     m.pips = g_shown.pips;
     m.heading = g_shown.heading;
+    FillCall(m.call);
 }
 
 game::PhoneStep::PhoneStep(uint32_t player, int step, bool gadgets) : step_(step), gadgets_(gadgets) {

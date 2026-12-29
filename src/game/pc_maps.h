@@ -27,6 +27,7 @@ inline constexpr uint32_t kExplosiveRule = 0x26006C;  // Explosive Scenery: with
 void SetPcMapRules();  // as a map is picked: that rule is on for the PC version's and RetroWars's
 bool SeesGrapplePoint(X86Context& ctx, uint32_t point, uint32_t view, uint32_t player);
 float GrappleReach();  // how far the grapple goes, in metres
+bool GrapplePointAhead(uint32_t index);  // a match's player, by view, has one in reach near the middle of the view (hud.cpp)
 std::string PcMapFile();  // the one chosen, as the list has it: its folder too when it is not the game's; empty for none
 std::wstring PcMapBeside(const wchar_t* ending);  // the path of a file beside it, one of the player's own where its level is; empty for none
 bool OnCustomMap();      // the one chosen is the player's own, from custom_maps, or one of RetroWars's

@@ -11,6 +11,7 @@
 #include "common/screenshot.h"
 #include "game/character_hit.h"
 #include "game/fpsfixes/step.h"
+#include "game/exchange_lines.h"
 #include "game/exploding_arrows.h"
 #include "game/knife.h"
 #include "game/level_start.h"
@@ -371,6 +372,13 @@ bool game::KnockedOut(uint32_t character) {
     return data && G<float>(data + kTheirHealth) <= 0;
 }
 
+// who has surrendered or is dazed falls to one blow, with no damage counted: what struck them is seen here
+void game::SawStruck(uint32_t character, uint32_t round) {
+    if (!round || !game::IsCharacter(character) || Down(character)) return;
+    std::erase(g_struck, character);
+    if (!game::KnifeRound(round) && OnlyKnocksOut(WeaponOf(round))) g_struck.push_back(character);
+}
+
 void game::SawContact(uint32_t round) {
     int weapon = WeaponOf(round);
     if (weapon >= kFirstStunner && weapon <= kLastStunner) Achieve("stunning");
@@ -398,7 +406,9 @@ void game::SawDrawn(uint32_t mesh, uint32_t object) {
     if (!record) return;
     Model drawn{R32(record + kVertices), R32(record + kIndices)};
     auto same = [&](const Model& m) { return m.vertices == drawn.vertices && m.indices == drawn.indices; };
-    if (std::ranges::any_of(kKiko, same) && InPicture(object)) g_kiko_seen = R32(game::kFrameCount);
+    if (!std::ranges::any_of(kKiko, same)) return;
+    game::SawKiko(object);
+    if (InPicture(object)) g_kiko_seen = R32(game::kFrameCount);
 }
 
 void game::FeatsFrame() {

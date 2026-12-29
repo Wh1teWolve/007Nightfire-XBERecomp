@@ -9,6 +9,8 @@
 
 #include "common/mission_notice.h"
 #include "common/save_keep.h"
+#include "common/translations.h"
+#include "game/level_start.h"
 #include "xdk/hle.h"
 
 namespace {
@@ -23,6 +25,12 @@ constexpr size_t kMostText = 200;
 constexpr uint32_t kEndStep = 0x17E540, kEndResult = 0x17E544;
 constexpr uint32_t kPlays = 1, kPageUp = 5, kCompleted = 6;
 constexpr uint32_t kFailReason = 0x17E548, kNoReason = 0xFFFFFFFF;  // a text's id, as the game's own box had it
+// The game has no reason for some failures; these are ours. 0x35FB0, cdecl (a character's data, what became of them), fails it.
+constexpr uint32_t kCoverLost = 0x4000033;               // the game's text
+constexpr uint32_t kNoticed = 0, kStunned = 0xD, kDarted = 0xE;  // what it is told: the last two of an ally only; dead ones have a reason
+constexpr uint32_t kDoubleCross1 = 0x7000001, kExchange4 = 0x7000008, kEquinoxEnd = 0x700001B;
+std::string_view g_own_why;
+uint32_t g_own_why_start = 0;  // the level's start it is of (LevelStarts)
 constexpr uint32_t kCompleteText = 0x2000006, kFailText = 0x2000007;
 constexpr uint32_t kHeaderText = 0x2000051, kObjectiveDoneText = 0x2000053;
 constexpr uint32_t kTextOf = 0x6D460;  // cdecl (id, 0)
@@ -45,7 +53,7 @@ struct Panel {
     bool ours = false;  // its box still is while it closes, once the message is gone
 };
 std::unordered_map<uint32_t, Panel> g_panels;
-save::Keep g_keep{g_panel, g_panels};  // as the widgets hidden in them; not g_shown, so that a box saved while it is up comes up again
+save::Keep g_keep{g_panel, g_panels, g_own_why, g_own_why_start};  // as the widgets hidden in them; not g_shown, so that a box saved while it is up comes up again
 
 std::string_view Text(uint32_t at) { return at ? std::string_view{&G<char>(at), strnlen(&G<char>(at), kMostText)} : std::string_view{}; }
 
@@ -106,7 +114,16 @@ bool game::TakeMissionEnd(X86Context& ctx, uint32_t kind, uint32_t text) {
     if (g_words == "Mission Fail") g_words += "ed";
     g_complete = complete;
     g_why.clear();
-    if (const uint32_t why = R32(kFailReason); !complete && why && why != kNoReason) {
+    const uint32_t why = R32(kFailReason);
+    const bool told = why && why != kNoReason;
+    if (g_own_why_start != game::LevelStarts()) g_own_why = {};
+    if (!complete && !told) {
+        // what is left there is the laser, which fires when its time is up
+        const std::string_view own = !g_own_why.empty() ? g_own_why : R32(kLevel) == kEquinoxEnd ? "Time Ran Out" : "";
+        if (!own.empty()) g_why = GameText(own);
+    }
+    g_own_why = {};
+    if (!complete && told) {
         g_why = TextOf(ctx, why);  // some begin with "Mission Failed - ", which is above them already
         if (size_t dash = g_why.find(" - "); dash != std::string::npos) g_why.erase(0, dash + 3);
     }
@@ -134,6 +151,7 @@ void game::MissionNoticeFrame(bool menu, bool photo) {
 
 void game::ForgetMissionNotices() {
     g_shown = g_panel = 0;
+    g_own_why = {};
     g_panels.clear();
     g_ended_level = 0;
     mission_notice::Clear();
@@ -152,4 +170,17 @@ X86_FUNC(sub_000B3250) {
     if (kind == kPrompt && stage > kSets && stage < kCloses) mission_notice::Prompt(Text(R32(message + kMessageText)));
     p.ours = kind == kObjective || kind == kPrompt || (p.ours && !message && stage);
     if (p.ours) Hide(panel, p);
+}
+
+X86_EXTERN_FUNC(__imp__sub_00035FB0);
+X86_FUNC(sub_00035FB0) {
+    const uint32_t what = R32(ctx.esp + 8);
+    __imp__sub_00035FB0(ctx, base);
+    if (R32(kMultiplayer)) return;
+    if (const uint32_t why = R32(kFailReason); why && why != kNoReason) return;
+    if (what == kNoticed) kernel::W32(kFailReason, kCoverLost);
+    if (what != kStunned && what != kDarted) return;
+    const uint32_t level = R32(kLevel);
+    g_own_why_start = game::LevelStarts();
+    g_own_why = level == kDoubleCross1 ? "Mayhew Harmed" : level == kExchange4 ? "Zoe Harmed" : "Ally Harmed";
 }

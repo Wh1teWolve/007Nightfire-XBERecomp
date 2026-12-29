@@ -358,6 +358,8 @@ void PlayHitSound() {
     if (!voice) return;
     voice->Stop();
     voice->FlushSourceBuffers();
+    constexpr uint32_t kEffectsVolume = 0x182A98;  // 0 to 100, the player's
+    voice->SetVolume(kHitVolume * float((std::min)(kernel::R32(kEffectsVolume), 100u)) / 100);
     XAUDIO2_BUFFER buffer{};
     buffer.AudioBytes = v->bytes;
     buffer.pAudioData = v->samples;
@@ -672,6 +674,7 @@ X86_FUNC(sub_00070430) {
     uint32_t object = contact ? R32(contact + kContactObject) : 0;
     bool body = object && (R32(object + kObjectFlags) & kDeadFlag);
     if (character && !body) game::StatsContact(shot, object, contact);
+    if (character && !body) game::SawStruck(object, shot);
     if (character && !body && ShotByPlayer1(shot)) game::SawContact(shot);
     if (character && !body && ShotByPlayer1(shot)) game::HeadContact(shot, object, contact);
     if (character && !body && o.hit_sound && ShotByPlayer1(shot) && !GadgetShot(shot) && !TouchesStill(shot, object)) PlayHitSound();

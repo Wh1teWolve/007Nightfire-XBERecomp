@@ -73,7 +73,7 @@ float LegendWidth(const Keys& keys, bool pad, float high) {
     float size = high * kLetters, wide = 0;
     ImFont* font = ui::Font(ui::Letters::Body);
     for (const auto& [key, what] : keys)
-        wide += Width(key, pad, high) + high * kAfterKey + font->CalcTextSizeA(size, FLT_MAX, 0, what.c_str()).x + high * kAfterWords;
+        wide += Width(key, pad, high) + high * kAfterKey + (what.empty() ? 0 : font->CalcTextSizeA(size, FLT_MAX, 0, what.c_str()).x + high * kAfterWords);
     return keys.empty() ? 0 : wide - high * kAfterWords;
 }
 
@@ -82,6 +82,7 @@ float Legend(ImDrawList* list, const Keys& keys, bool pad, float x, float y, flo
     ImFont* font = ui::Font(ui::Letters::Body);
     for (const auto& [key, what] : keys) {
         x += Draw(list, key, pad, x, y, high) + high * kAfterKey;
+        if (what.empty()) continue;  // another key for the same words
         ImVec2 at{std::round(x), std::round(y - size / 2)};
         list->AddText(font, size, {at.x + 1, at.y + 1}, IM_COL32(0, 0, 0, 190), what.c_str());
         list->AddText(font, size, at, colour, what.c_str());

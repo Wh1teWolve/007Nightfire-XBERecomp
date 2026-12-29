@@ -14,8 +14,8 @@ public:
     void After(X86Context& ctx);         // the update is done
 
 private:
-    uint32_t data_ = 0, run_ = 0, walk_ = 0;
-    bool walks_ = false;
+    uint32_t pair_ = 0, data_ = 0, run_ = 0, walk_ = 0;
+    bool walks_ = false, stops_ = false;
 };
 
 // a character's bones as just posed: the gun up as it fires on the move, and a jump

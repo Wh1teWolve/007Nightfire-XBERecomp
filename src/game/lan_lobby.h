@@ -19,6 +19,7 @@ uint32_t LanPage(uint32_t id);  // the page to show for one asked for: a guest c
 // the lobby is picking a player on
 bool LanLobbyHolds(uint32_t port, uint32_t action);
 bool LanLobbyAsks();  // whether to leave the game: its question is up
+bool HostKeepsGame(X86Context& ctx, uint32_t record);  // the back key would end the host's game: asked first, and true
 bool LobbyOffers();  // the row picked has choices for X to open, in this lobby or a local match's
 // both lobbies': the page's own boxes cut and widened for our rows, its own rows hidden (after each of its updates)
 void LayOutLobby(X86Context& ctx, uint32_t page);

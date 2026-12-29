@@ -93,6 +93,10 @@ void game::PrepareRandomWeapons(std::span<const uint32_t> choices, std::span<con
     std::erase(keep, kRandomize);
     std::erase(keep, kKnife);
     if (KnifeInPlay()) keep.push_back(kKnife);  // it is put back with every gun lent
+    // a gun of ours in the twin Glocks' record lay there as itself and was picked up as the Glock 17: the game gives that
+    // one for it to those who may not have both (0xA7792, 0xA7A4B)
+    constexpr uint32_t kTwinGlocks = 0x0D;
+    keep.push_back(kTwinGlocks);
     int missed = 0;
     for (uint32_t gun : guns) {
         std::vector<uint32_t> weapons(keep);

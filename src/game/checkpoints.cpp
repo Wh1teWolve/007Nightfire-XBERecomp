@@ -16,6 +16,7 @@
 #include "game/bones.h"
 #include "game/checkpoints.h"
 #include "kernel/memory.h"
+#include "xdk/hle.h"
 
 namespace {
 
@@ -96,6 +97,27 @@ void LeaveThePause(X86Context& ctx, uint32_t player) {
 }
 
 }  // namespace
+
+// A level starts (its number, whether what Bond carries is kept), cdecl: its own part's goals are set anew, those of the
+// parts before stay as they are. One of theirs may be failed in this part, as Night Shift's alarm, and would stay so on
+// the phone and in the pause menu, and never fail again. Only a goal to keep to can fail (0x9BF70): it is kept again.
+X86_EXTERN_FUNC(__imp__sub_0009C630);
+X86_FUNC(sub_0009C630) {
+    constexpr uint32_t kMission = 0x25FE20, kPlayedPart = 0x25FE24, kFlags = 0x1DF138, kPartGoals = 0x0C, kPartGoalCount = 0x10;
+    constexpr uint32_t kGoalSize = 0x18, kGoalFlag = 0x0C, kGoalFlagFirst = 0x0D, kGoalState = 0x14, kKept = 2, kGoalFailed = 5;
+    __imp__sub_0009C630(ctx, base);
+    for (uint32_t i = 0; i < kPartCount; i++) {
+        const uint32_t part = kParts + i * kPartSize;
+        if (R32(part + kPartMission) != R32(kMission) || R32(part + kPartIndex) >= R32(kPlayedPart)) continue;
+        for (uint32_t k = 0; k < R32(part + kPartGoalCount); k++) {
+            const uint32_t goal = R32(part + kPartGoals) + k * kGoalSize;
+            if (R32(goal + kGoalState) != kGoalFailed) continue;
+            LOGR("checkpoints: goal %X of part %u was failed and is kept again", R32(goal), R32(part + kPartIndex));
+            kernel::W32(goal + kGoalState, kKept);
+            G<uint8_t>(kFlags + G<uint8_t>(goal + kGoalFlag)) = G<uint8_t>(goal + kGoalFlagFirst);
+        }
+    }
+}
 
 uint32_t game::MissionPlayed() {
     if (R32(kMultiplayer)) return 0;

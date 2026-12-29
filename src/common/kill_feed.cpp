@@ -9,6 +9,7 @@
 
 #include <imgui.h>
 
+#include "common/bomb_shop_ui.h"
 #include "common/loadouts_ui.h"
 #include "common/scoreboard.h"
 #include "common/ui_atlas.h"
@@ -136,7 +137,7 @@ void Draw() {
         views = g_views;
     }
     // a loadout list takes the place under the score while it is open
-    if (lines.empty() || views.empty() || !ui::Ready() || scoreboard::OverPlay() || loadouts_ui::ListOpen()) return;
+    if (lines.empty() || views.empty() || !ui::Ready() || scoreboard::OverPlay() || loadouts_ui::ListOpen() || bomb_shop_ui::Open()) return;
     ImDrawList* list = ImGui::GetForegroundDrawList();
     ImVec2 display = ImGui::GetIO().DisplaySize;
     auto now = Clock::now();

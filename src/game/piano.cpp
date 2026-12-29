@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "common/mouse_keyboard.h"
+#include "common/options.h"
 #include "core/log.h"
 #include "game/piano.h"
 #include "kernel/kernel.h"
@@ -80,6 +81,7 @@ constexpr float kQuietest = 0.12f;
 
 // The game lowers its music under a voice: each frame 0xC8D00 eases the level (0 to 100) toward the one wanted, down
 // in about a sixth of the way a frame, up in a fifteenth, and wants 100 again once the hold since its start is over.
+constexpr uint32_t kEffectsVolume = 0x182A98;  // 0 to 100, the player's
 constexpr uint32_t kMusicWanted = 0x182A90;
 constexpr uint32_t kMusicHold = 0x182A8C;   // milliseconds
 constexpr uint32_t kHoldOn = 0x7FFFFFFF;    // never over, while a tune plays
@@ -349,12 +351,10 @@ std::vector<int16_t> NextTune(Piano* p) {
 
 // the music down while a tune is to come or plays, and let up after it
 void Duck(bool on) {
-    static bool ducking = false;
     if (on) {
         W32(kMusicWanted, std::min(R32(kMusicWanted), kMusicDucked));
         W32(kMusicHold, kHoldOn);
-        ducking = true;
-    } else if (std::exchange(ducking, false) && R32(kMusicHold) == kHoldOn) {
+    } else if (R32(kMusicHold) == kHoldOn) {  // no one else holds it so: a quick load may bring it back long after the tune
         W32(kMusicHold, 0);
     }
 }
@@ -384,11 +384,21 @@ bool ActionHeld() {
 
 }  // namespace
 
+static bool g_submitted = false;     // a tune is with the voice
+static bool g_held_by_menu = false;
+
+static void HoldPiano(bool hold) {  // while the game waits for its window
+    if (!g_submitted || g_held_by_menu) return;
+    IXAudio2SourceVoice* voice = PianoToCome().get()->voice;
+    if (hold) voice->Stop();
+    else voice->Start();
+}
+
 void game::PianoFrame() {
     static bool was_held = true;  // a press already down on arriving counts only once let go
     static bool started = false;  // a tune is being put together, playing, or held by a menu
-    static bool submitted = false;
-    static bool held_by_menu = false;
+    bool &submitted = g_submitted, &held_by_menu = g_held_by_menu;
+    game::g_hold_sounds = HoldPiano;
     static std::future<std::vector<int16_t>> coming;
     uint32_t player = R32(kPlayer);
     bool here = R32(kLevel) == kLibraryLevel && !R32(kMultiplayer) && player && G<uint8_t>(player + kType) == kAlive;
@@ -398,6 +408,7 @@ void game::PianoFrame() {
         if (Ready(f)) piano = f.get();
     }
     if (!piano) {
+        if (!started) Duck(false);
         was_held = true;
         return;
     }
@@ -438,7 +449,8 @@ void game::PianoFrame() {
     float dx = std::max({kLeft - x, 0.0f, x - kRight}), dz = std::max({kNear - z, 0.0f, z - kFar});
     bool within = std::hypot(dx, dz) <= kReach && y >= kFloor - kBelow && y <= kFloor + kAbove;
     float d = std::hypot(x - kCentreX, z - kCentreZ);
-    piano->voice->SetVolume(std::clamp(kLoudest * kFullUntil / std::max(d, kFullUntil), kQuietest, kLoudest));
+    const float set = float(std::min(R32(kEffectsVolume), 100u)) / 100;
+    piano->voice->SetVolume(std::clamp(kLoudest * kFullUntil / std::max(d, kFullUntil), kQuietest, kLoudest) * set);
 
     bool held = ActionHeld();
     bool pressed = held && !was_held;

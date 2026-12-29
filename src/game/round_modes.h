@@ -20,9 +20,9 @@ namespace game {
 // One in the Chamber: everyone has the Golden Gun with one round and the knife; each kill, the knife's too, gives the
 // killer one more round. Whoever dies waits for the next round; the last one standing scores 3 more. Five rounds.
 //
-// Bomb Defusal: two sides, one plants a bomb and the other keeps it from that; bomb_mode.h has its rules. Its rounds, 15
-// unless the host chooses by the points a match goes to, are each begun with 15 seconds to choose a loadout, and the dead
-// wait for the next one.
+// Bomb Defusal: two sides, one plants a bomb and the other keeps it from that; bomb_mode.h has its rules. Its rounds, 12
+// unless the host chooses by the points a match goes to and one more when the sides are even, are each begun with 15
+// seconds to buy weapons, and the dead wait for the next one.
 //
 // To the game they are Team Arena and Arena: their rules here hold the game's own score and time limits back, and its
 // time is each round's. In LAN and online matches the host's copy keeps the rounds and tells the others (lan_match.cpp's

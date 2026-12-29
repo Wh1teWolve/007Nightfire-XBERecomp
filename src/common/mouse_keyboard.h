@@ -44,6 +44,7 @@ bool CursorShown();       // in a menu with the keyboard or mouse used last
 // the cursor in the shown frame, 0 to 1 across and down; false while it is not shown
 bool Cursor(float& x, float& y);
 bool LeftButton();  // held in the game window
+bool ClickHeld(bool second);  // the first button or the second as Windows has them, whatever they are bound to
 // game thread: a frame of the menu action with that value as the keys give it, from the next frame on (a click on a
 // legend's button). The menus read back before a page's update, so a press made in it would come too late.
 void PressMenuAction(uint32_t value);

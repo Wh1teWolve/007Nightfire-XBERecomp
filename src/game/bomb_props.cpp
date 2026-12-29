@@ -1,4 +1,4 @@
-// Bomb Defusal's bomb and pliers: see bomb_props.h. The models are ours (tools/gadgets/make_bomb.py). In the level the
+// Bomb Defusal's bomb, pliers and defuse kit: see bomb_props.h. The models are ours (tools/gadgets/make_bomb.py, make_defuse_kit.py). In the level the
 // bomb is an object of our own, made of the grapple's rope as grapple_ropes.cpp makes its own, so its room, its light and
 // whether it is in view are the game's; its mesh is drawn in the rope's place. On the back and in others' hands it is
 // drawn with the character. In the hands of a player here the weapon's figure lends its arms: the weapon goes down out of
@@ -52,9 +52,20 @@ constexpr auto kBomb = [] {
     return parts;
 }();
 constexpr game::GadgetBody::Part kPliers[] = {{nullptr}, {nullptr, false, false, 0}};
+// the kit's (tools/gadgets/make_defuse_kit.py): two of a kind for the two leads, and at work and found
+enum : size_t { kKitBody, kKitScreen, kKitKeys = kKitScreen + 2, kClip, kLead = kClip + 2, kFigure0 = kLead + 2, kFound0 = kFigure0 + 10, kMark = kFound0 + 10, kKitParts = kMark + 2 };
+constexpr auto kKit = [] {
+    std::array<game::GadgetBody::Part, kKitParts> parts{};
+    parts.fill({nullptr, false, true});
+    parts[kKitBody] = {nullptr};
+    for (size_t i = 0; i < 2; i++) parts[kClip + i] = {nullptr}, parts[kLead + i] = {nullptr, false, false, int(kClip + i)};
+    for (size_t i = 1; i < 10; i++) parts[kFigure0 + i].like = int(kFigure0), parts[kFound0 + i].like = int(kFound0);
+    return parts;
+}();
 constexpr uint32_t Magic(const char (&s)[5]) { return uint32_t(s[0]) | uint32_t(s[1]) << 8 | uint32_t(s[2]) << 16 | uint32_t(s[3]) << 24; }
 game::GadgetBody g_bomb{"bomb", L"bomb.pcg", Magic("BMB1"), nullptr, kBomb};
 game::GadgetBody g_pliers{"pliers", L"pliers.pcg", Magic("PLR1"), nullptr, kPliers};
+game::GadgetBody g_kit{"defuse kit", L"defuse_kit.pcg", Magic("DFK1"), nullptr, kKit};
 
 struct World {
     bool shown = false, placed = false;
@@ -69,12 +80,14 @@ struct Doing {
     float lean = 0;      // how far the figure is down over it
     uint32_t leaned = 0;
     M before = kSame;    // the ground it works on, before the figure
+    bool kit = false;    // has a defuse kit
 };
 // a player's here: what their hands have, and how far that is down out of the view
 struct Hands {
     BombAct shown = BombAct::None;
     float part = 0, down = 0;
     uint32_t frame = 0;
+    bool kit = false;
     game::BombHands pose;
 };
 World g_world;
@@ -101,6 +114,8 @@ uint32_t PlayerOf(uint32_t figure) {
 }
 uint32_t Frame() { return R32(game::kFrameCount); }
 bool Told(const Doing& d) { return d.act != BombAct::None && Frame() - d.frame <= 2; }
+bool HasKit(const Doing& d) { return d.kit && d.act == BombAct::Defuse && g_kit.Here(); }
+bool Works(const Doing& d) { return Told(d) && (d.act == BombAct::Plant || d.act == BombAct::Defuse); }
 
 // what a player's hands do, once a frame
 Hands& Tick(uint32_t player) {
@@ -113,6 +128,10 @@ Hands& Tick(uint32_t player) {
     const Doing none, &d = slot >= 0 ? g_doing[size_t(slot)] : none;
     const BombAct wanted = Told(d) && g_bomb.Here() && g_pliers.Here() ? d.act : BombAct::None;
     const float seconds = std::clamp(G<float>(game::kFrameTime), 0.0f, 0.1f);
+    // from the hands to the ground or away from them, without the weapon between
+    if (wanted == BombAct::Defuse && h.shown != wanted) h.kit = HasKit(d);
+    const bool has = h.shown == BombAct::Hold && (wanted == BombAct::Throw || wanted == BombAct::Plant);
+    if (has) h.shown = wanted;
     if (h.shown == wanted) {
         h.down = std::max(0.0f, h.down - seconds / kUp);
         if (wanted != BombAct::None) h.part = d.part, h.down = 0;
@@ -166,7 +185,7 @@ void Put(X86Context& ctx) {
 int WiresCut() {
     int cut = 0;
     for (const Doing& d : g_doing)
-        if (d.act == BombAct::Defuse && Told(d)) cut = std::max(cut, game::BombWiresCut(d.part));
+        if (d.act == BombAct::Defuse && Told(d) && !HasKit(d)) cut = std::max(cut, game::BombWiresCut(d.part));
     return cut;
 }
 
@@ -251,6 +270,34 @@ void DrawBomb(Meshes& meshes, const M& at, bool near_) {
     DrawScreen(meshes, at);
 }
 
+// the Decryptor with what it has found by then, and its leads to the clips
+void DrawKit(Meshes& meshes, const game::BombHands::Kit& kit, float part) {
+    constexpr float kSmall = 0.54f, kApart = 0.0113f, kFiguresUp = 0.0365f, kMarksUp = 0.0165f, kOut = 0.0093f, kOverlaps = 1.05f;
+    constexpr int kFigures = 4;
+    const int found = game::BombFiguresFound(part);
+    meshes.Draw(g_kit, kKitBody, kit.body);
+    meshes.Draw(g_kit, kKitScreen + (found == kFigures), kit.body);
+    meshes.Draw(g_kit, kKitKeys, kit.body);
+    const auto turns = uint32_t(part * game::kKitTakes * 22);
+    for (int i = 0; i < kFigures; i++) {
+        const bool known = i < found;
+        const float x = (float(i) - 1.5f) * kApart;
+        const uint32_t tries = (turns * 2654435761u + uint32_t(i) * 40503u * (turns + 7)) >> 16;
+        meshes.Draw(g_kit, known ? kFound0 + size_t(game::kBombKeys[i] - '0') : kFigure0 + tries % 10,
+                    Then({{{kSmall, 0, 0}, {0, kSmall, 0}, {0, 0, 1}}, {x, kFiguresUp, kOut}}, kit.body));
+        meshes.Draw(g_kit, kMark + known, Then({{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {x, kMarksUp, kOut}}, kit.body));
+    }
+    for (size_t i = 0; i < 2; i++) {
+        meshes.Draw(g_kit, kClip + i, kit.clips[i]);
+        const auto way = game::BombLead(i, kit.clips[i], kit.body);
+        for (size_t k = 0; k + 1 < way.size(); k++) {
+            const V along = way[k + 1] - way[k], x = Unit(along);
+            const V y = Unit(Cross(std::fabs(x.y) < 0.9f ? kUp : V{1, 0, 0}, x));
+            meshes.Draw(g_kit, kLead + i, {{along * kOverlaps, y, Cross(x, y)}, way[k]});
+        }
+    }
+}
+
 float Away(uint32_t view, V at) { return view ? Length(Load(view + kViewWorld).t - at) : 0; }
 
 // The hands' eyes: the camera's, tipped with the figure as it sways and bobs. Half of the figure's own turn and move
@@ -276,9 +323,11 @@ void DrawHands(X86Context& ctx, uint32_t item) {
     const M eyes = Eyes(g_drawing.player, g_drawing.object);
     const int slot = g_drawing.slot;
     Meshes meshes(ctx, item);
-    if (h.shown == BombAct::Plant || (slot >= 0 && Told(g_doing[size_t(slot)]))) DrawBomb(meshes, Then(h.pose.bomb, eyes), true);
+    const bool has = h.shown == BombAct::Plant || h.shown == BombAct::Hold || (h.shown == BombAct::Throw && !h.pose.gone);
+    if (has || (h.shown == BombAct::Defuse && slot >= 0 && Told(g_doing[size_t(slot)]))) DrawBomb(meshes, Then(h.pose.bomb, eyes), true);
     if (h.pose.pliers)
         for (size_t i : {0u, 1u}) meshes.Draw(g_pliers, i, Then((*h.pose.pliers)[i], eyes));
+    if (h.pose.kit) DrawKit(meshes, {Then(h.pose.kit->body, eyes), {Then(h.pose.kit->clips[0], eyes), Then(h.pose.kit->clips[1], eyes)}}, h.part);
 }
 
 constexpr uint32_t kHead = 5, kLeftUpper = 19, kRightUpper = 31, kRightPalm = 35;
@@ -340,10 +389,10 @@ void game::SetBombScreen(const std::string& text, bool lit) {
     g_lit = lit;
 }
 
-void game::SetBombAct(int slot, BombAct act, float part) {
+void game::SetBombAct(int slot, BombAct act, float part, bool kit) {
     if (slot < 0 || slot >= int(match_slots::kAll)) return;
     Doing& d = g_doing[size_t(slot)];
-    d.act = act, d.part = part, d.frame = Frame();
+    d.act = act, d.part = part, d.frame = Frame(), d.kit = kit;
 }
 
 // ---- bomb_draw.h ----
@@ -421,7 +470,7 @@ game::BombParts::BombParts(X86Context& ctx, uint32_t item) : ctx_(ctx), item_(it
         draw_ = plants ? Draw::Planted : Draw::Back;
     }
     if (!busy) return;
-    // the weapon in that hand gives way to the pliers
+    // the weapon in that hand gives way to the pliers or the kit
     const uint32_t weapon = G<uint8_t>(holder + kInHand);
     const uint32_t resource = weapon ? R32(kWeapons + weapon * kWeaponSize + kWorldMesh) : 0;
     const X86Context keep = ctx;
@@ -456,9 +505,21 @@ game::BombParts::~BombParts() {
         DrawBomb(meshes, doing.before, false);
         return;
     }
-    // the pliers in others' hands: along the palm, opening and closing
     const M palm = Load(R32(instance + kWorld) + kRightPalm * kMatrixSize);
     const V ahead = Unit(palm.r[0] * -1.0f), up = Unit(palm.r[2]);
+    if (HasKit(doing)) {  // on the palm with its face to theirs, however the wrist is turned, its leads to the bomb before them
+        constexpr float kReach = 1.2f;
+        const float yaw = G<float>(d.object + kYaw);
+        const V before{std::sin(yaw), 0, std::cos(yaw)}, y = Unit(before * 0.8f + kUp * 0.6f), z = Unit(kUp * 0.8f - before * 0.6f), x = Unit(Cross(y, z));
+        const M body{{x, y, Cross(x, y)}, palm.t + ahead * 0.06f + z * 0.045f + y * 0.04f};
+        if (!g_world.shown || Length(g_world.at.t - body.t) > kReach) {
+            for (size_t i : {kKitBody, kKitScreen, kKitKeys}) meshes.Draw(g_kit, i, body);
+        } else {
+            DrawKit(meshes, {body, {game::KitClipOn(0, g_world.at), game::KitClipOn(1, g_world.at)}}, doing.part);
+        }
+        return;
+    }
+    // the pliers in others' hands: along the palm, opening and closing
     const float open = 0.10f + 0.10f * std::sin(doing.part * kDefuseTakes * 5), c = std::cos(open), s = std::sin(open);
     const M at{{ahead, up, Cross(ahead, up)}, palm.t + ahead * 0.17f + palm.r[1] * -0.04f};
     meshes.Draw(g_pliers, 0, Then({{{c, s, 0}, {-s, c, 0}, {0, 0, 1}}, {}}, at));
@@ -489,7 +550,7 @@ void game::PoseBombHands(uint32_t instance) {
     const M eyes = Eyes(player, R32(R32(R32(kPlayers + player * 4) + kController) + kFigure));
     M ground{{{-1, 0, 0}, {0, 0.07f, 1}, {0, 1, -0.07f}}, {0, -0.9f, 0.8f}}, back;
     if (g_world.shown && Inverse(eyes, back)) ground = Then(g_world.at, back);
-    h.pose = PoseBombHands(h.shown, h.part, ground);
+    h.pose = PoseBombHands(h.shown, h.part, ground, h.kit);
     std::array<M, kArmBones> placed;
     for (uint32_t i = 0; i < kArmBones; i++) placed[i] = Then(h.pose.arms[i], eyes), Store(world + i * kMatrixSize, placed[i]);
     // Bond's left sleeve in the missions is partly on a bone of its own, hinged far to the side of the forearm
@@ -532,12 +593,12 @@ void game::LeanOverBomb(uint32_t object, uint32_t instance, uint32_t parents) {
     if (d.leaned != Frame()) {
         d.leaned = Frame();
         const float seconds = std::clamp(G<float>(kFrameTime), 0.0f, 0.1f);
-        d.lean = std::clamp(d.lean + (Told(d) ? seconds * kLeans : -seconds * kRises), 0.0f, 1.0f);
+        d.lean = std::clamp(d.lean + (Works(d) ? seconds * kLeans : -seconds * kRises), 0.0f, 1.0f);
     }
     if (d.lean <= 0) return;
     const float share = d.lean * d.lean * (3 - 2 * d.lean);
     constexpr uint32_t kThigh[2] = {49, 53}, kArm[2][3] = {{19, 20, 21}, {31, 32, 35}};  // then shin and foot
-    constexpr float kKneels = 0.50f, kAnkle = 0.10f, kLean = 0.75f;  // metres: the hips over the feet, the feet over the floor; radians
+    constexpr float kAnkle = 0.10f, kKnee = 0.07f, kLean = 0.46f, kLooksDown = 0.42f;  // metres: the ankle and a knee over the floor; radians
     const uint32_t world = R32(instance + kWorld);
     std::array<M, kBones> was, now;
     for (uint32_t i = 0; i < kBones; i++) was[i] = Load(world + i * kMatrixSize);
@@ -548,10 +609,14 @@ void game::LeanOverBomb(uint32_t object, uint32_t instance, uint32_t parents) {
         waist = Parent(parents, waist);
         if (waist >= kBones) return;
     }
-    // down on the feet, the back leaning ahead
-    const float down = std::max(0.0f, was[0].t.y - low - kKneels) * share;
-    const V moved = kUp * -down - ahead * (0.12f * share);
-    const float lean = kLean * share;
+    // down on the right knee: the hips a thigh over the floor and a little ahead of the knee, the back leaning on
+    const float thigh = Length(was[kThigh[0] + 1].t - was[kThigh[0]].t), shin = Length(was[kThigh[0] + 2].t - was[kThigh[0] + 1].t);
+    const float hang = was[0].t.y - was[kThigh[0]].t.y;  // the legs' root under the hips
+    const float down = std::max(0.0f, was[0].t.y - low + kAnkle - kKnee - hang - thigh * 0.97f) * share;
+    // the weight moves a little as the hands work
+    const float beat = d.part * (d.act == BombAct::Plant ? kPlantTakes : HasKit(d) ? kKitTakes : kDefuseTakes);
+    const V moved = kUp * -down - ahead * (0.06f * share) + aside * (0.012f * std::sin(beat * 1.9f) * share);
+    const float lean = (kLean + 0.025f * std::sin(beat * 2.6f)) * share;
     const M tip = TurnAbout(kUp, kUp * std::cos(lean) + ahead * std::sin(lean), was[waist].t);
     std::array<bool, kBones> upper{};
     for (uint32_t i = 0; i < kBones; i++) {
@@ -560,23 +625,44 @@ void game::LeanOverBomb(uint32_t object, uint32_t instance, uint32_t parents) {
         now[i] = upper[i] ? Then(was[i], tip) : was[i];
         now[i].t = now[i].t + moved;
     }
+    // the head on down to the hands
+    {
+        const float nod = kLooksDown * share;
+        const M down_to = TurnAbout(ahead, ahead * std::cos(nod) - kUp * std::sin(nod), now[kHead].t);
+        std::array<bool, kBones> of_head{};
+        for (uint32_t i = 0; i < kBones; i++) {
+            const uint32_t parent = Parent(parents, i);
+            of_head[i] = i == kHead || (i && parent < i && of_head[parent]);
+            if (of_head[i]) now[i] = Then(now[i], down_to);
+        }
+    }
     const std::array<M, kBones> before = now;
-    // the feet under the hips, one of them a step back, wherever a run had them
+    // One foot flat before the hips with its shin upright, the other behind on its toes with the knee on the floor,
+    // wherever a run had them. Which side a leg is on is told by where its root is.
     for (uint32_t leg = 0; leg < 2; leg++) {
         const uint32_t t = kThigh[leg];
-        V under = now[0].t + ahead * (leg ? 0.24f : -0.10f) + aside * (leg ? -0.13f : 0.13f);
-        under.y = low;
-        const V foot = Mix(was[t + 2].t, under, share);
-        Reach(now, t, t + 1, t + 2, foot, ahead + aside * (leg ? 0.35f : -0.35f) * -1.0f);
+        const float side = Dot(now[t].t - now[0].t, aside) < 0 ? -1.0f : 1.0f;
+        const bool kneels = leg == 0;
+        V to = now[t].t + ahead * (kneels ? 0.05f - shin * 0.97f : thigh * 0.93f) + aside * (side * (kneels ? 0.02f : 0.07f));
+        to.y = low + (kneels ? 0.05f : 0.0f);
+        Reach(now, t, t + 1, t + 2, Mix(was[t + 2].t, to, share), kneels ? ahead * 0.8f - kUp : ahead + kUp * 0.4f + aside * (side * 0.25f));
+        // the foot itself, by the way from the ankle to its toes
+        for (uint32_t i = 1; i < kBones; i++) {
+            if (Parent(parents, i) != t + 2 || Length(before[i].t - before[t + 2].t) < 0.05f) continue;
+            const V toes = Unit(before[i].t - before[t + 2].t);
+            const V want = Unit(kneels ? ahead * 0.62f - kUp * 0.78f : ahead * 0.93f - kUp * 0.36f + aside * (side * 0.12f));
+            now[t + 2] = Then(now[t + 2], TurnAbout(toes, Unit(Mix(toes, want, share)), now[t + 2].t));
+            break;
+        }
     }
     // the hands at the bomb, the right one at work
     V floor = G<V>(object + kPosition) + ahead * 0.58f;
     floor.y = low - kAnkle;
     if (g_world.shown && d.act == BombAct::Defuse && Length(g_world.at.t - floor) < 0.9f) floor = g_world.at.t;
-    const float busy = std::sin(d.part * (d.act == BombAct::Plant ? kPlantTakes * 11 : kDefuseTakes * 4));
+    const float busy = std::sin(beat * (d.act == BombAct::Plant ? 11.0f : 4.0f)), turns = std::sin(beat * 2.3f);
     d.before = Placed({{floor.x, floor.y + 0.02f, floor.z}, {0, 1, 0}, yaw + 3.14159265f});
     for (uint32_t side = 0; side < 2; side++) {
-        const V to = floor + aside * (side ? -0.10f : 0.17f) + kUp * (side ? 0.26f + 0.02f * busy : 0.20f) - ahead * (side ? 0.10f : 0.06f);
+        const V to = floor + aside * (side ? -0.10f : 0.17f) + kUp * (side ? 0.24f + 0.018f * busy : 0.19f + 0.006f * turns) + aside * (side ? 0.012f * turns : 0.0f) - ahead * (side ? 0.10f : 0.06f);
         const uint32_t end = kArm[side][2];
         Reach(now, kArm[side][0], kArm[side][1], end, Mix(before[end].t, to, share), aside * (side ? -1.0f : 1.0f) - kUp * 0.4f - ahead * 0.3f);
     }
@@ -597,10 +683,12 @@ void game::LeanOverBomb(uint32_t object, uint32_t instance, uint32_t parents) {
 void game::FreeBombModels(X86Context& ctx) {
     g_bomb.Free(ctx);
     g_pliers.Free(ctx);
+    g_kit.Free(ctx);
     ForgetBombProps();
 }
 
 void game::ForgetBombBuffers() {
     g_bomb.ForgetBuffers();
     g_pliers.ForgetBuffers();
+    g_kit.ForgetBuffers();
 }

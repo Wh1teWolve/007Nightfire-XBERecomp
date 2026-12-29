@@ -32,6 +32,7 @@
 #include "common/translations.h"
 #include "common/ui_atlas.h"
 #include "core/log.h"
+#include "game/bomb_guns.h"
 #include "game/exploding_arrows.h"
 #include "game/gun_game.h"
 #include "game/spawn_weapons.h"
@@ -941,7 +942,8 @@ X86_EXTERN_FUNC(__imp__sub_000A7380);
 X86_FUNC(sub_000A7380) {
     uint32_t what = ctx.esp + 0x14;
     constexpr uint32_t kAmmo = 1;
-    if (game::BombDefusal() && R32(kMultiplayer)) {  // nothing lies about there: no rounds, armor or medic box either
+    // nothing lies about there, no rounds, armor or medic box either, but the guns of the dead
+    if (game::BombDefusal() && R32(kMultiplayer) && !game::LayingBombGun()) {
         static uint32_t told = 0;
         if (!(told & 1u << (R32(what) & 31))) LOGR("bomb: pickups of kind %u are left out", R32(what));
         told |= 1u << (R32(what) & 31);

@@ -245,7 +245,7 @@ void Play(Player* p, std::vector<std::filesystem::path> files, bool shuffle) {
             failed_in_a_row++;
         } else {
             LOGR("match music: playing %s", Narrow(files[file].filename().wstring()).c_str());
-            failed_in_a_row = 0;
+            failed_in_a_row++;  // until some of it is read
             bool running = false, ended = false;
             while (!p->stop) {
                 bool held = p->held || game::FocusPaused();  // the game's thread waits then
@@ -280,7 +280,7 @@ void Play(Player* p, std::vector<std::filesystem::path> files, bool shuffle) {
                     XAUDIO2_BUFFER buffer{};
                     buffer.AudioBytes = uint32_t(b.size());
                     buffer.pAudioData = b.data();
-                    if (!b.empty() && SUCCEEDED(voice->SubmitSourceBuffer(&buffer))) next = (next + 1) % kBuffers;
+                    if (!b.empty() && SUCCEEDED(voice->SubmitSourceBuffer(&buffer))) next = (next + 1) % kBuffers, failed_in_a_row = 0;
                 }
                 Drop(contiguous);
                 Drop(sample);

@@ -13,9 +13,11 @@
 
 #include "app/app.h"
 #include "common/options.h"
+#include "common/save_keep.h"
 #include "game/exploding_arrows.h"
 #include "game/knife.h"
 #include "game/medic_box.h"
+#include "game/round_modes.h"
 #include "game/spawn_weapons.h"
 #include "game/weapon_sets.h"
 #include "kernel/memory.h"
@@ -71,6 +73,7 @@ int Wanted(uint32_t player) {
 // The players the game itself put on the fists, which it does with only grenades, mines or launchers left as well. It
 // ends as they take anything else out.
 std::array<bool, 4> g_ran_dry{};
+save::Keep g_keep{g_ran_dry};
 
 }  // namespace
 
@@ -107,6 +110,7 @@ X86_EXTERN_FUNC(__imp__sub_000A7710);
 X86_FUNC(sub_000A7710) {
     constexpr uint32_t kTakeOutBest = 0xBA1F0, kUsable = 0xB9EB0;  // (player), (their own, weapon)
     const uint32_t who = kernel::R32(ctx.esp + 8);
+    if (kernel::R32(kMultiplayer) && game::BombDefusal()) return kernel::Return(ctx, 0, 0);  // by the action key alone (bomb_guns.h)
     if (game::TouchMedicBox(ctx, kernel::R32(ctx.esp + 4), ctx.edi, who)) return kernel::Return(ctx, 0, 0);
     const game::BowFound bow(ctx.edi, who);
     const int i = Player(who);

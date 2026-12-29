@@ -83,11 +83,13 @@ def steps(args, assets):
     out += [
         Step("flashes", "extras", "Muzzle flashes", 1.5, "1", [tool("hd_textures", "flashes.py"), "--assets", assets]),
         Step("famas", "extras", "The FAMAS", 1, "1", [tool("famas", "make_famas.py"), "--assets", assets]),
-        Step("famas_hands", "extras", "The FAMAS and the phone in the missions", 0.4, "4", [tool("famas", "make_hands.py"), "--assets", assets]),
+        Step("famas_hands", "extras", "The FAMAS and the phone in the missions", 0.4, "5", [tool("famas", "make_hands.py"), "--assets", assets]),
         Step("pc", "pc", "The PC version's characters, guns and sounds", 5, "4",
              content + ["--only", "characters", "guns"] + (["--esrgan", ESRGAN] if os.path.isdir(ESRGAN) else [])),
         # apart from the characters, so that new ones don't make those again
         Step("pc_portraits", "pc", "Q's and Zoe's portraits", 0.3, "2", content + ["--only", "portraits"]),
+        # spoken lines that only the PC version has (src/game/pc_lines.cpp)
+        Step("pc_lines", "pc", "The PC version's spoken lines", 0.2, "1", [tool("pc_lines", "make_pc_lines.py"), pc, "--out", RESOURCES]),
         # the menu pictures of the mission characters that are fighters in a match (src/game/pc_fighters.cpp)
         Step("mission_skins", "extras", "Pictures of the mission characters", 0.5, made_as(tool("mission_skins", "mission_pictures.py"), "1"),
              [tool("mission_skins", "mission_pictures.py"), "--assets", assets, "--out", xray]),
@@ -282,8 +284,8 @@ def main():
     if no_retrowars and not looks_alone(done):  # what was made from it before stays
         print(f"@failed\tRetroWars maps, fighters and weapons: {no_retrowars}", flush=True)
     todo = [s for s in steps(args, GAME if copied else assets) if s.part in args.parts and done.get(s.key) != s.version]
-    if done.get("pc") and not os.path.exists(args.pc or ""):  # the disc is away: its portraits another time, without a word
-        todo = [s for s in todo if s.key != "pc_portraits"]
+    if done.get("pc") and not os.path.exists(args.pc or ""):  # the disc is away: its portraits and lines another time, without a word
+        todo = [s for s in todo if s.key not in ("pc_portraits", "pc_lines")]
         if done.get("maps") and any(s.key == "maps" for s in todo):  # those from before stay
             todo = [s for s in todo if s.key != "maps"]
             print("@failed\tThe PC version's maps, which are out of date: the PC version was not found. Put its disc back, then run setup.bat", flush=True)

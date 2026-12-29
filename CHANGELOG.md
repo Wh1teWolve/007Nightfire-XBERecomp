@@ -2,6 +2,56 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.9.1
+
+### New
+- **Bomb Defusal has an economy** (still in beta):
+    - Earn credits from kills, round results and the bomb, and spend them in a buy menu before each round.
+    - Each side has its own guns. You keep yours while you stay alive. If you die, you drop your gun for others to take.
+    - Matches are 12 rounds, 6 per side, with one extra on a draw. Money and guns reset when the sides swap, and a match ends early once a team can't be caught.
+- **The bomb is in the weapon wheel**: hold it, throw it a short way, or drop it with G like any gun. A gold icon by the score shows you're carrying it.
+- **Defuse kit**: clip the Decryptor to the bomb's wires to defuse faster.
+- **Bomb Defusal announcer**: a voice over the radio for round results, the bomb, half-time and match point.
+- **Hint calls**: hints from M, Q and Alura wait on Bond's phone as calls, on every difficulty. Take the phone out and press alternate fire (F) to answer.
+- **Hint Notifications** (Gameplay, on by default): a radio beep and a short buzz when a call comes in.
+- **Unused voice lines restored**:
+    - **The Exchange**: press action near Kiko to talk to her. M's lines at the party vary, and the guards say more.
+    - **Double Cross**: Mayhew complains when you shoot his things, and his frightened servants cry out if you press action beside them.
+    - **Equinox**: Drake has more taunts.
+    - Some of Kiko's and Mayhew's lines need your own PC disc.
+- **Mission Failed gives a reason** when you stun or dart an ally, get noticed at the Exchange party, or run out of time in Equinox.
+
+### Changed
+- **Bomb Defusal**:
+    - People get the bomb before computer players.
+    - The bomb's beep speeds up steadily.
+    - Planting and defusing look smoother.
+    - The antennas are solid.
+- **Knife**: easier to hit with in matches.
+- **Medic box**: 20% smaller, with a softer glow. It now says "+50 Health".
+- **Walking animations in matches**: players show the walk for a second before the run, stop moving their legs when they stop, and always show the walk when going backwards.
+- **Lobby**: hosts are asked before backing out closes it.
+- **Sub Pen**: the large screens break.
+- **Double Cross**: Q no longer mentions the shaver grenade, which isn't in the game any more.
+
+### Fixed
+- Scopes could stop zooming for the rest of a match after you died while guiding a Sentinel.
+- Holding the grapple gun blocked ropes and slides.
+- With random weapons, some guns were picked up as a Glock 17, and health packs could look like guns.
+- Night Shift's alarm objective stayed failed after reloading a later part.
+- The MP9's silencer made no sound in most missions.
+- Guards knocked out with one blow went cold in thermal vision.
+- Jungle's plants blocked players.
+- Cadoro's middle double doors were too narrow, and players could get over the wall at the defenders' start.
+- Vending machine keypads were upside down in several levels, as were Night Shift's security desk monitors.
+- The piano and hit marker sounds ignored the effects volume.
+- The piano kept playing when the game paused in the background, and match music could go wrong after a quick load.
+- A damaged file in the `custom_music` folder is now skipped.
+
+### When updating
+- Everyone needs the same version to play online.
+- The setup makes a few files again, the PC version's maps and Cadoro among them. Keep your PC disc and the RetroWars installer where they were.
+
 ## 1.9
 
 ### New

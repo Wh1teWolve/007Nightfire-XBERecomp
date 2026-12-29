@@ -21,6 +21,7 @@
 #include "common/resources.h"
 #include "common/ui_atlas.h"
 #include "common/wheel_icons.h"
+#include "common/bomb_icons.h"
 #include "common/knife_icon.h"  // ours: drawn from the knife's model, whichever icons the others have
 #include "common/remote_icon.h"  // ours too: the Phoenix Ronin's remote
 
@@ -260,7 +261,8 @@ const ImU32 kMark = IM_COL32(236, 172, 96, 255);
 constexpr int kKnifeIcon = wheel_icons::kCount;  // after theirs
 constexpr int kRemoteIcon = kKnifeIcon + 1;
 constexpr int kPairIcon = kRemoteIcon + 1;       // two Glocks, made of the one
-constexpr int kLastIcon = kPairIcon;
+constexpr int kBombIcon = kPairIcon + 1;         // Bomb Defusal's, as bomb_icons has them
+constexpr int kLastIcon = kBombIcon + bomb_icons::kCount - 1;
 constexpr int kRoninRemote = 0x53;  // the Phoenix Ronin's second record, its remote; the first (0x52) is the case
 std::array<int, kLastIcon + 1> g_rects{};
 bool g_icons = false;
@@ -378,8 +380,11 @@ void Dice(ImDrawList* dl, ImVec2 at, float size, ImU32 colour) {
 
 void DrawIcon(ImDrawList* dl, ImVec2 at, float size, const Item& item, ImU32 colour) {
     if (item.gadget && item.pc_gun >= 0) return DrawIcon(dl, at, size, wheel_icons::kGrappleGun, colour);
+    if (item.bomb == bomb_icons::kKit) return DrawIcon(dl, at, size, wheel_icons::kCard, colour);  // the Decryptor
+    if (item.bomb >= 0) return DrawIcon(dl, at, size, kBombIcon + item.bomb, colour);
     if (item.phone) return DrawIcon(dl, at, size, wheel_icons::kPhone, colour);
     if (item.random) return Dice(dl, at, size, colour);
+    if (item.pc_gun >= 0 && item.name == "P90") size *= 1.35f;  // the P90, short as it is, looked smaller than all the others
     const float across = size * float(wheel_icons::kWidth) / float(wheel_icons::kHeight);
     if (item.pc_gun >= 0 && ui::DrawPicture(dl, GunIcon(item.pc_gun), at.x - across / 2, at.y - size / 2, across, size, colour)) return;
     if (!item.pair) return DrawIcon(dl, at, size, IconFor(item), colour);
@@ -654,7 +659,8 @@ void FillIcons(ImFontAtlas* atlas) {
             FillPair(pixels + rect->Y * width + rect->X, width);
             continue;
         }
-        const uint8_t* mask = i == kKnifeIcon    ? knife_icon::kMask
+        const uint8_t* mask = i >= kBombIcon      ? bomb_icons::kMasks[i - kBombIcon]
+                              : i == kKnifeIcon  ? knife_icon::kMask
                               : i == kRemoteIcon ? remote_icon::kMask
                               : own.masks[size_t(i)] ? own.masks[size_t(i)]
                                                      : wheel_icons::kMasks[i];
