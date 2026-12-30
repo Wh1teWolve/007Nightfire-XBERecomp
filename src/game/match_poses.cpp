@@ -83,7 +83,7 @@ std::array<Stance, 0x80> g_stances;  // by weapon
 struct Round {
     V from, by;  // where it was made, and from there to the muzzle
     uint32_t shooter = 0, frame = 0;
-    bool placed = false;
+    bool placed = false, bullet = false;
 };
 std::unordered_map<uint32_t, Round> g_rounds;  // by object
 save::Keep g_keep{g_movers, g_rounds};
@@ -357,14 +357,21 @@ void MatchSteps::After(X86Context& ctx) {
 
 void MatchRound(uint32_t round, uint32_t shooter, uint32_t record, uint32_t origin) {
     if (!round || !shooter || !origin || !InMatch() || !PosedInMatch(shooter)) return;
+    constexpr uint32_t kRoundMesh = 0x5C, kNone = 0xFFFFFFFF;
     const uint32_t weapon = (record - kWeapons) / kWeaponSize;
     if (weapon != Weapon(shooter)) return;  // a fixed gun's or a vehicle's
     if (g_rounds.size() > 256) std::erase_if(g_rounds, [](const auto& r) { return r.second.frame + 600 < R32(kFrameCount); });
-    g_rounds[round] = {G<V>(origin), {}, shooter, R32(kFrameCount), false};
+    g_rounds[round] = {G<V>(origin), {}, shooter, R32(kFrameCount), false, R32(record + kRoundMesh) == kNone};
     if (!G<uint8_t>(record + kHoldColumn)) return;  // fists, the watch
     Mover& m = Seen(shooter);
     m.fired = 0;
     m.kick = 1;
+}
+
+bool LeavesStreak(uint32_t round) {
+    if (g_rounds.empty() || !InMatch()) return false;
+    const auto found = g_rounds.find(round);
+    return found != g_rounds.end() && found->second.bullet && Data(round) && R32(Data(round) + 0x24) == found->second.shooter;
 }
 
 FromMuzzle::FromMuzzle(X86Context& ctx, uint32_t object, uint32_t view) {
@@ -377,7 +384,10 @@ FromMuzzle::FromMuzzle(X86Context& ctx, uint32_t object, uint32_t view) {
     if (found == g_rounds.end() || !Data(object) || R32(Data(object) + kOwner) != found->second.shooter) return;
     Round& r = found->second;
     for (uint32_t i = 0; i < 4; i++)
-        if (view == R32(kViews + i * 4) && R32(kPlayers + i * 4) == r.shooter) return;
+        if (view == R32(kViews + i * 4) && R32(kPlayers + i * 4) == r.shooter) {
+            skipped_ = r.bullet;
+            return;
+        }
     if (!std::exchange(r.placed, true) && PosedInMatch(r.shooter)) {
         static const uint32_t place = mem::AllocSystem(sizeof(V));
         const X86Context keep = ctx;

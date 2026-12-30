@@ -58,7 +58,7 @@ CABINET_MARK = b"CAB1"  # the same, for cabinets made before they were drawn
 KEYS_MARK = b"KEY1"  # and for keyboards
 RACK_MARK = b"RCK1"  # and for the control units in racks
 SIGN_MARK = b"SGN1"  # and for escape signs and fire blankets
-SKIN_MARK = b"SKN1"  # and for faces toned to their bodies
+SKIN_MARK = b"SKN2"  # and for faces toned to their bodies
 RIM_AT = 32  # where: the first of the header's unused bytes
 
 # blood, flashes, explosions, smoke, sparks and bullet holes: soft shapes seen for a moment, which look wrong sharpened

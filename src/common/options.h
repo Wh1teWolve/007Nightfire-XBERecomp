@@ -185,7 +185,7 @@ struct Options {
     bool pc_pistol = true;  // the PC version's P99 in place of the console's (src/game/pc_pistol.cpp)
     bool modern_terminals = true;  // the computers, keypads and the Q-Worm's work (src/game/terminal_screens.cpp)
     bool weapon_auto_switch = false;  // in missions, to a better weapon picked up; a match has its own (src/game/auto_switch.cpp)
-    bool hint_notifications = true;  // the phone sounds as a hint waits on it as a call (src/game/phone_calls.cpp)
+    bool hint_notifications = false;  // the phone sounds as a hint waits on it as a call (src/game/phone_calls.cpp)
     bool weapon_sway = true;  // the weapon in hand trails a little as the view turns (src/game/weapon_sway.cpp)
     bool laser_blinds = true;  // the laser watch in an enemy's face blinds them a moment (src/game/laser_blind.cpp)
     // the mission in space

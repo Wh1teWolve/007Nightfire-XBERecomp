@@ -24,6 +24,7 @@ struct Model {
     uint32_t data = 0;  // its record, indices and copies of its vertices
     uint32_t vertex_buffer = 0, index_buffer = 0;
     bool tried = false;
+    float low = 0;  // its lowest point, metres from its origin
 };
 
 struct Reader {

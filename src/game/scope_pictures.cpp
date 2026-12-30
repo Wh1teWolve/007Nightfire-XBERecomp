@@ -63,6 +63,7 @@ constexpr Glass GlassOf(ScopeStyle style) {
         case ScopeStyle::L85a1: return {0.82f, 0.07f, 0, 0xFF7F1408, false, 0.72f};
         case ScopeStyle::Tar21: return {0.74f, 0.04f, 0.02f, 0xFF7F0C08, false, 0.5f};
         case ScopeStyle::Rpg7: return {0.84f, 0.04f, 0.04f, 0xFF7F4A08};
+        case ScopeStyle::Xm8: return {0.80f, 0.06f, 0, 0xFF7F5416, false, 0.72f};
         default: return {0.885f, 0.05f, 0, 0xFF000000};
     }
 }
@@ -95,14 +96,14 @@ public:
              });
     }
 
-    // degrees of it are there either side of the top
-    void Ring(float cx, float cy, float radius, float width, float degrees = 180) {
+    // degrees of it are there either side of the top, or of where that is turned to: dx, dy, one of them 0
+    void Ring(float cx, float cy, float radius, float width, float degrees = 180, float dx = 0, float dy = -1) {
         float r = radius * unit_, w = std::max(width * unit_, 1.0f), reach = r + w;
         cx = X(cx), cy = X(cy);
         Each(cx - reach, cy - reach, cx + reach, cy + reach, [&](float x, float y) {
             float d = std::hypot(x - cx, y - cy), in = w / 2 - std::fabs(d - r);
             if (degrees >= 180) return in;
-            return std::min(in, (degrees / 57.29578f - std::fabs(std::atan2(x - cx, cy - y))) * d);
+            return std::min(in, (degrees / 57.29578f - std::fabs(std::atan2((y - cy) * dx - (x - cx) * dy, (x - cx) * dx + (y - cy) * dy))) * d);
         });
     }
 
@@ -501,7 +502,7 @@ void DrawAug(Canvas& c) {
         c.Tick(s, 0, kRing, 0.13f, line), c.Tick(0, s, kRing, 0.13f, line);
         c.Tick(s, 0, 0.45f, 1, 0.011f), c.Tick(0, s, 0.45f, 1, 0.011f);
     }
-    c.Dot(0, 0, 0.0055f, 0.0055f);
+    c.Dot(0, 0, 0.0032f, 0.0032f);
     c.MeetTheEdge();
 }
 
@@ -528,6 +529,21 @@ void DrawTar21(Canvas& c) {
     c.Ring(0, 0, kRing, kThick);
     for (float s : {-1.0f, 1.0f}) c.Tick(s, 0, kRing, kRing + 0.022f, kThick), c.Tick(0, s, kRing, kRing + 0.022f, kThick);
     c.Dot(0, 0, 0.0045f, 0.0045f);
+}
+
+// the XM8's own: a thin dark ring, and lit in its middle a small one in four parts round a dot
+void DrawXm8(Canvas& c) {
+    constexpr float kRing = 0.435f, kOut = 0.5f, kSmall = 0.0635f, kSmallOut = 0.081f, kThick = 0.0026f;
+    constexpr float kSides[][2] = {{-1, 0}, {1, 0}, {0, 1}, {0, -1}};
+    const float line = c.Pixels(2);
+    c.Ring(0, 0, kRing, line);
+    for (int i = 0; i < 3; i++) c.Tick(kSides[i][0], kSides[i][1], kRing, kOut, c.Pixels(3));
+    c.Light(true);
+    for (auto [x, y] : kSides) {
+        c.Ring(0, 0, kSmall, kThick, 32, x, y);
+        c.Tick(x, y, kSmall, kSmallOut, kThick);
+    }
+    c.Dot(0, 0, 0.0032f, 0.0032f);
 }
 
 // the RPG-7's PGO-7: a net of ranges, 200 to 500 m, by the wind's ticks to the sides, and the curve for a tank's height
@@ -611,6 +627,7 @@ Picture game::DrawStyledScope(ScopeStyle style, uint32_t side) {
     if (style == ScopeStyle::L85a1) DrawL85a1(canvas);
     if (style == ScopeStyle::Tar21) DrawTar21(canvas);
     if (style == ScopeStyle::Rpg7) DrawRpg7(canvas);
+    if (style == ScopeStyle::Xm8) DrawXm8(canvas);
     return canvas.Finish();
 }
 

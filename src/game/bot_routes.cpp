@@ -94,7 +94,7 @@ void Carry(Way& w, uint32_t t, const float (&to)[3]) {
 }
 
 // To the nearest point of the routes: beside a crate it may be where none can be walked to, and then it has no way to anything.
-bool CarryToRoutes(Way& w, uint32_t t) {
+bool CarryToRoutes(X86Context& ctx, Way& w, uint32_t t) {
     const float* p = &G<float>(t + kPlace);
     float best = kFar / 2, to[3] = {};
     for (uint32_t n = 0; n < (std::min)(R32(kNetCount), 8u); n++) {
@@ -104,6 +104,7 @@ bool CarryToRoutes(Way& w, uint32_t t) {
             const float* q = &G<float>(R32(R32(net + kNetFirst) + i * kPointSize + kPointData) + kPointPlace);
             float far = std::hypot(q[0] - p[0], q[2] - p[2]);
             if (far < kThere || far > best || std::abs(q[1] + kMiddle - p[1]) > kMiddle) continue;
+            if (!game::BombWayFrom(ctx, net, i)) continue;  // a patch cut off from the rest
             best = far;
             std::copy(q, q + 3, to);
         }
@@ -198,7 +199,7 @@ void game::BotRoutesFrame(X86Context& ctx) {
         static int logged = 0;
         auto choose = [&](const char* why) {
             w.frames = 0;
-            bool carried = w.choices++ && CarryToRoutes(w, t);
+            bool carried = w.choices++ && CarryToRoutes(ctx, w, t);
             if (logged++ < 60) LOGR("bot routes: %u %s at %.2f %.2f: %s", i, carried ? "is carried to the routes" : "chooses again", x, z, why);
             ChooseAgain(ctx, own, brain);
         };

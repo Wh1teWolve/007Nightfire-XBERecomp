@@ -87,6 +87,10 @@ bool PanelKeyDown(uint32_t msg, uintptr_t key, intptr_t lp, intptr_t* result) {
         RequestLoad();
         return Take(result);
     }
+    if (first_press && !alt && !app::MenuOpen() && input::CheckpointsKey(int(key))) {
+        RequestCheckpointsPage();
+        return Take(result);
+    }
     if (first_press && !app::MenuOpen() && key == VK_NUMPAD9) game::Opt().swap_bodies = !game::Opt().swap_bodies;
     if (first_press && !app::MenuOpen() && key == VK_NUMPAD6) game::g_smoke_key = game::VolumetricSmoke() ? 0 : 1;
     if (first_press && !app::MenuOpen() && input::TexturesKey(int(key))) {
@@ -520,7 +524,7 @@ const app::GameInfo app::kGame = {
                 {"pc_pistol", &game::Opt().pc_pistol, nullptr},
                 {"retro_looks", &game::Opt().retro_looks, nullptr},
                 {"weapon_auto_switch", &game::Opt().weapon_auto_switch, nullptr},
-                {"hint_notifications", &game::Opt().hint_notifications, nullptr},
+                {"hint_sound", &game::Opt().hint_notifications, nullptr},
                 {"weapon_sway", &game::Opt().weapon_sway, nullptr},
                 {"match_music", nullptr, &game::Opt().match_music},
                 {"match_health_armor", nullptr, &game::Opt().match_supplies},

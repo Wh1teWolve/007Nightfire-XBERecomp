@@ -50,7 +50,7 @@ struct Added {
     std::atomic<uint64_t> key{0};
 } g_added[] = {{Kind::Gold}, {Kind::Gold}, {Kind::Steel}, {Kind::SteelHeldFamas}, {Kind::SteelSight}, {Kind::SteelPcP99}, {Kind::LensP90},
                  {Kind::Glow}, {Kind::Glow}, {Kind::Glow}, {Kind::Glow}, {Kind::SteelSg}, {Kind::LensSg}, {Kind::LensBow}, {Kind::LensMgl}, {Kind::LensXm}, {Kind::LensLauncher}, {Kind::LensLauncher}, {Kind::Glow}, {Kind::LensAiAw}, {Kind::LensAw50f}, {Kind::LensDragunov},
-                 {Kind::LensAug}, {Kind::LensL85a1}, {Kind::LensTar21}, {Kind::LensRpg7},
+                 {Kind::LensAug}, {Kind::LensL85a1}, {Kind::LensTar21}, {Kind::LensRpg7}, {Kind::LensXm8},
                  {Kind::LensRwP90}, {Kind::LensGrapple}, {Kind::SteelRwEagle}, {Kind::SteelOwn}, {Kind::SteelOwn},
                  {Kind::Glow}, {Kind::Glow}, {Kind::Glow}};
 

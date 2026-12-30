@@ -145,9 +145,9 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/space_laser.pcg ${CMAKE_BINA
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/countdown_screens.pcg ${CMAKE_BINARY_DIR}/models/countdown_screens.pcg COPYONLY)
 # the Decryptor (src/game/decryptor_model.cpp), made by tools/gadgets/make_decryptor.py
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/decryptor.pcg ${CMAKE_BINARY_DIR}/models/decryptor.pcg COPYONLY)
-# Bomb Defusal's bomb and pliers (src/game/bomb_props.cpp), made by tools/gadgets/make_bomb.py, and its defuse kit by
-# make_defuse_kit.py
-foreach(name bomb pliers defuse_kit)
+# Bomb Defusal's bomb and pliers (src/game/bomb_props.cpp), made by tools/gadgets/make_bomb.py, its defuse kit by
+# make_defuse_kit.py, the antenna and its wreck by make_dish.py and make_dish_wreck.py, the radio post by make_bomb_site.py
+foreach(name bomb pliers defuse_kit dish dish_wreck bomb_site bomb_site_wreck)
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/src/data/${name}.pcg ${CMAKE_BINARY_DIR}/models/${name}.pcg COPYONLY)
 endforeach()
 # the SG 552s and the timed charge (src/game/weapon_models.cpp), made by tools/gadgets/make_weapons.py; the exploding

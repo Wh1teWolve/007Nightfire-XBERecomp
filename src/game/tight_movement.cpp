@@ -228,6 +228,25 @@ static void ChargeShot(uint32_t object) {
     }
 }
 
+// The game draws a streak only for the rounds of computer players, and only of some guns. In a match all bullets have
+// one, by a flag of the weapon's that asks for it whoever fires.
+class Streak {
+public:
+    explicit Streak(uint32_t object) {
+        constexpr uint32_t kRecord = 0x38, kFlags = 0x6C, kAlways = 0x1000;
+        const uint32_t record = game::LeavesStreak(object) ? R32(R32(object + kObjectData) + kRecord) : 0;
+        if (!record) return;
+        at_ = record + kFlags, was_ = R32(at_);
+        G<uint32_t>(at_) = was_ | kAlways;
+    }
+    ~Streak() { if (at_) G<uint32_t>(at_) = was_; }
+    Streak(const Streak&) = delete;
+    Streak& operator=(const Streak&) = delete;
+
+private:
+    uint32_t at_ = 0, was_ = 0;
+};
+
 // a round's update, cdecl (object)
 X86_EXTERN_FUNC(__imp__sub_00023670);
 X86_FUNC(sub_00023670) {
@@ -235,5 +254,6 @@ X86_FUNC(sub_00023670) {
     ChargeShot(object);
     game::ArrowStep(ctx, object);
     Heavier heavier(Grenade(object) || Frag(object), Frag(object) ? kFragGravity : kGravityScale);
+    const Streak streak(object);
     __imp__sub_00023670(ctx, base);
 }

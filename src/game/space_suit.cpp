@@ -30,12 +30,14 @@ constexpr float kPi = 3.14159265f, kDegrees = 180 / kPi;
 
 bool InSpace() { return R32(kLevel) == kEquinox; }
 
-// a player of a match who plays as Bond Spacesuit, alive and seeing with their own eyes
+// a player of a match who plays as Bond or Drake in a spacesuit, alive and seeing with their own eyes
 bool SuitedInMatch(int player) {
     constexpr uint32_t kCharacters = match_slots::kCharacters, kObjects = match_slots::kObjects, kSize = match_slots::kSize;
-    constexpr uint32_t kBondSpacesuit = 0x0E, kType = 0xDB, kController = 0xBC, kCraft = 0x808;
+    constexpr uint32_t kBondSpacesuit = 0x0E, kDrakeSpacesuit = 0x28, kType = 0xDB, kController = 0xBC, kCraft = 0x808;
     constexpr uint8_t kAlive = 3;
-    if (player < 0 || !R32(kMultiplayer) || R32(kCharacters + uint32_t(player) * kSize) != kBondSpacesuit) return false;
+    if (player < 0 || !R32(kMultiplayer)) return false;
+    const uint32_t plays = R32(kCharacters + uint32_t(player) * kSize);
+    if (plays != kBondSpacesuit && plays != kDrakeSpacesuit) return false;
     uint32_t object = R32(kObjects + uint32_t(player) * kSize);
     if (!object || G<uint8_t>(object + kType) != kAlive) return false;
     uint32_t controller = R32(object + kController);

@@ -136,6 +136,7 @@ X86_FUNC(sub_000DE720) {
     float keys[input::kActionValues] = {};
     input::Keyboard(keys, NowMs() - g_menu_ms < kMenuMs && !StartCloses());
     int player = input::KeyboardPlayer();
+    game::CheckpointsKeyFrame(ctx, &kernel::G<float>(kPlayer1Actions));
     if (player != 0) game::PhotoActions(&kernel::G<float>(kPlayer1Actions));
     if (player < 0) return;
     uint32_t actions = kPlayer1Actions + uint32_t(player) * kPlayerBlock;

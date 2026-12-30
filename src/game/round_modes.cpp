@@ -436,13 +436,18 @@ void StartRound(X86Context& ctx, int round) {
     g.armed = {};  // all armed again, for the teams may have changed
     g.why = kNoWhy;
     g.why_slot = -1;
+    bool changed = false;  // everyone's team, and with it where they come in
     if (game::BombDefusal()) {
         g.phase = Phase::Choosing;
         g.left = game::kBombChoosing;
+        game::HideMatchBanner();  // of how the last one ended, which would lie over the map's marks
+        const bool swapped = game::BombSwapped();
         game::BombRound(ctx, round, Rounds(), Guest());
+        if (swapped != game::BombSwapped()) std::swap(g.points[0], g.points[1]);
+        changed = swapped != game::BombSwapped();
         game::BombShopRound(ctx, round);
         if (const int all = MostRounds(); all > 1 && round == all / 2 + 1) {
-            game::ShowMatchBanner(ctx, Words("Half-time. The sides change"), kBetween);
+            game::ShowMatchBanner(Words("Half-time. The sides change"), kBetween);
             game::Announce(game::Said::HalfTime);
         }
     }
@@ -464,13 +469,13 @@ void StartRound(X86Context& ctx, int round) {
     G<uint8_t>(kTimeUp) = 0;
     G<uint8_t>(kReached) = 0;
     game::ForgetFootprints();
-    if (round > 1) {  // a clean map: last round's blood on the ground and on everyone goes
+    if (round > 1 || changed) {  // a clean map: last round's blood on the ground and on everyone goes
         game::ClearAllBlood();
         game::ForgetAllStains();
         BringEveryoneBack(ctx);
     }
     for (uint32_t slot : InTheMatch()) g.deaths[slot] = R32(ScoreOf(slot) + kDeaths);
-    if (!game::BombDefusal()) game::ShowMatchBanner(ctx, RoundLine(), kBetween);
+    if (!game::BombDefusal()) game::ShowMatchBanner(RoundLine(), kBetween);
 }
 
 float g_clock_left = 0;  // of the round being played
@@ -493,7 +498,7 @@ void Begin(X86Context& ctx) {
         line = text;
         game::Announce(game::Said::MatchPoint);
     }
-    game::ShowMatchBanner(ctx, line, kBetween);
+    game::ShowMatchBanner(line, kBetween);
 }
 
 std::string NameOf(X86Context& ctx, uint32_t slot);
@@ -503,11 +508,11 @@ std::string WhyText(X86Context& ctx, uint8_t why, int8_t slot) {
         case kAllInfected: return Words("Everyone is infected");
         case kHeldOut: return Words("The survivors held out");
         case kTimeUp_: return Words("Time is up");
-        case kExploded: return Words("The bomb went off. The attackers win the round");
-        case kDefused: return Words("The bomb is defused. The defenders win the round");
-        case kAttackersOut: return Words("No attacker is left. The defenders win the round");
-        case kDefendersOut: return Words("No defender is left. The attackers win the round");
-        case kKept: return Words("Time is up. The defenders win the round");
+        case kExploded: return Words("The bomb went off. Phoenix wins the round");
+        case kDefused: return Words("The bomb is defused. MI6 wins the round");
+        case kAttackersOut: return Words("Phoenix is wiped out. MI6 wins the round");
+        case kDefendersOut: return Words("MI6 is wiped out. Phoenix wins the round");
+        case kKept: return Words("Time is up. MI6 wins the round");
         case kLastStanding:
             if (slot >= 0 && uint32_t(slot) < slots::kAll) return NameOf(ctx, uint32_t(slot)) + " " + Words("is the last one standing");
             [[fallthrough]];
@@ -544,13 +549,13 @@ void EndRound(X86Context& ctx, uint8_t why, int8_t slot = -1) {
     g.left = for_;
     g.why = why;
     g.why_slot = slot;
-    game::ShowMatchBanner(ctx, WhyText(ctx, why, slot), for_);
+    game::ShowMatchBanner(WhyText(ctx, why, slot), for_);
 }
 
 void Finish(X86Context& ctx) {
     g.phase = Phase::Off;
     game::FadeMatchMusic(false);
-    game::HideMatchBanner(ctx);
+    game::HideMatchBanner();
     if (!game::BombDefusal()) G<float>(kTeamScores) = G<float>(kTeamScores + 4) = 0;  // the teams were never the same: no team wins
     W32(kMatchStep, kWon);
     game::ForgetBombMatch();
@@ -636,7 +641,7 @@ constexpr const char* kTexts[] = {
     "One in the Chamber",
     "One round in the Golden Gun and a knife. Every kill gives you another round. Die and you wait for the next round.",
     "Bomb Defusal",
-    "In beta, not thoroughly tested yet. One side plants the bomb, the other stops it. Die and you wait for the next round.",
+    "In beta, not thoroughly tested yet. Phoenix plants the bomb, MI6 stops it. Die and you wait for the next round.",
 };
 
 uint32_t Text(std::string_view english) {
@@ -741,14 +746,15 @@ void game::RoundModeFrame(X86Context& ctx) {
             g_friendly_fire.reset();
         }
         g.phase = Phase::Off;
-        if (R32(kLevel) == kMenusLevel || !RoundModeOn()) ForgetBombMatch(), HushAnnouncer();
-        if (RoundModeOn()) ForgetMatchBanner();  // another mode may show its own
+        if (R32(kLevel) == kMenusLevel || !RoundModeOn()) ForgetBombMatch(), BombTeamsBack(), HushAnnouncer();
+        // another mode may show its own in a match, and what one left half way showed goes
+        if (RoundModeOn() || R32(kLevel) == kMenusLevel) HideMatchBanner();
         return;
     }
     if (g.level != LevelStarts()) {  // a match of its own, a restart too
         g = {};
         g.level = LevelStarts();
-        ForgetMatchBanner();
+        HideMatchBanner();
         g_infected_at = {};
         if (!LanMatchOn()) g_host_heard = false;
     }
@@ -760,10 +766,10 @@ void game::RoundModeFrame(X86Context& ctx) {
         else BombWaitsNoMore();
     }
     if (R32(kMatchStep) != kPlaying) {
-        game::HideMatchBanner(ctx);
+        game::HideMatchBanner();
         return;
     }
-    MatchBannerFrame(ctx);
+    MatchBannerFrame();
     const bool guest = Guest();
     if (guest) {  // the host's rounds
         if (LanWithoutHost()) return g.phase != Phase::Off ? Finish(ctx) : void();
@@ -835,7 +841,7 @@ void game::RoundModeFrame(X86Context& ctx) {
         const BombEnd end = BombFrame(ctx, phase, g.left, g.out);
         if (BombPlanted() && !planted && g.phase == Phase::Playing) {  // later, the round's winner has been named
             G<float>(kPlayed) = 0;  // the clock is the bomb's now
-            ShowMatchBanner(ctx, Words("The bomb is planted"), kBetween);
+            ShowMatchBanner(Words("The bomb is planted"), kBetween);
             Announce(Said::Planted);
         }
         if (!guest) {
@@ -917,7 +923,6 @@ void game::TakeRoundShare(const RoundShare& share) {
 }
 
 std::string game::RoundModeTeamName(uint32_t team) {
-    if (BombDefusal()) return PanelText(BombAttacks(team) ? "ATTACKERS" : "DEFENDERS");
     if (!Infection()) return {};
     return PanelText(team == kInfected ? "INFECTED" : "SURVIVORS");
 }

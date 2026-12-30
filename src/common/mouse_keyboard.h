@@ -94,6 +94,7 @@ bool ScreenshotKey(int vk);  // the screenshot key
 bool PhotoKey(int vk);       // the photo mode key
 bool QuickSaveKey(int vk);
 bool QuickLoadKey(int vk);
+bool CheckpointsKey(int vk);
 bool TexturesKey(int vk);  // and the toggle HD textures key
 bool ChatAllKey(int vk);   // and those that open the chat (src/common/chat.cpp)
 bool ChatTeamKey(int vk);

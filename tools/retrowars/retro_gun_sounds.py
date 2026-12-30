@@ -163,6 +163,7 @@ RELOADS = {
     "DG_DRAGUNOV_SVD": [(.18, "sniper out"), (.423, "sniper in"), (.80, "bolt back"), (.885, "bolt forth")],
     "DG_AW50F": [(.18, "sniper out"), (.473, "sniper in"), (.79, "hand bolt back"), (.85, "hand bolt forth")],
     "DJ_RPG_7": [(.42, "rocket")],
+    "DC_XM8": [(.207, "rifle out"), (.425, "rifle in"), (.737, "bolt back"), (.80, "bolt forth")],
     "DF_P90": [(.155, "smg out"), (.61, "smg in"), (.823, "smg back"), (.875, "smg forth")],
     "DC_FAMAS": [(.195, "rifle out"), (.448, "rifle in"), (.76, "bolt back"), (.86, "bolt forth")],
 }

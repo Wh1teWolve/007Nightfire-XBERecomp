@@ -27,16 +27,21 @@ bool ClimbsInMatch(uint32_t object);  // on a ladder or a rope, as last posed
 // a round was made (0x211F0), 0 for none, from a place
 void MatchRound(uint32_t round, uint32_t shooter, uint32_t record, uint32_t origin);
 
+// a bullet of someone's own gun in a match, which leaves a streak whoever fires it
+bool LeavesStreak(uint32_t round);
+
 // while an object is drawn in a view: a round flies from its shooter's gun, not from their eyes, for all but the shooter
 class FromMuzzle {
 public:
     FromMuzzle(X86Context& ctx, uint32_t object, uint32_t view);
     ~FromMuzzle();
+    bool Skipped() const { return skipped_; }  // the shooter sees no streak from their own eyes
     FromMuzzle(const FromMuzzle&) = delete;
     FromMuzzle& operator=(const FromMuzzle&) = delete;
 
 private:
     uint32_t object_ = 0;
+    bool skipped_ = false;
     float was_[19];
 };
 

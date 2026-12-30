@@ -91,6 +91,7 @@ GUNS = {
     "rpg7": Gun("DJ_RPG_7", "rpg", 1.10, grip=LAUNCHER, reload=3.333,
                 # RetroWars's left hand is open beside the rear grip: closed round it, as round the AUG's front one
                 left=("aug", (-.084, -.12, .336), (-.133, -.128, .239), 55), trigger=(0, 25, 25)),
+    "xm8": Gun("DC_XM8", "xm8", .84),
 }
 
 # In place of the game's own, in the order of the looks in src/game/pc_guns.cpp. A grenade is as long as the game's, which

@@ -4,6 +4,7 @@
 // its id: up and down move in the list, A opens, binds or steps a row, B goes back, left and right change a value.
 // MISSION, the first tab, gets RESTART SECTION among its choices.
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -16,11 +17,14 @@
 #include "common/photo_mode.h"
 #include "common/recomp_pages.h"
 #include "common/save_keep.h"
+#include "common/save_state.h"
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/achievements_screen.h"
 #include "game/checkpoints.h"
 #include "game/lan_match.h"
+#include "game/main_menu.h"
+#include "game/photo_mode.h"
 #include "game/custom_layout.h"
 #include "game/options_menu.h"
 #include "kernel/memory.h"
@@ -216,6 +220,15 @@ struct Choices {
 };
 Choices g_choices;
 save::Keep g_keep{g_score, g_tab, g_choices};
+
+// the checkpoints key: the pause opens, OPTIONS takes the focus, then its CHECKPOINTS page shows
+struct Shortcut {
+    bool wanted = false;
+    int waited = 0;
+};
+Shortcut g_shortcut;
+std::atomic<bool> g_shortcut_asked{false};
+constexpr int kShortcutFrames = 120;  // it has opened by then, or it will not
 
 uint32_t Scratch() {
     static const uint32_t base = [] {
@@ -516,8 +529,20 @@ void UpdateValues(X86Context& ctx, uint32_t player) {
     }
 }
 
+void FollowShortcut(X86Context& ctx, uint32_t player) {
+    if (!g_tab.shown) {
+        game::RestMenuCursor(kRecords + (player & 0xFF) * kRecordSize, PauseWidget(ctx, player, kRecompTab));
+        return;
+    }
+    g_shortcut.wanted = false;
+    SetCheckpoints(ctx);
+    g_tab.pages.OpenExtra();
+    ApplyLevel(ctx, player);
+}
+
 void UpdateTab(X86Context& ctx, uint32_t player) {
     g_tab.frame++;
+    if (g_shortcut.wanted) FollowShortcut(ctx, player);
     if (g_tab.shown && g_tab.pages.level() == Level::Achievements) {
         int line = int(SendToList(ctx, player, kSelectedRow));
         UpdateLegend(ctx, player, nullptr, g_tab.pages.Description(line));
@@ -646,6 +671,29 @@ uint32_t FindPauseWidget(uint32_t page, uint32_t sub) {
 }
 
 }  // namespace
+
+void game::RequestCheckpointsPage() { g_shortcut_asked = true; }
+
+void game::CheckpointsKeyFrame(X86Context& ctx, float* values) {
+    constexpr int kStart = 30, kAny = 25;
+    constexpr uint32_t kCutscene = 0x1F6678;  // the number of the one that plays: START would skip it
+    const bool asked = g_shortcut_asked.exchange(false);
+    if (g_shortcut.wanted && ++g_shortcut.waited > kShortcutFrames) g_shortcut.wanted = false;
+    if (!asked || g_shortcut.wanted || game::PhotoActive() || app::BindingHeld()) return;
+    const uint32_t page = R32(kRecords + kRecordPage);
+    const bool paused = page && R32(page + kId) == kPauseId;
+    if (paused && g_tab.shown && g_tab.pages.level() == Level::Extra) {  // up already: back to the game
+        values[kStart] = values[kAny] = 1.0f;
+        return;
+    }
+    if (paused ? !g_tab.shown && game::PauseGoesBack() : page || R32(kCutscene) || !game::CanSave()) return;  // a question is up, or no play
+    const X86Context before = ctx;
+    const bool none = game::CheckpointLines(ctx).empty();
+    ctx = before;
+    if (none) return;
+    g_shortcut = {true, 0};
+    if (!paused) values[kStart] = values[kAny] = 1.0f;
+}
 
 bool game::PauseGoesBack() {
     uint32_t page = R32(kRecords + kRecordPage);

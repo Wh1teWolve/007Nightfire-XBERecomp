@@ -53,6 +53,7 @@ constexpr Swap kGunNames[] = {
     {"Frinesi Automatic 12", "SPAS-12"},     {"Frinesi Automatic-12", "SPAS-12"},
     {"Frinesi Automatique 12", "SPAS-12"},   {"Frinesi Automatik 12", "SPAS-12"},
     {"Fragmentation Grenade", "Frag Grenade"},  // as the HUD has it, short enough for the lists
+    {"Bond Space Suit", "Bond Spacesuit"},  // the rewards' English name of him, as the character's own
     {"Frinesi automatico 12", "SPAS-12"},    {"Frinesi Autom\xE1tica 12", "SPAS-12"},
 };
 constexpr Swap kShortGunNames[] = {

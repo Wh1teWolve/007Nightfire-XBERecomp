@@ -22,6 +22,10 @@ struct BombPlace {
 void ReadyBombProps();              // a match of the mode is set up: its models lent
 void ForgetBombProps();             // it is over, or another level came
 void ShowBomb(X86Context& ctx, const BombPlace* place);  // in the level, each frame; nullptr while carried, planted yet or gone
+// how a site's antenna is drawn, an object of Demolition's: as it is or as the wreck the blast leaves, and with the radio
+// post beside it. False if it is to be wrecked and that model is missing
+bool ShowSite(uint32_t object, bool wrecked, bool post);
+bool RadioPostHere();  // its models are there
 void CarryBomb(int slot);                  // on this one's back, -1 on nobody's
 // up to four of 0-9, "-" and ":", wherever the bomb is seen, none for a dark one; lit is four of the lamps over it. While
 // it is planted the screen has the figures pressed instead, until the red key at two thirds of the way

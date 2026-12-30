@@ -77,13 +77,20 @@ float LegendWidth(const Keys& keys, bool pad, float high) {
     return keys.empty() ? 0 : wide - high * kAfterWords;
 }
 
+// how far below a text's top the middle of its capitals is
+float CapitalsMiddle(ImFont* font, float size) {
+    const ImFontGlyph* capital = font->FindGlyph('H');
+    return capital ? (capital->Y0 + capital->Y1) / 2 * size / font->FontSize : size / 2;
+}
+
 float Legend(ImDrawList* list, const Keys& keys, bool pad, float x, float y, float high, unsigned colour) {
     float size = high * kLetters, from = x;
     ImFont* font = ui::Font(ui::Letters::Body);
+    const float top = std::round(y - CapitalsMiddle(font, size));  // the capitals on the keys' middle
     for (const auto& [key, what] : keys) {
         x += Draw(list, key, pad, x, y, high) + high * kAfterKey;
         if (what.empty()) continue;  // another key for the same words
-        ImVec2 at{std::round(x), std::round(y - size / 2)};
+        ImVec2 at{std::round(x), top};
         list->AddText(font, size, {at.x + 1, at.y + 1}, IM_COL32(0, 0, 0, 190), what.c_str());
         list->AddText(font, size, at, colour, what.c_str());
         x += font->CalcTextSizeA(size, FLT_MAX, 0, what.c_str()).x + high * kAfterWords;

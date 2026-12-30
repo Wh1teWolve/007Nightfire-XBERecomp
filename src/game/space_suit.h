@@ -6,7 +6,7 @@
 struct X86Context;
 
 // The last mission, Equinox, in a spacesuit: the sun's flares on the lens and the helmet's visor, drawn by the renderer
-// (d3d/visor_hlsl.h), and the suit's own readouts. In a match, who plays as Bond Spacesuit has the visor too. The setting
+// (d3d/visor_hlsl.h), and the suit's own readouts. In a match, who plays as Bond Spacesuit or Drake Spacesuit has it too. The setting
 // HEAT HAZE, GOGGLES AND SPACE.
 namespace game {
 

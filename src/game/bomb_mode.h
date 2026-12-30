@@ -13,7 +13,7 @@
 // carries it. It is planted at a site by standing there with the action key held, and goes off 40 seconds later unless a
 // defender holds the key beside it for 7. The round is the attackers' when it goes off or no defender is left before it is
 // planted or after, the defenders' when it is defused, the time is up without it planted, or no attacker is left and it is
-// not. Until the next begins the attackers may still plant it after the last defender fell. Everybody plays both sides: they change after half of the rounds. Before each round everyone buys what they come
+// not. Until the next begins the attackers may still plant it after the last defender fell. Everybody plays both sides: after half of the rounds all change teams, and take the rounds they won along. Before each round everyone buys what they come
 // with under a camera over the map (bomb_shop.h). Which team attacks first is drawn for each match.
 namespace game {
 
@@ -39,7 +39,10 @@ struct BombShare {
 
 enum class BombEnd : uint8_t { None, Exploded, Defused, AttackersOut, DefendersOut, TimeUp };
 
-bool BombAttacks(uint32_t team);      // in this round
+bool BombAttacks(uint32_t team);      // Phoenix does, MI6 defends
+bool BombSwapped();                   // everyone is on the other team than they chose
+void BombTeamsBack();                 // once the match is left
+bool BombEndedSwapped();              // the match left last had everyone on the other team, as its scores are
 void ReadyBombMatch();                // a match's weapons are picked
 void ForgetBombMatch();               // left, or over
 void BombRound(X86Context& ctx, int round, int rounds, bool guest);  // before everyone is put back
@@ -77,6 +80,7 @@ void BombKeys(bool choosing);
 int BombStart(X86Context& ctx, uint32_t team, uint32_t object);  // the start (0x261D58) a player comes in at, -1 for the game's own
 // computer players: whether one has something to do for its side, and so hunts nobody it does not see
 bool BombBotBusy(uint32_t slot);
+bool BombWayFrom(X86Context& ctx, uint32_t net, uint32_t point);  // from a point of the walking net to the sites
 bool BombBotGuards(uint32_t slot);  // it stands where it keeps watch, and is not stuck
 void BombRadar(X86Context& ctx, uint32_t seen_by);  // after 0x9DA80: the sites, and for the attackers their bomb
 enum class BombMark : uint8_t { None, SiteA, SiteB, Bomb };

@@ -146,7 +146,10 @@ bool g_ready = false;
 std::optional<game::Overview> g_first_view;  // over the map before the first round
 bool g_waiting = false;
 std::array<float, slots::kAll> g_full{};  // a computer player's health as it first came in, which its settings decide
-bool g_second_first = false;  // the second team attacks first in this match
+std::array<uint8_t, slots::kAll> g_own_teams{};  // everyone's as the match began
+bool g_swapped = false;     // everyone is on the other team than they chose
+bool g_ended_swapped = false;  // the last match was left so: its scores are those teams'
+bool g_other_first = false;  // drawn for each match: they are in its first half, and not in the second
 
 // A place to keep watch over a site from: it sees the site, has something at its back and a long way to look.
 struct Post {
@@ -187,22 +190,16 @@ void SetAt(uint32_t object, V at) { G<V>(object + kPosition) = at; }
 // in the order every copy has them, or two would stand in one place.
 size_t PlaceInLine(uint32_t slot, size_t side) {
     if (!game::LanMatchOn()) return g_next[side]++;
-    uint32_t next = slots::kPeople, own = 0;  // one who has no object yet, as the match starts: this copy's next
-    size_t line[2] = {}, last = 0;
+    uint32_t next = slots::kPeople, first = slots::kAll;  // one who has no object yet, as the match starts: they are made in the slots' order
+    size_t line[2] = {}, place = 0;
     for (const lan::Player& p : lan::LastMatch().players) {
         const bool mine = p.peer == lan::Me();
         const uint32_t here = mine && p.local < slots::kPeople ? p.local : next++;
-        const size_t its = game::BombAttacks(p.team == 1 ? 0 : 1) ? 0 : 1, at = line[its]++;
+        const size_t its = game::BombAttacks((p.team == 1) != g_swapped) ? 0 : 1, at = line[its]++;
         if (here == slot) return at;
-        if (slot >= slots::kAll && mine && its == side) {
-            last = at;
-            if (own++ == g_next[side]) {
-                g_next[side]++;
-                return at;
-            }
-        }
+        if (slot >= slots::kAll && its == side && here < first && !ObjectIn(here)) first = here, place = at;
     }
-    return last;
+    return place;
 }
 
 bool Alive(X86Context& ctx, uint32_t slot) {
@@ -484,27 +481,94 @@ uint32_t MeshOf(X86Context& ctx, uint32_t number) {
     return mesh;
 }
 
-// Each site has Demolition's antenna, a dish on a block of concrete. The blast leaves it leaning, sunk at one side.
+// Each site has Demolition's antenna, a dish on a block of concrete. The blast leaves a wreck of it (bomb_props.cpp), or without that model
+// leaves it leaning, sunk at one side.
 enum SitePart { kAntenna, kSiteParts };
 constexpr uint32_t kSiteMesh[kSiteParts] = {0x200064E};
 
+// A radio post stands beside it (bomb_props.cpp), on two of its sides: turned by quarters so that it stands free, on the
+// floor, and the other two sides, where the bomb is planted, are the open ones.
+struct Stand {
+    int turn = 0;  // quarters
+    bool post = false;
+};
+std::array<Stand, 2> g_stands{};
+
+// a place as the antenna and its post lie: x, z from its middle
+V OfSite(int site, V at) {
+    constexpr int kCos[] = {1, 0, -1, 0}, kSin[] = {0, 1, 0, -1};
+    const float c = float(kCos[g_stands[size_t(site)].turn & 3]), s = float(kSin[g_stands[size_t(site)].turn & 3]);
+    const V d = at - b.places->site[site];
+    return {d.x * c - d.z * s, d.y, d.x * s + d.z * c};
+}
+V FromSite(int site, V in) {
+    constexpr int kCos[] = {1, 0, -1, 0}, kSin[] = {0, 1, 0, -1};
+    const float c = float(kCos[g_stands[size_t(site)].turn & 3]), s = float(kSin[g_stands[size_t(site)].turn & 3]);
+    return b.places->site[site] + V{in.x * c + in.z * s, in.y, in.z * c - in.x * s};
+}
+
+void TurnStands(X86Context& ctx) {
+    // the block's and the post's outside, and how far the open sides (-x and +z) are clear
+    constexpr V kBlock[] = {{0.9f, 0, 0.9f}, {0.9f, 0, -0.9f}, {-0.9f, 0, -0.9f}, {-0.9f, 0, 0.9f}};
+    constexpr V kPost[] = {{1.40f, 0, -0.95f}, {1.40f, 0, 0}, {1.20f, 0, 0.88f}, {-0.98f, 0, -1.35f}, {0, 0, -1.45f}, {0.85f, 0, -1.40f}, {1.15f, 0, -0.85f}};
+    constexpr V kOpen[] = {{-2.6f, 0, 0}, {0, 0, 2.6f}, {-1.9f, 0, 1.9f}, {-2.4f, 0, -0.6f}, {0.6f, 0, 2.4f}};
+    constexpr float kUneven = 0.14f, kHeight = 0.7f, kPerMetre = 1.5f, kMostShut = 2;
+    constexpr int kWays = 8;
+    g_stands = {};
+    if (!game::RadioPostHere()) return;
+    for (int site = 0; site < 2; site++) {
+        V& middle = b.places->site[site];
+        const V first = middle;
+        V best = first;
+        int turned = -1;
+        float least = kMostShut + 0.5f;
+        auto level = [&](const V& in) {
+            const V at = FromSite(site, in);
+            const std::optional<V> floor = Floor(ctx, at + kUp * 0.4f, 0, 1.2f);
+            return !Meets(ctx, middle + kUp * kHeight, at + kUp * kHeight) && floor && std::fabs(floor->y - middle.y) < kUneven;
+        };
+        for (float away : {0.0f, 0.4f, 0.8f, 1.2f}) {  // a little to the side where it does not fit
+            if (away * kPerMetre >= least) break;
+            for (int way = 0; way < (away > 0 ? kWays : 1); way++) {
+                const float a = float(way) * 6.2831853f / kWays;
+                middle = first + V{std::sin(a), 0, std::cos(a)} * away;
+                g_stands[size_t(site)].turn = 0;
+                if (away > 0 && (Meets(ctx, first + kUp * kHeight, middle + kUp * kHeight) || !std::ranges::all_of(kBlock, level))) continue;
+                for (int turn = 0; turn < 4; turn++) {
+                    g_stands[size_t(site)].turn = turn;
+                    if (!std::ranges::all_of(kPost, level)) continue;
+                    float shut = away * kPerMetre;
+                    for (const V& in : kOpen) shut += Meets(ctx, middle + kUp * kHeight, FromSite(site, in) + kUp * kHeight).has_value();
+                    if (shut < least) least = shut, best = middle, turned = turn;
+                }
+            }
+        }
+        middle = best;
+        g_stands[size_t(site)] = {(std::max)(turned, 0), turned >= 0};
+        LOGR("bomb: the radio post at %c %s, turned %d, %.1f m aside, %.1f", "AB"[site], turned >= 0 ? "stands" : "has no room", turned,
+             Across(best, first), least);
+    }
+}
+
 void PlaceDishes(bool wrecked, int only = -1) {
-    constexpr uint32_t kMatrix = 0x70;
+    constexpr uint32_t kMatrix = 0x70, kRadius = 0x6C;
+    constexpr float kPostRadius = 2.6f;
     for (int i = 0; i < 2; i++) {
         if (only >= 0 && i != only) continue;
         for (int part = 0; part < kSiteParts; part++) {
             const uint32_t object = b.dish[i][part];
             if (!object || !b.places) continue;
-            const float lean = wrecked ? 0.42f : 0.0f;
-            const V at = b.places->site[i] + kUp * (wrecked ? -0.22f : 0.02f);
+            const bool post = g_stands[size_t(i)].post, leans = !game::ShowSite(object, wrecked, post) && wrecked;
+            const float lean = leans ? 0.42f : 0.0f;
+            const V site = b.places->site[i], at = site + kUp * (leans ? -0.22f : 0.02f);
             const float c = std::cos(lean), s = std::sin(lean);
-            const V rows[4] = {{1, 0, 0}, {0, c, s}, {0, -s, c}, at};
+            const V x = FromSite(i, {1, 0, 0}) - site, z = FromSite(i, {0, 0, 1}) - site;
+            const V rows[4] = {x, kUp * c + z * s, z * c - kUp * s, at};
             for (uint32_t row = 0; row < 4; row++) G<V>(object + kMatrix + row * 16) = rows[row];  // the words between are others'
+            if (post) G<float>(object + kRadius) = (std::max)(G<float>(object + kRadius), kPostRadius);  // in view as long as that is
         }
     }
 }
-
-float g_site_wide = 0;  // the antenna's, from its middle, where someone walks into it
 
 // The mesh has no light of its own, all its corners are black: lit from above here, and by the room's light.
 void LightMesh(uint32_t mesh, float room) {
@@ -522,8 +586,6 @@ void LightMesh(uint32_t mesh, float room) {
         const uint32_t corner = raw + kFirst + i * kCornerSize, normal = R32(corner + kNormal);
         const float lit = 0.62f + 0.3f * part(normal, 11, 11) + 0.08f * part(normal, 0, 11);
         const uint32_t c = uint32_t(std::clamp(lit * room, 0.0f, 1.0f) * 255);
-        const V at = G<V>(corner);
-        if (at.y < 1.5f) g_site_wide = (std::max)(g_site_wide, std::hypot(at.x, at.z));
         W32(corner + kColour, 0xFF000000 | c * 0x010101);
     }
 }
@@ -558,31 +620,60 @@ void MakeDishes(X86Context& ctx) {
             light += float(most) / 255, lit++, own = mesh;
         }
     }
-    g_site_wide = 0;
     if (lit) LightMesh(own, std::clamp(light / float(lit), 0.28f, 0.6f));
 }
 
-// The antennas are things without a collision of their own: whoever is moved here stops at them.
+// The antennas and the posts are things without a collision of their own: whoever is moved here stops at them. The way out
+// of them, with this much round it, is the nearest that is not in another of them.
+V OutOfSites(V at, float round) {
+    struct Box { float x0, x1, z0, z1; };
+    constexpr Box kBoxes[] = {{-0.83f, 0.83f, -0.83f, 0.83f}, {0.83f, 1.38f, -0.94f, 0.87f}, {-0.97f, 1.10f, -1.43f, -0.83f}};
+    constexpr float kOver = 2.6f, kUnder = 0.5f;
+    if (!b.places || !b.dish[0][0]) return at;
+    for (int site = 0; site < 2; site++) {
+        const V in = OfSite(site, at);
+        if (in.y < -kUnder || in.y > kOver) continue;
+        const size_t boxes = g_stands[size_t(site)].post ? std::size(kBoxes) : 1;
+        auto inside = [&](size_t i, float x, float z) {
+            constexpr float kLittle = 0.001f;
+            const Box& o = kBoxes[i];
+            return x > o.x0 - round + kLittle && x < o.x1 + round - kLittle && z > o.z0 - round + kLittle && z < o.z1 + round - kLittle;
+        };
+        float least = 1e9f;
+        V out = in;
+        for (size_t i = 0; i < boxes; i++) {
+            if (!inside(i, in.x, in.z)) continue;
+            for (size_t k = 0; k < boxes; k++) {  // past the others' edges too, where two meet
+                const Box& e = kBoxes[k];
+                for (const V& to : {V{e.x0 - round, in.y, in.z}, V{e.x1 + round, in.y, in.z}, V{in.x, in.y, e.z0 - round}, V{in.x, in.y, e.z1 + round}}) {
+                    const float far = std::hypot(to.x - in.x, to.z - in.z);
+                    bool free = far < least;
+                    for (size_t n = 0; free && n < boxes; n++) free = !inside(n, to.x, to.z);
+                    if (free) least = far, out = to;
+                }
+            }
+        }
+        if (least < 1e9f) return FromSite(site, out);
+    }
+    return at;
+}
+
 void StopAtSites(X86Context& ctx) {
-    constexpr float kBody = 0.34f, kWidest = 1.6f, kOver = 2.6f;
-    if (!b.places || !b.dish[0][0] || g_site_wide <= 0) return;
-    const float keep = (std::min)(g_site_wide, kWidest) + kBody;
+    constexpr float kBody = 0.34f;
+    if (!b.places || !b.dish[0][0]) return;
     for (uint32_t slot = 0; slot < slots::kAll; slot++) {
         const uint32_t who = ObjectIn(slot);
         if (!who || game::LanPuppet(who) || !Alive(ctx, slot)) continue;
-        const V at = At(who);
-        for (const V& site : b.places->site) {
-            const float far = Across(site, at);
-            if (far >= keep || at.y < site.y - 0.5f || at.y > site.y + kOver) continue;
-            const V out = far > 0.01f ? V{(at.x - site.x) / far, 0, (at.z - site.z) / far} : V{1, 0, 0};
-            SetAt(who, {site.x + out.x * keep, at.y, site.z + out.z * keep});
-        }
+        const V at = At(who), out = OutOfSites(at, kBody);
+        if (out.x != at.x || out.z != at.z) SetAt(who, out);
     }
 }
 
 // ---- the bomb ----
 
 void Place(X86Context& ctx, V at, float turn, uint32_t pass, BombIs is) {
+    constexpr float kRoundBomb = 0.2f;
+    at = OutOfSites(at, kRoundBomb);
     const std::optional<V> floor = Floor(ctx, at, pass, 12);
     if (floor) {
         b.at = *floor;
@@ -916,6 +1007,12 @@ bool g_records_old = true;  // of another level
 constexpr int kGoals = kFirstPost + 2 * kPostsEach;
 
 // each as the game's own uplink dishes are written down (0x2633D8): the object, its place, its room and the way there
+constexpr uint32_t kWayCount = 0x2C, kWays = 0x30, kNoWay = 0xFF;  // how far it is from each part of its ground
+int PartsWithWay(uint32_t record) {
+    const uint32_t ways = R32(record + kWays), count = R32(record + kWayCount);
+    return ways ? int(std::count_if(&G<uint8_t>(ways), &G<uint8_t>(ways) + count, [](uint8_t way) { return way != kNoWay; })) : 0;
+}
+
 uint32_t RecordOf(X86Context& ctx, int goal) {
     constexpr uint32_t kFill = 0xA1560, kRecordSize = 0x44, kObjectSize = 0x100;  // eax the object, ecx the record
     static const uint32_t all = mem::AllocSystem(kGoals * (kRecordSize + kObjectSize));
@@ -926,14 +1023,11 @@ uint32_t RecordOf(X86Context& ctx, int goal) {
     if (std::exchange(g_records_old, false)) std::memset(&G<uint8_t>(all), 0, kGoals * (kRecordSize + kObjectSize));
     if (R32(record) && Length(filled[goal] - at) < 0.2f) return record;
     filled[goal] = at;
-    // where the level has no ground marked for them, as behind some crates, they go to the nearest that has
+    // Where the level has no ground marked for them, as behind some crates, or only a patch cut off from the rest, as
+    // behind some desks, they go to the nearest that most of the level has a way to.
     constexpr uint32_t kGround = 0x28, kWaysMade = 0x279251, kMakeWays = 0x49D70;
-    constexpr uint32_t kWayCount = 0x2C, kWays = 0x30, kNoWay = 0xFF;  // how far it is from each part of that ground
     const V middle = at + kUp * 0.3f;
-    for (int i = 0; i <= (post ? 0 : 32); i++) {
-        const float away = i ? 0.8f * float((i + 7) / 8) : 0, angle = float(i) * 0.7853982f;
-        const V to = middle + V{std::sin(angle), 0, std::cos(angle)} * away;
-        if (i && Meets(ctx, middle + kUp * 0.4f, to + kUp * 0.4f)) continue;
+    auto fill = [&](V to) {
         std::memset(&G<uint8_t>(record), 0, kRecordSize + kObjectSize);
         G<V>(object + kPosition) = G<V>(object + kMiddle) = to;
         W32(object + kRoom, RoomAt(ctx, to));
@@ -946,11 +1040,28 @@ uint32_t RecordOf(X86Context& ctx, int goal) {
         // once a match goes on the game no longer works out the ways to it, unasked
         if (R32(record + kGround) && !G<uint8_t>(kWaysMade)) kernel::CallGuest(ctx, kMakeWays, {record + 0x14, 0});
         ctx = before;
-        const uint32_t ways = R32(record + kWays), count = R32(record + kWayCount);
-        bool reached = false;
-        for (uint32_t w = 0; ways && w < count && !reached; w++) reached = G<uint8_t>(ways + w) != kNoWay;
-        if (reached) {
-            if (i) LOGR("bomb: the way to %d ends %.1f m from it", goal, away);
+        return PartsWithWay(record);
+    };
+    if (post) {
+        const int most = (std::max)(PartsWithWay(RecordOf(ctx, 0)), PartsWithWay(RecordOf(ctx, 1)));
+        if (const int parts = fill(middle); parts && parts * 2 >= most) return record;
+    } else {
+        int best = 0;
+        V best_at{};
+        float best_away = 0;
+        for (int i = 0; i <= 32; i++) {
+            const float away = i ? 0.8f * float((i + 7) / 8) : 0, angle = float(i) * 0.7853982f;
+            const V to = middle + V{std::sin(angle), 0, std::cos(angle)} * away;
+            if (i && Meets(ctx, middle + kUp * 0.4f, to + kUp * 0.4f)) continue;
+            const int parts = fill(to);
+            if (parts > best * 2) best = parts, best_at = to, best_away = away;  // a little more is not worth going farther
+            if (parts * 2 >= int(R32(record + kWayCount)) && parts) break;
+        }
+        if (best) {
+            constexpr float kNearEnough = 2;  // from where kBotDefuseReach still does
+            fill(best_at);
+            if (goal == 2 && b.is == BombIs::Planted && best_away > kNearEnough) b.out_of_way = true;
+            if (best_away > 0) LOGR("bomb: the way to %d ends %.1f m from it, from %d of %u parts", goal, best_away, best, R32(record + kWayCount));
             return record;
         }
     }
@@ -1111,7 +1222,7 @@ void Show(X86Context& ctx, const std::array<BombAct, slots::kPeople>& may) {
             v.choosing = true, v.shop = game::BombShopOpen(p);
             if (b.rounds > 1 && b.round == b.rounds / 2 + 1) v.news = Words("Half-time. The sides change");
             v.title = line;
-            v.role = Words(attacks ? "Attack A or B" : "Defend A and B");
+            v.role = (attacks ? "Phoenix: " : "MI6: ") + Words(attacks ? "Attack A or B" : "Defend A and B");
             if (game::BombShopOffered(p)) v.open_key = keyboard ? input::FirstKey("loadout") : input::PadButtonOf("change_loadout");
             v.open_text = Words("Open your loadout");
             v.attacks = attacks;
@@ -1245,16 +1356,43 @@ void GiveArmour(X86Context& ctx) {
 
 }  // namespace
 
-bool game::BombAttacks(uint32_t team) {
-    const int half = b.rounds / 2;
-    const bool swapped = b.rounds > 1 && b.round > half;
-    return (team == 0) != (swapped != g_second_first);
+bool game::BombAttacks(uint32_t team) { return team == 0; }  // Phoenix always
+bool game::BombSwapped() { return g_swapped; }
+
+// Phoenix always attacks and MI6 defends. Who begins as which is drawn, whatever team they chose; after half of the
+// rounds everyone goes over to the other team, and takes the rounds won along.
+static void SwapTeams() {
+    if (g_swapped) {
+        game::BombTeamsBack();
+        g_ended_swapped = false;  // at half time: the match goes on
+    } else {
+        g_swapped = true;
+        for (uint32_t slot = 0; slot < slots::kAll; slot++) {
+            uint32_t& team = G<uint32_t>(slots::kTeams + slot * slots::kSize);
+            g_own_teams[slot] = uint8_t(team & 1);
+            team = !g_own_teams[slot];
+        }
+    }
+    std::swap(b.wins[0], b.wins[1]);
+    if (b.winner) b.winner = 3 - b.winner;
+    LOGR("bomb: the players change teams, Phoenix has %d and MI6 %d", b.wins[0], b.wins[1]);
 }
 
+// for the next match, as the menus are back or as it starts again
+void game::BombTeamsBack() {
+    if (!std::exchange(g_swapped, false)) return;
+    g_ended_swapped = true;
+    for (uint32_t slot = 0; slot < slots::kAll; slot++) W32(slots::kTeams + slot * slots::kSize, g_own_teams[slot]);
+    LOGR("bomb: everyone is back on their own team");
+}
+
+bool game::BombEndedSwapped() { return g_ended_swapped; }
+
 void game::ReadyBombMatch() {
+    BombTeamsBack();
+    g_ended_swapped = false;
+    g_other_first = g_random() & 1;
     b = {};
-    const uint32_t shared = LanSeed();  // of a network match, the same for all
-    g_second_first = std::mt19937{(shared ? shared : g_random()) ^ 0x424Fu}() & 1;
     g_starts.clear();
     g_start_turns.clear();
     g_bases = g_found_bases = {};
@@ -1302,9 +1440,12 @@ void game::BombRound(X86Context& ctx, int round, int rounds, bool guest) {
     std::memcpy(b.dish, last.dish, sizeof b.dish);
     b.winner = last.winner;
     b.round = round, b.rounds = rounds, b.guest = guest;
+    if (LanMatchOn()) g_other_first = std::mt19937{LanSeed()}() & 1;  // the same on every copy
+    if (const bool second = rounds > 1 && round > rounds / 2; g_swapped != (g_other_first != second)) SwapTeams();
     FindPlaces(ctx);
     g_waiting = false;
     SetOverview(b.places ? &b.places->camera : nullptr);  // before anyone is seen where they were put back
+    if (!b.dish[0][0] && b.places) TurnStands(ctx);
     MakeDishes(ctx);
     PlaceDishes(false);
     g_next = {};
@@ -1584,6 +1725,13 @@ bool game::BombBotBusy(uint32_t slot) {
     if (b.phase != 1) return true;
     if (b.is == BombIs::Carried && b.carrier == int(slot)) return true;
     return true;
+}
+
+bool game::BombWayFrom(X86Context& ctx, uint32_t net, uint32_t point) {
+    constexpr uint32_t kGround = 0x28;
+    if (!g_ready || !b.places || b.phase != 1) return true;
+    const uint32_t record = RecordOf(ctx, 0);
+    return R32(record + kGround) != net || !R32(record + kWays) || point >= R32(record + kWayCount) || G<uint8_t>(R32(record + kWays) + point) != kNoWay;
 }
 
 bool game::BombBotGuards(uint32_t slot) { return g_ready && slot < slots::kAll && (b.phase != 1 || b.stands[slot]); }

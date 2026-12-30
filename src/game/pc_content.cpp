@@ -11,7 +11,7 @@
 #include "kernel/memory.h"
 
 uint32_t game::PcContentHere() {
-    static const uint32_t here = (PcFightersHere() ? kPcFighters : 0) | (PcGunsHere() ? kPcGunsToo : 0) |
+    static const uint32_t here = (PcFightersHere() ? kPcFighters : 0) | (SnowFighterHere() ? kPcSnow : 0) | (PcGunsHere() ? kPcGunsToo : 0) |
                                  (FamasHere() ? kFamasToo : 0) | (RetroGunsHere() ? kRetroGunsToo : 0) | (RetroFightersHere() ? kRetroFighters : 0) |
                                  (RetroMapsHere() ? kRetroMaps : 0) | (PcMapHere(kRetroOwnMapNumber) ? kRetroOwnMap : 0) | RetroMadeAs() * kRetroMade | PcMapsHere() * kPcMaps;
     return here;
@@ -21,9 +21,9 @@ uint32_t game::PcContent() {
     if (lan::Hosting()) {
         uint32_t retro = kRetroParts | kRetroMadeMask | (PcMapNumber() == kRetroOwnMapNumber ? kRetroOwnMap : 0);
         // the FAMAS only when every guest has it: without it a guest's weapons would be other ones. Not changed in a match
-        static bool famas = true;
-        if (!LanMatchOn()) famas = lan::GuestsHave(kFamasToo);
-        return PcContentHere() & ((famas ? kFamasToo : 0) | (Opt().host_pc_content ? kAllOfPc : 0) | (Opt().host_retrowars && RetroWarsWhole() ? retro : 0));
+        static bool famas = true, snow = true;
+        if (!LanMatchOn()) famas = lan::GuestsHave(kFamasToo), snow = lan::GuestsHave(kPcSnow);
+        return PcContentHere() & ((famas ? kFamasToo : 0) | (snow && Opt().host_pc_content ? kPcSnow : 0) | (Opt().host_pc_content ? kAllOfPc : 0) | (Opt().host_retrowars && RetroWarsWhole() ? retro : 0));
     }
     lan::Rules rules;
     return lan::Guest() && lan::HostRules(rules) ? PcContentHere() & rules.pc_content : PcContentHere();

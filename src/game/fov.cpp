@@ -554,6 +554,7 @@ X86_FUNC(sub_000DA750) {
     game::PlaceGadgetBeam(ctx, R32(ctx.esp + 4));
     game::BeginHeldPart(ctx, R32(ctx.esp + 4));
     game::FromMuzzle from_muzzle(ctx, R32(ctx.esp + 4), R32(ctx.esp + 8));
+    if (from_muzzle.Skipped()) return kernel::Return(ctx, ctx.eax, 0);
     Casting casting(R32(ctx.esp + 4), false);
     DrawModel(ctx, base, __imp__sub_000DA750);
     game::EndHeldGun();
@@ -570,6 +571,7 @@ X86_FUNC(sub_00068930) {
     game::PlaceGadgetBeam(ctx, R32(ctx.esp + 4));
     game::BeginHeldPart(ctx, R32(ctx.esp + 4));
     game::FromMuzzle from_muzzle(ctx, R32(ctx.esp + 4), R32(ctx.esp + 8));
+    if (from_muzzle.Skipped()) return kernel::Return(ctx, ctx.eax, 0);
     Casting casting(R32(ctx.esp + 4), false);
     DrawModel(ctx, base, __imp__sub_00068930);
     game::EndHeldGun();

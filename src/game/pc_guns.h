@@ -42,6 +42,8 @@ bool DrawHeldGun(X86Context& ctx, uint32_t item, uint32_t matrix);
 uint32_t WorldGun(X86Context& ctx, uint32_t mesh);
 // the matrix to draw one of their figures in others' hands or on the ground with, scaled to sit among the console's
 uint32_t WorldGunMatrix(uint32_t item, uint32_t matrix);
+// where one lying about in a match is drawn: as high as what is lowest of it needs, a magazine or a grip
+uint32_t LyingGunMatrix(X86Context& ctx, uint32_t mesh, uint32_t matrix);
 
 uint32_t PcGunText(uint32_t id);  // the text by one of our ids, 0 for the game's own
 
@@ -51,7 +53,7 @@ constexpr size_t kMinigun = 2;
 constexpr size_t kFamas = 3;
 // RetroWars's guns come after them (tools/retrowars), in matches only: they are there once someone imported them. Their
 // numbers are the same on every PC: a new one goes after the last.
-constexpr size_t kRetroGuns = 15;
+constexpr size_t kRetroGuns = 16;
 constexpr size_t kAllGuns = kPcGuns + kRetroGuns;
 constexpr bool IsRetroGun(int gun) { return gun >= int(kPcGuns); }
 constexpr uint32_t kPcGun = 0x100;

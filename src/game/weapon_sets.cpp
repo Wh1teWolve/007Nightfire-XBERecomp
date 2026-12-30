@@ -207,7 +207,7 @@ constexpr uint32_t kChoices[] = {
     0x12, game::kPcGun + 1, 0x14, game::kPcGun,      // submachine guns
     game::kPcGun + game::kFamas, 0x16, kScopedSg552, 0x1A, 0x1C,  // rifles, the shotgun
     kRetroGun, kRetroGun + 1, kRetroGun + 2, kRetroGun + 3, kRetroGun + 4, kRetroGun + 5, kRetroGun + 6,  // RetroWars's
-    kRetroGun + 8, kRetroGun + 9, kRetroGun + 10, kRetroGun + 11, kRetroGun + 12, kRetroGun + 13, kRetroGun + 14,
+    kRetroGun + 8, kRetroGun + 9, kRetroGun + 10, kRetroGun + 11, kRetroGun + 12, kRetroGun + 13, kRetroGun + 14, kRetroGun + 15,
     0x1E, 0x24, 0x11, game::kExpBow, game::kPcGun + 2, 0x33,  // sniper rifles, the crossbow, its exploding arrows, the heavy ones
     0x2A, 0x2C, 0x2E,                                // launchers
     0x34, 0x35, 0x36, 0x37, 0x3A, 0x3B, kRonin,      // thrown and placed

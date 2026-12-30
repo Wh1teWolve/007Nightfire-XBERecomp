@@ -469,7 +469,17 @@ void DrawList(ImDrawList* list, Scrolled which, const Area& box, const std::vect
             std::string tag = "P" + std::to_string(row.pad);
             float tag_wide = ui::Font(Letters::Large)->CalcTextSizeA(tag_size, FLT_MAX, 0, tag.c_str()).x;
             float margin = std::round(3 * scale), half = std::round(tag_size / 2 + scale), line = std::max(1.0f, std::round(scale));
-            ImVec2 from{std::round(end - tag_wide - 2 * margin), std::round(y - half)}, to{std::round(end), std::round(y + half)};
+            // the letters stay in line with the row's others: the frame lies round what is seen of them, not round their line
+            float middle = y, before = 0, after = 0;
+            ImFont* font = ui::Font(Letters::Large);
+            const ImFontGlyph *first = font->FindGlyph('P'), *last = font->FindGlyph(ImWchar(tag.back()));
+            if (first && last) {
+                const float share = tag_size / font->FontSize;
+                middle = std::round(y - tag_size / 2) + (first->Y0 + first->Y1) / 2 * share;
+                before = first->X0 * share, after = (last->AdvanceX - last->X1) * share;
+            }
+            const float letters = std::round(end - margin - tag_wide);  // RowText's
+            ImVec2 from{std::round(letters + before - margin), std::round(middle - half)}, to{std::round(letters + tag_wide - after + margin), std::round(middle + half)};
             list->AddRectFilled(from, to, Faded(IM_COL32(0, 0, 0, 90), fade), 2 * scale);
             list->AddRect(from, to, Faded(PadColour(row.pad), fade), 2 * scale, 0, line);
             RowText(list, end - margin, y, tag_size, Faded(PadColour(row.pad), fade), tag, true);

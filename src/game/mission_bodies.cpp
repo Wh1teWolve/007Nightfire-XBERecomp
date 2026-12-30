@@ -137,6 +137,10 @@ constexpr Character kCharacters[] = {
       {"suitcuff2", file, of, coat, x, y, size, size}},                                                               \
      watch}
 #define YAKUZA(n, hands, count, coat, of) SUITED(n, hands, count, "07000001.bin", of, coat, 220, 48, 32, false)
+// Zoe in her snowsuit: the combat arms, whose gloves are dark as hers, their sleeves the snow guards' white one
+#define SNOWSUIT(hands, count)                                                                                         \
+    {hands, count, "07000005.bin", "010001f8", "polySurface1", 1923, nullptr, {}, 0x29, nullptr,                      \
+     {{"combat_sleeve2", "07000005.bin", "0100005f", "jacket3", 112, 220, 128, 32}}, false}
 #define AOF(hands, count) SUITED(0x27, hands, count, "07000007.bin", "0100010e", "bond_tux_coat", 160, 64, 32, true)
     PHOENIX(0x22, "Bond_hands_malewhite", 1014), PHOENIX(0x22, "Bond_hands_maleblack", 1022),
     PHOENIX(0x23, "Bond_hands_malewhite", 1014), PHOENIX(0x23, "Bond_hands_maleblack", 1022),
@@ -145,10 +149,15 @@ constexpr Character kCharacters[] = {
     YAKUZA(0x25, "Bond_hands_malewhite", 1014, "trenchcoat_red", "01000096"),
     YAKUZA(0x25, "Bond_hands_maleblack", 1022, "trenchcoat_red", "01000096"),
     AOF("Bond_hands_malewhite", 1014), AOF("Bond_hands_maleblack", 1022),
+    // Drake's spacesuit has the sleeves and gloves of the space arms: his own trousers' picture has a piece of theirs
+    {"Bond_hands_malewhite", 1014, "0700001b.bin", "010001e8", "spacesuit_hands1", 1608, nullptr, {}, 0x28},
+    {"Bond_hands_maleblack", 1022, "0700001b.bin", "010001e8", "spacesuit_hands1", 1608, nullptr, {}, 0x28},
+    SNOWSUIT("Bond_hands_femwhite", 1114), SNOWSUIT("Bond_hands_femblack", 1110),
 #undef PHOENIX
 #undef SUITED
 #undef YAKUZA
 #undef AOF
+#undef SNOWSUIT
 };
 
 // Mission characters that are fighters of their own in a match (pc_fighters.cpp), by their skin's number there: each
@@ -164,6 +173,8 @@ constexpr Character kSkins[] = {
     {"Mp_kiko_combat", 1166, "07000001.bin", "010000c9", "polySurface1", 2042, nullptr, {}},
     // the older guest in a dinner jacket at the castle, Agent Under Fire's Bond: as Bond in his
     {"Mp_bond_tux", 1109, "07000007.bin", "0100010e", "generic_head_grunt", 1259, "01000114", {}},
+    // Drake in his spacesuit, his face behind the glass: as Drake in his suit
+    {"Mp_drake", 864, "0700001b.bin", "010001c2", "polySurface1", 1845, nullptr, {}},
 };
 
 // --- the files ----------------------------------------------------------------------------------------------------
@@ -428,7 +439,7 @@ uint32_t MakePatch(X86Context& ctx, const Patch& p) {
         if (TextureSize(d, a) && NameAt(d, a + kName, kNameSize) == p.from) at = a;
     uint32_t width = Word(d, at + kWidth), height = Word(d, at + kHeight), kind = Word(d, at + kKind);
     constexpr uint32_t kBlock = 8;  // DXT1's 4x4 texels
-    if (!at || kind > 1 || Word(d, at + kType) || p.x % 4 || p.y % 4 || p.x + p.width > width ||
+    if (!at || kind > 1 || Word(d, at + kType) != 1 || p.x % 4 || p.y % 4 || p.x + p.width > width ||
         p.y + p.height > height || !PowerOfTwo(p.width) || !PowerOfTwo(p.height)) {
         LOGW("mission bodies: no piece of %s for %s", p.from, p.texture);
         return 0;

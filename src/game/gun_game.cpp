@@ -88,6 +88,7 @@ constexpr uint32_t kRetroOrder[] = {
     kRetroGun + 6,                // Winchester 1300
     kRetroGun + 2,                // G36C
     kRetroGun + 1,                // M4A1
+    kRetroGun + 15,               // XM8
     game::kPcGun + game::kFamas,  // FAMAS
     kRetroGun + 11,               // TAR-21
     kRetroGun + 9,                // AUG
@@ -103,7 +104,7 @@ constexpr uint32_t kRetroOrder[] = {
 };
 
 // both orders in one, every weapon of either once, from the weakest to the strongest. It takes every record there is to
-// lend but one (kSpareRecords, pc_guns.cpp).
+// lend (kSpareRecords, pc_guns.cpp).
 constexpr uint32_t kMixedOrder[] = {
     0x02,                         // Walther PPK
     0x06,                         // Walther P99
@@ -121,6 +122,7 @@ constexpr uint32_t kMixedOrder[] = {
     0x1C,                         // SPAS-12
     kRetroGun + 2,                // G36C
     kRetroGun + 1,                // M4A1
+    kRetroGun + 15,               // XM8
     game::kPcGun + game::kFamas,  // FAMAS
     0x19,                         // SG 552 with a scope
     kRetroGun + 11,               // TAR-21
@@ -454,20 +456,20 @@ namespace {
 
 // the weapon's name as it changes, and the seconds before the next
 void TellTurn(X86Context& ctx) {
-    game::MatchBannerFrame(ctx);
+    game::MatchBannerFrame();
     if (!g_turn.named) {
         g_turn.named = true;
         const X86Context before = ctx;
         const uint32_t name = game::MatchWeaponName(ctx, g_picked[TurnWeapon()]);
         ctx = before;
-        if (name) game::ShowMatchBanner(ctx, &G<char>(name), kNamed);
+        if (name) game::ShowMatchBanner(&G<char>(name), kNamed);
     }
     const int left = int(std::ceil(float(g_turn.number + 1) * g_each - G<float>(kPlayed)));
     if (left < 1 || left > kCounted || left == g_turn.counted) return;
     g_turn.counted = left;
     char line[64];
     std::snprintf(line, sizeof line, game::GameText("Next weapon in %d").c_str(), left);
-    game::ShowMatchBanner(ctx, line, 1.2f);
+    game::ShowMatchBanner(line, 1.2f);
 }
 
 }  // namespace
@@ -475,11 +477,11 @@ void TellTurn(X86Context& ctx) {
 void game::GunGameFrame(X86Context& ctx) {
     if (!Arming()) return;
     if (R32(kMatchStep)) {
-        if (Sharpshooter()) HideMatchBanner(ctx);
+        if (Sharpshooter()) HideMatchBanner();
         return;
     }
     if (Sharpshooter()) {
-        if (g_turn.level != LevelStarts()) ForgetMatchBanner();
+        if (g_turn.level != LevelStarts()) HideMatchBanner();
         KeepTurn();
         TellTurn(ctx);
     }

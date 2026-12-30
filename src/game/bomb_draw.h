@@ -38,7 +38,7 @@ public:
     bool Instead() const { return instead_; }
 
 private:
-    enum class Draw : uint8_t { None, Hands, World, Back, Planted, Pliers };
+    enum class Draw : uint8_t { None, Hands, World, Back, Planted, Pliers, Antenna };
     X86Context& ctx_;
     const uint32_t item_;
     Draw draw_ = Draw::None;

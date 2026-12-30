@@ -58,6 +58,7 @@ enum class Kind : uint8_t {
     LensL85a1,
     LensTar21,
     LensRpg7,
+    LensXm8,
     LensRwP90,  // RetroWars's P90, whose red dot shines as the PC one's (Add)
     LensGrapple,  // the grapple gun's (Add), as the Lens ones
     SteelRwEagle,  // RetroWars's Desert Eagle, steel as the game's guns (Add)

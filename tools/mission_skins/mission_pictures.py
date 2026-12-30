@@ -25,19 +25,23 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "retrowars"), str(HERE.parent / "pc_maps")]
 import retro_pictures as rp  # noqa: E402
 
-MADE_AS = 2  # goes up when the pictures are drawn otherwise, so the setup makes them again
+MADE_AS = 3  # goes up when the pictures are drawn otherwise, so the setup makes them again
 
 # the colours behind the console's portraits, the red team's and the blue's (Bond's), for each pixel's brightness in the
 # red ones: their pictures' own shares
 RED, BLUE = np.array((1.0, .04, .04)), np.array((0.0, .38, .84))
 # the picture's name, the level file, the character's item in it (as kSkins in src/game/mission_bodies.cpp) its colour, and whether its arms are turned down for it
+# a shoulder: from the middle, from the top of the head, how big the arm is to Kiko's, how far it is turned down
+KIKO = (.125, -.31, 1, 1.2)
+SPACESUIT = (.235, -.375, 1.5, 1.1)
 SKINS = (
     ("ms_red_beret", "0700000c", "010001c7", RED, False),
     ("ms_phoenix_rifleman", "0700000c", "010001b0", RED, False),
     ("ms_yakuza_coat", "07000001", "0100007a", RED, False),
     ("ms_yakuza_red_coat", "07000001", "01000096", RED, False),
-    ("ms_kiko_suit", "07000001", "010000c9", RED, True),
+    ("ms_kiko_suit", "07000001", "010000c9", RED, KIKO),
     ("ms_aof_bond", "07000007", "0100010e", BLUE, False),
+    ("ms_drake_space", "0700001b", "010001c2", RED, SPACESUIT),
 )
 CARD_WIDE = {"ms_aof_bond": .64, "ms_kiko_suit": .50}  # metres across the card at least, for a head that fills it too much
 SCOPE_WIDE = {"ms_kiko_suit": .47}  # and across the bot page's, for a small face
@@ -158,15 +162,15 @@ def person(places, mesh, load, size, head_top, wide):
     return rp.person([(part, places)], load, size, head_top, wide)
 
 
-def arms_down(places, angle=1.2):
+def arms_down(places, shoulder):
     """The rest pose's arms, held out level, hanging at the sides: turned about the shoulders, the coat over them bending
-    with them. Fitted to Kiko, whose arms show in hers."""
-    pivot_x, pivot_y = .125, -.31  # from her middle and the top of her head
+    with them."""
+    pivot_x, pivot_y, size, angle = shoulder
     top = places[:, 1].max()
     x, y, side = np.abs(places[:, 0]), places[:, 1] - top, np.sign(places[:, 0])
-    share = np.clip((x - .07) / .13, 0, 1)
-    share = share * share * (3 - 2 * share) * np.clip((y + .42) / .10, 0, 1)
-    share = np.where(x > .2, 1, share) * (y > -.6) * (y < -.215)  # not the hips, nor the hair
+    share = np.clip((x - pivot_x + .055 * size) / (.13 * size), 0, 1)
+    share = share * share * (3 - 2 * share) * np.clip((y - pivot_y + .11 * size) / (.10 * size), 0, 1)
+    share = np.where(x > pivot_x + .075 * size, 1, share) * (y > pivot_y - .29 * size) * (y < pivot_y + .095 * size)  # not the hips, nor the head
     turn = -angle * share
     dx, dy = x - pivot_x, y - pivot_y
     out = places.copy()
@@ -231,7 +235,7 @@ def main():
         b, listed, pictures = read[level]
         places, mesh = character(b, *listed[item])
         if arms:
-            places = arms_down(places)
+            places = arms_down(places, arms)
         grey = Image.new("RGBA", (4, 4), (128, 128, 128, 255))
         black = Image.new("RGBA", (4, 4), (8, 8, 8, 255))  # what the level has no texture for: the crown of Kiko's head
         card, scope = portraits(places, mesh, lambda n: pictures.get(n, black if "black" in n.lower() else grey), card_behind * colour,

@@ -9,14 +9,15 @@ namespace game {
 // tools/retrowars/import_retrowars.py), so that files made differently do not meet. Copies older than 1.7 know none of
 // those bits and stay out by themselves.
 constexpr uint32_t kPcFighters = 1, kPcGunsToo = 2, kPcMaps = 0x100;
+constexpr uint32_t kPcSnow = 0x80;   // Zoe in her snowsuit, made after the others: a match goes on without her, as without the FAMAS
 constexpr uint32_t kFamasToo = 4;  // from the console's own disc, so the option leaves it
 constexpr uint32_t kRetroGunsToo = 8, kRetroFighters = 0x10, kRetroMaps = 0x20;
 // one more of its maps, which few have: a match asks for it only while it is the map chosen
 constexpr uint32_t kRetroOwnMap = 0x40;
 constexpr uint32_t kRetroParts = kRetroGunsToo | kRetroFighters | kRetroMaps;
 constexpr uint32_t kRetroMade = 1u << 20, kRetroMadeMask = ~(kRetroMade - 1);
-constexpr uint32_t kRetroMadeNow = 8;  // the MADE_AS this version makes them as (CMakeLists.txt holds the two together)
-constexpr uint32_t kAllOfPc = ~(kFamasToo | kRetroParts | kRetroOwnMap | kRetroMadeMask);
+constexpr uint32_t kRetroMadeNow = 9;  // the MADE_AS this version makes them as (CMakeLists.txt holds the two together)
+constexpr uint32_t kAllOfPc = ~(kFamasToo | kPcSnow | kRetroParts | kRetroOwnMap | kRetroMadeMask);
 
 uint32_t PcContentHere();  // whose files are there
 bool RetroWarsWhole();     // all of RetroWars's are, with their number: matches with other copies need that

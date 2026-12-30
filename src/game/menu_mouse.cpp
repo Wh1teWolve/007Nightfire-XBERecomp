@@ -551,6 +551,10 @@ X86_FUNC(sub_00095A80) {
     game::UpdateLanScreen(ctx, record);
 }
 
+void game::RestMenuCursor(uint32_t record, uint32_t widget) {
+    if (uint32_t page = R32(record + kRecordPage)) RestOn(record, RectOf(page), widget);
+}
+
 // as the records hold it: a menu run on the right button's back missed the pause page for a frame
 bool game::PauseMenuUp() {
     for (uint32_t k = 0; k < kRecordCount; k++) {

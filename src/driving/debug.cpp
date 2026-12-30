@@ -11,9 +11,11 @@
 #include "common/achievements.h"
 #include "common/guest_call.h"
 #include "common/options.h"
+#include "common/save_state.h"
 #include "common/seed_tour.h"
 #include "core/log.h"
 #include "common/photo_mode.h"
+#include "game/bomb_mode.h"
 #include "xdk/hle.h"
 
 // The debug page in Driving.xbe, which has no debug menu of its own. The player's health (+0x49C) is what the car's
@@ -52,7 +54,9 @@ uint32_t game::PistolUpgradesWon() { return 0; }
 bool game::HasAchievementsScreen() { return false; }
 
 bool game::HasPhotoMode() { return false; }
+bool game::BombSwapped() { return false; }
 void game::RequestPhotoMode() {}
+void game::RequestCheckpointsPage() {}
 bool game::PhotoPanelToShow(PhotoPanel&) { return false; }
 bool game::PhotoColour(std::array<float, 9>&) { return false; }
 

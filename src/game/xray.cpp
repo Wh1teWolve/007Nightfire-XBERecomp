@@ -142,6 +142,7 @@ enum Use : uint32_t {
     kSniper,
     kMedic,
     kEngineer,
+    kSnow,  // the PC version's Zoe in her snowsuit, on the mesh its other Zoe has
     kUses,
 };
 
@@ -480,9 +481,35 @@ void Build(X86Context& ctx, Loaded& l, Use use) {
     b.record = r;
 }
 
+// Four women make up the two dozen of The Exchange's party. One of the seven in the silver dress, of three in
+// the marble hall Kiko shows Bond into, with no part in anything, is drawn as the PC version's guest in her place, whatever CHARACTER
+// MODELS says: the blonde in the short black dress, who is at this party there. Without the PC's files she stays.
+constexpr uint32_t kLevelNow = 0x1F6588, kParty = 0x07000007;
+constexpr uint32_t kGuestVertices = 1541, kGuestIndices = 3482;
+bool GuestMesh(const Loaded& l) {
+    return R32(kLevelNow) == kParty && !R32(kMatch) && l.model->vertices == kGuestVertices && l.model->indices == kGuestIndices;
+}
+uint32_t g_guest = 0;  // her object, once drawn: she may be put elsewhere later
+save::Keep g_keep_guest{g_guest};
+bool TheGuest(const Loaded& l, uint32_t object) {
+    constexpr uint32_t kGuard = 0xBC, kWho = 0xC4, kHome = 0x520;  // an object's mind; who it is, and where it was put
+    constexpr uint32_t kSilverDress = 0x05000022;
+    constexpr float kHomeX = 61.24f, kHomeZ = -44.01f, kNear = 0.3f;
+    if (!object || !GuestMesh(l)) return false;
+    if (g_guest) return object == g_guest;
+    const uint32_t mind = R32(object + kGuard);
+    if (!mind || R32(mind + kWho) != kSilverDress || std::fabs(G<float>(mind + kHome) - kHomeX) > kNear ||
+        std::fabs(G<float>(mind + kHome + 8) - kHomeZ) > kNear)
+        return false;
+    g_guest = object;
+    LOGR("xray: the PC version's guest at the party");
+    return true;
+}
+
 // the bodies the settings call for
 void BuildWanted(X86Context& ctx, Loaded& l) {
-    for (Use use : {kGuardBones, kBones, kHiddenGun, kFighter, kSniper, kMedic, kEngineer}) Build(ctx, l, use);
+    for (Use use : {kGuardBones, kBones, kHiddenGun, kFighter, kSniper, kMedic, kEngineer, kSnow}) Build(ctx, l, use);
+    if (GuestMesh(l)) Build(ctx, l, kPcBody), Build(ctx, l, kPcXray);
     if (game::Opt().pc_characters) {
         Build(ctx, l, kPcBody);
         Build(ctx, l, kPcXray);
@@ -501,6 +528,7 @@ void FreeBodies(X86Context& ctx) {
     }
     g_meshes.clear();
     g_drawn_as_pc.clear();
+    g_guest = 0;
     for (const Picture& p : g_pictures) {
         if (p.number) kernel::CallGuest(ctx, kFreeTexture, {p.number});
         if (R32(kTextures + p.slot * 4) == p.record) W32(kTextures + p.slot * 4, 0);
@@ -1099,8 +1127,13 @@ gpu::VisionKind game::VisionOf(uint32_t view) {
 
 void game::SetDrawnCharacter(uint32_t object) { g_drawn = object; }
 
-bool game::DrawnAsPc(uint32_t object) { return Opt().pc_characters && g_drawn_as_pc.contains(object); }
-void game::ForgetDrawnAsPc(uint32_t object) { g_drawn_as_pc.erase(object); }
+bool game::DrawnAsPc(uint32_t object) {
+    return (Opt().pc_characters || (object && object == g_guest)) && g_drawn_as_pc.contains(object);
+}
+void game::ForgetDrawnAsPc(uint32_t object) {
+    g_drawn_as_pc.erase(object);
+    if (object == g_guest) g_guest = 0;
+}
 
 X86_EXTERN_FUNC(__imp__sub_000DDE50);
 
@@ -1136,6 +1169,7 @@ uint32_t FighterBody(const Loaded& mesh, uint32_t object) {
         case game::FighterLook::Sniper: return mesh.built[kSniper].record;
         case game::FighterLook::Medic: return mesh.built[kMedic].record;
         case game::FighterLook::Engineer: return mesh.built[kEngineer].record;
+        case game::FighterLook::Snow: return mesh.built[kSnow].record;
         default: return 0;
     }
 }
@@ -1168,7 +1202,7 @@ void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint
     // than the console's mesh, drawn over it
     bool other = HasMissionBody(R32(mesh + 4)) || HasMissionSkin(R32(mesh + 4), PcFighterSkin(object));
     if (const Loaded* l = Find(R32(mesh + 4))) {
-        bool pc = Opt().pc_characters;
+        bool pc = Opt().pc_characters || (l->built[kPcBody].record && TheGuest(*l, object));
         bool fighter = FighterBody(*l, object) != 0;
         if (!fighter && g_on && Undressed(*l, pc)) return;
         other = other || fighter || (pc && l->built[kPcBody].record);
@@ -1287,6 +1321,7 @@ X86_FUNC(sub_000DDE50) {
     W32(ctx.esp + 8, game::VestMatrix(mesh, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::FragMatrix(ctx, item, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::WorldGunMatrix(item, R32(ctx.esp + 8)));
+    W32(ctx.esp + 8, game::LyingGunMatrix(ctx, mesh, R32(ctx.esp + 8)));
     W32(ctx.esp + 8, game::KnifeWorldMatrix(item, R32(ctx.esp + 8)));
     game::DrawKnife(ctx, item);
     if (game::DrawHeldGun(ctx, item, R32(ctx.esp + 8))) {
@@ -1430,7 +1465,7 @@ X86_FUNC(sub_000DDE50) {
         draw(body, matrix);
         return;
     }
-    bool pc = game::Opt().pc_characters;
+    bool pc = game::Opt().pc_characters || (l->built[kPcBody].record && TheGuest(*l, g_drawn));
     uint32_t body = pc && l->built[kPcBody].record ? l->built[kPcBody].record : mission ? mission : l->original;
     if (g_drawn && pc && l->built[kPcBody].record) g_drawn_as_pc.insert(g_drawn);
     if (!g_on) {

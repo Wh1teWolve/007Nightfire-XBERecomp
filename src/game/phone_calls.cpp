@@ -7,7 +7,7 @@
 // Only the latest waits: those before it that were not answered are dismissed as it comes. One that rings on the open phone
 // is given up after ten seconds. One the game plays by itself has its words on the phone as well, and waits there
 // afterwards, unless the phone was out as it was heard.
-// Each that waits makes itself heard once, by a tone and a buzz (HINT NOTIFICATIONS): one the game played, after that.
+// Each that waits makes itself heard once, by a tone and a buzz (HINT NOTIFICATIONS), but one the game plays: that is heard by itself.
 #include "game/phone_calls.h"
 
 #include <algorithm>
@@ -205,10 +205,11 @@ bool AnswerHeld() {
 }
 
 // A new call waits: heard once nobody has spoken for a moment, or on the open phone as its window opens. One the game says
-// itself is made known as well, once that is over: in most of The Exchange there are no others.
+// itself is not made known: its voice does that.
 void Notify(X86Context& ctx, size_t waits, bool in_hand, float step) {
     constexpr float kMoment = 1, kOnScreen = 0.25f;
     g_calls.quiet = R32(kOnTheRadio) || R32(kCutscene) ? 0 : g_calls.quiet + step;
+    if (waits != kNone && Heard(R32(kLevel)).hint == waits) g_calls.noticed = std::max(g_calls.noticed, g_calls.came[waits]);
     if (waits == kNone || g_calls.came[waits] <= g_calls.noticed) return g_calls.wait = 0, void();
     g_calls.wait += step;
     if (std::min(g_calls.quiet, g_calls.wait) < (in_hand ? kOnScreen : kMoment)) return;

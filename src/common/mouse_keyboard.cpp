@@ -150,6 +150,7 @@ constexpr Target kActions[] = {
     {{"photo_mode", "PHOTO MODE", "F9"}, kHostKey, 0},
     {{"quick_save", "QUICK SAVE", "F4"}, kHostKey, 0},
     {{"quick_load", "QUICK LOAD", "F5"}, kHostKey, 0},
+    {{"checkpoints", "CHECKPOINTS", "F3"}, kHostKey, 0},  // default.xbe's, src/game/options_menu.cpp
     {{"toggle_textures", "TOGGLE HD TEXTURES", "F7"}, kHostKey, 0},
     {{"noclip", "NOCLIP KEY", "F1"}, kHostKey, 0},  // on the debug page
     {{"look_up", "LOOK UP", "Up"}, kPitch, 1},
@@ -184,6 +185,7 @@ constexpr size_t kScreenshotAction = HostAction("screenshot");
 constexpr size_t kPhotoAction = HostAction("photo_mode");
 constexpr size_t kQuickSaveAction = HostAction("quick_save");
 constexpr size_t kQuickLoadAction = HostAction("quick_load");
+constexpr size_t kCheckpointsAction = HostAction("checkpoints");
 constexpr size_t kTexturesAction = HostAction("toggle_textures");
 constexpr size_t kChatAllAction = HostAction("chat_all");
 constexpr size_t kChatTeamAction = HostAction("chat_team");
@@ -209,7 +211,7 @@ constexpr Name kNames[] = {
     {'S', "S"}, {'T', "T"}, {'U', "U"}, {'V', "V"}, {'W', "W"}, {'X', "X"}, {'Y', "Y"}, {'Z', "Z"},
     {'0', "0"}, {'1', "1"}, {'2', "2"}, {'3', "3"}, {'4', "4"}, {'5', "5"}, {'6', "6"}, {'7', "7"}, {'8', "8"},
     {'9', "9"},
-    {VK_F1, "F1"}, {VK_F2, "F2"}, {VK_F4, "F4"}, {VK_F5, "F5"}, {VK_F6, "F6"}, {VK_F7, "F7"},
+    {VK_F1, "F1"}, {VK_F2, "F2"}, {VK_F3, "F3"}, {VK_F4, "F4"}, {VK_F5, "F5"}, {VK_F6, "F6"}, {VK_F7, "F7"},
     {VK_F8, "F8"}, {VK_F9, "F9"}, {VK_F10, "F10"}, {VK_F11, "F11"}, {VK_F12, "F12"},
     {VK_NUMPAD0, "Numpad0"}, {VK_NUMPAD1, "Numpad1"}, {VK_NUMPAD2, "Numpad2"}, {VK_NUMPAD3, "Numpad3"},
     {VK_NUMPAD4, "Numpad4"}, {VK_NUMPAD5, "Numpad5"}, {VK_NUMPAD6, "Numpad6"}, {VK_NUMPAD7, "Numpad7"},
@@ -884,6 +886,8 @@ bool PhotoKey(int vk) { return HostKeyBound(kPhotoAction, vk); }
 bool QuickSaveKey(int vk) { return HostKeyBound(kQuickSaveAction, vk); }
 
 bool QuickLoadKey(int vk) { return HostKeyBound(kQuickLoadAction, vk); }
+
+bool CheckpointsKey(int vk) { return HostKeyBound(kCheckpointsAction, vk); }
 
 bool TexturesKey(int vk) { return HostKeyBound(kTexturesAction, vk); }
 

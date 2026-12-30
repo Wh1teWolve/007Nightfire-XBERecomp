@@ -9,7 +9,7 @@ namespace game {
 // what a gun shows while one looks through its scope; the sniper rifle's is the game's own
 enum class ScopeStyle : uint8_t {
     Sniper, Winter, Crossbow, Rifle, Grenade, Rocket, Sentinel, Aims,
-    Aw50f, Dragunov, Aug, L85a1, Tar21, Rpg7,  // RetroWars's guns
+    Aw50f, Dragunov, Aug, L85a1, Tar21, Rpg7, Xm8,  // RetroWars's guns
 };
 
 ScopeStyle StyleOfScope(uint32_t weapon);  // by its record

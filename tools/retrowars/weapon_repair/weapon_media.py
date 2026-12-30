@@ -2,7 +2,7 @@
 import base64, json, re, io
 from PIL import Image
 
-SLOTS = dict(DB_COLT=4, DB_DESERT_EG=5, DC_AK47=11, DC_M4A1=13, DC_FAMAS=14,
+SLOTS = dict(DB_COLT=4, DB_DESERT_EG=5, DC_AK47=11, DC_M4A1=13, DC_FAMAS=14, DC_XM8=16,
     DC_L85A1=15, DC_TAR_21=19, DD_G36C=20, DF_MP5=24, DF_P90=25,
     DF_TMP9=27, DF_MP7A1=29, DG_AUG=34, DG_DRAGUNOV_SVD=37, DG_AI_AW=38,
     DG_AW50F=39, DH_M249=41, DI_WINCHESTER_1300=42, DJ_PZF_3=43, DJ_RPG_7=45,
@@ -12,7 +12,7 @@ SLOTS = dict(DB_COLT=4, DB_DESERT_EG=5, DC_AK47=11, DC_M4A1=13, DC_FAMAS=14,
 # samples, estimated from the reload sequence rather than game sound events.
 RELOAD_CUES = {
     'DC_FAMAS': (.19,.46,.77), 'DG_AUG': (.36,.65,.83),
-    'DC_TAR_21': (.19,.46,.73), 'DF_P90': (.20,.63,.84),
+    'DC_XM8': (.21,.42,.74), 'DC_TAR_21': (.19,.46,.73), 'DF_P90': (.20,.63,.84),
     'DC_AK47': (.22,.61,.80), 'DD_G36C': (.24,.59,.79),
     'DC_L85A1': (.27,.64,.85), 'DC_M4A1': (.20,.54,.79),
     'DB_COLT': (.15,.58,.79), 'DB_DESERT_EG': (.17,.58,.84),

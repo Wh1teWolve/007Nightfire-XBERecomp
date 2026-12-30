@@ -77,6 +77,10 @@ void DrawChoosing(const Pen& pen, const View& v) {
     const bool shop = v.shop;
     if (!shop) DrawLabels(pen, v);
     ImFont* font = ui::Font(Letters::Large);
+    auto wide_of = [&](const std::string& s, float size) {
+        ImFont* f = std::ranges::all_of(s, [](char c) { return c >= ' ' && c <= '~'; }) ? font : ui::Font(Letters::Body);
+        return f->CalcTextSizeA(size, FLT_MAX, 0, s.c_str()).x;
+    };
     auto text = [&](float at, float y, float size, ImU32 colour, const std::string& s, int align) {
         ImFont* f = std::ranges::all_of(s, [](char c) { return c >= ' ' && c <= '~'; }) ? font : ui::Font(Letters::Body);
         const float wide = f->CalcTextSizeA(size, FLT_MAX, 0, s.c_str()).x;
@@ -85,7 +89,8 @@ void DrawChoosing(const Pen& pen, const View& v) {
         pen.list->AddText(f, size, to, colour, s.c_str());
         return wide;
     };
-    const float top = pen.top + 40 * u, high = 56 * u, half = 320 * u, y = top + high / 2;
+    const float top = pen.top + 40 * u, high = 56 * u, y = top + high / 2;
+    const float side = std::max(wide_of(v.role, 28 * u), wide_of(v.title, 26 * u)), half = std::max(320 * u, side + 90 * u);
     pen.list->AddRectFilled({x - half, top}, {x + half, top + high}, IM_COL32(16, 14, 12, 215), 8 * u);
     text(x - half + 24 * u, y, 28 * u, v.attacks ? kRed : kBlue, v.role, -1);
     text(x, y, 36 * u, IM_COL32(250, 248, 240, 255), std::to_string(v.wins) + " : " + std::to_string(v.losses), 0);

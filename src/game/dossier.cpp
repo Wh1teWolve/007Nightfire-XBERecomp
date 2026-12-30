@@ -32,6 +32,7 @@
 #include "game/menu_widgets.h"
 #include "game/mission_tally.h"
 #include "game/mp9_silencer.h"
+#include "game/pc_fighters.h"
 #include "game/pc_guns.h"
 #include "game/xray.h"
 #include "kernel/memory.h"
@@ -84,6 +85,7 @@ struct Weapon {
     {kAims, nullptr, "Bullpup assault rifle with a 30-round clip and a 3x scope. Fully automatic.", "dossier_rw_aug", kRetro + 9},
     {kAims, nullptr, "Bullpup assault rifle with a 30-round clip and a 4x scope. The most accurate of the automatic rifles.", "dossier_rw_l85a1", kRetro + 10},
     {kAims, nullptr, "Compact bullpup assault rifle with a 30-round clip and a 2x red dot sight.", "dossier_rw_tar21", kRetro + 11},
+    {kAims, nullptr, "Modular assault rifle with a 30-round clip and a 3x scope. Hits softer than most, but is easy to keep on target.", "dossier_rw_xm8", kRetro + 15},
     {kAims, nullptr, "Light machine gun fed by a 100-round box. Heavy sustained fire, but wide spread and slow to reload.", "dossier_rw_m249", kRetro + 8},
     {kShotgun, nullptr, "Pump-action shotgun holding 8 shells, loaded one by one. Devastating up close.", "dossier_rw_winchester", kRetro + 6},
     {kTactical, nullptr, "Semi-automatic sniper rifle with a 10-round clip and a 7x scope. Quick follow-up shots.", "dossier_rw_dragunov", kRetro + 12},
@@ -383,9 +385,10 @@ constexpr int kCardX = 84, kCardY = 141, kCardW = 170, kCardH = 250;
 constexpr int kOtherX = 272, kOtherTop = 136, kOtherStep = 90, kOtherPicture = 60, kOtherMedal = 24, kOtherText = 344;
 
 constexpr int kMissionRows = 6, kBestRows = 7, kGoals = 6, kOthers = 3;
+constexpr int kShown = kOthers + 1, kSkinTop = 126, kSkinStep = 71;  // the last mission has one more, for completing it
 constexpr int kTokenRow = 3, kToken = 15;  // the 007 Tokens row and its token's side, units
 constexpr uint32_t kMaxText = 96;
-constexpr int kSlots = 136;
+constexpr int kSlots = 139;
 
 uint32_t Slot(int slot) {
     static const uint32_t base = mem::AllocSystem(kMaxText * kSlots);
@@ -960,6 +963,7 @@ struct WonRewards {
     uint32_t level = 0;
     std::vector<int> medals;
     int best = -1;        // the medal won, 0 bronze to 3 platinum
+    bool skin = false;    // Drake in his spacesuit too, for completing the last mission
     uint32_t levels = 0;  // LevelStarts() when given
 };
 WonRewards g_won;
@@ -969,8 +973,9 @@ struct WonPage {
     float age = -1;  // seconds since it came
     std::chrono::steady_clock::time_point last{};
     bool reveal = false;  // the card is new
-    int rows = 0, step = kWonStep, side = kWonPicture;
-    std::array<uint32_t, 4> textures{};  // the rows' pictures'
+    int rows = 0, step = kWonStep, side = kWonPicture, top = kWonRowsTop;
+    int over = 14;  // how far over a row's top its letters may be
+    std::array<uint32_t, 5> textures{};  // the rows' pictures'
     std::vector<std::pair<uint32_t, uint32_t>> colours;  // its texts': the page sets them its own as it comes in
 };
 WonPage g_wonpage;
@@ -1143,6 +1148,14 @@ const game::KeyPicture* RewardPicture(uint32_t row, int medal, bool dark) {
     return shown ? shown : game::MenuImage(picture, dark);
 }
 
+// Drake in his spacesuit, whom the last mission unlocks for matches once completed, whatever the medal: what it gave
+// was the automatic Glock, in all missions from then on (pc_guns.cpp). His picture, or Drake's of the game's own
+constexpr uint32_t kDrakePicture = 0x03000148;
+const game::KeyPicture* DrakePicture(bool dark) {
+    const game::KeyPicture* shown = RoundXray(game::kSpaceDrakePicture, dark);
+    return shown ? shown : game::MenuImage(kDrakePicture, dark);
+}
+
 }  // namespace pages
 }  // namespace
 
@@ -1297,7 +1310,7 @@ struct Records {
 struct Rewards {
     uint32_t page = 0, mission = 0, level = ~0u;
     uint32_t card = 0;
-    uint32_t pictures[kOthers] = {}, medals[kOthers] = {}, titles[kOthers] = {}, kinds[kOthers] = {}, states[kOthers] = {};
+    uint32_t pictures[kShown] = {}, medals[kShown] = {}, titles[kShown] = {}, kinds[kShown] = {}, states[kShown] = {};
 };
 
 Records g_records;
@@ -1306,6 +1319,7 @@ Rewards g_rewards;
 // the slots of the texts: Records' rows' labels 0.., values 13.., small parts 26..; its achievements' text, its titles;
 // Rewards' from 43, the Rewards page after a mission's from 52
 constexpr int kValueSlots = 13, kMoreSlots = 26, kGoalsSlot = 39, kTitleSlots = 40, kRewardSlots = 43, kWonSlots = 52;
+constexpr int kSkinSlots = 136;  // Drake's row on either page, after Mission Stats'
 constexpr int kStatsSlots = 72;  // Mission Stats': its titles, then four a row
 
 // the menus' styles, in guest memory
@@ -1398,6 +1412,7 @@ std::vector<uint32_t> Pictures() {
         for (uint32_t k = 0; k < 4; k++) hashes.push_back(R32(kRewards + m * kRewardsSize + kRewardPictures + k * 4));
     for (const game::Achievement& a : game::Achievements())
         if (a.played_in) hashes.push_back(a.image);
+    hashes.push_back(kDrakePicture);
     return hashes;
 }
 
@@ -1450,11 +1465,11 @@ void BuildRewards(X86Context& ctx, uint32_t record, uint32_t page) {
     r.mission = WidgetOf(page, kRewardsMission);
     Image(ctx, record, kLeftBox, kRewardsTop, kGoalsWide, kRewardsTall, BoxPicture(kGoalsWide, kRewardsTall, {}, kWideShade), 30);
     r.card = Image(ctx, record, kCardX, kCardY, kCardW, kCardH, &Card().frame, 26);
-    for (int i = 0; i < kOthers; i++) {
-        int y = kOtherTop + i * kOtherStep;
+    for (int i = 0; i < kShown; i++) {
+        int y = kOtherTop + i * kOtherStep;  // ShowRewards puts them in their places
         r.pictures[i] = Image(ctx, record, kOtherX, y + 6, kOtherPicture, kOtherPicture, nullptr, 26);
         r.medals[i] = Image(ctx, record, kOtherX + kOtherPicture - 17, y + 6 + kOtherPicture - 20, kOtherMedal, kOtherMedal, nullptr, 25);
-        int slot = kRewardSlots + i * 3;
+        int slot = i < kOthers ? kRewardSlots + i * 3 : kSkinSlots;
         r.titles[i] = Text(ctx, record, slot, kOtherText, y + 12, 220, " ", kBright, kBigFont);
         r.kinds[i] = Text(ctx, record, slot + 1, kOtherText, y + 33, 220, " ", kOrange);
         r.states[i] = Text(ctx, record, slot + 2, kOtherText, y + 49, 220, " ", kLabel);
@@ -1620,9 +1635,17 @@ void AskCards(X86Context& ctx) {
     }
 }
 
+// the last mission's card may still be locked where the page is there for Drake alone
+bool HasWonCard(X86Context& ctx) {
+    return !g_won.skin || std::find(g_won.medals.begin(), g_won.medals.end(), 0) != g_won.medals.end() || MedalsOf(ctx, g_won.level).won[0];
+}
+
 // the mission's just done
 void AskWonCard(X86Context& ctx) {
-    if (const uint32_t row = RewardsRow(g_won.level)) AskPlate(CardName(ctx, row), false, "");
+    if (const uint32_t row = RewardsRow(g_won.level)) {
+        const bool had = HasWonCard(ctx);
+        AskPlate(CardName(ctx, row), !had, had ? "" : EarnText(ctx));
+    }
     AskBack();
 }
 
@@ -1636,6 +1659,22 @@ void ShowRewards(X86Context& ctx, Rewards& r, uint32_t level) {
     g_card.locked = !medals.won[0];
     g_card.art = ArtPicture(R32(row + kRewardPictures), g_card.locked);
     g_card.plate = PlatePicture(name, g_card.locked, earn);
+    const bool skin = level == game::kSpaceDrakeMission;
+    for (int i = 0; i < kShown; i++) {
+        const int y = i < kOthers || skin ? skin ? kSkinTop + i * kSkinStep : kOtherTop + i * kOtherStep : -kUnseen;
+        MoveTo(r.pictures[i], kOtherX, y + 6);
+        MoveTo(r.medals[i], kOtherX + kOtherPicture - 17, i < kOthers ? y + 6 + kOtherPicture - 20 : -kUnseen);
+        MoveTo(r.titles[i], kOtherText, y + 12);
+        MoveTo(r.kinds[i], kOtherText, y + 33);
+        MoveTo(r.states[i], kOtherText, y + 49);
+    }
+    if (skin) {
+        const bool won = game::SpaceDrakeUnlocked();
+        ShowPicture(ctx, r.pictures[kOthers], DrakePicture(!won));
+        SetText(ctx, r.titles[kOthers], kSkinSlots, game::GameText(game::kSpaceDrake), won ? kBright : kDimText);
+        SetText(ctx, r.kinds[kOthers], kSkinSlots + 1, game::GameText("Complete the mission"), kOrange);
+        SetText(ctx, r.states[kOthers], kSkinSlots + 2, game::GameText(won ? "UNLOCKED" : "LOCKED"), won ? kLabel : kLockedText);
+    }
     for (int i = 0; i < kOthers; i++) {
         int medal = i + 1;
         bool won = medals.won[medal];
@@ -1699,24 +1738,30 @@ void BuildWon(X86Context& ctx, uint32_t record, uint32_t page) {
     if (row) {
         const std::string name = CardName(ctx, row);
         g_card.page = page;
-        g_card.locked = false;
-        g_card.art = ArtPicture(R32(row + kRewardPictures), false);
-        g_card.plate = PlatePicture(name, false, "");
+        g_card.locked = !HasWonCard(ctx);
+        g_card.art = ArtPicture(R32(row + kRewardPictures), g_card.locked);
+        g_card.plate = PlatePicture(name, g_card.locked, g_card.locked ? EarnText(ctx) : "");
     }
-    w.rows = row ? int(std::min<size_t>(g_won.medals.size(), 4)) : 0;
-    w.step = w.rows > 3 ? 62 : kWonStep;
+    const int medals = row ? int(std::min<size_t>(g_won.medals.size(), 4)) : 0;
+    w.rows = medals + (row && g_won.skin);
+    w.step = w.rows > 4 ? 50 : w.rows > 3 ? 62 : kWonStep;
+    if (w.rows > 4) w.top = 148, w.over = 4;
+    const int gap = w.rows > 4 ? 15 : kWonLineGap;
     w.side = std::min(kWonPicture, w.step - 8);
     w.reveal = std::find(g_won.medals.begin(), g_won.medals.end(), 0) != g_won.medals.end();
     static constexpr uint32_t kMedalColours[] = {0x6B4628FF, 0x64666BFF, 0x786228FF, 0x6E7075FF};  // halves of full
     for (int i = 0; i < w.rows; i++) {
-        int medal = g_won.medals[size_t(i)];
-        int y = kWonRowsTop + i * w.step;
-        uint32_t picture = R32(row + kRewardPictures + uint32_t(medal) * 4);
-        const game::KeyPicture* shown = medal == 0 ? ThumbPicture(picture) : RewardPicture(row, medal, false);
+        const bool skin = i >= medals;  // Drake's row, the last
+        int medal = skin ? -1 : g_won.medals[size_t(i)];
+        int y = w.top + i * w.step;
+        const game::KeyPicture* shown = skin ? DrakePicture(false)
+                                        : medal == 0 ? ThumbPicture(R32(row + kRewardPictures))
+                                                     : RewardPicture(row, medal, false);
         if (shown) w.textures[size_t(i)] = shown->texture;
         Image(ctx, record, kWonX, y + (kWonPicture - w.side) / 2, w.side, w.side, shown, 26);
         if (i) Image(ctx, record, kWonX, y + kWonPicture / 2 - w.step / 2, kWonLineW, 1, LinePicture(), 27);  // between rows
-        std::string text = TextOf(ctx, R32(row + kRewardTexts + uint32_t(medal) * 4)), kind, name = text;
+        std::string text = skin ? game::GameText(game::kSpaceDrake) : TextOf(ctx, R32(row + kRewardTexts + uint32_t(medal) * 4));
+        std::string kind, name = text;
         if (size_t at = text.find('\n'); at != std::string::npos) {
             kind = text.substr(0, at), name = text.substr(at + 1);
             if (!kind.empty() && kind.back() == ':') kind.pop_back();
@@ -1724,18 +1769,17 @@ void BuildWon(X86Context& ctx, uint32_t record, uint32_t page) {
             kind = text.substr(0, dash), name = text.substr(dash + 3);
         }
         for (char& ch : name) ch = char(std::toupper(static_cast<unsigned char>(ch)));
-        std::string medal_name = TextOf(ctx, kMedalNames[medal]);
+        std::string medal_name = skin ? game::GameText("Mission completed") : TextOf(ctx, kMedalNames[medal]);
         for (char& ch : medal_name) ch = char(std::toupper(static_cast<unsigned char>(ch)));
         // kind, name and medal one under the other, each clear of the next; the medal's badge before its name
         // the three lines' middles kWonLineGap apart, the middle one level with the picture's; a text's letters are
         // centred kWonTextMiddle below its widget's top at any size
-        int middle = y + kWonPicture / 2, slot = kWonSlots + 2 + i * 3;
-        int kind_y = middle - kWonLineGap - kWonTextMiddle, name_y = middle - kWonTextMiddle,
-            medal_y = middle + kWonLineGap + 1 - kWonTextMiddle;
+        int middle = y + kWonPicture / 2, slot = skin ? kSkinSlots : kWonSlots + 2 + i * 3;
+        int kind_y = middle - gap - kWonTextMiddle, name_y = middle - kWonTextMiddle, medal_y = middle + gap + 1 - kWonTextMiddle;
         Text(ctx, record, slot, kWonText, kind_y, 200, kind, kSmallText, kBigFont);
         Text(ctx, record, slot + 1, kWonText, name_y, 200, name, kBright, kBigFont);
-        Image(ctx, record, kWonText, medal_y + kWonTextMiddle - kWonBadge / 2, kWonBadge, kWonBadge, game::MedalBadge(medal), 24);
-        Text(ctx, record, slot + 2, kWonText + kWonBadge + 4, medal_y, 200, medal_name, kMedalColours[medal], kBigFont);
+        if (!skin) Image(ctx, record, kWonText, medal_y + kWonTextMiddle - kWonBadge / 2, kWonBadge, kWonBadge, game::MedalBadge(medal), 24);
+        Text(ctx, record, slot + 2, kWonText + (skin ? 0 : kWonBadge + 4), medal_y, 200, medal_name, skin ? kOrange : kMedalColours[medal], kBigFont);
         SetTextScale(Slot(slot), 0.74f);
         SetTextScale(Slot(slot + 1), 1.0f);
         SetTextScale(Slot(slot + 2), 0.72f);
@@ -1962,10 +2006,11 @@ uint32_t Faded(uint32_t colour, float by) {
 bool game::AnimateWonRewards(X86Context& ctx) {
     using namespace pages;
     const WonPage& w = g_wonpage;
-    if (g_won_own || w.age < 0 || w.age > kRowFrom + 4 * kRowEvery + kRowTakes + 1 || !WonInFront()) return false;
+    if (g_won_own || w.age < 0 || w.age > kRowFrom + 5 * kRowEvery + kRowTakes + 1 || !WonInFront()) return false;
     float* s = &G<float>(ctx.esp + 4);  // x, y, w, h, u, v, uw, vh, then the colour
-    if (s[0] < kWonX - 8 || s[1] < kWonRowsTop - 14) return false;
-    int i = int(std::floor((s[1] - (kWonRowsTop - 14)) / float(w.step)));
+    const float from = float(w.top - w.over);
+    if (s[0] < kWonX - 8 || s[1] < from) return false;
+    int i = int(std::floor((s[1] - from) / float(w.step)));
     if (i < 0 || i >= w.rows) return false;
     float u = (w.age - kRowFrom - float(i) * kRowEvery) / kRowTakes;
     float a = EaseOut(u, 2);
@@ -2034,10 +2079,14 @@ X86_FUNC(sub_0007CBF0) {
     X86Context before = ctx;
     std::array<bool, 4> was{};
     for (uint32_t which = 1; which <= 4; which++) was[which - 1] = had(which);
+    const bool completed = game::SpaceDrakeEarned();
     ctx = before;
     __imp__sub_0007CBF0(ctx, base);
     X86Context after = ctx;
-    g_won = {level, {}, int(std::clamp<uint32_t>(R32(before.esp + 8), 1, 4)) - 1, game::LevelStarts()};
+    const uint32_t best = R32(before.esp + 8);  // 0 where the last mission was completed without a medal
+    g_won = {level, {}, best ? int(std::clamp<uint32_t>(best, 1, 4)) - 1 : -1, !completed && game::SpaceDrakeEarned(), game::LevelStarts()};
+    constexpr uint32_t kShowsRewards = 0x25D78C;  // byte: something new, so the Rewards page comes
+    if (g_won.skin) G<uint8_t>(kShowsRewards) = 1;
     for (uint32_t which = 1; which <= 4; which++)
         if (!was[which - 1] && had(which)) g_won.medals.push_back(int(which) - 1);
     ctx = after;

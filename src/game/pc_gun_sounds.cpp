@@ -96,6 +96,7 @@ uint32_t MissionShotLike(size_t gun) {
 struct Sample {
     uint32_t data, size, rate;
     bool steady = false;  // the same each time it is heard
+    bool full = false;    // steady, and as loud as any
 };
 std::vector<Sample> g_samples[game::kAllGuns + game::kRetroLooks][size_t(game::GunSound::kCount)];  // none of the FAMAS
 bool g_good = false;
@@ -169,17 +170,18 @@ bool ReadGuns(const wchar_t* file, std::span<std::vector<Sample>[size_t(game::Gu
     return ok;
 }
 
+constexpr int kIndex[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+constexpr int kSteps[89] = {
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107,
+    118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876,
+    963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358,
+    5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086,
+    29794, 32767};
+
 // samples as the console's ADPCM: blocks of 65, the first whole, 4 bits for each of the others
 // (tools/retrowars/retro_gun_sounds.py encode)
 Sample Encode(std::vector<int> x, uint32_t rate) {
     if (x.empty() || !rate) return {};
-    static constexpr int kIndex[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
-    static constexpr int kSteps[89] = {
-        7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107,
-        118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876,
-        963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358,
-        5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086,
-        29794, 32767};
     x.resize(x.size() + (64 - x.size() % 64) % 64 + 1, 0);
     std::vector<uint8_t> out;
     int index = 0;
@@ -200,6 +202,23 @@ Sample Encode(std::vector<int> x, uint32_t rate) {
     }
     const uint32_t data = Keep(out.data(), uint32_t(out.size()));
     return data ? Sample{data, uint32_t(out.size()), rate} : Sample{};
+}
+
+// and back
+std::vector<int> Decode(const Sample& s) {
+    std::vector<int> x;
+    for (uint32_t p = 0; p + 36 <= s.size; p += 36) {
+        int at = G<int16_t>(s.data + p), index = std::clamp<int>(G<uint8_t>(s.data + p + 2), 0, 88);
+        x.push_back(at);
+        for (uint32_t k = 0; k < 64; k++) {
+            const int nibble = G<uint8_t>(s.data + p + 4 + k / 2) >> (k % 2 * 4) & 15, step = kSteps[index];
+            const int move = (step >> 3) + (nibble & 4 ? step : 0) + (nibble & 2 ? step >> 1 : 0) + (nibble & 1 ? step >> 2 : 0);
+            at = std::clamp(nibble & 8 ? at - move : at + move, -32768, 32767);
+            index = std::clamp(index + kIndex[nibble & 7], 0, 88);
+            if (k < 63) x.push_back(at);  // the last is the next block's first
+        }
+    }
+    return x;
 }
 
 // mono 16 bit RIFF WAVE
@@ -468,10 +487,10 @@ void game::PlayBombSound(X86Context& ctx, BombSound sound, uint32_t place) {
                 noise = noise * 1664525 + 1013904223;
                 v = (float(noise >> 16) / 32768 - 1) * std::exp(-t * 70) + 0.5f * std::sin(t * 6.2831853f * 3400) * std::exp(-t * 45);
             } else {  // a small piezo: its tone and the odd ones above it
-                const float w = t * 6.2831853f * (sound == BombSound::Beep ? 1650.0f : 1500.0f);
+                const float w = t * 6.2831853f * (sound == BombSound::Beep ? 1150.0f : 1500.0f);
                 v = 0.75f * std::sin(w) + 0.2f * std::sin(w * 3);
             }
-            x[i] = int(std::clamp(v * fade, -1.0f, 1.0f) * 26000);
+            x[i] = int(std::clamp(v * fade, -1.0f, 1.0f) * (sound == BombSound::Beep ? 13000 : 26000));
         }
         sample = Encode(std::move(x), kHz);
         sample.steady = true;
@@ -481,41 +500,54 @@ void game::PlayBombSound(X86Context& ctx, BombSound sound, uint32_t place) {
     g_waiting.push_back({kOthers, kSwing, &sample, GetTickCount64()});
     const X86Context before = ctx;
     g_ours = true;
-    kernel::CallGuest(ctx, kPlayAt, {kSwing, place, kLevel, kLevel, 0, 0, 0, 0});
+    const uint32_t request = kernel::CallGuest(ctx, kPlayAt, {kSwing, place, kLevel, kLevel, 0, 0, 0, 0});
     g_ours = false;
     ctx = before;
+    if (request && sound == BombSound::Beep) {  // from the bomb, and lost a room or two away from it
+        constexpr uint32_t kFullWithin = 0x30, kHeardWithin = 0x34;
+        G<float>(request + kFullWithin) = 1.5f, G<float>(request + kHeardWithin) = 22;
+    }
 }
 
 void game::PlayPhoneNotice(X86Context& ctx) {
     constexpr uint32_t kTone = 0xFFFFE, kPlayEverywhere = 0xCB940;  // tools/famas/make_hands.py; cdecl (sound, level, 0, 0)
-    static Sample buzz;
-    static save::Keep keep{buzz};
+    static Sample notice;  // both in one: of two asked for at once with the same number the game plays the last alone
+    static save::Keep keep{notice};
     Read();
-    const auto tone = std::ranges::find(g_phone, kTone, &FamasSample::id);
-    if (!buzz.data) {  // a small motor that rattles, from when the tone is heard: its first part is all but silent
+    if (!notice.data) {
+        // the radio's tone, which is all but lost under a level's music as it is; then a small motor that rattles, from
+        // when the tone is heard: its first part is all but silent
         constexpr uint32_t kHz = 22050;
-        constexpr float kLate = 0.2f, kLong = 0.17f, kTurns = 205, kRattle = 29, kLoud = 3800, kCircle = 6.2831853f;
-        std::vector<int> x(size_t((kLate + kLong) * kHz));
+        constexpr float kLate = 0.2f, kLong = 0.17f, kTurns = 205, kRattle = 29, kBuzz = 0.5f, kCircle = 6.2831853f;
+        constexpr float kLouder = 6, kFull = 32767;
+        const auto tone = std::ranges::find(g_phone, kTone, &FamasSample::id);
+        std::vector<int> x;
+        if (tone != g_phone.end() && tone->sample.rate == kHz) x = Decode(tone->sample);
+        x.resize(std::max(x.size(), size_t((kLate + kLong) * kHz)));
         uint32_t noise = 0x1234567;
-        for (size_t i = size_t(kLate * kHz); i < x.size(); i++) {
-            const float t = float(i) / kHz - kLate, fade = std::max(0.0f, (std::min)({t * 50, (kLong - t) * 25, 1.0f}));
-            const float w = kCircle * kTurns * (t - 0.012f * (1 - std::exp(-t * 25)));  // it spins up
-            const float knock = 0.75f - 0.25f * std::cos(kCircle * kRattle * t);
-            noise = noise * 1664525 + 1013904223;
-            const float dry = (float(noise >> 16) / 32768 - 1) * std::pow(std::max(0.0f, std::sin(w)), 4.0f);
-            const float hum = std::sin(w) + 0.6f * std::sin(w * 2 + 0.6f) + 0.45f * std::sin(w * 3) + 0.3f * std::sin(w * 5 + 1);
-            x[i] = int((std::tanh(1.3f * hum) + 0.15f * dry) * knock * fade * kLoud);
+        for (size_t i = 0; i < x.size(); i++) {
+            float v = std::tanh(float(x[i]) * kLouder / kFull);
+            const float t = float(i) / kHz - kLate;
+            if (t >= 0 && t < kLong) {
+                const float fade = std::max(0.0f, (std::min)({t * 50, (kLong - t) * 25, 1.0f}));
+                const float w = kCircle * kTurns * (t - 0.012f * (1 - std::exp(-t * 25)));  // it spins up
+                const float knock = 0.75f - 0.25f * std::cos(kCircle * kRattle * t);
+                noise = noise * 1664525 + 1013904223;
+                const float dry = (float(noise >> 16) / 32768 - 1) * std::pow(std::max(0.0f, std::sin(w)), 4.0f);
+                const float hum = std::sin(w) + 0.6f * std::sin(w * 2 + 0.6f) + 0.45f * std::sin(w * 3) + 0.3f * std::sin(w * 5 + 1);
+                v += (std::tanh(1.3f * hum) + 0.15f * dry) * knock * fade * kBuzz;
+            }
+            x[i] = int(std::clamp(v, -1.0f, 1.0f) * kFull);
         }
-        buzz = Encode(std::move(x), kHz);
-        buzz.steady = true;
+        notice = Encode(std::move(x), kHz);
+        notice.steady = notice.full = true;
     }
+    if (!notice.data) return;
     const X86Context before = ctx;
-    for (const Sample* sample : {tone == g_phone.end() ? nullptr : &tone->sample, buzz.data ? &buzz : nullptr}) {
-        if (!sample) continue;
-        g_waiting.push_back({kOthers, kRaise, sample, GetTickCount64()});  // which every mission has loaded
-        kernel::CallGuest(ctx, kPlayEverywhere, {kRaise, kLevel, 0, 0});
-        ctx = before;
-    }
+    g_waiting.push_back({kOthers, kRaise, &notice, GetTickCount64()});  // which every mission has loaded
+    constexpr uint32_t kOwnLoudness = 0x38;  // the lender's, 1 for the loudest
+    if (const uint32_t request = kernel::CallGuest(ctx, kPlayEverywhere, {kRaise, kLevel, 0, 0})) G<float>(request + kOwnLoudness) = 1;
+    ctx = before;
 }
 
 void game::StartGunSound(X86Context& ctx, uint32_t player, size_t gun, GunSound kind, uint32_t place) {
@@ -849,6 +881,8 @@ X86_FUNC(sub_000C9E20) {
         if (!std::exchange(known, true)) std::copy_n(looks, std::size(kLook), steady);
         for (size_t i = 0; i < std::size(kLook); i++) W32(what + kLook[i], steady[i]);
         for (uint32_t at : kDiffers) W32(what + at, 0);
+        constexpr uint32_t kLoudness = 0x0C, kLoudest = 100;
+        if (sample->full) W32(what + kLoudness, kLoudest);
     }
     __imp__sub_000C9E20(ctx, base);
     for (size_t i = 0; i < std::size(kLook); i++) W32(what + kLook[i], looks[i]);

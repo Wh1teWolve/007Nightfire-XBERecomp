@@ -67,6 +67,15 @@ constexpr uint32_t Magic(const char (&s)[5]) { return uint32_t(s[0]) | uint32_t(
 game::GadgetBody g_bomb{"bomb", L"bomb.pcg", Magic("BMB1"), nullptr, kBomb};
 game::GadgetBody g_pliers{"pliers", L"pliers.pcg", Magic("PLR1"), nullptr, kPliers};
 game::GadgetBody g_kit{"defuse kit", L"defuse_kit.pcg", Magic("DFK1"), nullptr, kKit};
+// Demolition's antenna and the radio post beside it at a site, and what the blast leaves of both (make_dish.py,
+// make_dish_wreck.py, make_bomb_site.py). All stand where the game's own antenna does.
+constexpr uint32_t kAntennaMeshes[] = {0x200064E, 0x200033F};  // the second is Demolition's own copy
+constexpr game::GadgetBody::Part kWhole[] = {{nullptr}};
+game::GadgetBody g_dish{"antenna", L"dish.pcg", Magic("DSH1"), nullptr, kWhole};
+game::GadgetBody g_wreck{"wrecked antenna", L"dish_wreck.pcg", Magic("DSW1"), nullptr, kWhole};
+game::GadgetBody g_post{"radio post", L"bomb_site.pcg", Magic("BST1"), nullptr, kWhole};
+game::GadgetBody g_post_wreck{"wrecked radio post", L"bomb_site_wreck.pcg", Magic("BSW1"), nullptr, kWhole};
+std::optional<std::array<uint32_t, 2>> g_antenna;  // the level's numbers of those meshes, 0 for none, once looked for
 
 struct World {
     bool shown = false, placed = false;
@@ -94,6 +103,7 @@ struct Hands {
     bool redrawn = false;  // the weapon after it is being taken out
     float waits = 0;       // seconds for that
     game::BombHands pose;
+    std::optional<M> held;  // where the bomb was in them as the planting began
 };
 World g_world;
 std::array<Doing, match_slots::kAll> g_doing;
@@ -101,7 +111,29 @@ Hands g_hands[match_slots::kPeople];
 int g_carrier = -1;
 std::string g_text;
 bool g_lit = false;
-save::Keep g_keep{g_world, g_doing, g_hands, g_carrier, g_text, g_lit};
+struct Site {
+    uint32_t object = 0;
+    bool wrecked = false, post = false;
+};
+std::array<Site, 2> g_sites{};
+save::Keep g_keep{g_world, g_doing, g_hands, g_carrier, g_text, g_lit, g_sites};
+const Site* SiteOf(uint32_t object) {
+    const auto site = object ? std::ranges::find(g_sites, object, &Site::object) : g_sites.end();
+    return site == g_sites.end() ? nullptr : &*site;
+}
+
+bool IsAntenna(X86Context& ctx, uint32_t item) {
+    if (!g_antenna) {
+        const X86Context keep = ctx;
+        std::array<uint32_t, 2> found{};
+        for (size_t i = 0; i < found.size(); i++)
+            if (const uint32_t its = kernel::CallGuest(ctx, kFindResource, {kAntennaMeshes[i]})) found[i] = R32(its + 4);
+        ctx = keep;
+        g_antenna = found;
+    }
+    const uint32_t mesh = R32(item + 4);
+    return mesh && std::ranges::find(*g_antenna, mesh) != g_antenna->end();
+}
 
 uint32_t Object(int slot) { return slot >= 0 && slot < int(match_slots::kAll) ? R32(match_slots::kObjects + uint32_t(slot) * match_slots::kSize) : 0; }
 int SlotOf(uint32_t object) {
@@ -156,7 +188,11 @@ Hands& Tick(uint32_t player) {
     // from the hands to the ground or away from them, without the weapon between
     if (wanted == BombAct::Defuse && h.shown != wanted) h.kit = HasKit(d);
     const bool has = h.shown == BombAct::Hold && (wanted == BombAct::Throw || wanted == BombAct::Plant);
-    if (has) h.shown = wanted;
+    if (has) {
+        h.held.reset();
+        if (wanted == BombAct::Plant) h.held = h.pose.bomb;
+        h.shown = wanted;
+    }
     if (h.shown == wanted) {
         h.down = std::max(0.0f, h.down - seconds / kUp);
         if (wanted != BombAct::None) h.part = d.part, h.down = 0;
@@ -164,7 +200,7 @@ Hands& Tick(uint32_t player) {
         h.down = 1;
         const Weapon back = wanted == BombAct::None ? TakeOutWeapon(player, h, seconds) : Weapon::Rises;
         if (back == Weapon::Waits) return h;
-        h.shown = wanted, h.part = d.part;
+        h.shown = wanted, h.part = d.part, h.held.reset();
         h.down = wanted == BombAct::None && back == Weapon::Rises ? 1.0f : 0.0f;
         h.redrawn = false, h.waits = 0;
     }
@@ -403,7 +439,10 @@ void DrawOnBack(X86Context& ctx, uint32_t item, uint32_t instance) {
 
 // ---- bomb_props.h ----
 
-void game::ReadyBombProps() { LOGR("bomb: %s", g_bomb.Here() && g_pliers.Here() ? "ready" : "its models are missing, nothing of it is drawn"); }
+void game::ReadyBombProps() {
+    g_sites = {};
+    LOGR("bomb: %s", g_bomb.Here() && g_pliers.Here() ? "ready" : "its models are missing, nothing of it is drawn");
+}
 
 void game::ForgetBombProps() {
     if (Lives()) W32(g_world.object + kDrawing, R32(g_world.object + kDrawing) | kHidden);
@@ -414,6 +453,16 @@ void game::ForgetBombProps() {
     g_text.clear();
     g_lit = false;
 }
+
+bool game::ShowSite(uint32_t object, bool wrecked, bool post) {
+    auto site = std::ranges::find(g_sites, object, &Site::object);
+    if (site == g_sites.end()) site = std::ranges::find(g_sites, 0u, &Site::object);
+    if (!object || site == g_sites.end()) return false;
+    *site = {object, wrecked && g_wreck.Here(), post && RadioPostHere()};
+    return site->wrecked;
+}
+
+bool game::RadioPostHere() { return g_dish.Here() && g_post.Here() && g_post_wreck.Here(); }
 
 void game::ShowBomb(X86Context& ctx, const BombPlace* place) {
     if (!place) {
@@ -510,6 +559,12 @@ game::BombParts::BombParts(X86Context& ctx, uint32_t item) : ctx_(ctx), item_(it
         if (first) draw_ = Draw::World;
         return;
     }
+    const Site* site = SiteOf(d.object);
+    if ((site && site->wrecked) || (g_dish.Here() && IsAntenna(ctx, item))) {
+        d.done = instead_ = true;
+        if (first) draw_ = Draw::Antenna;
+        return;
+    }
     if (d.slot < 0 || !instance) return;
     const Doing& doing = g_doing[size_t(d.slot)];
     const bool busy = doing.lean > kBusy, plants = busy && doing.act == BombAct::Plant;
@@ -546,6 +601,14 @@ game::BombParts::~BombParts() {
     Meshes meshes(ctx_, item_);
     if (draw_ == Draw::World) {
         DrawBomb(meshes, g_world.at, Away(d.view, g_world.at.t) < kNear);
+        return;
+    }
+    if (draw_ == Draw::Antenna) {
+        const Site* site = SiteOf(d.object);
+        const bool wrecked = site && site->wrecked;
+        const M at = Load(d.object + kMatrix);
+        meshes.Draw(wrecked ? g_wreck : g_dish, 0, at);
+        if (site && site->post) meshes.Draw(wrecked ? g_post_wreck : g_post, 0, at);
         return;
     }
     const Doing& doing = g_doing[size_t(d.slot)];
@@ -598,7 +661,7 @@ void game::PoseBombHands(uint32_t instance) {
     const M eyes = Eyes(player, R32(R32(R32(kPlayers + player * 4) + kController) + kFigure));
     M ground{{{-1, 0, 0}, {0, 0.07f, 1}, {0, 1, -0.07f}}, {0, -0.9f, 0.8f}}, back;
     if (g_world.shown && Inverse(eyes, back)) ground = Then(g_world.at, back);
-    h.pose = PoseBombHands(h.shown, h.part, ground, h.kit);
+    h.pose = PoseBombHands(h.shown, h.part, ground, h.kit, h.held ? &*h.held : nullptr);
     std::array<M, kArmBones> placed;
     for (uint32_t i = 0; i < kArmBones; i++) placed[i] = Then(h.pose.arms[i], eyes), Store(world + i * kMatrixSize, placed[i]);
     // Bond's left sleeve in the missions is partly on a bone of its own, hinged far to the side of the forearm
@@ -731,12 +794,13 @@ void game::LeanOverBomb(uint32_t object, uint32_t instance, uint32_t parents) {
 void game::FreeBombModels(X86Context& ctx) {
     g_bomb.Free(ctx);
     g_pliers.Free(ctx);
-    g_kit.Free(ctx);
+    g_kit.Free(ctx), g_wreck.Free(ctx), g_dish.Free(ctx), g_post.Free(ctx), g_post_wreck.Free(ctx), g_antenna.reset();
     ForgetBombProps();
+    g_sites = {};  // not as the match ends: they are still in view
 }
 
 void game::ForgetBombBuffers() {
     g_bomb.ForgetBuffers();
     g_pliers.ForgetBuffers();
-    g_kit.ForgetBuffers();
+    g_kit.ForgetBuffers(), g_wreck.ForgetBuffers(), g_dish.ForgetBuffers(), g_post.ForgetBuffers(), g_post_wreck.ForgetBuffers();
 }

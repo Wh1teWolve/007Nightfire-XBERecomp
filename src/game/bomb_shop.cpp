@@ -28,6 +28,7 @@
 #include "common/translations.h"
 #include "core/log.h"
 #include "game/bomb_announce.h"
+#include "game/weapon_sets.h"
 #include "game/bomb_guns.h"
 #include "game/bomb_mode.h"
 #include "game/bones.h"
@@ -54,21 +55,21 @@ constexpr uint32_t kViews = 0x1F661C, kViewLeft = 0xDC, kViewRight = 0xE0, kView
 constexpr uint32_t kStart = 30;  // the pause's value
 
 constexpr int kFirstCredits = 800, kMostCredits = 10000;
-constexpr int kWin = 3000, kWinByBomb = 3300, kPlantedAndLost = 600, kDied = 100;
-constexpr int kLoss[] = {1400, 1900, 2400, 2900};  // in a row
+constexpr int kWin = 1900, kWinByBomb = 2100, kPlantedAndLost = 400, kDied = 100;
+constexpr int kLoss[] = {1000, 1300, 1600, 1900};  // in a row
 constexpr size_t kMostGuns = 2, kNone = ~size_t(0);
 
 enum class Kind : uint8_t { Pistol, Smg, Shotgun, Rifle, Sniper, Power, Thrown, Armour, Kit, Grapple };
 constexpr bool IsGun(Kind kind) { return kind < Kind::Thrown; }
 int KillPays(Kind kind) {
     switch (kind) {
-        case Kind::Smg: return 450;
-        case Kind::Shotgun: return 600;
-        case Kind::Sniper: return 150;
-        default: return 300;
+        case Kind::Smg: return 300;
+        case Kind::Shotgun: return 400;
+        case Kind::Sniper: return 100;
+        default: return 200;
     }
 }
-constexpr int kKnifePays = 1200;
+constexpr int kKnifePays = 800;
 
 enum : uint8_t { kAttackers = 1, kDefenders = 2, kBoth = 3 };
 enum : uint8_t { kPistols, kSmall, kRifles, kPowers, kEquipment, kColumns };
@@ -163,13 +164,14 @@ struct Buyer {
     // the gun that falls if it dies now, as it was last in hand, and where
     size_t out = kNone;
     game::BombGun falls;
+    std::optional<game::BombGun> dropped;  // the gun it put down, not picked up again until it has gone from there
     std::string lies;  // what the prompt says of one lying there
     bool takes = false;
     float presses = 0;  // seconds a pad's button has been down by it, which reloads too: held it takes the gun
     Clock::time_point looks{};  // a computer player, about for a better one
 };
 std::array<Buyer, slots::kAll> g_buyers;
-int g_first_attacks = -1;  // whether team 0 attacked in the last round
+bool g_second_half = false;  // in the last round
 bool g_shown = false;
 std::mt19937 g_random{std::random_device{}()};
 
@@ -422,10 +424,10 @@ game::BombGun Falls(uint32_t who, const Pack& pack, size_t ware) {
     return gun;
 }
 
-std::optional<game::BombGun> Reached(uint32_t who, bool player, float reach) {
+std::optional<game::BombGun> Reached(uint32_t who, bool player, float reach, std::optional<uint16_t> not_it = {}) {
     float from[3];
     for (uint32_t i = 0; i < 3; i++) from[i] = G<float>(who + kPosition + i * 4);
-    const auto gun = game::BombGunNear(from, G<float>(who + kYaw), reach);
+    const auto gun = game::BombGunNear(from, G<float>(who + kYaw), reach, not_it);
     if (!gun || gun->ware >= kWareCount || !g_records[gun->ware] || PackOf(who, player).Has(g_records[gun->ware])) return std::nullopt;
     return gun;
 }
@@ -444,7 +446,7 @@ game::BombGun Leaves(uint32_t who, const Pack& pack, Buyer& b, size_t ware) {
 
 constexpr uint32_t kRecordClip = 0x92;  // u16
 // it is theirs with the rounds it was left with, and with two already the one that was out lies there in its place
-void TakeLying(X86Context& ctx, uint32_t slot, uint32_t who, bool player, Buyer& b, const game::BombGun& gun) {
+void TakeLying(X86Context& ctx, uint32_t slot, uint32_t who, bool player, Buyer& b, const game::BombGun& gun, bool into_hands = true) {
     const Pack pack = PackOf(who, player);
     const size_t out = Guns(b) >= kMostGuns ? GunOut(b, pack, G<uint8_t>(R32(who + kHandWeapon) + kInHand)) : kNone;
     if (Guns(b) >= kMostGuns && out == kNone) return;
@@ -459,11 +461,12 @@ void TakeLying(X86Context& ctx, uint32_t slot, uint32_t who, bool player, Buyer&
     Give(ctx, who, player, record);
     pack.In(record) = (std::min)(gun.rounds, G<uint16_t>(game::arms::Record(record) + kRecordClip)), pack.Spare(record) = spare;
     Add(b, {gun.ware});
-    TakeOut(ctx, who, player, b, record);
+    if (into_hands) TakeOut(ctx, who, player, b, record);
     LOGR("bomb guns: slot %u takes ware %u, leaves %d", slot, gun.ware, out == kNone ? -1 : int(out));
 }
 
-// A person is told of the one at their feet, and takes it with the action key unless the bomb wants that. A computer
+// A person with less than two guns has one as they walk over it, the one in their hands staying there. With two they are
+// told of it, and swap with the action key unless the bomb wants that. A computer
 // player takes a better one than its best where it comes past, with nobody about.
 void LyingGuns(X86Context& ctx, uint32_t slot, uint32_t who, bool player, Buyer& b) {
     constexpr uint32_t kAction = 14;
@@ -486,15 +489,26 @@ void LyingGuns(X86Context& ctx, uint32_t slot, uint32_t who, bool player, Buyer&
     const bool by_key = keyboard && input::Held("action"), down = !by_key && value > 0.5f && !(keyboard && input::Held("reload"));
     b.presses = down ? b.presses + G<float>(kStepTime) : 0;
     const bool pressed = Edge(by_key || b.presses >= kHeld, b.takes);
-    if (game::BombWantsKey(slot) || app::MenuOpen() || input::InMenu()) return;
+    constexpr float kGoneFrom = 1.4f;
+    if (b.dropped && std::hypot(b.dropped->at[0] - G<float>(who + kPosition), b.dropped->at[2] - G<float>(who + kPosition + 8)) > kGoneFrom) b.dropped.reset();
+    if (app::MenuOpen() || input::InMenu()) return;
+    if (Guns(b) < kMostGuns) {
+        constexpr float kWalkedOver = 1.0f;
+        const auto gun = Reached(who, true, kWalkedOver, b.dropped ? std::optional(b.dropped->id) : std::nullopt);
+        if (!gun) return;
+        TakeLying(ctx, slot, who, true, b, *gun, game::MatchAutoSwitch());
+        if (R32(kHumans) == 1) captions::Pickup(g_items[gun->ware].name, 3);
+        return;
+    }
+    if (game::BombWantsKey(slot)) return;
     const auto gun = Reached(who, true, kReach);
     if (!gun) return;
     if (by_key) value = 0;  // nothing else is done with it there
-    const size_t out = Guns(b) >= kMostGuns ? GunOut(b, PackOf(who, true), G<uint8_t>(R32(who + kHandWeapon) + kInHand)) : kNone;
+    const size_t out = GunOut(b, PackOf(who, true), G<uint8_t>(R32(who + kHandWeapon) + kInHand));
+    if (out == kNone) return;
     const bool shown = keyboard && input::KeyboardActive();
     char text[160];
-    if (out == kNone) std::snprintf(text, sizeof text, game::GameText(shown ? "Take the %s" : "Hold to take the %s").c_str(), g_items[gun->ware].name.c_str());
-    else std::snprintf(text, sizeof text, game::GameText(shown ? "Swap %s for %s" : "Hold to swap %s for %s").c_str(), g_items[out].name.c_str(), g_items[gun->ware].name.c_str());
+    std::snprintf(text, sizeof text, game::GameText(shown ? "Swap %s for %s" : "Hold to swap %s for %s").c_str(), g_items[out].name.c_str(), g_items[gun->ware].name.c_str());
     b.lies = text;
     if (pressed) TakeLying(ctx, slot, who, true, b, *gun);
 }
@@ -677,9 +691,9 @@ bomb_shop_ui::View ViewOf(uint32_t p, const Buyer& b) {
         v.keys = {{"D-PAD", GameText("Choose")}, {"A", GameText("Replace")}, {"B", GameText("Cancel")}};
     } else if (keyboard) {
         v.keys = Together({"move_forward", "strafe_left", "move_back", "strafe_right"}, GameText("Choose"));
-        v.keys.insert(v.keys.end(), {{input::FirstKey("action"), ""}, {"LMB", GameText("Buy")}, {input::FirstKey("reload"), ""}, {"RMB", GameText("Give back")}, {input::FirstKey("loadout"), GameText("Close")}});
+        v.keys.insert(v.keys.end(), {{input::FirstKey("action"), ""}, {"LMB", GameText("Buy")}, {input::FirstKey("reload"), ""}, {"RMB", GameText("Return")}, {input::FirstKey("loadout"), GameText("Close")}});
     } else {
-        v.keys = {{"D-PAD", GameText("Choose")}, {"A", GameText("Buy")}, {"X", GameText("Give back")}, {"B", GameText("Close")}};
+        v.keys = {{"D-PAD", GameText("Choose")}, {"A", GameText("Buy")}, {"X", GameText("Return")}, {"B", GameText("Close")}};
     }
     return v;
 }
@@ -691,7 +705,7 @@ void game::ReadyBombShop() {
     g_records = {};
     g_buyers = {};
     g_named = false;
-    g_first_attacks = -1;
+    g_second_half = false;
     std::array<uint32_t, kWareCount> sold{};
     std::vector<uint32_t> weapons, lent;
     for (size_t i = 0; i < kWareCount; i++) {
@@ -739,8 +753,8 @@ void game::BombShopRound(X86Context& ctx, int round) {
     ClearBombGuns(ctx);
     ClearRounds();
     g_hooks = Hooks();
-    const bool anew = round <= 1 || g_first_attacks != int(BombAttacks(0));
-    g_first_attacks = BombAttacks(0);
+    const bool anew = round <= 1 || g_second_half != BombSwapped();
+    g_second_half = BombSwapped();
     for (uint32_t slot = 0; slot < slots::kAll; slot++) {
         Buyer& b = g_buyers[slot];
         const uint32_t who = ObjectIn(slot);
@@ -848,7 +862,7 @@ void game::BombShopKilled(X86Context& ctx, uint32_t by, uint32_t who) {
     BombShopFell(ctx, who);
     if (by >= slots::kAll || who >= slots::kAll || by == who || SideOf(by) == SideOf(who)) return;
     const uint32_t held = KillWeapon(by, who);  // what killed, which need not be in hand any more
-    int pays = 300;
+    int pays = 200;
     if (held == kKnife) pays = kKnifePays;
     for (size_t i = 0; held && i < kWareCount; i++)
         if (g_records[i] && BaseOf(g_records[i]) == BaseOf(held)) pays = KillPays(kWares[i].kind);
@@ -879,7 +893,8 @@ bool game::DropBombGun(X86Context& ctx, uint32_t player) {
     const float ahead = wall.met ? (std::max)(0.0f, bones::Length(wall.at - from) - kStop) : kAhead;
     left.at[0] += way.x * ahead, left.at[2] += way.z * ahead;
     left.turn = yaw + 1.2f;
-    LayBombGun(ctx, left);
+    left.id = LayBombGun(ctx, left);
+    b.dropped = left;
     const uint32_t next = Best(b);
     TakeOut(ctx, who, true, b, next ? next : KnifeOffered() ? uint32_t(kKnife) : kUnarmed);
     b.out = kNone;

@@ -1,7 +1,7 @@
 from pathlib import Path
 import argparse,base64,hashlib,itertools,json,os,re,sys
 import numpy as np
-from weapon_panels import sides, panels, components, frame, paired_shell
+from weapon_panels import sides,xm8_sides, panels, components, frame, paired_shell
 from weapon_finish import clean_aw,finish,audit,project,lift_famas_stock_shadows,g36_stock_seams,weld_roundoff
 from extract_filtered import WEAPONS, ORIGINAL_ONLY
 from collections import Counter, defaultdict
@@ -424,6 +424,8 @@ def main():
                 result=fit_complete_mesh(mesh,complete);removed=list(range(len(mesh.indices)));replacement_textures=complete.textures
             elif group=='DD_G36C' and mesh is body:
                 result,removed=None,[]
+            elif group=='DC_XM8':
+                result,removed=xm8_sides(mesh) if mesh is body else None,[]
             elif group in ('DC_TAR_21','DF_TMP9') and mesh is body:
                 result,removed=sides(mesh)
             elif mesh in shells and not preserve:

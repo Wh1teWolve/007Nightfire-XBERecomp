@@ -20,6 +20,7 @@
 #include <unordered_map>
 
 #include "game/bot_setup.h"
+#include "common/translations.h"
 #include "game/pc_content.h"
 #include "game/dossier.h"
 #include "game/gun_game.h"
@@ -38,6 +39,7 @@ using kernel::W32;
 using game::FighterLook;
 
 constexpr uint32_t kFirst = 0x1D;
+constexpr const char* kDrakeRound = game::kSpaceDrakePicture;
 
 struct Fighter {
     const char* name;
@@ -48,6 +50,7 @@ struct Fighter {
     uint32_t host;
     FighterLook look;
     int skin = -1;  // a mission character's, for FighterLook::Mission (mission_bodies.cpp)
+    bool earned = false;  // not in the menus before it is unlocked (SpaceDrakeUnlocked)
 };
 constexpr Fighter kFighters[] = {
     {"Q", "Head of MI6's Q Branch.", "mp_q.fighter.xrm", "mp_q", "mp_q_round", 0x0D, FighterLook::Pc},
@@ -63,9 +66,14 @@ constexpr Fighter kFighters[] = {
     {"Yakuza Red Coat", "Yakuza in a red trench coat.", "", "ms_yakuza_red_coat", "ms_yakuza_red_coat_round", 0x08, FighterLook::Mission, 3},
     {"Kiko Suit", "Kiko in her grey suit.", "", "ms_kiko_suit", "ms_kiko_suit_round", 0x03, FighterLook::Mission, 4},
     {"Bond AUF", "Bond from Agent Under Fire.", "", "ms_aof_bond", "ms_aof_bond_round", 0x0C, FighterLook::Mission, 5},
+    {"Drake Spacesuit", "Drake in his spacesuit.", "", "ms_drake_space", kDrakeRound, 0x0D, FighterLook::Mission, 6, true},
+    // the PC version's again; new ones go last, as the numbers go to other copies
+    {"Zoe Snowsuit", "Zoe in her snowsuit.", "mp_zoe_snow.fighter.xrm", "mp_zoe_snow", "mp_zoe_snow_round", 0x04, FighterLook::Snow},
 };
 constexpr uint32_t kCount = uint32_t(std::size(kFighters));
 constexpr uint32_t kLast = kFirst + kCount - 1;
+constexpr uint32_t kFirstTranslated = 0x28;
+static_assert(kFirst + kCount == 0x2A);  // others count on the numbers: mission_bodies.cpp by the outfit, lan.cpp
 constexpr uint32_t kTraitsOf = 0x04;  // whose traits they have, Alura's: an MI6 agent's
 
 constexpr uint32_t kPlayerRows = 0x17C8E0;  // these have the round pictures of the bot page
@@ -96,7 +104,7 @@ constexpr uint32_t kSetRange = 0x27;
 constexpr uint32_t kBotChoice = 0x10000193;
 
 bool Ours(uint32_t number) { return number >= kFirst && number <= kLast; }
-bool Imported(const Fighter& f) { return f.look != FighterLook::Pc && f.look != FighterLook::Mission; }  // RetroWars
+bool Imported(const Fighter& f) { return game::RetroLook(f.look); }  // RetroWars
 uint32_t Host(uint32_t number) { return kFighters[number - kFirst].host; }
 
 bool RetroWarsFiles(const Fighter& fighter) {
@@ -112,6 +120,7 @@ bool RetroWarsFiles(const Fighter& fighter) {
 bool Available(uint32_t number) {
     const Fighter& fighter = kFighters[number - kFirst];
     if (fighter.look == FighterLook::Pc) return (game::PcContent() & game::kPcFighters) != 0;
+    if (fighter.look == FighterLook::Snow) return (game::PcContent() & game::kPcSnow) != 0;
     if (fighter.look == FighterLook::Mission) return true;  // the game's own files
     static const auto files = [] {
         std::array<bool, kCount> present{};
@@ -121,6 +130,9 @@ bool Available(uint32_t number) {
     }();
     return files[number - kFirst] && (!lan::On() || (game::PcContent() & game::kRetroFighters));
 }
+
+// what the menus and the computer's players have here. Others in a match may be one still locked here, and look it
+bool Offered(uint32_t number) { return Available(number) && (!kFighters[number - kFirst].earned || game::SpaceDrakeUnlocked()); }
 
 // the host's picture in place of one of ours
 uint32_t HostPicture(uint32_t i) {
@@ -154,8 +166,11 @@ const Tables& Ready() {
         // the bot page's, the same with the round picture
         std::memcpy(&G<uint8_t>(row + kCount * kRowSize), &G<uint8_t>(row), kRowSize);
         W32(row + kCount * kRowSize, kFirstPicture + kCount + i);
-        strcpy_s(&G<char>(t.texts + i * 2 * kTextSize), kTextSize, kFighters[i].name);
-        strcpy_s(&G<char>(t.texts + (i * 2 + 1) * kTextSize), kTextSize, kFighters[i].about);
+        // GameText translates a text's parts too: only those that have a whole translation go through it
+        const bool translated = kFirst + i >= kFirstTranslated;
+        auto text = [&](const char* english) { return translated ? game::GameText(english) : std::string(english); };
+        strncpy_s(&G<char>(t.texts + i * 2 * kTextSize), kTextSize, text(kFighters[i].name).c_str(), _TRUNCATE);
+        strncpy_s(&G<char>(t.texts + (i * 2 + 1) * kTextSize), kTextSize, text(kFighters[i].about).c_str(), _TRUNCATE);
     }
     return t;
 }
@@ -251,7 +266,27 @@ bool game::PcFightersHere() {
     return true;
 }
 
-bool game::PcFighterOffered(uint32_t number) { return Ours(number) && Available(number); }
+bool game::SnowFighterHere() {
+    for (const Fighter& f : kFighters)
+        if (f.look == FighterLook::Snow && !HasXrayFile(f.body)) return false;
+    return true;
+}
+
+bool game::PcFighterOffered(uint32_t number) { return Ours(number) && Offered(number); }
+
+// The game marks Equinox completed in a byte the codename keeps (set by 0x7CBF0 as the mission is won). It gave the
+// automatic Glock for it (pc_guns.cpp takes that away) and gives this now, to those who completed it before too.
+bool game::SpaceDrakeEarned() {
+    constexpr uint32_t kEquinoxCompleted = 0x1F65D2;
+    return G<uint8_t>(kEquinoxCompleted) != 0;
+}
+
+bool game::SpaceDrakeUnlocked() {
+    constexpr uint32_t kAllUnlocked = 0x25D79E, kRewardsWon = 0x25D6E8;
+    constexpr uint64_t kAllSkins = 0x00FFEFC000000000;  // the PARTY cheat's (cheats_screen.cpp)
+    const uint64_t won = uint64_t(R32(kRewardsWon + 4)) << 32 | R32(kRewardsWon);
+    return SpaceDrakeEarned() || G<uint8_t>(kAllUnlocked) || (won & kAllSkins) == kAllSkins;
+}
 
 bool game::RetroFightersHere() {
     return std::ranges::all_of(kFighters, [](const Fighter& f) { return !Imported(f) || RetroWarsFiles(f); });
@@ -291,7 +326,7 @@ void game::ListPcFighters(X86Context& ctx, uint32_t widget, uint32_t message) {
     g_listing = false;
     const X86Context before = ctx;
     for (uint32_t i = 0; i < kCount; i++) {
-        if (Available(kFirst + i))
+        if (Offered(kFirst + i))
             kernel::CallGuest(ctx, 0x72630, {widget, kAddRow, PcFighterText(kFirstText + i * 2), kFirst + i});
     }
     ctx = before;
@@ -344,11 +379,11 @@ X86_FUNC(sub_00072820) {
         // missing before it shows barred
         uint32_t last = kFirst - 1;
         for (uint32_t i = 0; i < kCount; i++)
-            if (Available(kFirst + i)) last = kFirst + i;
+            if (Offered(kFirst + i)) last = kFirst + i;
         for (uint32_t number = kFirst; number <= last; number++) {
             uint32_t row = kShownRows + number * kRowSize;
             std::memcpy(&G<uint8_t>(row), &G<uint8_t>(Ready().rows + (kCount + number - kFirst) * kRowSize), kRowSize);
-            W32(row + kRowUnlocked, Available(number) ? R32(kShownRows + kTraitsOf * kRowSize + kRowUnlocked) : 0);
+            W32(row + kRowUnlocked, Offered(number) ? R32(kShownRows + kTraitsOf * kRowSize + kRowUnlocked) : 0);
         }
         W32(ctx.esp + 20, last);
     }

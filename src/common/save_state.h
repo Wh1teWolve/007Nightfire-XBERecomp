@@ -13,6 +13,7 @@ bool HasCheckpoint();
 void DropCheckpoint();  // on the game's main thread, as StateFrame
 uint32_t CheckpointsTaken();   // counts up at each
 uint32_t CheckpointsLoaded();  // the same
+void RequestCheckpointsPage();  // the pause menu's, by its key, from any thread; the same key closes it (src/game/options_menu.cpp)
 bool CanSave();      // a mission is being played
 const char* StateNotice();  // how the last request went, in English, for a moment after it; null otherwise
 // the game's main thread, at the end of a frame

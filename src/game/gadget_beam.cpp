@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "game/fpsfixes/step.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -27,6 +28,7 @@ struct Beam {
     uint32_t controller = 0, object = 0;
     float end[3] = {};
     float reach = 0;  // of the laser from the eyes, 0 for what stays where it ended
+    uint32_t frame = 0;  // the laser was put
 };
 Beam g_beams[4];
 
@@ -119,8 +121,21 @@ void game::LaserPut(X86Context& ctx, uint32_t controller, uint32_t end) {
     const uint32_t player = R32(kPlayers + IndexOf(controller) * 4);
     if (!player) return;
     Beam& beam = g_beams[IndexOf(controller)];
+    beam.frame = R32(game::kFrameCount);
     const Aim aim = AimOf(ctx, player);
     beam.reach = std::hypot(beam.end[0] - aim.eye[0], beam.end[1] - aim.eye[1], beam.end[2] - aim.eye[2]);
+}
+
+bool game::LaserBurns(uint32_t index, float (&end)[3]) {
+    constexpr uint32_t kHandWeapon = 0xB8, kInHand = 0x52, kRecords = 0x18CFA0, kRecordSize = 0x10C, kFamily = 0x02;
+    constexpr uint16_t kWatch = 0x4E, kBetterWatch = 0x4F;  // guns have lasers too
+    const Beam& beam = g_beams[index % 4];
+    const uint32_t player = R32(kPlayers + index % 4 * 4), hand = player ? R32(player + kHandWeapon) : 0;
+    if (!hand || !beam.frame || R32(game::kFrameCount) - beam.frame > 1) return false;
+    const uint16_t family = G<uint16_t>(kRecords + G<uint8_t>(hand + kInHand) * kRecordSize + kFamily);
+    if (family != kWatch && family != kBetterWatch) return false;
+    std::copy_n(beam.end, 3, end);
+    return true;
 }
 
 // in pieces one after the other: the first goes to where the second starts

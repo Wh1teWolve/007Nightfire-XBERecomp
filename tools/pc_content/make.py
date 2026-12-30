@@ -1,7 +1,7 @@
 """Makes the PC version's maps, guns and characters for the game, from your own copies of both versions.
 
     python tools/pc_content/make.py "<the PC disc: its .iso, drive or folder>" [--assets assets]
-                                    [--out resources] [--only maps characters portraits guns] [--esrgan DIR]
+                                    [--out resources] [--only maps characters portraits snow guns] [--esrgan DIR]
 
 All of it is optional: the game leaves out what it does not find. The Xbox version's files are read from assets/, where
 the build has them; those and the PC's are unpacked into .local/pc_content, which a second run reads again and which can
@@ -25,7 +25,7 @@ import pistol
 import sounds
 from sources import CACHE, REPO, PcDisc, Xbox
 
-PARTS = ("characters", "portraits", "guns", "maps")
+PARTS = ("characters", "portraits", "snow", "guns", "maps")
 LEVELS = ("dm_austria", "dm_casino", "dm_caviar", "dm_island", "ctf_japan", "dm_jungle", "dm_knox", "dm_maint", "ctf_office",
           "dm_power", "ctf_romania", "ctf_tower")  # as the menu's pictures are called
 PLAIN = ("japan", "office")  # whose deathmatch level is the one made
@@ -90,7 +90,7 @@ def main():
     args = ap.parse_args()
     disc, xbox = PcDisc(args.pc), Xbox(args.assets)
     xray, maps = (os.path.join(args.out, f) for f in ("xray", "maps"))
-    if {"characters", "portraits", "guns"} & set(args.only):
+    if {"characters", "portraits", "snow", "guns"} & set(args.only):
         os.makedirs(xray, exist_ok=True)
     if "guns" in args.only:
         guns.make(disc, xbox, xray)
@@ -104,6 +104,9 @@ def main():
         characters.make_bodies(disc, xbox, xray)
     if "portraits" in args.only:
         pictures.make_portraits(disc, xbox, xray)
+    if "snow" in args.only:
+        characters.make_snow(disc, xbox, xray)
+        pictures.make_snow_portrait(disc, xbox, xray)
     if "maps" in args.only:
         os.makedirs(maps, exist_ok=True)
         make_maps(disc, xbox, maps, args.missing)

@@ -85,6 +85,7 @@ Hold g_holds[] = {
     {Gun(13), Gun(13), Look::Any, {}, 0, Left::Upright, {0, -0.07f, 0.08f}},                // AUG
     {Gun(14), Gun(14), Look::Any, {}, 0, Left::Under, {-0.02f, -0.025f, -0.17f}, {}, {}, {80, 112}},  // L85A1
     {Gun(15), Gun(15), Look::Any, {}, 0, Left::Under, {0, -0.04f, -0.19f}},                 // TAR-21
+    {Gun(19), Gun(19), Look::Any, {0, 0.04f, -0.03f}, 0, Left::Under, {-0.015f, -0.012f, -0.09f}, {}, {}, {80, 112}},  // XM8
     {Gun(17), Gun(17), Look::Any, {}, 0, Left::Under, {0, 0, 0.06f}},                       // AW50F
     // RPG-7: the left hand round its rear grip, so the right arm goes out to the side, past that hand
     {Gun(18), Gun(18), Look::Any, {0.017f, -0.018f, 0.078f}, 0, Left::Upright, {0.057f, 0.011f, -0.236f}, {65, 155},

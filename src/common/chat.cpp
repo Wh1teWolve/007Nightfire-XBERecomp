@@ -28,6 +28,7 @@
 #include "common/scoreboard.h"
 #include "common/translations.h"
 #include "common/ui_atlas.h"
+#include "game/bomb_mode.h"
 
 namespace chat {
 namespace {
@@ -298,7 +299,7 @@ void Frame(int player) {
         std::string who(said.who.name, strnlen(said.who.name, sizeof said.who.name));
         std::lock_guard lock(g_lock);
         if (g_muted.count(lan::Key(said.who))) continue;
-        g_lines.push_back({ui::Utf8(who), ui::Utf8(said.text), kGold, said.team, Clock::now(), said.who.team & 1, lan::Key(said.who)});
+        g_lines.push_back({ui::Utf8(who), ui::Utf8(said.text), kGold, said.team, Clock::now(), (said.who.team & 1) != game::BombSwapped(), lan::Key(said.who)});
         if (g_lines.size() > kKept) g_lines.pop_front();
     }
     // a host from before there was chat takes no notice of it

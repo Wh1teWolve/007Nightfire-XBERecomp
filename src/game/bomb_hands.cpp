@@ -175,11 +175,11 @@ struct Key {
 constexpr Key kKeys[] = {{-0.0142f, -0.0131f, 0.86f}, {-0.0142f, 0.0023f, 1.12f}, {0.0138f, -0.0285f, 1.42f}, {0.0138f, -0.0131f, 1.68f}, {0.0331f, -0.0285f, 2.08f}};
 constexpr float kKeyTop = 0.088f;
 
-BombHands Plant(float t) {
+BombHands Plant(float t, const M* held) {
     constexpr V kBelow{0, -0.55f, 0.34f}, kHeld{0, -0.105f, 0.385f}, kGround{0, -0.62f, 0.52f};
     BombHands out{};
     out.arms[0] = bones::kSame;
-    const float up = Over(t / 0.60f), down = Ease((t - 2.55f) / 0.62f);
+    const float up = held ? 1 : Over(t / 0.60f), down = Ease((t - 2.55f) / 0.62f);
     Stand s{bones::Mix(kBelow, kHeld, up), std::lerp(30.0f, 50.0f, up)};
     if (down > 0) s = {bones::Mix(kHeld, kGround, down * down), std::lerp(50.0f, 8.0f, down)};
     float lift = 1, given = 0, aims = 0;
@@ -194,8 +194,9 @@ BombHands Plant(float t) {
         const float ring = Rings(t - k.at, 24, 9);
         s.at.y -= 0.0022f * ring, s.tilt -= 0.9f * ring, s.turned += k.x * 45 * ring;
     }
-    s = Alive(s, t, up * (1 - down));
+    s = Alive(s, t, (held ? 1 : up) * (1 - down));
     out.bomb = Standing(s);
+    if (held) out.bomb = bones::Between(*held, out.bomb, Ease(t / 0.40f));
 
     size_t i = 0;
     while (i + 1 < std::size(kKeys) && t >= kKeys[i + 1].at) i++;
@@ -209,7 +210,8 @@ BombHands Plant(float t) {
     points = Of(points, Of(Turn({0, 0, 1}, (across * 5.0f + 2) * going + std::sin(t * 2.2f) * 1.2f), Turn({1, 0, 0}, 5.5f * given - 3.5f * aims + 2.5f * going)));
     points.t = tip - bones::Turned(kFingerTip, points);
 
-    const float free = Ease((t - 0.52f) / 0.28f) * (1 - Ease((t - 2.16f) / 0.34f));
+    // one that was in the hands already: the finger goes to the keys at once
+    const float free = Ease(held ? (t - 0.06f) / 0.42f : (t - 0.52f) / 0.28f) * (1 - Ease((t - 2.16f) / 0.34f));
     M wrist = bones::Between(Wrist(kEnd), points, free);
     wrist.t = wrist.t + V{0.03f, -0.02f, 0.05f} * (free * (1 - free) * 4);
     // the other fingers curl a little with each press and loosen after it
@@ -506,12 +508,12 @@ int game::BombFiguresFound(float part) {
     return int(std::ranges::count_if(kFoundAt, [&](float at) { return part * kKitTakes >= at; }));
 }
 
-game::BombHands game::PoseBombHands(BombAct act, float part, const bones::M& ground, bool kit) {
+game::BombHands game::PoseBombHands(BombAct act, float part, const bones::M& ground, bool kit, const bones::M* held) {
     part = std::clamp(part, 0.0f, 1.0f);
     if (act == BombAct::Hold) return Hold(part);
     if (act == BombAct::Throw) return Throw(part * kThrowTakes);
     if (act == BombAct::Defuse && kit) return DefuseWithKit(part * kKitTakes, ground);
-    return act == BombAct::Plant ? Plant(part * kPlantTakes) : Defuse(part * kDefuseTakes, ground);
+    return act == BombAct::Plant ? Plant(part * kPlantTakes, held) : Defuse(part * kDefuseTakes, ground);
 }
 
 int game::BombWiresCut(float part) {

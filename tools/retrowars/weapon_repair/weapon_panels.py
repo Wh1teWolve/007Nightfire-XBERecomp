@@ -101,6 +101,35 @@ def sides(mesh):
     xyz=np.vstack(tris)@inv
     return (xyz.astype('f'),np.arange(len(xyz),dtype='u2').reshape(-1,3),np.array(uv),np.array(mat)),sorted(removed)
 
+def xm8_sides(mesh):
+    # The XM8's model is whole but for the grip, its foot, the butt, the
+    # trigger and its guard, which have one side. Copy the faces without a
+    # counterpart over the gun's own middle plane onto the rims they lack.
+    n=np.array([-.7529484,-.6555753,-.0573566]);middle=-7.2328179
+    n/=np.linalg.norm(n)
+    xyz=mesh.xyz.astype(float);faces=mesh.indices
+    corners=xyz[faces];centers=corners.mean(1)
+    normals=np.cross(corners[:,1]-corners[:,0],corners[:,2]-corners[:,0])
+    normals/=np.maximum(np.linalg.norm(normals,axis=1),1e-9)[:,None]
+    over=lambda v:v-2*np.outer(v@n-middle,n)
+    donors=[]
+    for ids in components(mesh):
+        if ids[0] not in (775,806,851,855,931):continue
+        for i in ids:
+            near=np.linalg.norm(centers[ids]-over(centers[i:i+1]),axis=1)<1.2
+            facing=normals[ids]@(normals[i]-2*(normals[i]@n)*n)>.9
+            if not (near&facing).any():donors.append(i)
+    points=over(xyz)
+    for ids in components(mesh):
+        pool=np.unique(faces[ids])
+        for v in pool:
+            d=np.linalg.norm(xyz[pool]-points[v],axis=1)
+            # the grip's rims have one corner there where this side has two
+            if d.min()<(.9 if ids[0]==851 else .35):points[v]=xyz[pool[d.argmin()]]
+    donors=np.array(donors);t=points[faces[donors]]
+    donors=donors[np.linalg.norm(np.cross(t[:,1]-t[:,0],t[:,2]-t[:,0]),axis=1)>1e-4]
+    return points.astype('f'),faces[donors][:,::-1],mesh.uv[donors][:,::-1],mesh.material[donors]
+
 def panels(mesh):
     name=mesh.name.lower();B=frame(name);inv=np.linalg.inv(B)
     local=mesh.xyz@B

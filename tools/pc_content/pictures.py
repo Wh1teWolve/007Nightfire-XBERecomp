@@ -4,11 +4,13 @@ the portraits "XRP2", their colours as they are, as DXT1 leaves faces of this si
 import collections
 import os
 import struct
+import sys
+from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageFilter
 
-from sources import FRONTEND, make_xray
+from sources import FRONTEND, REPO, make_xray
 
 PORTRAITS = (0x3000154, 0x300016B, 0x3000158, 0x3000155)  # some of the console's, 128x64
 PEOPLE = {"q": (57, 14, 98, None), "zoe": (46, 11, 77, 92)}  # the middle, top and bottom of what shows, and where to fade it
@@ -102,3 +104,27 @@ def make_portraits(disc, xbox, out):
         mixed = (colours * share[..., None] + behind * (1 - share[..., None])) * ~border[..., None]
         write_plain(os.path.join(out, f"mp_{name}.xrp"), Image.fromarray(mixed.clip(0, 255).astype(np.uint8)))
         write_plain(os.path.join(out, f"mp_{name}_round.xrp"), on(picture, (8, 24, 40)))
+
+
+def make_snow_portrait(disc, xbox, out):
+    """Zoe in her snowsuit: the PC version has no picture of her in it, so she is drawn from her model as the mission
+    characters are (tools/mission_skins)."""
+    import characters
+    import models
+    sys.path.insert(0, os.path.join(REPO, "tools", "mission_skins"))
+    import mission_pictures as drawn
+    name, model, _ = characters.SNOW
+    print("portrait", name, flush=True)
+    pc, menus = models.PcModel(disc.model(model)), xbox.level(FRONTEND).data
+    parts = [(t, tris) for t, tris in pc.pick(characters.SNOW_BODY) if len(tris)]
+    triangles = np.concatenate([tris for _, tris in parts])
+    slots = np.concatenate([np.full(len(tris), t) for t, tris in parts])
+    # inches, Z up and -Y forward, to metres with Y up and Z forward; her arms are held out level, and hang at her sides
+    places = np.stack([pc.places[:, 0], pc.places[:, 2], -pc.places[:, 1]], 1) * .0254
+    places = drawn.arms_down(places, drawn.KIKO)
+    mesh = drawn.Mesh(triangles, pc.uvs[triangles], slots, pc.textures)
+    card_behind = drawn.rp.behind(menus, drawn.rp.CARDS, (128, 64))[..., None] * drawn.BLUE
+    scope_behind = drawn.rp.behind(menus, drawn.rp.SCOPES, (128, 128))[..., None] * drawn.BLUE
+    card, scope = drawn.portraits(places, mesh, disc.texture, card_behind, scope_behind, drawn.BLUE, .64, .47)
+    drawn.rp.save(card, Path(out) / (name + ".xrp"))
+    drawn.rp.save(scope, Path(out) / (name + "_round.xrp"))

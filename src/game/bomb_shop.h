@@ -27,7 +27,7 @@ void BombShopLoses(X86Context& ctx, uint32_t slot, uint8_t ware);  // a gun that
 void BombShopPays(uint32_t slot, int credits);  // for planting or defusing it
 // a round is over: whether the attackers have won it, by the bomb or by defusing it, and whether it had been planted
 void BombShopOver(bool attackers, bool by_bomb, bool planted);
-constexpr int kPlantPays = 300, kDefusePays = 300;
+constexpr int kPlantPays = 200, kDefusePays = 200;
 
 uint32_t BombWareRecord(uint8_t ware);       // of a gun in this match, 0 for none
 std::string BombGunPrompt(uint32_t player);  // what the action key would do with the gun lying there, empty for none

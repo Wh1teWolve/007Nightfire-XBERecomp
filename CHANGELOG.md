@@ -2,6 +2,39 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.9.3
+
+### New
+- **XM8**: a sixteenth RetroWars weapon, an assault rifle with its own 3x scope. It is in the Custom weapons and loadout lists and in the RetroWars Gun Game, but not in Bomb Defusal.
+- **Drake Spacesuit**: a multiplayer character with his own helmet visor and sleeves. Complete Equinox to unlock him. He replaces the automatic Glock as the mission's reward.
+- **Zoe Snowsuit**: a multiplayer character. Needs your own PC disc.
+- **F3 opens the checkpoints page** in missions on foot, except during cutscenes. You can rebind the key.
+- **Bullet streaks**: every bullet leaves a streak in matches, not only those of computer players.
+- **Demolition and Bomb Defusal** have a new dish. In Bomb Defusal most sites also have a radio post, and the explosion leaves wrecks of both.
+
+### Changed
+- **Bomb Defusal** (still in beta):
+    - Phoenix always attacks and MI6 always defends. Players swap teams at half-time and keep their score, and the side you start on is random.
+    - Rounds and kills earn fewer credits.
+    - The bomb's beep is lower and quieter, and you only hear it near the bomb.
+    - With the bomb already in your hand, you go straight to planting.
+    - With fewer than two guns, you pick up a gun by walking over it.
+- **Round messages** have a new look in every mode that has rounds.
+- **Hint Notifications** are now off by default, and are one clear sound with a buzz when on.
+- **The Exchange**: one of the repeated party guests has a new look. Needs your own PC disc.
+
+### Fixed
+- The game could crash when you left a match while watching another player.
+- In Bomb Defusal, computer players could get stuck on some maps, and two players could start on the same spot in online matches.
+- The laser watch often didn't cut The Exchange's fuse box, even when it looked on target.
+- RetroWars weapons on the ground sank into the floor.
+- In first person, some characters' sleeves didn't match their outfit.
+- With HD Textures, the servant's face in Double Cross didn't match her body.
+
+### When updating
+- Everyone needs the same version to play online.
+- Keep your PC disc and the RetroWars installer where they were. The setup needs them to add the new characters and the XM8.
+
 ## 1.9.2
 
 ### New

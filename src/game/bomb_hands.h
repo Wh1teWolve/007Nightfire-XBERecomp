@@ -24,8 +24,10 @@ struct BombHands {
 
 inline constexpr float kPlantTakes = 3.2f, kDefuseTakes = 7, kKitTakes = 3.5f;  // seconds the motions are made for
 
+// held: where the bomb was in the hands as the planting began, if it was in them
 // ground: where the bomb to defuse lies, from which it comes nearer
-BombHands PoseBombHands(BombAct act, float part, const bones::M& ground, bool kit = false);
+BombHands PoseBombHands(BombAct act, float part, const bones::M& ground, bool kit = false,
+                        const bones::M* held = nullptr);
 int BombWiresCut(float part);                    // of the three, by how far the defusing is
 int BombKeysPressed(float part);                 // by how far the planting is: four figures, then the red key
 inline constexpr char kBombKeys[] = "4196";

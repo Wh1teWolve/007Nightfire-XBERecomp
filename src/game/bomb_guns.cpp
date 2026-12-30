@@ -125,20 +125,21 @@ bool game::IsBombGun(uint32_t object) {
     return std::ranges::any_of(g_lie, [&](const Lies& l) { return l.object == object && Here(l); });
 }
 
-void game::LayBombGun(X86Context& ctx, const BombGun& gun) {
+uint16_t game::LayBombGun(X86Context& ctx, const BombGun& gun) {
     BombGun ours = gun;
     ours.id = uint16_t(uint32_t(LanPlaying() ? lan::Me() : 0) << 10 | (g_next++ & 0x3FF));
     Tell(ours, false);
     Lay(ctx, ours);
+    return ours.id;
 }
 
-std::optional<game::BombGun> game::BombGunNear(const float (&from)[3], float yaw, float reach) {
+std::optional<game::BombGun> game::BombGunNear(const float (&from)[3], float yaw, float reach, std::optional<uint16_t> not_it) {
     constexpr float kBehind = 0.5f;  // metres one behind counts as further away
     std::optional<BombGun> best;
     float least = 1e9f;
     for (const Lies& l : g_lie) {
         const float x = l.gun.at[0] - from[0], y = from[1] - l.gun.at[1], z = l.gun.at[2] - from[2], away = std::hypot(x, z);
-        if (away > reach || y < -0.6f || y > 1.7f || !Here(l)) continue;
+        if (away > reach || y < -0.6f || y > 1.7f || l.gun.id == not_it || !Here(l)) continue;
         const float ahead = away > 0.05f ? (x * std::sin(yaw) + z * std::cos(yaw)) / away : 1;
         const float worth = away + kBehind * (1 - ahead);
         if (worth < least) least = worth, best = l.gun;

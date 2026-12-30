@@ -26,6 +26,7 @@ public:
     // an image's own page, first among the categories; A picks one of its lines, picked() says which. An empty label
     // takes it away.
     void SetExtra(std::string label, std::vector<Line> lines);
+    void OpenExtra();  // straight to it, at its first line; nothing without one
     int picked() const { return picked_; }
     Level level() const { return level_; }
     int line() const { return lines_[size_t(level_)]; }  // the line to select as the level shows

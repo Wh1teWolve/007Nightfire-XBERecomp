@@ -40,6 +40,8 @@ constexpr LensPlace kLenses[] = {
      "float4(0.152, 0.587, 0.063, 0.063), float4(0.36, 0.31, 0.17, 0.3), float3(0.25, 0.21, 0.11), 1, 0, 0.6, 1"},
     {surfaces::Kind::LensRpg7,
      "float4(0.246, 0.278, 0.074, 0.074), float4(0.34, 0.31, 0.44, 0.3), float3(0.26, 0.23, 0.36), 1, 0, 0.6, 1"},
+    {surfaces::Kind::LensXm8,
+     "float4(0.641, 0.744, 0.044, 0.044), float4(0.34, 0.31, 0.44, 0.3), float3(0.26, 0.23, 0.36), 1, 0, 0.6, 1"},
     {surfaces::Kind::LensDragunov,
      "float4(0.257, 0.751, 0.1, 0.1), float4(0.34, 0.31, 0.44, 0.3), float3(0.26, 0.23, 0.36), 1, 0, 0.6, 1"},
     {surfaces::Kind::LensAw50f,

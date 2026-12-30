@@ -113,6 +113,8 @@ struct Kept {
 std::array<Kept, slots::kPeople> g_kept{};
 
 bool g_line_shown = false;
+uint32_t g_level = 0;  // the level start they are of
+std::array<bool, slots::kPeople> g_score_hidden{};
 
 uint32_t ObjectIn(uint32_t slot) { return R32(slots::kObjects + slot * slots::kSize); }
 
@@ -170,9 +172,20 @@ spectate_line::Shown LineFor(X86Context& ctx, int target) {
     return shown;
 }
 
+// a match was left, from its menu too: who was watched, and whose score panel was hidden, is gone with its level
+void ForgetLastLevel() {
+    const uint32_t level = game::LevelStarts();
+    if (std::exchange(g_level, level) == level) return;
+    g_watch = {};
+    g_score_hidden = {};
+    for (Kept& k : g_kept) k.view = 0;
+    if (std::exchange(g_line_shown, false)) spectate_line::Hide();
+}
+
 }  // namespace
 
 void game::SpectateFrame(X86Context& ctx) {
+    ForgetLastLevel();
     const uint32_t people = std::min<uint32_t>(R32(kHumans), slots::kPeople);
     const float step = G<float>(kStepTime);
     int shown = -1;
@@ -230,7 +243,6 @@ void game::SpectateKeys(const float* actions) {
 
 namespace {
 
-std::array<bool, slots::kPeople> g_score_hidden{};
 
 // The score's panel again once they play on: a new round brings them back with the HUD they had, and the game shows its
 // panels only as it makes them.
@@ -243,9 +255,10 @@ void ShowScore(uint32_t player) {
 
 }  // namespace
 
-bool game::Spectating(uint32_t player) { return player < slots::kPeople && g_watch[player].on && g_watch[player].target >= 0; }
+bool game::Spectating(uint32_t player) { return player < slots::kPeople && g_level == LevelStarts() && g_watch[player].on && g_watch[player].target >= 0; }
 
 void game::SpectateBeforeViews(X86Context& ctx) {
+    ForgetLastLevel();
     const float step = std::min(G<float>(kStepTime), 0.1f);
     for (uint32_t i = 0; i < slots::kPeople; i++) {
         Kept& k = g_kept[i];

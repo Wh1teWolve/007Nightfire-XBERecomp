@@ -81,6 +81,11 @@ bool Build(X86Context& ctx, Model& m, uint32_t copies, std::span<const uint16_t>
     if (!r) return false;
     const uint8_t* from = m.mesh.data();
     size_t file_indices = kHeader + size_t(l.count) * kVertexSize + 1;
+    for (uint32_t i = 0; i < l.count; i++) {
+        float y;
+        std::memcpy(&y, from + kHeader + size_t(i) * kVertexSize + 4, 4);
+        m.low = (std::min)(m.low, y);
+    }
     std::memcpy(&G<uint8_t>(r), from, kHeader);
     std::memcpy(&G<uint8_t>(r + kHeader), from + file_indices, l.indices * 2);
     std::memcpy(&G<uint8_t>(r + l.table_at), from + file_indices + l.indices * 2 + 3, l.groups * kGroupSize);

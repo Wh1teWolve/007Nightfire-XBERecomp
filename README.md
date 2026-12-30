@@ -87,7 +87,7 @@ Up to eight people and eight computer players in one match, over LAN or online, 
 - **[Counter-Strike map support](docs/FEATURES.md#characters)** (**`Needs PC files`**): put a `.bsp` map from Counter-Strike: Source, CS:GO, 1.6 or Condition Zero in a folder and play it here. Weapons, computer players and the menu picture are added by themselves. No Counter-Strike maps are included.
 
 > [!WARNING]
-> LAN and online play have only been tested by a few players, so you may still run into problems. Everyone in a match needs the same release: 1.9.2 does not find or join games of earlier versions.
+> LAN and online play have only been tested by a few players, so you may still run into problems. Everyone in a match needs the same release: 1.9.3 does not find or join games of earlier versions.
 
 | Scoreboard | Split screen | LAN and online |
 |---|---|---|
@@ -204,7 +204,7 @@ What can be ticked, all of it made on your PC out of your own games:
 | The FAMAS, sharper muzzle flashes, the dossier's pictures, the weapon wheel's icons, Sharpshooter's picture and the game's icon on `nightfire.exe` | the Xbox version | 2 to 5 minutes |
 | The PC version's characters, guns, sounds and P99 | the PC version | 4 to 15 minutes |
 | The PC version's twelve multiplayer maps | the PC version | 15 minutes to an hour |
-| RetroWars' twelve maps, three fighters and fifteen weapons | [the RetroWars installer](#optional-retrowars-content), 4 GB of space meanwhile | 15 minutes to an hour |
+| RetroWars' twelve maps, three fighters and sixteen weapons | [the RetroWars installer](#optional-retrowars-content), 4 GB of space meanwhile | 15 minutes to an hour |
 | HD textures | a graphics card with Vulkan, 2 GB of space | 20 minutes to 3 hours |
 
 When it is done you can let it delete the compiler files, about 300 MB, which are not needed to play. `setup.bat` asks again, for what you left out or if something went wrong. `logs\setup.log` says what did.
@@ -231,8 +231,8 @@ Place it in the `assets` folder beside `nightfire.exe`, run `setup.bat` and tick
 The file is checked, then unpacked without installing RetroWars. It gives you:
 - **Twelve multiplayer maps** with computer players.
 - **Three characters**: Sniper, Medic and Engineer.
-- **Fifteen guns**: AK-47, M4A1, G36C, MP5, MP7, TMP9, Winchester 1300, Colt, M249, AUG, L85A1, TAR-21, Dragunov SVD, AW50F and RPG-7. They come in four weapon sets, and in the lists for custom weapons and loadouts.
-- **Two more Gun Game orders**: RetroWars' weapons only, or all 36 weapons of both games' orders.
+- **Sixteen guns**: AK-47, M4A1, G36C, MP5, MP7, TMP9, Winchester 1300, Colt, M249, AUG, L85A1, TAR-21, XM8, Dragunov SVD, AW50F and RPG-7. They come in four weapon sets, and in the lists for custom weapons and loadouts.
+- **Two more Gun Game orders**: RetroWars' weapons only, or all 37 weapons of both games' orders.
 - **WEAPON MODELS** in the settings, which can show seven of the game's own weapons with RetroWars' models. They play as before.
 
 | AUG on Blue Storm | AK-47 on Cadoro |

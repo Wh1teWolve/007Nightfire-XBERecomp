@@ -11,6 +11,7 @@ import models
 from sources import make_xray
 
 XBOX_XRAY, SKELETON, GUN, PC_BODY, PC_XRAY, PC_SKELETON, FIGHTER = range(7)  # what a file is used for
+SNOW_FIGHTER = 10  # after RetroWars's three (src/game/xray.cpp has them all)
 
 
 # --- pictures ---------------------------------------------------------------------------------------------------------
@@ -799,6 +800,21 @@ def make_bodies(disc, xbox, out):
         if kind == "xray" and name in WOMEN and name not in AS_PC_FIGURE:  # the same with the PC version's characters
             with open(path(name, "pcxray"), "wb") as f:
                 f.write(data[:4] + struct.pack("<I", PC_XRAY) + data[8:])
+
+
+# Zoe in the snowsuit she has in the PC version's first mission, on the same fighter as the other: a use of its own, as a
+# console mesh has one body of each
+SNOW = ("mp_zoe_snow", "zoe_snow", 0x200089C)
+SNOW_BODY = [("body", "zoe_snow_lod0_reference")]
+
+
+def make_snow(disc, xbox, out):
+    name, model, number = SNOW
+    print("fighter", name, flush=True)
+    package, pc = xbox.level(FIGHTERS_LEVEL), models.PcModel(disc.model(model))
+    box = models.BoxMesh(package.data, package.mesh_numbered(number))
+    v, groups, names = convert(disc, box, pc, SNOW_BODY, SNOW_BODY)
+    write(os.path.join(out, name + ".fighter.xrm"), SNOW_FIGHTER, box, v, groups, [picture(disc, n) for n in names])
 
 
 def make_fighters(disc, xbox, out):

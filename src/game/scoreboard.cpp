@@ -18,6 +18,7 @@
 #include "core/log.h"
 #include "d3d/icon_art.h"
 #include "game/gun_game.h"
+#include "game/bomb_mode.h"
 #include "game/round_modes.h"
 #include "game/lan_lobby.h"
 #include "game/local_lobby.h"
@@ -141,6 +142,8 @@ scoreboard::Row RowOf(X86Context& ctx, uint32_t slot, bool sides) {
     row.name = game::MatchName(ctx, slot);
     bool person = slot < slots::kPeople || game::LanPerson(int(slot));
     uint32_t team = R32(slots::kTeams + at);
+    // back in the menus everyone is on their own team again, the scores are those of the teams the match ended with
+    if (team < 2 && R32(kLevel) == kMenusLevel && game::BombDefusal() && game::BombEndedSwapped()) team = !team;
     row.team = sides && team < 2 ? int(team) : -1;
     row.score = int(kernel::CallGuest(ctx, kTotal, {slot}));
     row.kills = int(R32(kKills + at));

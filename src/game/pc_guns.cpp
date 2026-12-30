@@ -275,6 +275,7 @@ Gun g_guns[] = {
     Retro(L"rw_dragunov.pcg", 0x24, 0x1E, "Dragunov SVD", 22, 40, 22, 10, {.zoom = 7, .scope = Scope::Dragunov, .sight = {-0.087f, -0.019f, 0.116f}}),
     Retro(L"rw_aw50f.pcg", 0x1E, 0x1F, "AW50F", 256, 100, 120, 5, {.zoom = 12, .scope = Scope::Aw50f, .blast = 0.55f, .sight = {-0.093f, -0.004f, 0.190f}}),
     Retro(L"rw_rpg7.pcg", 0x2E, 0x2F, "RPG-7", 100, 6, 60, 1, {.reload = 3.333f, .zoom = 4, .scope = Scope::Rpg7, .rocket = 1.0f, .sight = {-0.110f, -0.005f, 0.209f}}),
+    Retro(L"rw_xm8.pcg", 0x16, 0x19, "XM8", 3.5f, 8.5f, 5, 30, {.zoom = 3, .scope = Scope::Xm8}),
     // the looks, never lent a record. In the order of LOOKS there
     Look(L"rw_deagle.pcg", "Desert Eagle"),
     Look(L"rw_famas.pcg", "FAMAS"),
@@ -479,6 +480,7 @@ void AddScope(const Gun& gun) {
                              {L"rw_aug.pcg", 0, gpu::surfaces::Kind::LensAug},
                              {L"rw_l85a1.pcg", 2, gpu::surfaces::Kind::LensL85a1},
                              {L"rw_tar21.pcg", 0, gpu::surfaces::Kind::LensTar21},
+                             {L"rw_xm8.pcg", 0, gpu::surfaces::Kind::LensXm8},
                              {L"rw_rpg7.pcg", 1, gpu::surfaces::Kind::LensRpg7},
                              {L"rw_p90.pcg", 1, gpu::surfaces::Kind::LensRwP90},
                              {kGrappleFile, 0, gpu::surfaces::Kind::LensGrapple},
@@ -1986,26 +1988,53 @@ bool game::DrawHeldGun(X86Context& ctx, uint32_t item, uint32_t matrix) {
     return !g_drawing.arms;  // which the game draws next
 }
 
-uint32_t game::WorldGun(X86Context& ctx, uint32_t mesh) {
-    if (Gun* look = LookOfMesh(ctx, mesh)) return pcmodel::Build(ctx, look->world, 1) ? look->world.data : 0;
-    if (!g_active || !mesh) return 0;
+static Gun* GunOfMesh(X86Context& ctx, uint32_t mesh) {
+    if (Gun* look = LookOfMesh(ctx, mesh)) return pcmodel::Build(ctx, look->world, 1) ? look : nullptr;
+    if (!g_active || !mesh) return nullptr;
     for (Gun& gun : g_guns) {
         if (!gun.record) continue;
         if (!gun.world_mesh) {
             uint32_t found = kernel::CallGuest(ctx, kFindResource, {R32(Record(gun.record) + kRecordWorldMesh)});
             gun.world_mesh = found ? R32(found + 4) : kTableSize;
         }
-        if (gun.world_mesh == mesh && pcmodel::Build(ctx, gun.world, 1)) return gun.world.data;
+        if (gun.world_mesh == mesh && pcmodel::Build(ctx, gun.world, 1)) return &gun;
     }
-    return 0;
+    return nullptr;
+}
+
+uint32_t game::WorldGun(X86Context& ctx, uint32_t mesh) {
+    const Gun* gun = GunOfMesh(ctx, mesh);
+    return gun ? gun->world.data : 0;
+}
+
+namespace game {  // gun_look.h, whose PartOf is a name of ours too
+bool DrawingOwnGun();
+uint32_t DrawnObject();
+}
+
+// The game has every weapon that lies about in a match upright, its origin 0.1 over the floor, so the magazines of most of
+// ours stood in it.
+uint32_t game::LyingGunMatrix(X86Context& ctx, uint32_t mesh, uint32_t matrix) {
+    constexpr uint8_t kPickup = 0x2F;
+    constexpr float kRests = 0.1f, kClear = 0.005f, kUpright = 0.5f;
+    const uint32_t object = game::DrawnObject();
+    if (!R32(kMultiplayer) || !matrix || !object || G<uint8_t>(object + bones::kObjectType) != kPickup || G<float>(matrix + 0x14) < kUpright) return matrix;
+    const Gun* gun = GunOfMesh(ctx, mesh);
+    if (!gun) return matrix;
+    const float up = G<float>(matrix + 0x14);  // its size too
+    const float lift = -gun->world.low * up - kRests + kClear;
+    if (lift <= 0) return matrix;
+    static const uint32_t ring = mem::AllocSystem(0x40 * 64);
+    static uint32_t next = 0;
+    const uint32_t out = ring + (next++ % 64) * 0x40;
+    std::memcpy(&G<uint8_t>(out), &G<uint8_t>(matrix), 0x40);
+    G<float>(out + 0x34) += lift;
+    return out;
 }
 
 // Others' hands hold a gun's figure by its origin, the console's at the top of the grip. The P90's is 0.67 long and 0.31
 // high beside the MP5K's 0.60 and 0.25, silencer and all, and has its origin low in the grip, so it rode above the hand;
 // the silenced MP9 is 0.66 long beside the MAC-11's 0.45; the minigun's barrels passed under the rifle's left hand.
-namespace game {
-bool DrawingOwnGun();  // gun_look.h, whose PartOf is a name of ours too
-}
 uint32_t game::WorldGunMatrix(uint32_t item, uint32_t matrix) {
     uint32_t mesh = item && matrix ? R32(item + 4) : 0;
     if (!mesh || game::DrawingOwnGun()) return matrix;
@@ -2119,6 +2148,16 @@ void game::TakeBackPcGuns() {
     TakeBackKnife();
     TakeBackExpBow();
     SilenceMp9(Record(kMp9Silenced));
+}
+
+// (weapon): the weapon Bond gets in a mission for one given or picked up, by the upgrades earned. Whoever had completed
+// the last mission got the automatic Glock (0x0C) for every Glock 17 of every mission from then on. The Glock stays what
+// it is, whatever the codename has kept; Drake's spacesuit is the reward now (pc_fighters.cpp).
+X86_EXTERN_FUNC(__imp__sub_000B9BF0);
+X86_FUNC(sub_000B9BF0) {
+    constexpr uint32_t kGlock = 0x0A;
+    if (kernel::R32(ctx.esp + 4) == kGlock) return kernel::Return(ctx, kGlock, 0);
+    __imp__sub_000B9BF0(ctx, base);
 }
 
 // (player, weapon): the weapon a person in a match gets for one picked up. A player who has earned the better sniper rifle,

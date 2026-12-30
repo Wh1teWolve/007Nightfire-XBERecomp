@@ -9,12 +9,14 @@ from cabinets import larger, wide
 SERVANT = "256x256_c3b46a33d2f7904b_DXT1"
 DRAWN = {SERVANT}
 NECK = 245, 253, 52, 185  # rows and columns of the neck's skin, plain and in the colour of her body
-WIDE = 12  # texels over which the skin's colour is taken, so that what is finer stays
+WIDE = 7  # texels over which the skin's colour is taken, so that what is finer stays
 TEETH = 240, 188  # from this row and column on
-HUE, LIGHT = 1.0, 0.85  # how much of the difference goes: the face stays a little lighter, as the light falls on it
+HUE, LIGHT = 1.0, 1.0  # how much of the difference goes
+FACE = 0.93  # the face's light to the neck's: the rooms' light falls on a face more than on the arms, and made it the paler
+CHIN = 215, 243  # rows between which that comes back to the neck's own
 JAW = 168, 200  # rows between which the lifting of the shadow begins: below the eyes and the nose
 LIFT = 0.72  # how much of the jaw's shadow goes
-PALE = 0.06  # so much more blue to its red than the neck's, and all of that goes; what is as warm as the neck stays
+PALE = 0.03  # so much more blue to its red than the neck's, and all of that goes; what is as warm as the neck stays
 
 
 def weights(rgb):
@@ -38,7 +40,8 @@ def gains(small):
     light = np.maximum(weights(own), 1)[..., None]
     hue = (neck / weights(neck)) / (np.maximum(own, 1) / light)
     pale = np.clip((own[..., 2:] / np.maximum(own[..., :1], 1) - neck[2] / neck[0]) / PALE, 0, 1)
-    dim = np.minimum(weights(neck) / light, 1)  # what is in shadow stays so
+    low = np.clip((np.arange(len(rgb)) - CHIN[0]) / (CHIN[1] - CHIN[0]), 0, 1)[:, None, None]
+    dim = np.minimum(weights(neck) * (FACE + (1 - FACE) * low) / light, 1)  # what is in shadow stays so
     gain = np.clip(hue, 0.6, 1.4) ** (HUE * pale) * dim ** LIGHT
     near = np.clip(wide(seen[..., None], np.ones_like(seen), 4) * 1.6, 0, 1)  # the eyes, brows and lips with the skin round them
     near[TEETH[0]:, TEETH[1]:] = 0

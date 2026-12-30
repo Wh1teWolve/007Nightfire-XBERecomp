@@ -86,6 +86,13 @@ void RecompPages::SetExtra(std::string label, std::vector<Line> lines) {
     if (had != has) lines_[size_t(Level::Categories)] = 0;  // the categories moved a line
 }
 
+void RecompPages::OpenExtra() {
+    if (extra_label_.empty()) return;
+    lines_[size_t(Level::Categories)] = 0;
+    lines_[size_t(Level::Extra)] = 0;
+    level_ = Level::Extra;
+}
+
 std::vector<RecompPages::Line> RecompPages::Lines() const {
     std::vector<Line> lines;
     if (level_ == Level::Categories) {

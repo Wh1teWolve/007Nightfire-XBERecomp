@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cfloat>
 #include <chrono>
 #include <cmath>
 #include <deque>
@@ -30,6 +31,7 @@ constexpr float kAppears = 0.12f, kFades = 0.5f, kLeast = 2.0f;  // seconds
 
 // on a display 1080 high
 constexpr float kPickupBottom = 878, kPickupHigh = 36, kPickupSide = 90;
+constexpr float kBannerMiddle = 300, kBannerHigh = 50, kBannerSide = 130, kBannerLetters = 1.3f;  // of the pickups' letters
 constexpr float kSubtitleBottom = 1000, kSubtitlePad = 18;
 // of the display's width
 constexpr float kSubtitleWide = 0.6f;  // of 16:9, narrower displays use more
@@ -46,6 +48,7 @@ struct Notice {
 
 std::mutex g_lock;
 std::deque<Notice> g_pickups;  // the newest last
+Notice g_banner;  // none without a text
 std::string g_subtitle;
 Clock::time_point g_subtitle_at;
 std::atomic<bool> g_covered{false};
@@ -116,6 +119,35 @@ void Line(ImDrawList* list, Letters letters, float middle, float y, ImU32 colour
                   text.data() + text.size());
 }
 
+// a dark band whose ends fade out
+void Band(ImDrawList* list, float left, float right, float side, float top, float bottom, float alpha) {
+    const ImU32 back = Faded(kBack, alpha), none = Faded(kBack, 0);
+    list->AddRectFilledMultiColor({left - side, top}, {left, bottom}, none, back, back, none);
+    list->AddRectFilled({left, top}, {right, bottom}, back);
+    list->AddRectFilledMultiColor({right, top}, {right + side, bottom}, back, none, none, back);
+}
+
+// The match's line: its band opens from the middle and the words spring up a little too large; they sink back as it goes.
+void DrawBanner(ImDrawList* list, const Notice& n) {
+    constexpr float kPops = 0.32f, kGoes = 0.22f, kFar = 2.2f;  // seconds; how far it springs
+    const float age = Age(n.since), left_over = n.seconds - age;
+    if (left_over <= 0) return;
+    const float in = std::clamp(age / kPops, 0.0f, 1.0f) - 1, out = std::clamp(left_over / kGoes, 0.0f, 1.0f);
+    const float spring = 1 + in * in * ((kFar + 1) * in + kFar), opens = 1 + in * in * in, fade = std::clamp(age / 0.10f, 0.0f, 1.0f) * out;
+    const float unit = ui::Unit(), middle = ImGui::GetIO().DisplaySize.x / 2, y = std::round(kBannerMiddle * unit);
+    const std::string text = ui::Utf8(n.text);
+    const float whole = ui::Size(Letters::Body) * kBannerLetters, size = whole * (0.55f + 0.45f * spring) * (0.9f + 0.1f * out);
+    ImFont* font = ui::Font(Letters::Body);
+    const float half = font->CalcTextSizeA(whole, FLT_MAX, 0, text.c_str()).x / 2 * opens, high = kBannerHigh * unit * (0.4f + 0.6f * opens) * (0.7f + 0.3f * out);
+    Band(list, std::round(middle - half), std::round(middle + half), kBannerSide * unit * opens, std::round(y - high / 2), std::round(y + high / 2), 0.5f * fade);
+    // as Line, at a size of its own
+    const ImVec2 wide = font->CalcTextSizeA(size, FLT_MAX, 0, text.c_str());
+    const ImVec2 at{middle - wide.x / 2, y - size / 2};
+    const float shadow = std::max(1.0f, 2 * unit);
+    list->AddText(font, size, {at.x + shadow, at.y + shadow}, IM_COL32(0, 0, 0, int(190 * fade)), text.c_str());
+    for (float aside : {0.0f, std::max(0.5f, 0.6f * unit)}) list->AddText(font, size, {at.x + aside, at.y}, Faded(kText, fade), text.c_str());
+}
+
 // the newest where the game has its one, the others over it
 void DrawPickups(ImDrawList* list, const std::deque<Notice>& notices) {
     float unit = ui::Unit(), middle = ImGui::GetIO().DisplaySize.x / 2, y = kPickupBottom * unit;
@@ -127,11 +159,7 @@ void DrawPickups(ImDrawList* list, const std::deque<Notice>& notices) {
         if (n->times > 1) text += "  \xC3\x97" + std::to_string(n->times);
         float half = ui::Width(Letters::Body, text) / 2, side = kPickupSide * unit, high = kPickupHigh * unit;
         float top = std::round(y - high) + 1, bottom = std::round(y) - 1;
-        ImU32 back = Faded(kBack, 0.5f * fade), none = Faded(kBack, 0);
-        float left = std::round(middle - half), right = std::round(middle + half);
-        list->AddRectFilledMultiColor({left - side, top}, {left, bottom}, none, back, back, none);
-        list->AddRectFilled({left, top}, {right, bottom}, back);
-        list->AddRectFilledMultiColor({right, top}, {right + side, bottom}, back, none, none, back);
+        Band(list, std::round(middle - half), std::round(middle + half), side, top, bottom, 0.5f * fade);
         Line(list, Letters::Body, middle, (top + bottom) / 2, Faded(kText, fade), text);
         y -= high * shown;
     }
@@ -172,6 +200,20 @@ void Pickup(std::string_view latin1, float seconds) {
     if (g_pickups.size() > kMostPickups) g_pickups.pop_front();
 }
 
+void Banner(std::string_view latin1, float seconds) {
+    ui::Want();
+    std::string text = Plain(latin1);
+    const Clock::time_point now = Clock::now();
+    std::lock_guard lock(g_lock);
+    g_banner = {std::move(text), 1, seconds, now, now};
+}
+
+void HideBanner() {
+    constexpr float kGoes = 0.22f;
+    std::lock_guard lock(g_lock);
+    if (!g_banner.text.empty()) g_banner.seconds = std::min(g_banner.seconds, Age(g_banner.since) + kGoes);
+}
+
 void Subtitle(std::string_view latin1) {
     ui::Want();
     std::string text = Plain(latin1);
@@ -186,13 +228,16 @@ void Draw() {
     if (g_covered || !ui::Ready()) return;
     std::deque<Notice> pickups;
     std::string subtitle;
+    Notice banner;
     {
         std::lock_guard lock(g_lock);
         pickups = g_pickups;
+        banner = g_banner;
         if (Age(g_subtitle_at) < kSubtitleSeconds) subtitle = g_subtitle;
     }
     ImDrawList* list = ImGui::GetBackgroundDrawList();
     if (!pickups.empty()) DrawPickups(list, pickups);
+    if (!banner.text.empty()) DrawBanner(list, banner);
     if (!subtitle.empty()) DrawSubtitle(list, subtitle);
 }
 

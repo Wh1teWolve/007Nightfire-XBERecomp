@@ -81,8 +81,8 @@ def contents():
     OURS.add("models/knife.pcg")
     # our own weapons and gadgets (tools/gadgets makes them): the game says nothing when one is missing
     models = {f"models/{p.name}": p for p in sorted((REPO / "src/data").glob("*.pcg"))}
-    if len(models) != 30:
-        stop(f"src/data has {len(models)} models, not 30")
+    if len(models) != 34:
+        stop(f"src/data has {len(models)} models, not 34")
     OURS.update(models)
     files |= models
     # the hit sound (src/game/impacts.cpp), Pixabay's, beside the exe as the build has it
