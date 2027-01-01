@@ -57,12 +57,15 @@ def make_maps(disc, xbox, out, missing):
     run(os.path.join(tools, "ravine.py"), xbox.level(RAVINE).path, os.path.join(out, "ravine.nav"))
 
     with open(os.path.join(tools, "convert.py"), encoding="utf-8") as f:
-        number = re.search(r"^MADE_AS = (\d+)", f.read(), re.M)[1]
+        source = f.read()
+    number = re.search(r"^MADE_AS = (\d+)", source, re.M)[1]
+    later = dict(re.findall(r'"(\w+)": (\d+)', re.search(r"^LATER = \{(.*)\}", source, re.M)[1]))  # maps changed since, alone
 
     def make_map(picture):
         name = picture.split("_")[1]
         shown, made_as = (os.path.join(out, name + ending) for ending in (".xrp", ".made"))  # the last to be made
-        if missing and os.path.exists(shown) and number_of(made_as) == number:
+        own = later.get(name, number)
+        if missing and os.path.exists(shown) and number_of(made_as) == own:
             return print("map", name, flush=True)
         level = os.path.join(files, "maps", ("dm_" + name) if name in PLAIN else picture)
         made = os.path.join(CACHE, name + ".bin")
@@ -72,7 +75,7 @@ def make_maps(disc, xbox, out, missing):
         pictures.make_map(disc, picture, shown + ".part")
         os.replace(shown + ".part", shown)
         with open(made_as, "w", encoding="utf-8") as f:
-            f.write(number)
+            f.write(own)
         print("map", name, flush=True)
 
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:

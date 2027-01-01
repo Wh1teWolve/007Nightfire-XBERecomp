@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 
 namespace game {
 
@@ -9,6 +10,9 @@ struct TimeOfDay {
 };
 TimeOfDay ShownTime();
 double ShownSeconds();  // the same since midnight, with the seconds and their parts; game thread
+
+// whether both levels are of one mission: two of its sections, or one again
+bool SameMission(uint32_t level, uint32_t other);
 
 void UpdateMissionTime();  // game thread, once a frame
 

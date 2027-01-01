@@ -4,7 +4,7 @@
 
 It writes src/data/bomb.pcg and pliers.pcg, which the build copies beside the exe into models/ (src/game/bomb_props.cpp reads
 them). The bomb's file has all but its wires, the three wires whole, the three cut through, the light one for farther off,
-the twelve signs of its screen and one light of the row above it. The pliers' has their two halves, closed, which turn
+the twelve signs of its screen, one light of the row above it and the red lamp beside it, lit. The pliers' has their two halves, closed, which turn
 about the pivot in the middle of their axes. Shapes and pictures, made in Blender with the light painted in, are in
 tools/gadgets/weapons.
 
@@ -132,6 +132,60 @@ def sign(s):
     return p, n, uv
 
 
+def lamp():
+    """The red one beside the screen, lit: its dome again, just over it."""
+    x, y, top, radius = .660, .432, .0921, .056
+    rings, sides = [(0, 0), (.55, .0004), (.85, .0009), (1, .0016)], 20
+    at = lambda i, j: (x * SIZE + np.cos(j * 2 * np.pi / sides) * rings[i][0] * radius * SIZE,
+                       y * SIZE + np.sin(j * 2 * np.pi / sides) * rings[i][0] * radius * SIZE, top - rings[i][1])
+    p = []
+    for j in range(sides):
+        p.append([at(0, 0), at(1, j), at(1, j + 1)])
+        for i in range(1, len(rings) - 1):
+            p += [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]]
+    p = np.array(p)
+    return p, np.tile([0., 0, 1], (len(p), 3, 1)), np.full((len(p), 3, 2), .5)
+
+
+def five_figures(look, *shapes):
+    """The unit was made for two figures, whose dark bars are in the picture: five in their place, where DrawScreen
+    (src/game/bomb_props.cpp) lights them."""
+    apart, across, tall, middle = .1401, .475, .64, 0
+    eight = sign("8")[0][..., :2] * (across, tall)
+    bars = np.concatenate([eight + (SIZE * (middle + (i - 2) * apart), SIZE * SCREEN_UP) for i in range(5)])
+    px = np.asarray(look.convert("RGB")).astype(float)
+    side, was = len(px), px.copy()
+    for p, uv in shapes:
+        at = p[..., :2].mean(1) / SIZE
+        on = (np.abs(p[..., 2] - SCREEN_Z) < .0010).all(1) & (np.abs(at[:, 0] - middle) < .5) & (np.abs(at[:, 1] - SCREEN_UP) < .35)
+        assert on.any()
+        for t, q in zip(p[on][..., :2], uv[on] * side):
+            x0, y0 = np.floor(q.min(0) - 1).astype(int)
+            x1, y1 = np.ceil(q.max(0) + 1).astype(int)
+            fine = 4
+            y, x = np.mgrid[y0 * fine:y1 * fine, x0 * fine:x1 * fine]
+            to = np.linalg.solve(np.c_[q, np.ones(3)], t)  # from the picture to the screen
+            m = np.stack([(x + .5) / fine, (y + .5) / fine, np.ones(x.shape)], -1) @ to
+            inside = (np.stack([x + .5, y + .5], -1) / fine)
+            e = [np.cross(q[(i + 1) % 3] - q[i], inside - q[i]) for i in range(3)]
+            inside = np.all([v >= -1.5 for v in e], 0) | np.all([v <= 1.5 for v in e], 0)
+            lit = np.zeros(x.shape, bool)
+            for b in bars:
+                e = [np.cross(b[(i + 1) % 3] - b[i], m - b[i]) for i in range(3)]
+                lit |= np.all([v >= 0 for v in e], 0) | np.all([v <= 0 for v in e], 0)
+            near = inside & (np.abs(m[..., 0] / SIZE) < .36) & (np.abs(m[..., 1] / SIZE - SCREEN_UP) < .16)
+            mean = lambda v: v.reshape(y1 - y0, fine, x1 - x0, fine).mean((1, 3))[..., None]
+            part, lit = mean(near.astype(float)), mean((lit & near).astype(float))
+            if part.max() < .5:
+                continue
+            own = was[y0:y1, x0:x1][part[..., 0] > .99]  # the glass and the bars as they are there
+            red = own[:, 0] - own[:, 1]
+            glass, bar = np.median(own[red < 5], 0), np.median(own[red > .6 * red.max()], 0)
+            old = px[y0:y1, x0:x1]
+            px[y0:y1, x0:x1] = old * (1 - part) + glass * (part - lit) + bar * lit
+    return Image.fromarray(np.clip(px + .5, 0, 255).astype(np.uint8))
+
+
 def bomb():
     out = []
 
@@ -141,6 +195,8 @@ def bomb():
 
     p, n, uv, part = weapons.shape("bomb")
     look = weapons.picture("bomb", uv)
+    far = weapons.shape("bomb_far")[:3]
+    look = five_figures(look, (p, uv), (far[0], far[2]))
     copper = spot(look, uv)
     body = ~np.isin(part, WIRES)
     add("body", p[body], n[body], uv[body], look)
@@ -150,12 +206,13 @@ def bomb():
         k = np.flatnonzero(part == w)
         area = np.abs(np.cross(uv[k, 1] - uv[k, 0], uv[k, 2] - uv[k, 0]))
         add(f"wire {w} cut", *cut(w, uv[k[area.argmax()]].mean(0), copper))
-    add("far", *weapons.shape("bomb_far")[:3])
+    add("far", *far)
     red = Image.new("RGB", (64, 64), (255, 34, 22))
     for s in "0123456789-:":
         add(s, *sign(s), None if len(out) > 8 else red)
     w, h = .036, .019
     add("light", *flat([[(-w, -h), (w, -h), (w, h), (-w, h)]]))
+    add("lamp", *lamp())
     return out
 
 
@@ -172,7 +229,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(tool.REPO, "src", "data"))
     args = ap.parse_args()
-    for name, magic, parts in ("bomb", b"BMB1", bomb), ("pliers", b"PLR1", pliers):
+    for name, magic, parts in ("bomb", b"BMB2", bomb), ("pliers", b"PLR1", pliers):
         path = os.path.join(args.out, name + ".pcg")
         with open(path, "wb") as f:
             f.write(magic + b"".join(parts()))

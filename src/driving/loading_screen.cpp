@@ -10,6 +10,8 @@
 
 #include "common/aspect.h"
 #include "common/guest_call.h"
+#include "common/save_keep.h"
+#include "core/log.h"
 #include "d3d/shader_store.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -68,12 +70,15 @@ uint32_t g_loading_frames = 0;
 
 // A mission now loads in a moment: its loading screen stays up at least kLeast. 0xE2B70 starts the timer that draws its
 // frames while the mission loads, 0xE2B90 stops it once the mission is in; that timer runs on the game's own thread, so
-// until then its frames are drawn here, as often as a screen's.
+// until then its frames are drawn here, as often as a screen's. Only the first load waits so: this image runs for one
+// mission, and what it loads after that is a next section of it or a retry.
 using Clock = std::chrono::steady_clock;
 constexpr auto kLeast = std::chrono::milliseconds(2500);
 constexpr auto kFrame = std::chrono::microseconds(16667);
 constexpr uint32_t kLoadingFrame = 0xE28A0;  // ()
 Clock::time_point g_up;
+bool g_loaded = false;  // the mission, once
+save::Keep g_keep{g_loaded};
 
 struct Line {
     std::string label;  // gold, only on a text's first line
@@ -229,10 +234,12 @@ X86_EXTERN_FUNC(__imp__sub_000E2B90);
 X86_FUNC(sub_000E2B90) {
     X86Context before = ctx;
     // and while shaders for it are being made, so that none is at its first show
-    for (auto next = Clock::now(); next - g_up < kLeast || gpu::store::Making(); next += kFrame) {
+    for (auto next = Clock::now(); (!g_loaded && next - g_up < kLeast) || gpu::store::Making(); next += kFrame) {
         kernel::CallGuest(ctx, kLoadingFrame, {});
         std::this_thread::sleep_until(next + kFrame);
     }
+    LOGI("loading: %s", g_loaded ? "a further section, or a retry" : "the mission");
+    g_loaded = true;
     ctx = before;
     __imp__sub_000E2B90(ctx, base);
 }

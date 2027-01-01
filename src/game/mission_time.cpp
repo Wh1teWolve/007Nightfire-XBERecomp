@@ -82,6 +82,13 @@ double StartOf(const Part& part) {
 
 }  // namespace
 
+bool game::SameMission(uint32_t level, uint32_t other) {
+    const Part* one = std::ranges::find(kParts, level, &Part::level);
+    const Part* two = std::ranges::find(kParts, other, &Part::level);
+    if (one == std::end(kParts) || two == std::end(kParts)) return level == other;
+    return one->mission == two->mission;
+}
+
 void game::UpdateMissionTime() {
     constexpr double kLongest = 1;  // a frame that took more was a load, or a state put back
     MissionTime& t = g_time;

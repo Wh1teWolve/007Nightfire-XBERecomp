@@ -88,7 +88,7 @@ constexpr uint32_t kFindRoom = 0x21110, kRooms = 0x1F6674;  // cdecl (object, 0,
 constexpr uint32_t kStepTime = 0x17C104;  // a frame's seconds
 constexpr uint32_t kInHand = 0x52;  // in what is at kAnimation
 // a player's data, a bot's, a round's
-constexpr uint32_t kPitch = 0x838, kEyeDrop = 0x89C;
+constexpr uint32_t kPitch = 0x838;
 constexpr uint32_t kOwner = 0x0C, kHealth = 0x90, kTarget = 0x148, kPosture = 0x466, kBrain = 0x974;
 constexpr uint32_t kShooter = 0x24, kRoundRecord = 0x38;
 constexpr uint32_t kHasWeapon = 0x13A, kWeaponSlot = 12;  // in a bot's brain
@@ -937,7 +937,7 @@ lan::Body BodyOf(uint32_t object, bool person) {
     b.weapon = InHand(object);
     if (person) {
         b.pitch = data ? std::clamp(G<float>(data + kPitch), -1.0f, 1.0f) : 0;
-        b.crouch = data ? std::clamp(G<float>(data + kEyeDrop), 0.0f, 0.6f) : 0;
+        b.crouch = data ? std::clamp(game::CrouchedBy(object), 0.0f, 0.6f) : 0;
         b.alive = G<uint8_t>(object + kType) == kPlayerType;
     } else if (data) {
         b.posture = G<uint16_t>(data + kPosture);

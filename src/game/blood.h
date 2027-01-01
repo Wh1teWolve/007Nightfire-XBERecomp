@@ -44,6 +44,7 @@ void PrepareBlood();
 bool BloodReady();
 // a dried splat, one of kSplats; only once BloodReady
 const Picture& SplatPicture(int which);
+const Picture& StainPicture(int which);  // what soaks into a body
 
 // some of a mesh's triangles with a texture of blood over them
 struct StainDraw {

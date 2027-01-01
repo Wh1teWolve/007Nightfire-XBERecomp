@@ -125,6 +125,7 @@ wheel::Item ItemOf(X86Context& ctx, uint32_t weapon) {
     item.pc_gun = game::GunPictureAt(weapon);
     item.silenced = R32(Record(weapon) + kRecordMode) == kSilenced;
     item.pair = G<uint8_t>(Record(weapon) + kRecordBase) == wheel::kPairOfGlocks;
+    if (item.pair && item.pc_gun < 0) item.name = game::GameText("Dual Glock 17");  // the game names it as the one
     item.scoped = item.pc_gun < 0 && G<uint8_t>(Record(weapon) + kRecordBase) == kScopedSg552;
     if (item.scoped) item.name += " " + game::GameText("Scoped");
     return item;

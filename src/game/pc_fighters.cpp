@@ -11,6 +11,7 @@
 #include "game/mission_tally.h"
 #include "game/pc_fighters.h"
 #include "game/lan_lobby.h"
+#include "game/lan_match.h"
 
 #include <algorithm>
 #include <array>
@@ -276,16 +277,56 @@ bool game::PcFighterOffered(uint32_t number) { return Ours(number) && Offered(nu
 
 // The game marks Equinox completed in a byte the codename keeps (set by 0x7CBF0 as the mission is won). It gave the
 // automatic Glock for it (pc_guns.cpp takes that away) and gives this now, to those who completed it before too.
+// The menus of a match load less of a codename: 0x6ECD0 (its place in ebx, the parts wanted) without what it has done in the
+// missions, Equinox among it, so its fighter stayed locked there. That one mark is looked up for it, and kept by its name.
+static std::unordered_map<std::string, bool> g_equinox_of;
+X86_EXTERN_FUNC(__imp__sub_0006ECD0);
+X86_FUNC(sub_0006ECD0) {
+    constexpr uint32_t kFindPart = 0x6EB30, kReadBits = 0x6B2E0;  // (its place in eax, the name in edi; length out) and (part, bit, out, bits)
+    constexpr uint32_t kParts = 0x17C238, kPartCount = 0x17C230, kPartSize = 16, kPartOfMissions = 2;  // which it is, then its name
+    constexpr uint32_t kHead = 64, kSeconds = 32, kCount = 8, kEach = 32 + 4;  // bits; the mark follows
+    constexpr uint32_t kName = 0x17D558, kNameSize = 16;  // of the one it reads
+    const uint32_t codename = ctx.ebx;
+    __imp__sub_0006ECD0(ctx, base);
+    static const uint32_t out = mem::AllocSystem(12), bit = out + 4, length = out + 8;
+    const X86Context before = ctx;
+    uint32_t missions = 0;
+    for (uint32_t i = 0; i < R32(kPartCount); i++)
+        if (R32(kParts + i * kPartSize) == kPartOfMissions) missions = R32(kParts + i * kPartSize + 4);
+    ctx.eax = codename, ctx.edi = missions;
+    if (const uint32_t part = kernel::CallGuest(ctx, kFindPart, {length})) {
+        auto read = [&](uint32_t at, uint32_t bits) {
+            W32(bit, at);
+            kernel::CallGuest(ctx, kReadBits, {part, bit, out, bits});
+            return R32(out);
+        };
+        const uint32_t count = read(kHead + kSeconds, kCount), mark = kHead + kSeconds + kCount + count * kEach;
+        const std::string name(&G<char>(kName), strnlen(&G<char>(kName), kNameSize - 1));
+        const bool done = mark < G<uint16_t>(length) * 8u && (read(mark, 1) & 1);
+        if (std::exchange(g_equinox_of[name], done) != done) LOGR("fighters: codename %u has%s completed Equinox", codename & 0xFFFF, done ? "" : " not");
+    }
+    ctx = before;
+}
+
 bool game::SpaceDrakeEarned() {
     constexpr uint32_t kEquinoxCompleted = 0x1F65D2;
     return G<uint8_t>(kEquinoxCompleted) != 0;
+}
+
+// the first player's codename has completed it, or one loaded for those who share the screen
+static bool CompletedByCodename() {
+    constexpr uint32_t kJoined = 0x245240, kJoinSize = 0x10, kPeople = 4;  // the join page's records
+    for (uint32_t i = 1; i < kPeople; i++)
+        if (G<uint8_t>(kJoined + i * kJoinSize)) return std::ranges::any_of(g_equinox_of, [](const auto& of) { return of.second; });
+    const auto of = g_equinox_of.find(game::Codename());
+    return of != g_equinox_of.end() && of->second;
 }
 
 bool game::SpaceDrakeUnlocked() {
     constexpr uint32_t kAllUnlocked = 0x25D79E, kRewardsWon = 0x25D6E8;
     constexpr uint64_t kAllSkins = 0x00FFEFC000000000;  // the PARTY cheat's (cheats_screen.cpp)
     const uint64_t won = uint64_t(R32(kRewardsWon + 4)) << 32 | R32(kRewardsWon);
-    return SpaceDrakeEarned() || G<uint8_t>(kAllUnlocked) || (won & kAllSkins) == kAllSkins;
+    return SpaceDrakeEarned() || CompletedByCodename() || G<uint8_t>(kAllUnlocked) || (won & kAllSkins) == kAllSkins;
 }
 
 bool game::RetroFightersHere() {

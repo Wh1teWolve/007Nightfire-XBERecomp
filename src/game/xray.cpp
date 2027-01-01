@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -18,6 +19,8 @@
 #include "common/resources.h"
 #include "common/save_keep.h"
 #include "core/log.h"
+#include "d3d/late_vertices.h"
+#include "game/even_skin.h"
 #include "game/feats.h"
 #include "game/flight_view.h"
 #include "game/gun_game.h"
@@ -57,12 +60,14 @@
 #include "game/weapon_holds.h"
 #include "game/weapon_models.h"
 #include "game/xray.h"
+#include "game/guest_mouth.h"
 #include "game/medic_box.h"
 #include "game/space_laser.h"
 #include "game/vest_size.h"
 #include "gpu/texture.h"
 #include "kernel/memory.h"
 #include "kernel/ram.h"
+#include "kernel/snapshot.h"
 #include "xdk/hle.h"
 
 // The PC version's x-ray glasses, back as a third vision mode. On the console, Back cycles the glasses through off,
@@ -76,11 +81,13 @@
 // loader (0xDDF90) made over the pixels that follow, in the engine's table of D3D textures (0x2CC400). The pixels are written over in place and
 // the texture marked for upload again; turning x-ray off puts the saved pixels back.
 //
-// xray\*.xrm are whole bodies from the PC's models, fitted and skinned to a console character's skeleton
-// (tools/pc_content makes them). A mesh record ("KXE") is matched by its vertices when the loader (0xDE220) registers
-// it; the bodies the settings call for are then built in memory outside the console's 64 MB, with the game's own
-// vertex, index and texture calls, and drawn in place of the original (0xDDE50). Their textures get records of their
-// own in free slots at the top of the texture table. Level loads (0xE02E0) and the buffer reset (0xE7370) let them go.
+// xray\*.xrm are whole bodies from the PC's models, fitted and skinned to a console character's skeleton (tools/pc_content
+// makes them). A mesh record ("KXE") is matched by its vertices when the loader (0xDE220) registers it; the bodies the
+// settings call for are then built in memory outside the console's 64 MB, with the game's own vertex, index and texture
+// calls, and drawn in place of the original (0xDDE50). A rounded body (kRounded) is the console's own mesh cut finer,
+// its corners where they were, with the mesh's own pictures: x-ray's texture swap shows on it as on the original. One
+// that carries a part for even_skin.h is evened out in each pose it is drawn in. Their textures get records of their own in free slots at the top
+// of the texture table. Level loads (0xE02E0) and the buffer reset (0xE7370) let them go.
 //
 // CHARACTER MODELS picks who is drawn: the console's characters or the PC's. In x-ray the women wear the PC's underwear
 // body; the others go see-through over the PC's skeleton, and a guard's hidden pistol shows until a weapon is in hand.
@@ -143,6 +150,7 @@ enum Use : uint32_t {
     kMedic,
     kEngineer,
     kSnow,  // the PC version's Zoe in her snowsuit, on the mesh its other Zoe has
+    kRounded,  // the console character's own mesh with more triangles, rounded, in its own pictures
     kUses,
 };
 
@@ -152,23 +160,62 @@ struct Model {
     std::wstring files[kUses];
 };
 
+// What carries a point of the straps, buckles and pockets worn over the clothes. A vertex follows two of the skeleton's
+// bones, but a triangle of the clothes up to six between its corners, so nothing skinned as the clothes are stays on them.
+// The gear's bones are the clothes' own triangles instead, and for a stiff piece the turn of eight spots around it; they
+// are made each time it is drawn (WearGear). The gear itself is kept as it is worn standing.
+constexpr uint32_t kWornBones = 50;  // the most in a group: a palette has 53 places
+struct WornBone {
+    struct Spot {
+        uint32_t corner[3];
+        float share[3];
+        float height;  // over the middle of the eight, standing
+    };
+    bones::V from[3], at;   // out of the standing triangle's or piece's own space, and its place
+    bool stiff = false;
+    float side = 1;         // which way a stiff piece faces
+    uint32_t corner[3]{};   // a triangle's, of the console's vertices
+    std::array<Spot, 8> spots{};
+};
+
 // a body as its file holds it
 struct Body {
     std::vector<uint8_t> record;         // header, vertices, indices and group table, as the loader reads
     std::vector<int32_t> group_texture;  // a group's texture: -1 the original's, else one of these
+    uint32_t worn = 0;                   // the last groups, worn over the clothes: straps and pockets (kWorn)
+    std::vector<std::vector<WornBone>> worn_bones;  // of each of those
     struct Texture {
         uint32_t width = 0, height = 0;
         std::vector<uint8_t> dxt;
         bool plain = false;  // A8R8G8B8 as the console keeps it, not DXT1
     };
     std::vector<Texture> textures;
+    std::vector<uint8_t> even;  // what even_skin.h needs, in a file that has it
 };
 
 struct Built {
     uint32_t record = 0;  // 0 not built
+    // its last groups, each with a header of its own on the same vertices, and its own index buffer: the engine counts a
+    // mesh's groups from the first index
+    struct Worn {
+        uint32_t record = 0, index_buffer = 0;
+        std::vector<WornBone> bones;
+    };
+    std::vector<Worn> worn;
     uint32_t vertex_buffer = 0, index_buffer = 0;
+    uint32_t shapes = 0, shape_data = 0;  // of a face: the first of their buffers
     bool tried = false;
+    // a body evened out in each pose (even_skin.h): the vertices of the latest poses, each kept until the frames that
+    // draw it are done
+    struct Pose {
+        uint32_t vertices = 0, hash = 0, frame = 0;
+    };
+    std::shared_ptr<const even::Skin> skin;
+    mutable std::vector<Pose> poses;
 };
+
+// the pose each block of vertices really holds, by address: a loaded state's poses are as old as it is, the blocks are not
+std::unordered_map<uint32_t, uint32_t> g_block_poses;
 
 // a console mesh in the level that has bodies
 struct Loaded {
@@ -218,6 +265,9 @@ constexpr uint32_t kPosition = 0x24;      // three floats, in an object
 constexpr float kSeeThrough = 0.56f;      // a body's alpha over its skeleton
 constexpr uint32_t kBoneLight = 0x40;      // a skeleton's light on x-ray film, whatever the room's
 constexpr uint32_t kGunLight = 0xFF;      // and a hidden gun's: metal is the whitest
+constexpr uint32_t kActiveSkin = 0x2ADF28;  // the bones' matrices for what is drawn
+constexpr uint32_t kBoneConstants = 0x1B5208, kConstantBase = 0x60, kPalettePlaces = 0x35;  // as in mission_bodies.cpp
+constexpr float kWornPull = 0.006f;       // how far straps and pockets are: they move as the cloth does, and only touch it
 constexpr float kGunPull = 0.6f;          // how far a gun under clothes is drawn towards the eye, in metres
 
 // the D3D texture a number stands for
@@ -354,6 +404,11 @@ bool ReadBody(const std::wstring& path, Body& body) {
     for (uint32_t g = 0; ok && g < groups; g++) {
         uint32_t t;
         ok = u32(t);
+        // set beside the texture's number: the group is worn, and so are all after it
+        constexpr uint32_t kWorn = 0x100;
+        const bool worn = t < 0x80000000 && (t & kWorn);
+        if (body.worn && !worn) return false;
+        if (worn) body.worn++, t &= ~kWorn;
         body.group_texture.push_back(int32_t(t));
     }
     ok = ok && u32(textures);
@@ -362,7 +417,42 @@ bool ReadBody(const std::wstring& path, Body& body) {
         ok = u32(x.width) && u32(x.height) && bytes(x.dxt);
         body.textures.push_back(std::move(x));
     }
-    return ok;
+    if (!ok) return false;
+    if (!body.worn) {
+        constexpr uint32_t kEven = 0x4E455645;  // "EVEN"
+        uint32_t more = 0;
+        return !u32(more) || more != kEven || bytes(body.even);
+    }
+    // "WORN", then for each worn group the count of its bones and them
+    auto floats = [&](float* to, uint32_t n) {
+        bool all = true;
+        for (uint32_t i = 0; all && i < n; i++) {
+            uint32_t v;
+            all = u32(v);
+            if (all) to[i] = std::bit_cast<float>(v);
+        }
+        return all;
+    };
+    uint32_t magic, parts, vertices;
+    std::memcpy(&vertices, body.record.data() + 8, 4);
+    if (!u32(magic) || magic != 0x4E524F57 || !u32(parts) || parts != body.worn) return false;
+    for (uint32_t i = 0; i < parts; i++) {
+        uint32_t n;
+        if (!u32(n) || n > kWornBones) return false;
+        auto& list = body.worn_bones.emplace_back(n);
+        for (WornBone& w : list) {
+            uint32_t kind;
+            if (!u32(kind)) return false;
+            w.stiff = kind == 1;
+            auto corners = [&](uint32_t* c) { return u32(c[0]) && u32(c[1]) && u32(c[2]) && std::max({c[0], c[1], c[2]}) < vertices; };
+            if (w.stiff ? !floats(&w.side, 1) : !corners(w.corner)) return false;
+            if (!floats(&w.from[0].x, 9) || !floats(&w.at.x, 3)) return false;
+            if (w.stiff)
+                for (auto& spot : w.spots)
+                    if (!corners(spot.corner) || !floats(spot.share, 3) || !floats(&spot.height, 1)) return false;
+        }
+    }
+    return true;
 }
 
 const Model* MatchMesh(uint32_t record) {
@@ -414,6 +504,126 @@ uint32_t PictureSlot(X86Context& ctx, const Body::Texture& t, uint32_t like) {
     return slot;
 }
 
+// The gear's bones as the clothes are now, over the first of the skeleton's; the skeleton's own are put back after.
+struct WearGear {
+    uint32_t skin;
+    uint32_t count;
+    std::array<uint8_t, kWornBones * bones::kMatrixSize> own;
+
+    WearGear(uint32_t record, const std::vector<WornBone>& list) : skin(R32(kActiveSkin)), count(skin ? uint32_t(list.size()) : 0) {
+        if (!count) return;
+        std::memcpy(own.data(), &G<uint8_t>(skin), count * bones::kMatrixSize);
+        std::array<uint8_t, 256> bone{};
+        const uint32_t palette = R32(record + 0x58);
+        for (uint32_t k = 0; k < kPalettePlaces; k++) bone[(R32(kBoneConstants + k * 4) + kConstantBase) & 0xFF] = G<uint8_t>(palette + k);
+        std::array<bones::M, bones::kBones> matrix;
+        for (uint32_t i = 0; i < bones::kBones; i++) matrix[i] = bones::Load(skin + i * bones::kMatrixSize);
+        auto place = [&](uint32_t vertex) {
+            const uint32_t v = record + 0x60 + vertex * kVertexSize, shares = R32(v + 28);
+            const float first = float(shares >> 16) / 65535;
+            const bones::V p = G<bones::V>(v);
+            auto by = [&](uint32_t constant) {
+                const uint8_t b = bone[constant];
+                return b < bones::kBones ? bones::Turned(p, matrix[b]) + matrix[b].t : p;
+            };
+            return bones::Mix(by(shares >> 8 & 0xFF), by(shares & 0xFF), first);
+        };
+        for (uint32_t i = 0; i < count; i++) {
+            const WornBone& w = list[i];
+            bones::M now;
+            if (w.stiff) {
+                std::array<bones::V, 8> spot;
+                bones::V middle, x, y;
+                for (uint32_t k = 0; k < 8; k++) {
+                    for (uint32_t c = 0; c < 3; c++) spot[k] = spot[k] + place(w.spots[k].corner[c]) * w.spots[k].share[c];
+                    middle = middle + spot[k] * 0.125f;
+                }
+                // row by row around it, the middle left out
+                constexpr float kAcross[8] = {-1, -1, -1, 0, 0, 1, 1, 1}, kAlong[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
+                for (uint32_t k = 0; k < 8; k++) {
+                    x = x + (spot[k] - middle) * kAcross[k];
+                    y = y + (spot[k] - middle) * kAlong[k];
+                }
+                // square again, the skew shared between both ways
+                x = bones::Unit(x), y = bones::Unit(y);
+                const bones::V sum = bones::Unit(x + y), rest = bones::Unit(x - y);
+                now.r[0] = bones::Unit(sum + rest), now.r[1] = bones::Unit(sum - rest);
+                now.r[2] = bones::Cross(now.r[0], now.r[1]) * w.side;
+                float out = 0;  // as far as the clothes have come out under it
+                for (uint32_t k = 0; k < 8; k++) out = std::max(out, bones::Dot(spot[k] - middle, now.r[2]) - w.spots[k].height);
+                now.t = middle + now.r[2] * out;
+            } else {
+                now.t = place(w.corner[0]);
+                now.r[0] = place(w.corner[1]) - now.t, now.r[1] = place(w.corner[2]) - now.t;
+                now.r[2] = bones::Unit(bones::Cross(now.r[0], now.r[1]));
+            }
+            bones::M m;
+            for (uint32_t k = 0; k < 3; k++) m.r[k] = bones::Turned(w.from[k], now);
+            m.t = now.t - bones::Turned(w.at, m);
+            bones::Store(skin + i * bones::kMatrixSize, m);
+        }
+    }
+    ~WearGear() {
+        if (count) std::memcpy(&G<uint8_t>(skin), own.data(), count * bones::kMatrixSize);
+    }
+    WearGear(const WearGear&) = delete;
+    WearGear& operator=(const WearGear&) = delete;
+};
+
+// The PC version's guest at The Exchange's party speaks with the face shapes of the woman she stands in for: each vertex
+// of her face goes as that face's do beside it (guest_mouth.h). The groups with such vertices are marked as having shapes.
+void GiveMouth(X86Context& ctx, const Loaded& l, Built& b, uint32_t r) {
+    constexpr uint32_t kGroups = 0x10, kShapes = 0x24, kShaped = 0x28, kGroupList = 0x54, kFirstShape = 0x5C;
+    constexpr uint32_t kBuffer = 0x24, kData = 0x20;  // of a buffer
+    constexpr uint8_t kHasShapes = 1;
+    const uint32_t count = R32(r + 8), first = R32(l.original + kFirstShape), shapes = R32(l.original + kShapes);
+    if (count != guest_mouth::kVertices || !first || !shapes || R32(l.original + kShaped) != guest_mouth::kShaped) return;
+    float sum[3] = {};
+    std::vector<bool> moves(count);
+    for (const auto& f : guest_mouth::kFollows) {
+        for (uint32_t i = 0; i < 3; i++) sum[i] += G<float>(r + 0x60 + f.vertex * kVertexSize + i * 4);
+        moves[f.vertex] = true;
+    }
+    for (uint32_t i = 0; i < 3; i++)
+        if (std::fabs(sum[i] - guest_mouth::kSum[i]) > 0.05f) return LOGR("xray: the party's guest is not the one known, her mouth stays shut");
+    const uint32_t size = count * 3 * sizeof(int16_t), data = mem::AllocSystem(size * shapes, 0x1000);
+    if (!data) return;
+    std::memset(&G<uint8_t>(data), 0, size * shapes);
+    for (uint32_t s = 0; s < shapes; s++) {
+        const uint32_t theirs = R32(kVertexBuffers + (first + s) * kBuffer + kData);
+        for (const auto& f : guest_mouth::kFollows)
+            for (uint32_t i = 0; i < 3; i++) {
+                float way = 0;
+                for (uint32_t k = 0; k < 3; k++) way += float(G<int16_t>(theirs + (f.of[k] * 3u + i) * 2)) * float(f.part[k]) / 1000;
+                G<int16_t>(data + s * size + (f.vertex * 3u + i) * 2) = int16_t(std::lround(way));
+            }
+    }
+    b.shape_data = data;
+    b.shapes = kernel::CallGuest(ctx, kMakeVertexBuffer, {count, data, 0, shapes});
+    if (!b.shapes) return LOGR("xray: no buffers for a face's shapes");
+    for (uint32_t s = 0; s < shapes; s++) W32(kVertexBuffers + (b.shapes + s) * kBuffer + 4, data + s * size);
+    W32(r + kShapes, shapes);
+    W32(r + kShaped, count);
+    W32(r + kFirstShape, b.shapes);
+    // the engine has moved the strips up to a whole word
+    uint32_t at = r + 0x60 + count * kVertexSize + 4, group = R32(r + kGroupList);
+    for (uint32_t g = 0; g < R32(r + kGroups); g++, group += 12) {
+        const uint32_t indices = R32(group + 4) + 2;
+        bool face = false;
+        for (uint32_t i = 0; i < indices && !face; i++) {
+            const uint16_t v = G<uint16_t>(at + i * 2);
+            face = v < count && moves[v];
+        }
+        at += indices * 2;
+        if (face) G<uint8_t>(group + 8) |= kHasShapes;
+        else G<uint8_t>(group + 8) &= uint8_t(~kHasShapes);
+        G<uint8_t>(group + 10) |= kHasShapes;  // said anew for each
+    }
+    LOGR("xray: the party's guest has %u face shapes", shapes);
+}
+
+bool GuestMesh(const Loaded& l);
+
 void Build(X86Context& ctx, Loaded& l, Use use) {
     Built& b = l.built[use];
     if (b.tried || l.model->files[use].empty()) return;
@@ -428,7 +638,10 @@ void Build(X86Context& ctx, Loaded& l, Use use) {
     std::memcpy(&indices, body.record.data() + 12, 4);
     std::memcpy(&groups, body.record.data() + 16, 4);
     if (body.group_texture.size() != groups) return;
-    uint32_t table = R32(l.original + 0x54), table_groups = R32(l.original + 0x10);
+    // a multiplayer character drawn with the mission's mesh of it is rounded from that one: its pictures, its bones
+    const uint32_t mission = use == kRounded ? game::MissionBody(ctx, l.mesh) : 0, from = mission ? mission : l.original;
+    if (use == kRounded && !mission && l.model->files[use].find(L"_match.") != std::wstring::npos) return;  // made for that mesh alone
+    uint32_t table = R32(from + 0x54), table_groups = R32(from + 0x10);
     uint32_t like = R32(kTextures + G<uint16_t>(table) * 4);
     std::vector<uint16_t> slots;
     for (const auto& t : body.textures) {
@@ -451,7 +664,7 @@ void Build(X86Context& ctx, Loaded& l, Use use) {
     W32(r + 0x50, b.index_buffer);
     uint32_t mine = index_data + indices * 2 + 3;
     W32(r + 0x54, mine);
-    W32(r + 0x58, R32(l.original + 0x58));  // the bone palettes and face shapes stay the original's
+    W32(r + 0x58, R32(from + 0x58));  // the bone palettes and face shapes stay the original's
     W32(r + 0x5C, use == kXboxXray ? R32(l.original + 0x5C) : 0);
     for (uint32_t g = 0; g < groups; g++) {
         int32_t t = body.group_texture[g];
@@ -478,7 +691,99 @@ void Build(X86Context& ctx, Loaded& l, Use use) {
             flags |= kSetsBlend | kSetsDepthWrite;
         }
     }
+    if (!body.even.empty()) {
+        auto skin = std::make_shared<even::Skin>();
+        if (skin->Read(&G<uint8_t>(r + 0x60), count, body.even.data(), body.even.size())) b.skin = std::move(skin);
+        else LOGR("xray: %ls has no use for its last part", l.model->files[use].c_str());
+    }
+    if (body.worn && body.worn < groups) {
+        constexpr uint32_t kHeader = 0x60, kPalette = 0x36;
+        uint32_t first = 0;  // strips, each two longer than its triangles
+        for (uint32_t g = 0; g < groups; g++) {
+            const uint32_t at = mine + g * 12, length = R32(at + 4) + 2;
+            if (g >= groups - body.worn && first + length <= indices) {
+                const uint32_t part = g - (groups - body.worn);
+                Built::Worn worn;
+                const uint32_t w = mem::AllocSystem(kHeader + kPalette + 2 + length * 2);
+                if (!w) break;
+                const uint32_t strip = w + kHeader + kPalette + 2;
+                // from the file: the engine has moved those in the record to a whole word
+                std::memcpy(&G<uint8_t>(strip), body.record.data() + (index_data - r) + first * 2, length * 2);
+                worn.index_buffer = kernel::CallGuest(ctx, kMakeIndexBuffer, {length, strip});
+                if (!worn.index_buffer) {
+                    mem::FreeSystem(w);
+                    break;
+                }
+                std::memcpy(&G<uint8_t>(w), &G<uint8_t>(r), kHeader);
+                worn.bones = std::move(body.worn_bones[part]);
+                // its bones are put at the front of the skeleton's while it is drawn
+                for (uint32_t k = 0; k < kPalette; k++) G<uint8_t>(w + kHeader + k) = k < worn.bones.size() ? uint8_t(k) : uint8_t(0xFF);
+                G<uint8_t>(at + 11) = 1;  // a group sends the header's palette only where this says so, a body's first
+                W32(w + 0x0C, length);
+                W32(w + 0x10, 1);
+                W32(w + 0x50, worn.index_buffer);
+                W32(w + 0x54, at);
+                W32(w + 0x58, w + kHeader);
+                worn.record = w;
+                b.worn.push_back(std::move(worn));
+            }
+            first += length;
+        }
+        W32(r + 0x10, groups - body.worn);
+    }
+    if (use == kPcBody && GuestMesh(l)) GiveMouth(ctx, l, b, r);
     b.record = r;
+}
+
+uint32_t g_frames = 0;  // ours: the game's own count holds another number while meshes are drawn (fpsfixes/animated_textures.cpp)
+
+// points an evened body's vertex buffer at its vertices in the pose about to be drawn: made once a pose, for a view, a
+// shadow and a reflection alike. Out of room, the body is drawn as it stands in the file, by its bones alone.
+void PoseEven(const Built& b, uint32_t skin, uint32_t palette) {
+    constexpr uint32_t kFramesDrawn = 4, kMostPoses = 96;  // sixteen of her in a match
+    // the numbers a vertex names its bones by are places in the vertex shader's constants. 19 and 32 to 41 hold other
+    // things, and the palette, a skeleton bone each, runs on without them
+    constexpr uint32_t kSkinned = even::kMostBones, kTaken = 19, kTakenFrom = 32, kTakenTo = 41;
+    if (!b.vertex_buffer) return;
+    const uint32_t data = kVertexBuffers + b.vertex_buffer * 0x24 + 4;
+    W32(data, b.record + 0x60);
+    gpu::SetPosed(data - 4);
+    if (!skin || !palette) return;
+    even::Bone posed[kSkinned];
+    float plain[kSkinned][12] = {};
+    for (uint32_t i = 0, entry = 0; i < kSkinned; i++) {
+        if (i == kTaken || (i >= kTakenFrom && i <= kTakenTo)) continue;
+        const uint32_t bone = G<uint8_t>(palette + entry++);
+        if (bone >= bones::kBones) return;
+        const uint32_t at = skin + bone * bones::kMatrixSize;
+        for (uint32_t row = 0; row < 4; row++) {
+            for (uint32_t k = 0; k < 3; k++) plain[i][row * 3 + k] = G<float>(at + row * 0x10 + k * 4);
+            const float* f = &plain[i][row * 3];
+            (row < 3 ? posed[i].r[row] : posed[i].t).v = _mm_setr_ps(f[0], f[1], f[2], 0);
+        }
+    }
+    const uint32_t frame = g_frames, hash = Hash(reinterpret_cast<const uint8_t*>(plain), sizeof plain);
+    Built::Pose* use = nullptr;
+    for (Built::Pose& p : b.poses) {
+        if (p.hash == hash && p.vertices && g_block_poses[p.vertices] == hash) {
+            p.frame = frame;
+            W32(data, p.vertices);
+            return;
+        }
+        if (frame - p.frame > kFramesDrawn && (!use || frame - p.frame > frame - use->frame)) use = &p;
+    }
+    if (!use) {
+        if (b.poses.size() >= kMostPoses) return;
+        const uint32_t vertices = mem::AllocSystem(b.skin->vertices() * kVertexSize, 0x1000);
+        if (!vertices) return;
+        mem::LeaveOutOfSaves(vertices);  // written by threads of ours, for the renderer alone
+        b.poses.push_back({vertices});
+        use = &b.poses.back();
+    }
+    even::Finish(use->vertices);  // the pose before, had nothing drawn it
+    even::Start(b.skin, posed, &G<uint32_t>(use->vertices), use->vertices);
+    use->hash = g_block_poses[use->vertices] = hash, use->frame = frame;
+    W32(data, use->vertices);
 }
 
 // Four women make up the two dozen of The Exchange's party. One of the seven in the silver dress, of three in
@@ -510,6 +815,9 @@ bool TheGuest(const Loaded& l, uint32_t object) {
 void BuildWanted(X86Context& ctx, Loaded& l) {
     for (Use use : {kGuardBones, kBones, kHiddenGun, kFighter, kSniper, kMedic, kEngineer, kSnow}) Build(ctx, l, use);
     if (GuestMesh(l)) Build(ctx, l, kPcBody), Build(ctx, l, kPcXray);
+    // a match's waits for its first draw, as the mission mesh it is made from has its pictures only then; a mission's is
+    // made now, or each load of a save from before that draw would make it again
+    if (!R32(kMatch)) Build(ctx, l, kRounded);
     if (game::Opt().pc_characters) {
         Build(ctx, l, kPcBody);
         Build(ctx, l, kPcXray);
@@ -520,10 +828,18 @@ void BuildWanted(X86Context& ctx, Loaded& l) {
 }
 
 void FreeBodies(X86Context& ctx) {
+    even::FinishAll();
     for (const Loaded& l : g_meshes) {
         for (const Built& b : l.built) {
             game::FreeMeshBuffers(ctx, b.vertex_buffer, b.index_buffer);
+            if (b.shapes) kernel::CallGuest(ctx, kFreeVertexBuffer, {b.shapes});  // with those after it
+            if (b.shape_data) mem::FreeSystem(b.shape_data);
             if (b.record) mem::FreeSystem(b.record);
+            for (const Built::Pose& p : b.poses) mem::FreeSystem(p.vertices);
+            for (const Built::Worn& worn : b.worn) {
+                game::FreeMeshBuffers(ctx, 0, worn.index_buffer);
+                mem::FreeSystem(worn.record);
+            }
         }
     }
     g_meshes.clear();
@@ -651,6 +967,7 @@ X86_FUNC(sub_000B4EC0) {
 // The bodies swapped in or back: by the glasses, which have no say in a cutscene, or by Numpad 9. The key stays on from
 // level to level, so the textures are swapped again once a level's have loaded.
 void game::XrayFrame() {
+    g_frames++;
     constexpr uint32_t kCutscene = 0x1F6678;  // not 0 while one runs
     constexpr uint32_t kSettled = 30;         // frames with as many textures as before: the level has loaded
     static uint32_t count = 0, settling = 0;
@@ -1174,8 +1491,8 @@ uint32_t FighterBody(const Loaded& mesh, uint32_t object) {
     }
 }
 
-const Loaded* Find(uint32_t mesh) {
-    for (const Loaded& l : g_meshes)
+Loaded* Find(uint32_t mesh) {
+    for (Loaded& l : g_meshes)
         if (l.mesh == mesh && R32(kMeshes + mesh * 4) == l.original) return &l;
     return nullptr;
 }
@@ -1205,7 +1522,7 @@ void game::DrawStainedMesh(X86Context& ctx, uint32_t mesh, uint32_t object, uint
         bool pc = Opt().pc_characters || (l->built[kPcBody].record && TheGuest(*l, object));
         bool fighter = FighterBody(*l, object) != 0;
         if (!fighter && g_on && Undressed(*l, pc)) return;
-        other = other || fighter || (pc && l->built[kPcBody].record);
+        other = other || fighter || (pc && l->built[kPcBody].record) || l->built[kRounded].record;  // its skin lies a little over the console's
     }
     if (other) matrix = PulledMatrix(matrix, object, kStainPull);
     g_as_loaded = true;
@@ -1329,7 +1646,7 @@ X86_FUNC(sub_000DDE50) {
         return;
     }
     const game::Gloves gloves(ctx, mesh);
-    const Loaded* l = g_as_loaded ? nullptr : Find(mesh);
+    Loaded* l = g_as_loaded ? nullptr : Find(mesh);
     game::MatchGroundGun(mesh);
     if (uint32_t drive = game::DataDrive(ctx, mesh)) {
         uint32_t own = R32(kMeshes + mesh * 4);
@@ -1442,6 +1759,7 @@ X86_FUNC(sub_000DDE50) {
     // or a mission character a fighter of the match wears in its place
     uint32_t skin = g_as_loaded ? 0 : game::MissionSkin(ctx, mesh, game::PcFighterSkin(g_drawn));
     if (skin) mission = skin;
+    if (l) Build(ctx, *l, kRounded);  // here, as a mission's mesh finds its pictures only once the level is loaded
     if (!l) {
         uint32_t own = R32(kMeshes + mesh * 4);
         if (mission) W32(kMeshes + mesh * 4, mission);
@@ -1451,7 +1769,10 @@ X86_FUNC(sub_000DDE50) {
     }
     const X86Context before = ctx;
     uint32_t matrix = R32(before.esp + 8);
+    const Built& evened = l->built[kRounded];
     auto draw = [&](uint32_t record, uint32_t at) {
+        constexpr uint32_t kSkinNow = 0x2ADF28;  // the bones of the draw
+        if (evened.skin && record == evened.record) PoseEven(evened, R32(kSkinNow), R32(l->original + 0x58));
         ctx = before;
         W32(kMeshes + mesh * 4, record);
         W32(before.esp + 4, item);
@@ -1466,10 +1787,19 @@ X86_FUNC(sub_000DDE50) {
         return;
     }
     bool pc = game::Opt().pc_characters || (l->built[kPcBody].record && TheGuest(*l, g_drawn));
-    uint32_t body = pc && l->built[kPcBody].record ? l->built[kPcBody].record : mission ? mission : l->original;
+    const uint32_t rounded = l->built[kRounded].record;
+    uint32_t body = pc && l->built[kPcBody].record ? l->built[kPcBody].record : rounded ? rounded : mission ? mission : l->original;
     if (g_drawn && pc && l->built[kPcBody].record) g_drawn_as_pc.insert(g_drawn);
-    if (!g_on) {
+    auto dress = [&] {
         draw(body, matrix);
+        if (body != rounded) return;
+        for (const Built::Worn& worn : l->built[kRounded].worn) {
+            const WearGear wear(rounded, worn.bones);
+            if (wear.count) draw(worn.record, g_drawn ? PulledMatrix(matrix, g_drawn, kWornPull) : matrix);
+        }
+    };
+    if (!g_on) {
+        dress();
         return;
     }
     if (uint32_t undressed = Undressed(*l, pc)) {
@@ -1481,7 +1811,7 @@ X86_FUNC(sub_000DDE50) {
     uint32_t gun = armed ? 0 : l->built[kHiddenGun].record;
     uint32_t bones = l->built[kGuardBones].record ? l->built[kGuardBones].record : l->built[kBones].record;
     if (!g_look || !bones) {
-        draw(body, matrix);
+        dress();
         if (gun && g_look) draw(gun, PulledMatrix(matrix, g_drawn, kGunPull));
         return;
     }
@@ -1495,7 +1825,7 @@ X86_FUNC(sub_000DDE50) {
     }
     kernel::CallGuest(ctx, kSetColour, {uint32_t(float(colour[0]) * kSeeThrough), colour[1], colour[2], colour[3]});
     g_see_through = true;
-    draw(body, matrix);
+    dress();
     g_see_through = false;
     const X86Context after = ctx;
     kernel::CallGuest(ctx, kSetColour, {colour[0], colour[1], colour[2], colour[3]});
@@ -1509,7 +1839,10 @@ X86_EXTERN_FUNC(__imp__sub_000E7370);
 X86_FUNC(sub_000E7370) {
     __imp__sub_000E7370(ctx, base);
     for (Loaded& l : g_meshes)
-        for (Built& b : l.built) b.vertex_buffer = b.index_buffer = 0;
+        for (Built& b : l.built) {
+            b.vertex_buffer = b.index_buffer = b.shapes = 0;
+            for (Built::Worn& worn : b.worn) worn.index_buffer = 0;
+        }
     for (Picture& p : g_pictures) p.number = 0;
     game::ForgetMissionBuffers();
     game::ForgetPcGunBuffers();

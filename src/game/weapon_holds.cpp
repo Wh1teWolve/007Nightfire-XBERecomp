@@ -39,6 +39,10 @@ constexpr M kUprightFingers[] = {
     {{{0.332f, -0.938f, 0.104f}, {0.943f, 0.334f, 0.001f}, {-0.036f, 0.098f, 0.995f}}, {0.127f, -0.008f, -0.019f}},
     {{{0.972f, -0.120f, 0.202f}, {0.118f, 0.993f, 0.022f}, {-0.203f, 0.003f, 0.979f}}, {0.062f, -0.023f, 0.036f}},
     {{{0.901f, -0.060f, -0.430f}, {0.128f, 0.983f, 0.130f}, {0.415f, -0.172f, 0.893f}}, {0.096f, -0.037f, 0.047f}}};
+// the thumb's two parts along a barrel, in the hand's space
+constexpr V kThumbAlong[] = {{0.75f, -0.3f, 0.59f}, {0.88f, -0.12f, 0.45f}};
+// and round an upright grip, closing over the fingertips
+constexpr V kThumbRound[] = {{0.97f, -0.12f, 0.2f}, {0.9f, -0.06f, -0.43f}};
 constexpr V kLauncherHand{-0.247f, 0.019f, -0.152f};
 
 enum class Left {
@@ -64,47 +68,51 @@ struct Hold {
     float bent[2] = {};  // how far the two parts of the right hand's fingers turn towards the palm, degrees: none for as posed
     // where the weapon's own left and up go, for one held another way round
     Axes turned;
-    // how the left hand's fingers close round a barrel, looking along it: 0 points right, 90 up, 180 left
-    float wrap[2] = {};
-    V raised{};       // the right hand, with all it holds
+    float wrap[2] = {};  // how far the two parts of the left hand's fingers bend round what is in it, degrees
+    V raised{};       // the right hand moved, with all it holds
     Axes hand;        // and where its own left and up go
     float size = 1;
-    float left_turn = 0;  // the left hand about the upright grip in it, to the right, degrees
+    float left_turn = 0;  // the left hand about the upright grip in it, or under a barrel about what is up, to point ahead, degrees
 };
 constexpr int kGun = 0x100;
 constexpr int Gun(int gun) { return kGun + gun; }
 
 Hold g_holds[] = {
     // RetroWars's
-    {Gun(4), Gun(4), Look::Any, {}, 0, Left::Under, {0, 0, -0.07f}},                        // AK-47
-    {Gun(6), Gun(6), Look::Any, {}, 0, Left::Under, {0, 0, -0.07f}},                        // G36C
-    {Gun(7), Gun(7), Look::Any, {0, 0, -0.24f}, 0, Left::Under, {0, 0, -0.13f}},            // MP5
-    {Gun(8), Gun(8), Look::Any, {0, 0.02f, -0.25f}, 0, Left::Upright, {0, -0.015f, 0.085f}},  // MP7
-    {Gun(9), Gun(9), Look::Any, {0, 0, -0.24f}, 0, Left::Upright, {0, -0.04f, 0.065f}},     // TMP9
-    {Gun(10), Gun(10), Look::Any, {}, 0, Left::Under, {0, -0.085f, 0}},                     // Winchester 1300
-    {Gun(13), Gun(13), Look::Any, {}, 0, Left::Upright, {0, -0.07f, 0.08f}},                // AUG
-    {Gun(14), Gun(14), Look::Any, {}, 0, Left::Under, {-0.02f, -0.025f, -0.17f}, {}, {}, {80, 112}},  // L85A1
-    {Gun(15), Gun(15), Look::Any, {}, 0, Left::Under, {0, -0.04f, -0.19f}},                 // TAR-21
-    {Gun(19), Gun(19), Look::Any, {0, 0.04f, -0.03f}, 0, Left::Under, {-0.015f, -0.012f, -0.09f}, {}, {}, {80, 112}},  // XM8
-    {Gun(17), Gun(17), Look::Any, {}, 0, Left::Under, {0, 0, 0.06f}},                       // AW50F
+    {Gun(4), Gun(4), Look::Any, {0.022f, 0.012f, -0.028f}, 0, Left::Under, {-0.01f, -0.041f, -0.166f}, {}, {}, {50, 92}, {}, {}, 0.92f, 30},  // AK-47
+    {Gun(5), Gun(5), Look::Any, {0.022f, 0.015f, -0.02f}, 0, Left::Under, {-0.01f, -0.016f, -0.148f}, {}, {}, {50, 92}, {}, {}, 0.91f, 30},  // M4A1
+    {Gun(6), Gun(6), Look::Any, {0.022f, 0.012f, -0.022f}, 0, Left::Under, {-0.01f, -0.031f, -0.17f}, {}, {}, {50, 92}, {}, {}, 0.9f, 30},  // G36C
+    {Gun(7), Gun(7), Look::Any, {0.022f, 0.012f, -0.262f}, 0, Left::Under, {-0.01f, -0.034f, -0.15f}, {}, {}, {50, 92}, {}, {}, 1, 30},  // MP5
+    {Gun(8), Gun(8), Look::Any, {0, 0.02f, -0.25f}, 0, Left::Upright, {0.005f, -0.004f, 0.039f}, {}, {}, {60, 140}, {0, 0, 0.08f}, {}, 0.78f},  // MP7
+    {Gun(9), Gun(9), Look::Any, {0.026f, 0.012f, -0.225f}, 0, Left::Upright, {0.036f, -0.016f, 0.004f}, {}, {}, {60, 140}, {0, 0, 0.12f}, {}, 0.6f},  // TMP9
+    {Gun(10), Gun(10), Look::Any, {0.022f, 0.05f, 0.03f}, 0, Left::Under, {-0.01f, -0.066f, -0.065f}, {}, {}, {50, 92}, {-0.02f, 0.03f, -0.05f}, {}, 0.88f, 30},  // Winchester 1300
+    {Gun(12), Gun(12), Look::Any, {0.028f, 0.012f, -0.028f}, 0, Left::Under, {0.01f, -0.056f, -0.112f}, {}, {}, {50, 92}, {}, {}, 0.92f, 30},  // M249
+    {Gun(13), Gun(13), Look::Any, {0.022f, 0.012f, -0.022f}, 0, Left::Upright, {0.025f, -0.011f, 0.07f}, {}, {}, {60, 140}, {}, {}, 0.91f},  // AUG
+    // L85A1: both arms further out, for its butt to be at the shoulder and not through it
+    {Gun(14), Gun(14), Look::Any, {0.015f, 0.018f, -0.002f}, 0, Left::Under, {-0.035f, -0.033f, -0.262f}, {}, {}, {50, 92}, {0, -0.045f, 0.078f},
+     {}, 0.91f, 30},
+    {Gun(15), Gun(15), Look::Any, {0.015f, 0.008f, -0.022f}, 0, Left::Under, {-0.016f, -0.063f, -0.225f}, {}, {}, {50, 92}, {}, {}, 0.91f, 30},  // TAR-21
+    {Gun(16), Gun(16), Look::Any, {0.022f, 0.012f, -0.022f}, 0, Left::Under, {-0.01f, 0.001f, -0.1f}, {}, {}, {50, 92}, {}, {}, 0.8f, 30},  // Dragunov
+    {Gun(19), Gun(19), Look::Any, {0.03f, 0.055f, -0.04f}, 0, Left::Under, {-0.002f, -0.016f, -0.139f}, {}, {}, {50, 92}, {}, {}, 1, 30},  // XM8
+    {Gun(17), Gun(17), Look::Any, {}, 0, Left::Under, {-0.03f, -0.045f, -0.055f}, {}, {}, {50, 92}, {0, 0, -0.05f}, {}, 0.78f, 30},  // AW50F
     // RPG-7: the left hand round its rear grip, so the right arm goes out to the side, past that hand
     {Gun(18), Gun(18), Look::Any, {0.017f, -0.018f, 0.078f}, 0, Left::Upright, {0.057f, 0.011f, -0.236f}, {65, 155},
      {{0.962f, 0.028f, 0.273f}, {0.042f, 0.968f, -0.248f}}, {}, {-0.029f, 0.081f, 0.249f},
      {{0.962f, -0.018f, -0.274f}, {0.028f, 0.999f, 0.032f}}, 1, 30},
-    {Gun(3), Gun(3), Look::RetroWars, {}, 0, Left::Under, {-0.02f, -0.045f, -0.19f}, {}, {}, {80, 112}},  // FAMAS
+    {Gun(3), Gun(3), Look::RetroWars, {0.022f, 0.012f, -0.022f}, 0, Left::Under, {-0.01f, -0.039f, -0.21f}, {}, {}, {50, 92}, {}, {}, 1, 30},  // FAMAS
     {0x34, 0x36, Look::RetroWars, {0.04f, 0, -0.045f}, 0, Left::Own, {}, {40, 105}},        // the three grenades
     // the PC version's
-    {Gun(3), Gun(3), Look::Console, {0, 0, -0.22f}, 0, Left::Under, {-0.02f, -0.045f, -0.27f}, {}, {}, {80, 112}},  // FAMAS
+    {Gun(3), Gun(3), Look::Console, {0.022f, 0.012f, -0.242f}, 0, Left::Under, {-0.01f, -0.039f, -0.29f}, {}, {}, {50, 92}, {}, {}, 1, 30},  // FAMAS
     // the console's, and ours in their place
     {0x0D, 0x0D, Look::Any, {}, 0, Left::Pistol, {}},                                       // two Glocks
-    {0x16, 0x19, Look::Any, {0, 0.06f, 0}, 0, Left::Under, {0, 0.06f, 0}},                  // SG 552
-    {0x1A, 0x1B, Look::Any, {}, 0, Left::Under, {0, 0, -0.12f}},                            // AIMS-20
-    {0x1C, 0x1D, Look::Any, {}, 0, Left::Under, {0, -0.03f, 0.07f}},                        // SPAS-12
-    {0x1E, 0x23, Look::Console, {}, 0, Left::Under, {0, -0.025f, 0}},                       // sniper rifles
-    {0x24, 0x29, Look::Any, {}, 0, Left::Under, {0, -0.025f, 0}},
-    {0x11, 0x11, Look::Any, {}, 0, Left::Under, {0, -0.025f, -0.17f}},                        // Delta Repeater
-    {0x32, 0x33, Look::Any, {}, 0, Left::Under, {0, -0.05f, 0}},                            // Phoenix Samurai
-    {0x2A, 0x2B, Look::Any, {}, 0, Left::Upright, {0, -0.06f, 0.38f}},                      // Milkor MGL
+    {0x16, 0x19, Look::Any, {0.02f, 0.065f, -0.012f}, 0, Left::Under, {-0.012f, -0.009f, -0.091f}, {}, {}, {50, 92}, {}, {}, 0.76f, 30},  // SG 552
+    {0x1A, 0x1B, Look::Any, {0.022f, 0.012f, -0.018f}, 0, Left::Under, {-0.01f, -0.034f, -0.137f}, {}, {}, {50, 92}, {}, {}, 1, 30},  // AIMS-20
+    {0x1C, 0x1D, Look::Any, {0.025f, 0.015f, -0.035f}, 0, Left::Under, {-0.007f, -0.051f, -0.03f}, {}, {}, {50, 92}, {0, 0, -0.08f}, {}, 0.93f, 30},  // SPAS-12
+    {0x1E, 0x23, Look::Any, {}, 0, Left::Under, {-0.03f, -0.045f, -0.13f}, {}, {}, {50, 92}, {}, {}, 0.85f, 30},  // sniper rifles
+    {0x24, 0x29, Look::Any, {}, 0, Left::Under, {-0.03f, -0.05f, -0.125f}, {}, {}, {50, 92}, {}, {}, 0.7f, 30},
+    {0x11, 0x11, Look::Any, {0.034f, 0.015f, -0.028f}, 0, Left::Under, {0, -0.033f, -0.186f}, {}, {}, {62, 108}, {}, {}, 1, -4},  // Delta Repeater
+    {0x32, 0x33, Look::Any, {0.035f, 0.02f, -0.035f}, 0, Left::Under, {-0.02f, -0.055f, -0.07f}, {}, {}, {50, 92}, {0, -0.02f, -0.12f}, {}, 0.82f, 30},  // Phoenix Samurai
+    {0x2A, 0x2B, Look::Any, {0.05f, 0.045f, 0.04f}, 0, Left::Upright, {0.04f, 0.01f, 0.264f}, {}, {}, {60, 140}, {0, -0.02f, -0.07f}, {}, 0.7f},  // Milkor MGL
     {0x2C, 0x31, Look::Any, {0, -0.04f, 0}, 12.6f, Left::With, {}},  // the rocket launchers
     {0x34, 0x36, Look::Console, {0.04f, 0, -0.045f}, 0, Left::Own, {}, {40, 105}},          // the three grenades
     {0x37, 0x37, Look::Any, {0.1f, 0, -0.03f}, 0, Left::Own, {}, {20, 45}},                 // remote mine
@@ -210,7 +218,20 @@ struct Arm {
 };
 constexpr Arm kLeftArm{kUpper, kFore, kHand, kLast}, kRightArm{kRightUpper, kRightFore, kRightPalm, kRightLast};
 
-bool MoveHand(uint32_t world, const Arm& arm, const M& moved) {
+// how far a turn goes round an axis, radians; the rest of it bends
+float TurnRound(const M& turn, V axis) {
+    const V v{turn.r[1].z - turn.r[2].y, turn.r[2].x - turn.r[0].z, turn.r[0].y - turn.r[1].x};
+    return 2 * std::atan2(bones::Dot(v, axis), 1 + turn.r[0].x + turn.r[1].y + turn.r[2].z);
+}
+M TurnedRound(const M& bone, V axis, float angle) {
+    const V other = std::abs(axis.y) < 0.9f ? V{0, 1, 0} : V{1, 0, 0};
+    const V from = bones::Unit(bones::Cross(axis, other)), side = bones::Cross(axis, from);
+    return bones::Then(bone, bones::TurnAbout(from, bones::Unit(from * std::cos(angle) + side * std::sin(angle)), bone.t));
+}
+
+// settled: how far the forearm rolls to where its skin meets the hand's smoothly. The game's own two-handed poses leave
+// the left one a quarter turn short of it, and the wrist wrung.
+bool MoveHand(uint32_t world, const Arm& arm, const M& moved, float settled = 0) {
     auto bone = [&](uint32_t i) { return world + i * bones::kMatrixSize; };
     M upper = bones::Load(bone(arm.upper)), fore = bones::Load(bone(arm.fore));
     const V shoulder = upper.t, elbow = fore.t, wrist = bones::Load(bone(arm.hand)).t;
@@ -224,38 +245,73 @@ bool MoveHand(uint32_t world, const Arm& arm, const M& moved) {
     const float along = (a * a - b * b + reach * reach) / (2 * reach);
     const V bent = shoulder + line * along + side * std::sqrt((std::max)(a * a - along * along, 0.0f));
     upper = bones::Then(upper, bones::TurnAbout(bones::Unit(elbow - shoulder), bones::Unit(bent - shoulder), shoulder));
-    fore = bones::Then(fore, bones::TurnAbout(bones::Unit(wrist - elbow), bones::Unit(to - bent), elbow));
+    const M swung = bones::TurnAbout(bones::Unit(wrist - elbow), bones::Unit(to - bent), elbow);
+    fore = bones::Then(fore, swung);
     fore.t = bent;
+    // what the hand turns round the forearm goes up the arm, or its skin is wrung thin at the wrist
+    M back;
+    if (bones::Inverse(swung, back)) {
+        constexpr float kOfFore = 0.65f, kOfUpper = 0.3f;
+        const float round = TurnRound(bones::Then(back, moved), bones::Unit(to - bent));
+        float roll = round * kOfFore;
+        if (M out; settled > 0 && bones::Inverse(fore, out)) {
+            constexpr float kSmooth = -1.05f, kTurn = 6.2831853f;  // radians, the hand's round the forearm as seen from it
+            const float off = TurnRound(bones::Then(bones::Then(bones::Load(bone(arm.hand)), moved), out), {1, 0, 0}) - kSmooth;
+            roll = std::lerp(roll, off - kTurn * std::round(off / kTurn), settled);
+        }
+        fore = TurnedRound(fore, bones::Unit(to - bent), roll);
+        upper = TurnedRound(upper, bones::Unit(bent - shoulder), round * kOfUpper);
+    }
     if (!bones::Finite(upper.r[0]) || !bones::Finite(fore.r[0]) || !bones::Finite(bent)) return false;
     bones::Store(bone(arm.upper), upper), bones::Store(bone(arm.fore), fore);
     for (uint32_t i = arm.hand; i <= arm.last; i++) bones::Store(bone(i), bones::Then(bones::Load(bone(i)), moved));
     return true;
 }
 
-// the left hand's fingers closed round a barrel that runs as the palm says
-void Wrap(uint32_t world, const M& palm, const float (&wrap)[2], float part) {
-    auto bone = [&](uint32_t i) { return world + i * bones::kMatrixSize; };
-    auto way = [&](float degrees) {
-        const float a = degrees * 0.01745329f;
-        return bones::Unit(bones::Turned(kLeft * -std::cos(a) + kAbove * std::sin(a) + kAhead * 0.15f, palm));
+// how much nearer a hand has to be along a barrel for the left arm to reach it: some have shorter arms
+float TooFar(uint32_t world, V to, V ahead) {
+    auto at = [&](uint32_t i) { return bones::Load(world + i * bones::kMatrixSize).t; };
+    const V shoulder = at(kUpper), elbow = at(kFore);
+    const float most = (bones::Length(elbow - shoulder) + bones::Length(at(kHand) - elbow)) * 0.97f;
+    constexpr float kStep = 0.01f, kMost = 0.3f;
+    float back = 0;
+    while (back < kMost && bones::Length(to - ahead * back - shoulder) > most) back += kStep;
+    return back < kMost ? back : 0;
+}
+
+// The left hand's fingers closed round what lies in it: each part bent towards the palm by its own angle, in the hand's
+// own space, so that they never turn sideways. The thumb lies along a barrel, on the near side,
+// or closes round an upright grip.
+void Close(uint32_t world, const M& hand, const float (&bent)[2], bool along, float part) {
+    auto put = [&](uint32_t i, const M& in_hand) {
+        const uint32_t at = world + i * bones::kMatrixSize;
+        const M wanted = bones::Then(in_hand, hand);
+        if (bones::Finite(wanted.r[0]) && bones::Finite(wanted.t)) bones::Store(at, bones::Between(bones::Load(at), wanted, part));
     };
-    for (uint32_t root : {kFirst, kOthers, kThumb}) {
-        // the thumb comes up the other side
-        const float first = root == kThumb ? 180 - wrap[0] : wrap[0], then = root == kThumb ? 180 - wrap[1] : wrap[1];
-        const M a = bones::Load(bone(root)), b = bones::Load(bone(root + 1));
-        const M turn = bones::TurnAbout(bones::Unit(a.r[0]), way(first), a.t);
-        const M a2 = bones::Then(a, turn);
-        M b2 = bones::Then(b, turn);
-        b2 = bones::Then(b2, bones::TurnAbout(bones::Unit(b2.r[0]), way(then), b2.t));
-        if (!bones::Finite(a2.r[0]) || !bones::Finite(b2.r[0]) || !bones::Finite(b2.t)) return;
-        bones::Store(bone(root), bones::Between(a, a2, part)), bones::Store(bone(root + 1), bones::Between(b, b2, part));
+    auto bend = [](float degrees, V at) {
+        const float a = degrees * 0.01745329f, c = std::cos(a), s = std::sin(a);
+        return M{{{c, -s, 0}, {s, c, 0}, {0, 0, 1}}, at};
+    };
+    for (uint32_t root : {kFirst, kOthers}) {
+        const V from = kUprightFingers[root - kFirst].t;
+        const float length = bones::Length(kUprightFingers[root - kFirst + 1].t - from);
+        const M first = bend(bent[0], from);
+        put(root, first), put(root + 1, bend(bent[1], from + first.r[0] * length));
     }
+    M thumb = kUprightFingers[kThumb - kFirst], tip = kUprightFingers[kThumb - kFirst + 1];
+    const V(&ways)[2] = along ? kThumbAlong : kThumbRound;
+    const V from = thumb.t, end = tip.t;
+    thumb = bones::Then(thumb, bones::TurnAbout(bones::Unit(thumb.r[0]), bones::Unit(ways[0]), from));
+    tip = thumb;
+    tip.t = from + thumb.r[0] * bones::Length(end - from);
+    tip = bones::Then(tip, bones::TurnAbout(bones::Unit(tip.r[0]), bones::Unit(ways[1]), tip.t));
+    put(kThumb, thumb), put(kThumb + 1, tip);
 }
 
 }  // namespace
 
-bool game::MoveLeftHand(uint32_t instance, const M& moved) {
-    return MoveHand(R32(instance + bones::kWorld), kLeftArm, moved);
+bool game::MoveLeftHand(uint32_t instance, const M& moved, float part) {
+    return MoveHand(R32(instance + bones::kWorld), kLeftArm, moved, part);
 }
 
 bool game::HasHold(uint32_t object) {
@@ -289,7 +345,7 @@ void game::HoldWeapon(uint32_t object, uint32_t instance) {
     constexpr float kNear = 0.14f, kFar = 0.32f;
     const V launcher_away = now.t - kLauncherHand;
     float away = bones::Length(now.t - (h->left == Left::With ? kLauncherHand : kUnder.t));
-    if (bones::Length(h->raised) > 0) away = bones::Length(launcher_away);  // the RPG-7's pose is a launcher's
+    if (h->left == Left::Upright && bones::Length(h->hand.up) > 0) away = bones::Length(launcher_away);  // the RPG-7's pose is a launcher's
     float part = h->left == Left::Pistol ? 1 - arm_free : 1 - std::clamp((away - kNear) / (kFar - kNear), 0.0f, 1.0f);
     if (!(part > 0) && h->left != Left::Pistol) return;  // also bones that are not numbers
     part = part * part * (3 - 2 * part);
@@ -320,9 +376,11 @@ void game::HoldWeapon(uint32_t object, uint32_t instance) {
         if (h->left_turn) {
             const V grip = to.t + to.r[0] * 0.1f - to.r[1] * 0.02f;  // the middle of the closed hand
             const float a = h->left_turn * 0.01745329f;
-            to = bones::Then(to, bones::TurnAbout(kAhead, bones::Unit(kAhead * std::cos(a) - kLeft * std::sin(a)), grip));
+            const V from = h->left == Left::Under ? kLeft * -1.0f : kAhead, side = h->left == Left::Under ? kAhead : kLeft * -1.0f;
+            to = bones::Then(to, bones::TurnAbout(from, bones::Unit(from * std::cos(a) + side * std::sin(a)), grip));
         }
         to.t = to.t + Way(h->left_at);
+        if (h->left == Left::Under) to.t = to.t + kAhead * -TooFar(world, bones::Then(to, palm).t, bones::Turned(kAhead, palm));
     }
     if (h->left == Left::Pistol) {
         // as the right hand has its own, seen in a mirror between the two
@@ -336,10 +394,10 @@ void game::HoldWeapon(uint32_t object, uint32_t instance) {
         if (!bones::Inverse(own, from_own)) return;
         to = bones::Then(now, bones::Then(from_own, wanted));
     }
-    if (!MoveLeftHand(instance, bones::Then(from_hand, bones::Then(bones::Between(now, to, part), palm)))) return;
+    if (!MoveLeftHand(instance, bones::Then(from_hand, bones::Then(bones::Between(now, to, part), palm)), part)) return;
     const M placed = bones::Load(bone(kHand));
-    if (h->wrap[1]) Wrap(world, palm, h->wrap, part);
-    if (h->left == Left::Upright)
+    if (h->wrap[1]) Close(world, placed, h->wrap, h->left == Left::Under, part);
+    if (h->left == Left::Upright && !h->wrap[1])
         for (uint32_t i = kFirst; i <= kLast; i++) {
             const M is = bones::Load(bone(i)), wanted = bones::Then(kUprightFingers[i - kFirst], placed);
             bones::Store(bone(i), bones::Between(is, wanted, part));

@@ -326,7 +326,7 @@ bool BloodAt(const Patch& patch, V at, float& alpha, float& grey) {
     if (std::abs(u) >= 1.0f || std::abs(v) >= 1.0f) return false;
     float su = u * 0.5f + 0.5f, sv = v * 0.5f + 0.5f;
     alpha = Sample(patch.splat->alpha, *patch.splat, su, sv);
-    grey = Sample(patch.splat->grey, *patch.splat, su, sv) * 0.62f;
+    grey = Sample(patch.splat->grey, *patch.splat, su, sv) * 0.42f;
     // the hole, and the cloth soaked round it
     float far = std::sqrt(u * u + v * v + deep * deep) * patch.reach;
     constexpr float kHole = 0.011f, kSoaked = 0.042f;
@@ -452,7 +452,7 @@ void Paint(X86Context& ctx, uint32_t character, V at, V out, float reach) {
     Patch patch{.at = at, .out = out,
                 .side = side * std::cos(turn) + other * std::sin(turn),
                 .other = other * std::cos(turn) - side * std::sin(turn), .reach = reach,
-                .splat = &game::SplatPicture(int(seed >> 28) % game::kSplats)};
+                .splat = &game::StainPicture(int(seed >> 28) % game::kSplats)};
     const float middle[3] = {at.x, at.y, at.z};
     Painting painting{.object = character, .patch = patch, .triangles = {}};
     game::TrianglesNear(ctx, character, middle, reach,

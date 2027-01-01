@@ -21,6 +21,8 @@ constexpr uint32_t kLargest = 4096;
 // tools/retrowars/retro_maps.py makes these pictures; the mark is their first block
 constexpr uint32_t kTiledWidth = 2048, kTiledHeight = 1024;
 constexpr char kTiledMark[] = "RWGROUND";
+constexpr uint32_t kPondSide = 256;  // and its fountain's water (tools/pc_maps/convert.py's POND_MARK)
+constexpr char kPondMark[] = "\x86\x19\x65\x11POND";
 
 // by the texture pack's name of the texture; tools/surfaces/make_list.py makes the list
 const std::unordered_map<uint64_t, Kind> kListed = {
@@ -57,6 +59,7 @@ struct Added {
 Kind Look(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette, uint8_t& bound) {
     auto fits = [](uint32_t side) { return side >= kSmallest && side <= kLargest; };
     if (d.width == kTiledWidth && d.height == kTiledHeight && !d.cube && !std::memcmp(guest, kTiledMark, 8)) return Kind::TiledGround;
+    if (d.width == kPondSide && d.height == kPondSide && !d.cube && !std::memcmp(guest, kPondMark, 8)) return Kind::Water;
     if (d.cube || d.depth > 1 || d.linear || Format(d.format).depth || !fits(d.width) || !fits(d.height)) {
         return Kind::None;
     }

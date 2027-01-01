@@ -18,6 +18,7 @@ struct BloodPictures {
     std::vector<Picture> burst;  // a spurt seen along its way, from the picture's middle: kSprayFrames, in order
     std::vector<Picture> jet;    // and from its side, from the middle of the bottom edge upwards
     std::vector<Picture> splat;  // dried on a surface: kSplats of them
+    std::vector<Picture> stain;  // soaked into a body: kSplats of them
     Picture drop;                // one drop in flight, its head at the top
 };
 

@@ -45,7 +45,7 @@ bool GlowCount(X86Context& ctx, uint8_t*) {
 void FlashSize(X86Context& ctx, uint8_t*) {
     constexpr uint32_t kFlash = 0x804, kScale = 0xC4, kRecords = 0x18CFA0, kRecordSize = 0x10C;
     constexpr uint32_t kSg552 = 0x16, kAimsGrenade = 0x1B;  // with the modes of both between them
-    constexpr int kMinigun = 2, kFamas = int(game::kFamas);  // of the PC's guns, which may have one of those records
+    constexpr int kMinigun = 2, kColt = 11, kFamas = int(game::kFamas);  // of the PC's guns, which may have one of those records
     uint32_t flash = kernel::R32(ctx.esi + kFlash), weapon = (ctx.edi - kRecords) / kRecordSize;
     if (!flash) return;
     // how opaque it is comes by chance from between these two (0xB8167): the fainter ones let the edges of its flat flames show
@@ -55,8 +55,8 @@ void FlashSize(X86Context& ctx, uint8_t*) {
     int pc_gun = game::PcGunAt(weapon);
     bool rifle = pc_gun == kFamas || (pc_gun < 0 && weapon >= kSg552 && weapon <= kAimsGrenade);
     if (rifle) G<float>(flash + kScale) *= pc_gun != kFamas ? 0.88f : game::HasRetroLook(weapon) ? 0.36f : 0.5f;  // the FAMAS's muzzle is nearer the eyes
-    if (pc_gun == kMinigun) G<float>(flash + kScale) *= 0.85f;
+    if (pc_gun == kMinigun) G<float>(flash + kScale) *= 0.72f;
     if (pc_gun == 0) G<float>(flash + kScale) *= 0.42f;  // the P90's muzzle is right behind its sight: a whole one hid what was aimed at
     constexpr uint32_t kRecordFlash = 0x48, kCross = 0x2000291;
-    if (game::IsRetroGun(pc_gun) && kernel::R32(ctx.edi + kRecordFlash) == kCross) G<float>(flash + kScale) *= game::PcGunFlash(size_t(pc_gun));
+    if (game::IsRetroGun(pc_gun) && (pc_gun == kColt || kernel::R32(ctx.edi + kRecordFlash) == kCross)) G<float>(flash + kScale) *= game::PcGunFlash(size_t(pc_gun));
 }

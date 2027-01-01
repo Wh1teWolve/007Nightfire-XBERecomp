@@ -8,6 +8,7 @@
 #include "game/loading_hints.h"
 #include "game/pistol_choice.h"
 #include "game/weapon_fixes.h"
+#include "kernel/memory.h"
 #include "xdk/hle.h"
 
 namespace {
@@ -21,6 +22,7 @@ uint32_t game::LevelStarts() { return g_starts; }
 X86_EXTERN_FUNC(__imp__sub_000BEC90);
 X86_FUNC(sub_000BEC90) {
     g_starts++;
+    if (kernel::R32(0x1F6588) == 0x07000048) game::MenusLoad();
     if (!game::LoadingScreen()) gpu::store::Warmed();  // else that waits, moving (loading_wait.cpp)
     game::PrepareBlood();  // and the blood's pictures
     game::ChoosePistols();

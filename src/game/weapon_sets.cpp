@@ -179,7 +179,7 @@ constexpr uint32_t kRonin = 0x52;       // nobody starts with one
 constexpr uint32_t kScopedSg552 = 0x19;  // named as the one without
 constexpr uint32_t kP99 = 0x06, kTacticalSniper = 0x1E;
 // The fully automatic twin of the Glock 17 is in no set: two were confusing, and the game has it in Random only.
-constexpr uint32_t kAutoGlock = 0x0C;
+constexpr uint32_t kAutoGlock = 0x0C, kTwoGlocks = 0x0D;
 constexpr uint32_t kRetroGun = game::kPcGun + uint32_t(game::kPcGuns);  // in the order of g_guns (pc_guns.cpp)
 // RetroWars's sets, from kRetro on: 13 to 16, the same on every PC, a new one after them
 struct RetroSet {
@@ -248,6 +248,7 @@ uint32_t NameOf(X86Context& ctx, uint32_t weapon) {
     if (weapon >= game::kPcGun) return game::PcGunName(weapon - game::kPcGun);
     if (weapon == game::kKnife) return game::KnifeText(game::KnifeName());
     if (weapon == game::kExpBow) return game::ExpBowText(game::ExpBowName());
+    if (weapon == kTwoGlocks) return Text("Dual Glock 17");
     uint32_t name = kernel::CallGuest(ctx, kText, {game::OwnWeaponWord(weapon, kRecordName), 0});
     if (weapon != kScopedSg552 || !name) return name;
     return Text(std::string(&G<char>(name)) + " Scoped");
@@ -941,7 +942,7 @@ void game::PutBackWeaponPlaces() {
 // In a match the game draws what lies about at full brightness, whatever the light there, so a gun shone beside the one
 // in hand. Guns, their rounds and medic boxes take the light of their room and have a lit and a dark side, as the gun in hand does. In
 // a dark room they are raised to be found by: the darker, the more, and not at all where it is light. A medic box shines all
-// over instead, brighter and dimmer in turn, to be found by.
+// over instead, brighter and dimmer in turn, to be found by from afar.
 void game::LightPickup(uint32_t pickup, uint32_t own) {
     constexpr uint32_t kWhatItIs = 0x1A, kRounds = 1;  // 0 for a weapon
     constexpr uint32_t kDrawing = 0xCC, kRoomLight = 0x800, kColour = 0xDC;

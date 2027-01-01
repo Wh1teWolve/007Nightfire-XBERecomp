@@ -888,6 +888,8 @@ void game::PcMapFrame() {
 
 bool game::PcMapPods() { return g_name == "caviar"; }
 
+bool game::PcMapBasin() { return g_name.ends_with("rw_bloc") || g_name.ends_with("rw_blochalloween"); }
+
 // Starts the tool that makes the player's own maps ready, if one is new or has changed (custom.py's stale asks the same),
 // or all of them when the converter makes them otherwise now: converted\made_as.txt has another number than its MADE_AS.
 // It takes minutes, and the map page has them from the next time it opens.

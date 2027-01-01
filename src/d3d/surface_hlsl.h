@@ -3,7 +3,7 @@
 // The surface pass, after kAoHlsl: waves, reflections, snow and bumps on what the stencil marks (surfaces.h). The
 // water's waves and shading, the snow's sparkle, prints and flakes come from 007 Nightfire Remastered (MIT,
 // third_party/nightfire_remastered).
-// more[0..2]: the view to the world, rows; [3]: seconds, then water (1.05 for Double Cross's pond, 1.25 for Missile Silo's, 2 for Caviar's pods, 1000 and its level once its level is known, 3 for Phoenix Base's pool and Sub Pen's pens, 5000 and its level for Beringia's sea, 20000 and its level for Island Infiltration's, whose part, 0 to 2, is next), reflections' strength (0 for none) and bumps on or off; [4]: none
+// more[0..2]: the view to the world, rows; [3]: seconds, then water (1.05 for Double Cross's pond, 1.25 for Missile Silo's, 1.35 for Bloc's fountain, 2 for Caviar's pods, 1000 and its level once its level is known, 3 for Phoenix Base's pool and Sub Pen's pens, 5000 and its level for Beringia's sea, 20000 and its level for Island Infiltration's, whose part, 0 to 2, is next), reflections' strength (0 for none) and bumps on or off; [4]: none
 // without snow, else 1 and how far off the flakes start, then flakes, wetness, prints; [5]: how far the flakes have come (metres), their brightness; [6] on: kSurfaceLights
 // lights, two each (place in the view and reach, colour). prints: the footprints as occlusion.h has them
 // Each quality (SURFACE QUALITY, kSurfaceEntries) is an entry of its own, so that its loops are as short as they can be.
@@ -111,6 +111,8 @@ float Edge(float2 px, float3 c) {
     return distance(View(px), c) < 0.8 + c.z * 0.02 ? 1 : 0;
 }
 
+bool Basin() { return more[3].y > 1.3 && more[3].y < 1.45; }  // Bloc's fountain
+
 static const float kTurn = 0.0104719755;  // a whole cycle over the clock's 600 seconds
 
 // the waves' slope at c, in the world's x and z
@@ -120,7 +122,7 @@ float2 Slope(float3 c, int quality) {
     static const float kOften[8] = {1.6, 2.7, 4.1, 6.3, 8.9, 11.7, 15.3, 19.9};
     static const float kHigh[8] = {0.05, 0.032, 0.02, 0.012, 0.007, 0.0045, 0.003, 0.002};
     static const float kFast[8] = {90, 130, 170, 230, 290, 350, 410, 470};
-    float2 q = World(c).xz, slope = 0;
+    float2 q = World(c).xz * (Basin() ? 2.6 : 1), slope = 0;
     for (int k = 0; k < (quality == kLow ? 5 : 8); k++) {
         slope += kWay[k] * kOften[k] * kHigh[k] * cos(dot(q, kWay[k]) * kOften[k] + more[3].x * kTurn * kFast[k] + k * 1.7);
     }
@@ -203,6 +205,8 @@ float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
     float4 below = under.Load(int3(Within(bent), 0));
     if (KindAt(Within(bent)) != kWater || ViewOf(bent, below.a).z < c.z) below = under.Load(int3(Within(px), 0));
     float path = min(depth / max(facing, 0.2), 12);
+    bool basin = Basin();
+    if (basin) path *= 5;  // a hand deep, and as murky as standing water is
     // Double Cross (1.05): the game draws its pond as a pale sheet and shades it only afterwards, which this water, with a
     // depth of its own, keeps from it. So its picture is made here, over the bed as it is: a dark blue drifting in soft
     // streaks, that thins out where the water does, with no foam on a bank so dark
@@ -228,7 +232,7 @@ float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
     // Missile Silo (1.25): its bottom floor is all shallow water, which this left half as bright as the game draws it. Its
     // floor is lit about as the game's water lights it, but from the still floor: the game's picture of ripples steps 17
     // times a second. And its lamps glint less: close by in the dark, on both sides as one walks, they flashed
-    bool silo = more[3].y > 1.1;
+    bool silo = more[3].y > 1.1 && !basin;
     if (silo) body = max(body, below.rgb * 1.6);
 
     float3 r = reflect(v, n), hit;
@@ -239,6 +243,7 @@ float3 Water(float2 px, float3 c, float3 col, float3 up, int quality) {
     float3 sum = lerp(body, lerp(sky, hit, met), fresnel * lerp(0.7, 1, met));
     sum += Glints(c, n, up) * (0.4 + 0.6 * fresnel) * (silo ? 0.35 : 1);
     sum /= 1 + max(Luma(sum) - 0.85, 0);
+    if (basin) return sum;  // no surf against a bowl
     if (pond) return lerp(below.rgb, sum, 0.25 + 0.75 * smoothstep(0, 0.35, depth));
 
     float wide = 0.4 * vp.w * 0.5 / (proj.y * c.z), nearest = 1, turn = Dither(px) * 0.785;

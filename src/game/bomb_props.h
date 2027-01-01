@@ -27,13 +27,15 @@ void ShowBomb(X86Context& ctx, const BombPlace* place);  // in the level, each f
 bool ShowSite(uint32_t object, bool wrecked, bool post);
 bool RadioPostHere();  // its models are there
 void CarryBomb(int slot);                  // on this one's back, -1 on nobody's
-// up to four of 0-9, "-" and ":", wherever the bomb is seen, none for a dark one; lit is four of the lamps over it. While
-// it is planted the screen has the figures pressed instead, until the red key at two thirds of the way
-void SetBombScreen(const std::string& text, bool lit);
-// each frame for whoever plants or defuses: how far it is, 0 to 1, made for 3.2 and 7 seconds. For a player here the
+// up to five of 0-9, "-" and ":", wherever the bomb is seen, none for a dark one; how many of the ten lights over it are
+// lit, and whether the red lamp beside it is. While it is planted the screen has the figures pressed instead, until the
+// red key at two thirds of the way, two more of the lights with each, and the lamp flashes with the keys
+inline constexpr int kBombLights = 10;
+void SetBombScreen(const std::string& text, int lights, bool lamp);
+// each frame for whoever plants or defuses: how far it is, 0 to 1, made for 3.2 and 10 seconds. For a player here the
 // hands and the bomb or the pliers in view, the weapon put away until None or until it is no longer told, which may be
 // midway; for others they kneel to it. The one who defuses the bomb of ShowBomb has it before their eyes, gone from where
-// it lies in their view alone, its wires cut as they go and whole again if they stop. With a kit it takes 3.5 seconds: the
+// it lies in their view alone, its wires cut as they go and whole again if they stop. With a kit it takes 5 seconds: the
 // Decryptor's leads are clipped to the wires and it finds the figures, and no wire is cut
 void SetBombAct(int slot, BombAct act, float part, bool kit = false);
 

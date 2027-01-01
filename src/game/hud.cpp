@@ -20,6 +20,7 @@
 #include "game/bomb_mode.h"
 #include "game/bones.h"
 #include "game/breath_bar.h"
+#include "game/crouch_height.h"
 #include "game/damage_marker.h"
 #include "game/dossier.h"
 #include "game/energy_bar.h"
@@ -428,10 +429,10 @@ void CenterOnWorld(uint32_t item, float half) {
 }
 
 float Lowered(uint32_t object) {
-    constexpr uint32_t kData = 0xBC, kEyeDrop = 0x89C;
+    constexpr uint32_t kData = 0xBC;
     for (uint32_t i = 0; i < match_slots::kPeople; i++)
         if (object == kernel::R32(match_slots::kObjects + i * match_slots::kSize) && kernel::R32(object + kData))
-            return std::clamp(kernel::G<float>(kernel::R32(object + kData) + kEyeDrop), 0.0f, 0.6f);
+            return std::clamp(game::CrouchedBy(object), 0.0f, 0.6f);
     return game::LanCrouch(object);
 }
 

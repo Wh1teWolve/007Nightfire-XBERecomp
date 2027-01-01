@@ -21,6 +21,7 @@
 #include "core/log.h"
 #include "d3d/dynamic_lights.h"
 #include "d3d/glass.h"
+#include "d3d/late_vertices.h"
 #include "d3d/gold.h"
 #include "d3d/paint.h"
 #include "d3d/sky.h"
@@ -645,7 +646,8 @@ std::string DrawVertexHlslOf(const std::vector<uint32_t>& program, uint16_t regs
 }
 
 // a recipe: this, then a vertex program's words
-constexpr uint32_t kRecipeVersion = 1;  // raised when this changes
+constexpr uint32_t kRecipeVersion = 1;  // raised when this changes, and the one after with it
+constexpr uint32_t kFixedKindsVersion = 2;
 struct RecipeHead {
     uint32_t version;
     uint32_t vertex;
@@ -657,11 +659,25 @@ struct RecipeHead {
     PixelKey pk;
 };
 
+// Metal, lens and sky hold a surfaces::Kind in their low byte. Those from TiledGround on had other numbers in builds
+// before they were fixed, when new kinds came in between: a recipe with one has a version of its own, and one of
+// version 1 is not read, as its shader would be made for another kind.
+uint32_t VersionOf(const RecipeHead& h) {
+    auto moved = [](uint32_t part) { return (part & 0xFF) >= uint32_t(surfaces::Kind::TiledGround); };
+    return moved(h.metal) || moved(h.lens) || moved(h.sky) ? kFixedKindsVersion : kRecipeVersion;
+}
+
+// the recipe's head, or a template's after its own; false for one this build can't read
+bool ReadHead(const uint8_t* recipe, size_t size, RecipeHead& h) {
+    if (size < sizeof(h)) return false;
+    std::memcpy(&h, recipe, sizeof(h));
+    return h.version == VersionOf(h) && size == sizeof(h) + size_t(h.words) * 4;
+}
+
 std::vector<uint8_t> Recipe(const DrawShaders& sh, bool vertex, const std::vector<uint32_t>* program, uint16_t regs,
                             bool pretransformed, uint64_t decode, const PixelKey* pk) {
     RecipeHead h;
     std::memset(&h, 0, sizeof(h));
-    h.version = kRecipeVersion;
     h.vertex = vertex;
     h.flags = uint32_t(sh.prog) | uint32_t(sh.quad) << 1 | uint32_t(sh.fixed_transform) << 2 |
               uint32_t(sh.sprite) << 3 | uint32_t(sh.glass) << 4 | uint32_t(sh.film) << 5 |
@@ -669,6 +685,7 @@ std::vector<uint8_t> Recipe(const DrawShaders& sh, bool vertex, const std::vecto
     h.metal = sh.metal, h.paint = sh.paint, h.lens = sh.lens, h.sky = sh.sky, h.lights = sh.lights;
     h.fade = sh.fade, h.glow = uint32_t(sh.glow), h.soft = sh.soft, h.output = uint32_t(sh.output);
     h.regs = regs, h.decode = decode, h.fk = sh.fk;
+    h.version = VersionOf(h);
     if (pk) h.pk = *pk;
     size_t words = program && vertex && sh.prog ? program->size() : 0;
     h.words = uint32_t(words);
@@ -700,9 +717,7 @@ std::vector<uint8_t> PixelRecipe(const PixelKey& pk, const DrawShaders& sh) {
 
 bool RecipeHlsl(const uint8_t* recipe, size_t size, std::string& src, bool& vertex) {
     RecipeHead h;
-    if (size < sizeof(h)) return false;
-    std::memcpy(&h, recipe, sizeof(h));
-    if (h.version != kRecipeVersion || size != sizeof(h) + size_t(h.words) * 4) return false;
+    if (!ReadHead(recipe, size, h)) return false;
     DrawShaders sh;
     sh.prog = h.flags & 1, sh.quad = h.flags >> 1 & 1, sh.fixed_transform = h.flags >> 2 & 1;
     sh.sprite = h.flags >> 3 & 1, sh.glass = h.flags >> 4 & 1, sh.film = h.flags >> 5 & 1;
@@ -750,6 +765,15 @@ struct TemplateHead {
 
 }  // namespace
 
+bool ReadsRecipe(const uint8_t* recipe, size_t size) {
+    RecipeHead h;
+    return ReadHead(recipe, size, h);
+}
+
+bool ReadsTemplate(const uint8_t* tmpl, size_t size) {
+    return size > sizeof(TemplateHead) && ReadsRecipe(tmpl + sizeof(TemplateHead), size - sizeof(TemplateHead));
+}
+
 uint64_t ProgramHash(const uint32_t* words, size_t count) { return Hash(words, count * 4, 0x50524F47); }
 
 uint64_t CombinersHash(const uint32_t* def) {
@@ -760,9 +784,7 @@ uint64_t CombinersHash(const uint32_t* def) {
 
 std::vector<uint8_t> RecipeTemplate(const uint8_t* recipe, size_t size, TemplateFrom& kind, uint64_t& from) {
     RecipeHead h;
-    if (size < sizeof(h)) return {};
-    std::memcpy(&h, recipe, sizeof(h));
-    if (h.version != kRecipeVersion || size != sizeof(h) + size_t(h.words) * 4) return {};
+    if (!ReadHead(recipe, size, h)) return {};
     kind = TemplateFrom::Nothing;
     from = 0;
     if (h.vertex && h.words) {
@@ -788,10 +810,9 @@ bool FillTemplate(const uint8_t* tmpl, size_t size, const std::vector<uint32_t>*
                   bool outputs, std::vector<uint8_t>& recipe) {
     TemplateHead t;
     RecipeHead h;
-    if (size != sizeof(t) + sizeof(h)) return false;
+    if (!ReadsTemplate(tmpl, size)) return false;
     std::memcpy(&t, tmpl, sizeof(t));
     std::memcpy(&h, tmpl + sizeof(t), sizeof(h));
-    if (h.version != kRecipeVersion) return false;
     if (!outputs) h.output = uint32_t(SceneOutput::None);
     size_t words = 0;
     if (TemplateFrom(t.kind) == TemplateFrom::Program) {
@@ -1666,10 +1687,16 @@ float Gap(const float* a, const float* b, float limit) {
 // the index contents, as the render thread hands each frame a fresh copy
 uint64_t IndexHash(const DrawRange& r) { return r.indices ? Hash(r.indices, size_t(r.count) * 2) : 0; }
 
+// a vertex buffer's name from frame to frame: one posed anew has a new header copy each time, which says whose it is
+uint32_t MeshName(uint32_t vb) {
+    if (!vb || !g_finish_vertices.load(std::memory_order_relaxed)) return vb;
+    return kernel::R32(vb + kPosedAt) == kPosed ? kernel::R32(vb + kPosedAt + 4) : vb;
+}
+
 // the same mesh and program each frame
 uint64_t MotionSignature(const State& s, const DrawRange& r) {
     uint64_t parts[8] = {s.vs->hash, IndexHash(r), uint64_t(r.prim) << 32 | r.start, r.count, s.base_vertex};
-    for (size_t i = 0; i < 3; i++) parts[5 + i] = uint64_t(s.streams[i].vb) << 32 | s.streams[i].stride;
+    for (size_t i = 0; i < 3; i++) parts[5 + i] = uint64_t(MeshName(s.streams[i].vb)) << 32 | s.streams[i].stride;
     return Hash(parts, sizeof(parts));
 }
 

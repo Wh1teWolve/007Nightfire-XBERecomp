@@ -26,6 +26,7 @@
 #include "app/app.h"
 #include "core/diag.h"
 #include "core/log.h"
+#include "d3d/late_vertices.h"
 #include "d3d/simple_dirty.h"
 #include "gpu/backend.h"
 #include "kernel/kernel.h"
@@ -378,6 +379,11 @@ private:
         const uint32_t type = kernel::R32(header) & 0x70000;  // 0 vertex, 0x10000 index, 0x30000 palette
         uint8_t now[kHeaderBytes] = {};
         std::memcpy(now, kernel::HostPtr(header), type < 0x20000 || type == 0x30000 ? 12 : kHeaderBytes);
+        if (!type && IsPosed(header)) {
+            const uint32_t end[2] = {kPosed, header};
+            static_assert(kPosedAt + sizeof end <= kHeaderBytes);
+            std::memcpy(now + kPosedAt, end, sizeof end);
+        }
         Recent<HeaderCopy>& r = recent_headers_[(header >> 3) & 63];
         HeaderCopy& c = r.key == header ? *r.value : headers_[header];
         r = {header, &c};
@@ -546,7 +552,11 @@ private:
                 if (c.ps >= 0) state_.ps = b.ps[size_t(c.ps)];
                 break;
             }
-            case Op::Draw: inner_->Draw(state_, c.a, c.b, c.c, c.d ? data : nullptr); break;
+            case Op::Draw:
+                if (const auto finish = g_finish_vertices.load(std::memory_order_acquire))
+                    for (const auto& st : state_.streams) if (st.vb) finish(kernel::R32(st.vb + 4));
+                inner_->Draw(state_, c.a, c.b, c.c, c.d ? data : nullptr);
+                break;
             case Op::Clear: inner_->Clear(state_, c.a, c.size ? data : nullptr, c.b, c.c, c.f, c.d); break;
             case Op::Copy: inner_->Copy(c.s1, c.s2, c.a, c.b, c.c, c.f, c.g); break;
             case Op::Present: inner_->Present(c.s1); break;

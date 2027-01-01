@@ -40,6 +40,7 @@ uint32_t RetroMadeAs();  // the number its files were made as, 0 for none
 void PcMapFrame();       // tells the renderer which of a RetroWars map's walls have light of their own
 void TakePlate(const lan::Event& event);  // someone of another copy stands on a plate of the game's own maps
 void SharePcMapDoors(X86Context& ctx);  // each frame of a match over the network: its doors as the host has them
+bool PcMapBasin();       // Bloc: all its water is a fountain's
 bool PcMapPods();        // Caviar: its water is its fish farm's pods, which the renderer draws as such
 float PcMapLake();       // Caviar's water level, which the renderer draws on to the hills past the map, or kNoPcWater
 float PcMapColdSea();  // Beringia's sea level, or kNoPcWater: who falls in dies (pc_water.cpp)

@@ -128,6 +128,7 @@ wheel::Item ItemOf(X86Context& ctx, uint32_t weapon) {
     item.pc_gun = game::GunPictureAt(weapon);
     item.silenced = R32(Record(weapon) + kMode) == kSilenced;
     item.pair = G<uint8_t>(Record(weapon) + kBase) == wheel::kPairOfGlocks;
+    if (item.pair && item.pc_gun < 0) item.name = game::PanelText("Dual Glock 17");  // the game names it as the one
     item.scoped = item.pc_gun < 0 && G<uint8_t>(Record(weapon) + kBase) == kScopedSg5;
     return item;
 }
@@ -151,7 +152,8 @@ void CountKill(X86Context& ctx, uint32_t by, uint32_t victim, uint32_t weapon) {
     Counted& killer = g_match.players[by];
     killer.stats.streak = std::max(killer.stats.streak, ++killer.streak);
     if (!weapon) return;
-    uint32_t name = R32(Record(weapon) + kName);
+    constexpr uint32_t kOfTwo = 1u << 31;  // the pair of Glocks has the one's name, and counts for itself
+    const uint32_t name = R32(Record(weapon) + kName) | (G<uint8_t>(Record(weapon) + kBase) == wheel::kPairOfGlocks ? kOfTwo : 0);
     auto found = std::ranges::find(killer.weapons, name, &WeaponKills::name);
     if (found == killer.weapons.end()) found = killer.weapons.insert(found, {name, 0, ItemOf(ctx, weapon)});
     if (++found->kills > killer.stats.weapon_kills) killer.stats.weapon = found->item, killer.stats.weapon_kills = found->kills;

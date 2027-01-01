@@ -2,6 +2,57 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.9.4
+
+### New
+- **Bond's combat suit**: real straps, buckles and pockets instead of painted ones, in missions and matches.
+- **Alura**: a smoother, rounder multiplayer model.
+- **Exploding barrels**: Caviar, Island and Power Station have new fuel drums, each turned its own way, that leave a burst one behind. Needs your own PC disc.
+- **The Dossier** has pages for the SG 552 Silenced, Delta Repeater, Delta Repeater (EXP), Knife and Phone, and new pictures of every remodelled weapon and gadget.
+- **XM8**: it now has a laser sight, from the designator beside its scope.
+- **Right on Time**: a new achievement for defusing the bomb with 7 seconds left in Bomb Defusal.
+
+### Changed
+- **Bomb Defusal**:
+    - The bomb's code has five digits that fill its screen.
+    - The bomb's row of lights fills as you type, then goes out as time runs down. A red light flashes with the keys and beeps.
+    - Armor you have left carries over to the next round, and the buy menu shows how much. Replacing worn armor costs 300 credits.
+    - To defuse the bomb, you now hold it in your hand while you work on it. Once it is defused, you pocket it.
+    - Computer players kneel still and face the bomb while they defuse it.
+    - The bomb's prompt goes before that of any gun beside it, and hides while a teammate is defusing.
+    - You can defuse the bomb from slightly farther away.
+    - Once a round is won, the bomb no longer goes off, whether it was planted before or after that.
+    - The bomb's timer and the match clock always show the same time.
+    - Defusing takes 10 seconds, or 5 with a defuse kit, up from 7 and 3.5. You have 15 seconds to buy, down from 20.
+    - The Twin Glocks are now called Dual Glock 17.
+- **Loading screens** only stay up for their short minimum time when a mission first loads. Its later sections start as soon as they're ready.
+- **The match clock** turns red for the last 40 seconds instead of 30, so also as soon as a bomb is planted.
+- **Muzzle flashes** are smaller on the Colt and the minigun.
+- **Cadoro**: the double door stands half open.
+- **Bloc and Bloc Halloween**: the fountain has real water, with new leaves floating on it.
+- **Blood** is darker, closer to wine than bright red. Seen head-on, a hit's spray thins out from the middle. Quick hits on the same person no longer pile up into a tangle of streaks, and stains on bodies are cleaner.
+- **Match music**: Random no longer picks the main menu's song or the Japanese tracks. You can still choose them yourself.
+- **Medic box**: you can see its glow from farther away.
+
+### Fixed
+- With mini helicopters on, the one on Power Station blew up as the match started and set off the barrels.
+- Drake's spacesuit stayed locked for players who had already completed Equinox.
+- The new party guest in The Exchange didn't move her mouth when she spoke.
+- The Kowloon Type 80 could still turn up in the game.
+- Other characters hold rifles, sniper rifles, shotguns and submachine guns properly now: both hands close around the gun and its grips, and the wrist is no longer pinched. The L85A1 also went through the shoulder.
+- Most rifles, sniper rifles and submachine guns, the Milkor MGL and the Phoenix Samurai were too big in other characters' hands.
+- On the weapon wheel, icons of guns with long names, like the Winter Covert Sniper, stuck out of their place.
+- In someone else's Bomb Defusal match, the bomb's timer could jump back a little.
+- In matches, the camera and your hands jolted or sank when you started or stopped walking while crouched. They now stay at one height.
+- On Bloc, the antenna at site A stuck through the tarp.
+- A planted bomb could end up out of reach, inside a crate or a level below. It now always lies on the floor beside whoever planted it.
+- Blood could spray to the side when you shot someone straight on. It now follows the bullet.
+- After an update, some gun scopes could have their saved shaders made for the wrong gun.
+
+### When updating
+- Everyone needs the same version to play online.
+- Keep your PC disc where it was. The setup needs it to make three maps again, which takes a few minutes. If you use the RetroWars extras, keep `RetroWar_Installer_Beta.exe` too: Bloc, Bloc Halloween and Cadoro are made again from it.
+
 ## 1.9.3
 
 ### New

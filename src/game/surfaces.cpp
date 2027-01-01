@@ -286,10 +286,10 @@ void game::ApplySurfaces(X86Context& ctx, bool late) {
     on[0] = std::fmod(now, kClock);
     // Caviar's pods: 2, or its water's level and 1000 once one has swum in it (the renderer lays caustics under it);
     // Phoenix Base's pool and Sub Pen's pens: 3, Caviar's dark mirror without the fish pens; Missile Silo's flooded
-    // floor: 1.25, about as bright as the game's own
+    // floor: 1.25, about as bright as the game's own; the fountain of Bloc: 1.35
     float level = PcMapPods() ? PcMapWaterLevel() : kNoPcWater;
     uint32_t here = R32(kLevel);
-    on[1] = !o.water ? 0.0f : PcMapPods() ? level > kNoPcWater ? 1000 + level : 2.0f : here == kPhoenixBase || here == kSubPen ? 3.0f : here == kMissileSilo ? 1.25f : here >= kDoubleCross && here <= kDoubleCrossLast ? 1.05f : 1.0f;
+    on[1] = !o.water ? 0.0f : PcMapPods() ? level > kNoPcWater ? 1000 + level : 2.0f : PcMapBasin() ? 1.35f : here == kPhoenixBase || here == kSubPen ? 3.0f : here == kMissileSilo ? 1.25f : here >= kDoubleCross && here <= kDoubleCrossLast ? 1.05f : 1.0f;
     bool mirrors = o.reflections && here != kAtlantis;
     on[2] = !mirrors ? 0.0f : here == kFortKnox ? 0.5f : 1.0f;  // and how strongly
     on[3] = o.bumps;

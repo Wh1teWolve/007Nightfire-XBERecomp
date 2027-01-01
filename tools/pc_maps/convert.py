@@ -7,6 +7,7 @@ python convert.py LEVEL.bsp ROUTES.wpt PCFILES DONOR OUT
 The result holds the game's own material: it is for your own copies of both games, not to be passed on."""
 import atexit
 import collections
+import itertools
 import os
 import re
 import shutil
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import numpy as np
 from PIL import Image
+import fuel_drum
 import ground
 import movers
 import pcbsp
@@ -27,7 +29,8 @@ GLASS, LADDER, DEATH, SKY, DOOR = 0x20, 0x22, 0xe4, 0x2a, 0xdb
 # breaks (BREAKS): as its own maps' oil barrels, it makes none in a match unless its Explosive Scenery rule is on (0x20040
 # reads it at 0x26006C), and they have the properties those of its matches have (the last two: how it goes off, health)
 # A broken thing's model is another, of kind BROKEN, which the models' table (chunk 0x27) names for it, as for the oil
-# barrel's in the maps: here one with nothing in it, so what is left of a barrel is the game's explosion and debris
+# barrel's in the maps. A red barrel that stands is drawn as a drum of ours and leaves a burst one (fuel_drum.py); of any
+# other, and of one on top of another, nothing is left but the game's explosion and debris
 BREAKS, BROKEN = 0xe1, 0x2031
 RED_BARREL = re.compile(r"barrel_(side|top)_boom")
 BARREL_PROPS = (0, 0, 7, 0, 0, 300, 0)
@@ -36,6 +39,11 @@ TURNS, SLIDES = (0, 0, 0, 0, 1, 285, 284, 65535, 1, 2, 0, 0), (2, 0, 0, 0, 1, 23
 # Goes up with every change to what the maps are made as. The setup makes the PC version's maps again when it does
 # (tools/setup/setup.py), custom.py the player's own (as the game asks, src/game/pc_maps.cpp)
 MADE_AS = 13
+# and these alone, by their name, are made otherwise since then: their red barrels
+LATER = {"caviar": 14, "island": 14, "power": 14}
+# Power Station's mini helicopter was in a closed shelf. The other maps' have room enough, checked in each, and stay where
+# they are: two players' maps have to be the same, and those are not made again
+MOVES_VEHICLE = "_power.bsp"
 # The PC version's grapple points are on the wall or ceiling they hang from, where the game's look at them and its grapple
 # shots meet the wall first: each stands this far out from it, along the way it faces
 HOOK_OUT = 0.5
@@ -125,6 +133,7 @@ LADDER_WIDE = 1.1
 PC_CROUCH, CROUCHED_ROOM = 0.9, 1.5  # metres
 BELT, LID = re.compile(r"conveyor"), 0.3  # a low opening over a conveyor belt is crawled through; its lid's thickness, metres
 HANGING = re.compile(r"garage_?door|shutter|roll_?door", re.I)  # other pictures named for doors trim walls
+POND, POND_MARK = "_pond", bytes((0x86, 0x19, 0x65, 0x11)) + b"POND"  # water to the renderer (src/d3d/surfaces.cpp), as dark a block as the rest
 TILED, TILED_MARK = "_tiled", b"RWGROUND"  # a RetroWars map's ground, two pictures in one (src/d3d/paint.cpp)
 # begins the name of a wall's picture whose corners' colours are places in the map's picture of light (src/d3d/wall_light.h)
 LIT = "lit_"
@@ -808,7 +817,9 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
     # what is drawn and what is solid: the level itself and what hangs in it. (faces, name, kind, place, opacity, solid)
     origin = lambda e: np.array([float(x) for x in e.get("origin", "0 0 0").split()])
     glassy = lambda f: lv.materials[f[7]] in ("wld_glass", "wld_multiglass")
-    barrels = red_barrels(lv) + [list(lv.model_faces(int(e["model"][1:]))) for e in lv.entities if e["classname"] == "func_imported_barrel"]
+    barrels = red_barrels(lv)
+    reds = len(barrels)
+    barrels += [list(lv.model_faces(int(e["model"][1:]))) for e in lv.entities if e["classname"] == "func_imported_barrel"]
     in_barrels = {i for b in barrels for i in b}
     jobs = [("room", ROOM, np.zeros(3), [i for i in lv.model_faces(0) if not glassy(lv.faces[i]) and i not in in_barrels], 255, True),
             ("glass", STILL, np.zeros(3), [i for i in lv.model_faces(0) if glassy(lv.faces[i])], PANE, True)]
@@ -905,7 +916,7 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
                 a = np.asarray(im.convert("RGBA"))
                 hole = a if im.mode == "RGBA" and masked and (a[..., 3] < 128).any() else None
                 known_as = (LIT if lit else "") + name.split("/")[-1]
-                c, r = xb.texture(known_as, a[..., :3], mark=TILED_MARK if TILED in name else b"") if hole is None else xb.cutout(known_as, a)
+                c, r = xb.texture(known_as, a[..., :3], mark=TILED_MARK if TILED in name else POND_MARK if name.endswith(POND) else b"") if hole is None else xb.cutout(known_as, a)
             else:
                 print("no picture for", name)
                 size[name] = (64, 64)
@@ -1423,6 +1434,9 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
         walls, walls_n = wound((np.array(walls) - base) @ to_own.T, np.array(walls_n) @ to_own.T)
         add(xb.collision(walls, walls_n, walls_of_door) + xb.mesh(name, DOOR, own, nrm[used] @ to_own.T, col[used], uvs[used], groups) + xb.bounds(name, 0, own),
             DOOR, base, yaw, props, turns(base, yaw, wide, x, one) if slides is None else [(base, yaw), (base + slides * wide, yaw)])
+    extents = [pos[np.unique(tris[part_of == f"barrel{k}"][:, 1:4])] for k in range(len(barrels))]
+    extents = [np.array([p.min(0), p.max(0)]) if len(p) else np.full((2, 3), 1e9) for p in extents]
+    drums, turned = 0, fuel_drum.turns([e.mean(0) for e in extents])
     for k in range(len(barrels)):  # each its own thing, standing on the middle of its bottom
         name = f"barrel{k}"
         t, (walls, walls_n, walls_of_barrel) = tris[part_of == name], solids[name]
@@ -1434,10 +1448,31 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
         base = np.array([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2])
         groups = [(donor_tex + j, flags[j], at[t[:, 0] == j].tolist()) for j in sorted(np.unique(t[:, 0]), key=lambda j: flags[j])]
         walls, walls_n = wound(np.array(walls) - base, walls_n)
-        add(xb.collision(walls, walls_n, walls_of_barrel) + xb.mesh(name, BREAKS, pos[used] - base, nrm[used], col[used], uvs[used], groups) + xb.bounds(name, 1, pos[used] - base),
+        shape, left = (pos[used] - base, nrm[used], col[used], uvs[used], groups), None
+        if k < reds and fuel_drum.upright(hi - lo):
+            pics.update(fuel_drum.PICTURES)
+
+            def ours(which):
+                p, n, uv, shade, t = fuel_drum.fitted(which, hi - lo, turned[k])
+                c = fuel_drum.light(p, n, shade * fuel_drum.BRIGHTER[which], pos[used] - base, -nrm[used], col[used])
+                surface = surface_of("fuel_" + which)
+                return p, -n, c, uv, [(donor_tex + surface, flags[surface], t[:, ::-1].tolist())]
+            shape = ours("drum")
+            drums += 1
+            on_another = any(abs(b[1, 1] - lo[1]) < 0.15 and (b[0, [0, 2]] < hi[[0, 2]] - 0.05).all() and (b[1, [0, 2]] > lo[[0, 2]] + 0.05).all() for j, b in enumerate(extents) if j != k)
+            left = None if on_another else ours("wreck")
+        elif k < reds:
+            print("a red barrel that lies", np.round(base, 2), np.round(hi - lo, 2))
+        add(xb.collision(walls, walls_n, walls_of_barrel) + xb.mesh(name, BREAKS, *shape) + xb.bounds(name, 1, np.concatenate([shape[0], pos[used] - base])),
             BREAKS, base, 0.0, BARREL_PROPS)
         broken_as[len(placed_things) - 1] = len(placed_things)
-        add(hollow(name + "_destroyed", BROKEN) + xb.bounds(name + "_destroyed", 1, pos[used] - base), None)
+        if left is None:
+            add(hollow(name + "_destroyed", BROKEN) + xb.bounds(name + "_destroyed", 1, pos[used] - base), None)
+        else:
+            t, n = wound(*fuel_drum.wreck_walls(hi - lo))
+            add(xb.collision(t, n, [walls_of_barrel[0]] * len(t)) + xb.mesh(name + "_destroyed", BROKEN, *left) + xb.bounds(name + "_destroyed", 1, left[0]), None)
+    if drums:
+        print(f"{drums} red barrels are drums of ours, {hi - lo} the last one's size")
     if breaking:
         print(f"{len(breaking)} props break")
     told = []
@@ -1709,15 +1744,34 @@ def convert(bsp, routes, textures, donor, out, more=None, lights=None):
                 inst += xb.instance(model, ident, kind, p, angles, props, quaternion + rest[28:])
             done.add(low)
     routed = [p for p in points if p is not None]
+    ways = [np.array(w) / np.linalg.norm(w) for w in itertools.product((-1.0, 0, 1), repeat=3) if any(w)]
+
+    def vehicle_spot(p, taken):
+        """The place itself, or the nearest of the routes' with room for a mini vehicle: the helicopter hangs 1.5 m over it
+        and blows up on what it touches."""
+        fits = lambda q: all(room_to(q + [0, 1.5, 0], w, firm) > 0.7 for w in ways)
+        if fits(p):
+            return p
+        for q in sorted(routed, key=lambda q: np.linalg.norm(q - p)):
+            if all(np.linalg.norm(q - t) > 3 for t in taken) and fits(q):
+                print("no room for a mini vehicle at", p.round(2), "so it is at", q.round(2))
+                return q
+        return p
     bases = {int(e["team_no"]): floor(origin(e)) for e in kinds_of("info_custom_base")}
     sites = [floor(origin(e)) for e in kinds_of("info_custom_site")]
+    goes_at = []
     if len(bases) == 2:
         for (model, ident, kind, p, r, props, rest), at_ in zip((t for g in groups for t in g), objectives([t for g in groups for t in g], np.array(routed), bases, sites)):
-            inst += xb.instance(model, ident, kind, at_, r, props, rest)
+            goes_at.append((kind & 0xffff, at_, (model, ident, kind), (r, props, rest)))
         groups = []
     for g, i in zip(groups, spread(routed, len(groups))):
         for model, ident, kind, p, r, props, rest in g:
-            inst += xb.instance(model, ident, kind, routed[i] + (p - g[0][3]), r, props, rest)
+            goes_at.append((kind & 0xffff, routed[i] + (p - g[0][3]), (model, ident, kind), (r, props, rest)))
+    taken = [at_ for _, at_, _, _ in goes_at]
+    for i, (low, at_, before, after) in enumerate(goes_at):
+        if low == HILL and bsp.lower().endswith(MOVES_VEHICLE):
+            taken[i] = at_ = vehicle_spot(at_, taken[:i] + taken[i + 1:])
+        inst += xb.instance(*before, at_, *after)
 
     new = old[:4]
     placed = room_done = False

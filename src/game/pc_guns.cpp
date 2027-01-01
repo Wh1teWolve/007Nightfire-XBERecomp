@@ -23,6 +23,7 @@
 #include "common/weapon_wheel.h"
 #include "core/log.h"
 #include "d3d/surfaces.h"
+#include "game/laser_sight.h"
 #include "game/auto_switch.h"
 #include "game/bones.h"
 #include "game/exploding_arrows.h"
@@ -267,7 +268,7 @@ Gun g_guns[] = {
     Retro(L"rw_mp7.pcg", 0x12, 0x19, "MP7", 2.75f, 10, 4, 40, {.flash = kSmallFlash, .pistol_rounds = true}),
     Retro(L"rw_tmp9.pcg", 0x12, 0x19, "TMP9", 2.25f, 13, 4, 30, {.flash = kSmallFlash, .pistol_rounds = true}),
     Retro(L"rw_winchester.pcg", 0x1C, 0x1C, "Winchester 1300", 3.5f, 58, 50, 8, {.reload = 0.5f, .shells = true}),
-    Retro(L"rw_colt.pcg", 0x0E, 0x0E, "Colt", 3.5f, 12, 12, 7),
+    Retro(L"rw_colt.pcg", 0x0E, 0x0E, "Colt", 3.5f, 12, 12, 7, {.flash = 0.6f}),  // held closer than the other pistols: as large as theirs
     Retro(L"rw_m249.pcg", 0x16, 0x19, "M249", 3.0f, 20, 4, 100, {.reload = 3.333f}),
     Retro(L"rw_aug.pcg", 0x16, 0x19, "AUG", 4.0f, 9, 5, 30, {.zoom = 3, .scope = Scope::Aug}),
     Retro(L"rw_l85a1.pcg", 0x16, 0x19, "L85A1", 4.0f, 8, 6, 30, {.zoom = 4, .scope = Scope::L85a1}),
@@ -1247,6 +1248,8 @@ void LendRecord(Gun& gun, uint32_t record, uint32_t like) {
         constexpr uint32_t kBlast = 0x08, kFlies = 0x20, kDoes = 0x70, kBursts = 4, kZoom = 0x88, kAmmo = 0x90, kToScope = 0xB8, kSniper = 0x1E;
         G<float>(r + kZoom) = t.zoom;
         if (t.scope) W32(r + 0x68, R32(r + 0x68) | game::kAimsThroughScope);
+        constexpr uint32_t kLaserSight = 8;
+        if (t.scope == Scope::Xm8) W32(r + 0x68, R32(r + 0x68) | kLaserSight);
         if (t.blast > 0) G<float>(r + kBlast) = t.blast, W32(r + kDoes, R32(r + kDoes) | kBursts);
         if (t.rocket > 0) G<float>(r + kFlies) = t.rocket;
         if (t.pistol_rounds) G<uint8_t>(r + kAmmo) = k9mm;
@@ -1750,7 +1753,11 @@ void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uin
     }
     if (!g_hands[i].gun || g_hands[i].pose.empty()) return;
     const Gun& gun = *g_hands[i].gun;
-    const Gun::Point& p = point == kShells ? gun.shells : gun.muzzle;
+    // the XM8's laser leaves the round designator beside its scope, along the gun: both of the bone its muzzle is of
+    constexpr float kDesignator[3] = {-0.627f, -0.0428f, 0.0004f}, kAlong[3] = {-0.9788f, 0.198f, 0.0525f};
+    const bool laser = point == 4 && gun.traits.scope == Scope::Xm8 && CastsLaserSight();
+    Gun::Point p = point == kShells ? gun.shells : gun.muzzle;
+    if (laser) std::copy_n(kDesignator, 3, &p.at[0]), LaserSightIsOurs();
     const auto& m = g_hands[i].pose[p.bone].m;
     uint32_t eyes = EyeMatrix(gun, object);
     float local[3], at[3];
@@ -1760,7 +1767,7 @@ void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uin
         for (uint32_t axis = 0; axis < 3; axis++) at[k] += local[axis] * G<float>(eyes + axis * 16 + k * 4);
     }
     // on the same line from the camera, not from where the figure stands, which moves with the steps and the aim
-    if (const uint32_t view = R32(kViews + i * 4); view && point != kShells)
+    if (const uint32_t view = R32(kViews + i * 4); view && point != kShells && !laser)
         for (uint32_t k = 0; k < 3; k++) {
             const float camera = G<float>(view + kViewWorld + 48 + k * 4);
             at[k] = camera + (at[k] - camera) * kFlashAway;
@@ -1768,6 +1775,12 @@ void game::PlaceGunPoint(uint32_t object, uint32_t point, uint32_t position, uin
     for (uint32_t k = 0; k < 3; k++) G<float>(position + k * 4) = at[k];
     if (!matrix) return;
     for (uint32_t k = 0; k < 3; k++) G<float>(matrix + 48 + k * 4) = at[k];
+    if (!laser) return;
+    for (uint32_t k = 0; k < 3; k++) {
+        G<float>(matrix + 32 + k * 4) = 0;
+        for (uint32_t axis = 0; axis < 3; axis++)
+            G<float>(matrix + 32 + k * 4) += (m[axis][0] * kAlong[0] + m[axis][1] * kAlong[1] + m[axis][2] * kAlong[2]) * G<float>(eyes + axis * 16 + k * 4);
+    }
 }
 
 namespace {
@@ -2155,8 +2168,8 @@ void game::TakeBackPcGuns() {
 // it is, whatever the codename has kept; Drake's spacesuit is the reward now (pc_fighters.cpp).
 X86_EXTERN_FUNC(__imp__sub_000B9BF0);
 X86_FUNC(sub_000B9BF0) {
-    constexpr uint32_t kGlock = 0x0A;
-    if (kernel::R32(ctx.esp + 4) == kGlock) return kernel::Return(ctx, kGlock, 0);
+    constexpr uint32_t kGlock = 0x0A, kAutoGlock = 0x0C;
+    if (kernel::R32(ctx.esp + 4) == kGlock || (kernel::R32(ctx.esp + 4) == kAutoGlock && game::PcGunAt(kAutoGlock) < 0)) return kernel::Return(ctx, kGlock, 0);
     __imp__sub_000B9BF0(ctx, base);
 }
 
@@ -2166,9 +2179,10 @@ X86_FUNC(sub_000B9BF0) {
 // better one's record is lent to one of ours. The Glock 17 becomes another too (0x0D), by its number before this.
 X86_EXTERN_FUNC(__imp__sub_000B9D40);
 X86_FUNC(sub_000B9D40) {
-    constexpr uint32_t kGlock = 0x0A, kOtherGlock = 0x0D;
+    constexpr uint32_t kGlock = 0x0A, kAutoGlock = 0x0C, kOtherGlock = 0x0D;
     const uint32_t weapon = kernel::R32(ctx.esp + 8);
     __imp__sub_000B9D40(ctx, base);
+    if (uint16_t(ctx.eax) == kAutoGlock && game::PcGunAt(kAutoGlock) < 0) ctx.eax = kGlock;  // it is nowhere in the game
     if (game::IsExpBow(uint16_t(weapon))) ctx.eax = weapon;
     if (!g_active) return;
     if (uint16_t(weapon) == kOtherGlock && game::PcGunAt(kGlock) >= 0) ctx.eax = kGlock;
@@ -2473,6 +2487,8 @@ X86_FUNC(sub_00066F10) {
 X86_EXTERN_FUNC(__imp__sub_000BA5E0);
 X86_FUNC(sub_000BA5E0) {
     if (game::NoShaver(R32(ctx.esp + 8) & 0xFFFF)) return kernel::Return(ctx, ctx.eax & ~0xFFu, 0);  // al: not taken
+    constexpr uint32_t kGlock = 0x0A, kAutoGlock = 0x0C;
+    if ((R32(ctx.esp + 8) & 0xFFFF) == kAutoGlock && game::PcGunAt(kAutoGlock) < 0) W32(ctx.esp + 8, kGlock);
     constexpr uint32_t kMagazines = 3;
     int gun = R32(kMultiplayer) ? game::PcGunAt(R32(ctx.esp + 8) & 0xFFFF) : -1;
     if (gun == int(game::kFamas) || game::IsRetroGun(gun)) {

@@ -43,7 +43,7 @@ constexpr uint32_t kArmBones = 37, kLeftForearm = 2, kLeftSleeve = 37, kModelRes
 constexpr uint32_t kWeapons = 0x18CFA0, kWeaponSize = 0x10C, kWorldMesh = 0x80;
 
 // in the files' order (tools/gadgets/make_bomb.py)
-enum : size_t { kBody, kWire, kCutWire = kWire + 3, kFar = kCutWire + 3, kSigns, kLight = kSigns + 12, kBombParts };
+enum : size_t { kBody, kWire, kCutWire = kWire + 3, kFar = kCutWire + 3, kSigns, kLight = kSigns + 12, kLamp, kBombParts };
 constexpr auto kBomb = [] {
     std::array<game::GadgetBody::Part, kBombParts> parts{};
     parts.fill({nullptr, false, false, int(kBody)});
@@ -64,7 +64,7 @@ constexpr auto kKit = [] {
     return parts;
 }();
 constexpr uint32_t Magic(const char (&s)[5]) { return uint32_t(s[0]) | uint32_t(s[1]) << 8 | uint32_t(s[2]) << 16 | uint32_t(s[3]) << 24; }
-game::GadgetBody g_bomb{"bomb", L"bomb.pcg", Magic("BMB1"), nullptr, kBomb};
+game::GadgetBody g_bomb{"bomb", L"bomb.pcg", Magic("BMB2"), nullptr, kBomb};
 game::GadgetBody g_pliers{"pliers", L"pliers.pcg", Magic("PLR1"), nullptr, kPliers};
 game::GadgetBody g_kit{"defuse kit", L"defuse_kit.pcg", Magic("DFK1"), nullptr, kKit};
 // Demolition's antenna and the radio post beside it at a site, and what the blast leaves of both (make_dish.py,
@@ -110,13 +110,14 @@ std::array<Doing, match_slots::kAll> g_doing;
 Hands g_hands[match_slots::kPeople];
 int g_carrier = -1;
 std::string g_text;
-bool g_lit = false;
+int g_lights = 0;
+bool g_lamp = false;
 struct Site {
     uint32_t object = 0;
     bool wrecked = false, post = false;
 };
 std::array<Site, 2> g_sites{};
-save::Keep g_keep{g_world, g_doing, g_hands, g_carrier, g_text, g_lit, g_sites};
+save::Keep g_keep{g_world, g_doing, g_hands, g_carrier, g_text, g_lights, g_lamp, g_sites};
 const Site* SiteOf(uint32_t object) {
     const auto site = object ? std::ranges::find(g_sites, object, &Site::object) : g_sites.end();
     return site == g_sites.end() ? nullptr : &*site;
@@ -274,18 +275,19 @@ int WiresCut() {
 // what the screen has: the figures as they are pressed while it is planted, then what the mode has
 struct Screen {
     std::string text;
-    bool lit;
+    int lights;
+    bool lamp;
 };
 Screen Shown() {
     for (const Doing& d : g_doing) {
         if (d.act != BombAct::Plant || !Told(d)) continue;
         const int pressed = game::BombKeysPressed(d.part);
-        if (pressed > 4) return {g_text.empty() || g_text.find_first_not_of('-') == std::string::npos ? std::string(game::kBombKeys) : g_text, true};
-        std::string text = "----";
+        if (pressed > game::kBombFigures) return {g_text.empty() || g_text.find_first_not_of('-') == std::string::npos ? std::string(game::kBombKeys) : g_text, game::kBombLights, game::BombKeyBeeps(d.part)};
+        std::string text(size_t(game::kBombFigures), '-');
         std::copy_n(game::kBombKeys, pressed, text.begin());
-        return {text, false};
+        return {text, pressed * game::kBombLights / game::kBombFigures, game::BombKeyBeeps(d.part)};
     }
-    return {g_text, g_lit};
+    return {g_text, g_lights, g_lamp};
 }
 
 // ---- drawing ----
@@ -321,24 +323,18 @@ struct Meshes {
 
 void DrawScreen(Meshes& meshes, const M& at) {
     constexpr float kSize = 0.066f, kUpFace = 0.435f, kOut = 0.0883f;     // the face's half width; the screen on it
-    constexpr float kApart = 0.312f, kColon = 0.17f, kWide = 0.60f, kMiddle = -0.009f;
+    constexpr float kApart = 0.1401f, kAcross = 0.475f, kTall = 0.64f;  // five places over all its width, as they are painted on it (make_bomb.py)
     constexpr float kLightsFrom = -0.44f, kLightsApart = 0.1135f, kLightsUp = 0.765f;
-    constexpr int kLights = 4;
     constexpr std::string_view kKnown = "0123456789-:";
     const Screen s = Shown();
-    float wide = 0;
-    for (char c : s.text) wide += c == ':' ? kColon : kApart;
-    const float size = std::min(1.0f, kWide / std::max(wide, 0.01f));
-    float x = kMiddle - (wide * size) / 2;
-    for (char c : s.text) {
-        const float own = (c == ':' ? kColon : kApart) * size;
-        x += own / 2;
-        if (const size_t i = kKnown.find(c); i != std::string_view::npos)
-            meshes.Draw(g_bomb, kSigns + i, Then({{{size, 0, 0}, {0, size, 0}, {0, 0, 1}}, {x * kSize, kUpFace * kSize, kOut}}, at));
-        x += own / 2;
+    for (size_t n = 0; n < s.text.size(); n++) {
+        const float x = (float(n) - float(s.text.size() - 1) / 2) * kApart;
+        if (const size_t i = kKnown.find(s.text[n]); i != std::string_view::npos)
+            meshes.Draw(g_bomb, kSigns + i, Then({{{kAcross, 0, 0}, {0, kTall, 0}, {0, 0, 1}}, {x * kSize, kUpFace * kSize, kOut}}, at));
     }
-    for (int i = 0; s.lit && i < kLights; i++)
+    for (int i = 0; i < s.lights; i++)
         meshes.Draw(g_bomb, kLight, Then({{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {(kLightsFrom + kLightsApart * float(i)) * kSize, kLightsUp * kSize, kOut}}, at));
+    if (s.lamp) meshes.Draw(g_bomb, kLamp, at);
 }
 
 void DrawBomb(Meshes& meshes, const M& at, bool near_) {
@@ -354,8 +350,8 @@ void DrawBomb(Meshes& meshes, const M& at, bool near_) {
 
 // the Decryptor with what it has found by then, and its leads to the clips
 void DrawKit(Meshes& meshes, const game::BombHands::Kit& kit, float part) {
-    constexpr float kSmall = 0.54f, kApart = 0.0113f, kFiguresUp = 0.0365f, kMarksUp = 0.0165f, kOut = 0.0093f, kOverlaps = 1.05f;
-    constexpr int kFigures = 4;
+    constexpr float kSmall = 0.46f, kApart = 0.0093f, kFiguresUp = 0.0365f, kMarksUp = 0.0165f, kOut = 0.0093f, kOverlaps = 1.05f;
+    constexpr int kFigures = game::kBombFigures;
     const int found = game::BombFiguresFound(part);
     meshes.Draw(g_kit, kKitBody, kit.body);
     meshes.Draw(g_kit, kKitScreen + (found == kFigures), kit.body);
@@ -363,7 +359,7 @@ void DrawKit(Meshes& meshes, const game::BombHands::Kit& kit, float part) {
     const auto turns = uint32_t(part * game::kKitTakes * 22);
     for (int i = 0; i < kFigures; i++) {
         const bool known = i < found;
-        const float x = (float(i) - 1.5f) * kApart;
+        const float x = (float(i) - float(kFigures - 1) / 2) * kApart;
         const uint32_t tries = (turns * 2654435761u + uint32_t(i) * 40503u * (turns + 7)) >> 16;
         meshes.Draw(g_kit, known ? kFound0 + size_t(game::kBombKeys[i] - '0') : kFigure0 + tries % 10,
                     Then({{{kSmall, 0, 0}, {0, kSmall, 0}, {0, 0, 1}}, {x, kFiguresUp, kOut}}, kit.body));
@@ -451,7 +447,8 @@ void game::ForgetBombProps() {
     for (Hands& h : g_hands) h = {};
     g_carrier = -1;
     g_text.clear();
-    g_lit = false;
+    g_lights = 0;
+    g_lamp = false;
 }
 
 bool game::ShowSite(uint32_t object, bool wrecked, bool post) {
@@ -482,9 +479,10 @@ void game::ShowBomb(X86Context& ctx, const BombPlace* place) {
 
 void game::CarryBomb(int slot) { g_carrier = slot; }
 
-void game::SetBombScreen(const std::string& text, bool lit) {
-    g_text = text.substr(0, 4);
-    g_lit = lit;
+void game::SetBombScreen(const std::string& text, int lights, bool lamp) {
+    g_text = text.substr(0, size_t(game::kBombFigures));
+    g_lights = std::clamp(lights, 0, kBombLights);
+    g_lamp = lamp;
 }
 
 void game::SetBombAct(int slot, BombAct act, float part, bool kit) {
@@ -659,9 +657,7 @@ void game::PoseBombHands(uint32_t instance) {
     if (player == 4 || !world) return;
     Hands& h = Tick(player);
     const M eyes = Eyes(player, R32(R32(R32(kPlayers + player * 4) + kController) + kFigure));
-    M ground{{{-1, 0, 0}, {0, 0.07f, 1}, {0, 1, -0.07f}}, {0, -0.9f, 0.8f}}, back;
-    if (g_world.shown && Inverse(eyes, back)) ground = Then(g_world.at, back);
-    h.pose = PoseBombHands(h.shown, h.part, ground, h.kit, h.held ? &*h.held : nullptr);
+    h.pose = PoseBombHands(h.shown, h.part, h.kit, h.held ? &*h.held : nullptr);
     std::array<M, kArmBones> placed;
     for (uint32_t i = 0; i < kArmBones; i++) placed[i] = Then(h.pose.arms[i], eyes), Store(world + i * kMatrixSize, placed[i]);
     // Bond's left sleeve in the missions is partly on a bone of its own, hinged far to the side of the forearm
@@ -696,6 +692,37 @@ void Reach(std::array<M, kBones>& b, uint32_t upper, uint32_t fore, uint32_t end
 
 }  // namespace
 
+namespace {
+// A computer player is only held where it works, its legs walking on: the figure stays as the first steps had it on
+// the average. By slot, as it stands on the object's place, turned with it.
+struct Still {
+    std::array<M, kBones> bones;
+    float seconds = 0;
+};
+std::array<Still, match_slots::kAll> g_still;
+
+void HoldStill(uint32_t object, Still& still, const Doing& d, float share, std::array<M, kBones>& was) {
+    constexpr float kLearns = 0.9f;  // seconds, about a step with each leg
+    const float yaw = G<float>(object + kYaw), c = std::cos(yaw), s = std::sin(yaw);
+    const V at = G<V>(object + kPosition);
+    const M stands{{V{c, 0, -s}, V{0, 1, 0}, V{s, 0, c}}, V{at.x, 0, at.z}};  // its height goes up and down with the steps
+    M back;
+    if (!Inverse(stands, back)) return;
+    if (Works(d) && still.seconds < kLearns) {
+        const float now = std::clamp(G<float>(game::kFrameTime), 0.0f, 0.1f);
+        const float part = still.seconds > 0 ? now / (still.seconds + now) : 1.0f;
+        for (uint32_t i = 0; i < kBones; i++) {
+            const M m = Then(was[i], back);
+            still.bones[i] = part < 1 ? Between(still.bones[i], m, part) : m;
+        }
+        still.seconds += std::max(now, 1e-3f);
+    }
+    if (still.seconds <= 0) return;
+    for (uint32_t i = 0; i < kBones; i++) was[i] = Between(was[i], Then(still.bones[i], stands), share);
+}
+
+}  // namespace
+
 void game::LeanOverBomb(uint32_t object, uint32_t instance, uint32_t parents) {
     const int slot = SlotOf(object);
     if (slot < 0) return;
@@ -704,6 +731,7 @@ void game::LeanOverBomb(uint32_t object, uint32_t instance, uint32_t parents) {
     if (d.leaned != Frame()) {
         d.leaned = Frame();
         const float seconds = std::clamp(G<float>(kFrameTime), 0.0f, 0.1f);
+        if (d.lean <= 0) g_still[size_t(slot)].seconds = 0;
         d.lean = std::clamp(d.lean + (Works(d) ? seconds * kLeans : -seconds * kRises), 0.0f, 1.0f);
     }
     if (d.lean <= 0) return;
@@ -713,6 +741,7 @@ void game::LeanOverBomb(uint32_t object, uint32_t instance, uint32_t parents) {
     const uint32_t world = R32(instance + kWorld);
     std::array<M, kBones> was, now;
     for (uint32_t i = 0; i < kBones; i++) was[i] = Load(world + i * kMatrixSize);
+    HoldStill(object, g_still[size_t(slot)], d, share, was);
     const float yaw = G<float>(object + kYaw), low = std::min(was[kThigh[0] + 2].t.y, was[kThigh[1] + 2].t.y);
     const V ahead{std::sin(yaw), 0, std::cos(yaw)}, aside{std::cos(yaw), 0, -std::sin(yaw)};
     uint32_t waist = kHead;

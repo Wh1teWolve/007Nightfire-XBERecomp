@@ -13,13 +13,13 @@
 // carries it. It is planted at a site by standing there with the action key held, and goes off 40 seconds later unless a
 // defender holds the key beside it for 7. The round is the attackers' when it goes off or no defender is left before it is
 // planted or after, the defenders' when it is defused, the time is up without it planted, or no attacker is left and it is
-// not. Until the next begins the attackers may still plant it after the last defender fell. Everybody plays both sides: after half of the rounds all change teams, and take the rounds they won along. Before each round everyone buys what they come
+// not. Until the next begins the attackers may still plant it after the last defender fell, for the credits: a bomb goes off only while its round is played. Everybody plays both sides: after half of the rounds all change teams, and take the rounds they won along. Before each round everyone buys what they come
 // with under a camera over the map (bomb_shop.h). Which team attacks first is drawn for each match.
 namespace game {
 
 constexpr uint32_t kBombRounds = 12;  // unless the host chooses, and of 2 minutes; one more when they are even
 constexpr uint32_t kBombMinutes = 2;
-constexpr float kBombChoosing = 20, kBombFuse = 40, kPlantFor = 3.2f, kDefuseFor = 7, kDefuseQuick = 3.5f;  // seconds, the last with a kit
+constexpr float kBombChoosing = 15, kBombFuse = 40, kPlantFor = 3.2f, kDefuseFor = 10, kDefuseQuick = 5;  // seconds, the last with a kit
 
 enum class BombIs : uint8_t { Nowhere, Carried, Dropped, Planted, Exploded, Defused };
 
@@ -41,6 +41,7 @@ enum class BombEnd : uint8_t { None, Exploded, Defused, AttackersOut, DefendersO
 
 bool BombAttacks(uint32_t team);      // Phoenix does, MI6 defends
 bool BombSwapped();                   // everyone is on the other team than they chose
+float BombBotArmour(uint32_t slot);  // a computer player's, as bomb_shop.h counts it: the health it has over its own
 void BombTeamsBack();                 // once the match is left
 bool BombEndedSwapped();              // the match left last had everyone on the other team, as its scores are
 void ReadyBombMatch();                // a match's weapons are picked
@@ -52,8 +53,9 @@ BombEnd BombFrame(X86Context& ctx, int phase, float left, const std::array<bool,
 BombEnd BombTimeUp(X86Context& ctx);  // the clock has run out: the round's, or the bomb's once planted
 void BombWon(uint32_t team, bool may_plant);  // the round is this team's; whether its bomb may still be planted, for credits
 int BombRoundNow();
-float BombLasts();                    // seconds a won round goes on for the bomb: until it has gone off
+float BombLasts();                    // seconds a won round goes on for one still planting it; it does not go off any more
 bool BombPlanted();                   // and its time runs
+float BombTimeLeft();                  // of it, seconds; the match clock goes by it
 int BombWins(uint32_t team);
 BombShare HostBombShare();
 void TakeBombShare(const BombShare& share);

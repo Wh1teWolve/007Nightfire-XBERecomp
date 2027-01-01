@@ -167,10 +167,16 @@ std::mt19937& Dice() {
     return dice;
 }
 
+// Not drawn, only chosen by hand: the main menu's, which is sung, and Double Cross's with their Japanese instruments
+bool Drawn(const Song& s) {
+    constexpr uint32_t kLeftOut[] = {0x13, 0x14, 0x15, 0x16, kMenuTheme};
+    return !s.track || std::ranges::find(kLeftOut, s.track->music) == std::end(kLeftOut);
+}
+
 int RandomSong(bool own_only, int other_than) {
     std::vector<int> from;
     for (size_t i = 0; i < g_songs.size(); i++)
-        if ((!own_only || !g_songs[i].track) && int(i) != other_than) from.push_back(int(i));
+        if (Drawn(g_songs[i]) && (!own_only || !g_songs[i].track) && int(i) != other_than) from.push_back(int(i));
     if (from.empty()) return other_than;
     return from[std::uniform_int_distribution<size_t>(0, from.size() - 1)(Dice())];
 }

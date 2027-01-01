@@ -271,7 +271,7 @@ void game::LaidSupplies(uint32_t what, uint32_t at, uint32_t pickup) {
 }
 
 float game::MedicBoxGlow() {
-    constexpr float kTurn = 2.2f, kLeast = 0.53f, kMost = 0.57f;  // seconds, and of 255: the picture as it is at a half
+    constexpr float kTurn = 1.8f, kLeast = 0.5f, kMost = 0.9f;  // seconds, and of 255: the picture as it is at a half
     using Clock = std::chrono::steady_clock;
     static const Clock::time_point began = Clock::now();
     const double turns = std::chrono::duration<double>(Clock::now() - began).count() / kTurn;

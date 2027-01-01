@@ -403,6 +403,8 @@ std::vector<uint8_t> VertexRecipe(const State& s, const Assembled& a, const Draw
 std::vector<uint8_t> PixelRecipe(const PixelKey& pk, const DrawShaders& sh);
 // a recipe's source (entry "main") and whether it is a vertex shader; false for one this build can't read
 bool RecipeHlsl(const uint8_t* recipe, size_t size, std::string& src, bool& vertex);
+bool ReadsRecipe(const uint8_t* recipe, size_t size);  // whether it can
+bool ReadsTemplate(const uint8_t* tmpl, size_t size);  // likewise, of RecipeTemplate's
 // A recipe with the game's own code taken out, for the starter shaders a release carries (shader_store.h): a vertex
 // program's words and a pixel shader's combiners, which come from the game's files, leave only their hash (from;
 // 0 when the recipe holds none of them). Filled again from the program or definition the game makes as it loads.

@@ -132,6 +132,7 @@ X86_FUNC(sub_000AB5D0) {
         game::SmoothHeight smooth(object, true);
         __imp__sub_000AB5D0(ctx, base);
     }
+    game::EyesWithLegs(object);
     game::PcMapMoved(ctx, object);
     game::KnifeLunged(ctx, object);
 }

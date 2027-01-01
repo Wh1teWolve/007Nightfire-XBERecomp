@@ -22,15 +22,18 @@ struct BombHands {
     std::optional<Kit> kit;
 };
 
-inline constexpr float kPlantTakes = 3.2f, kDefuseTakes = 7, kKitTakes = 3.5f;  // seconds the motions are made for
+inline constexpr float kPlantTakes = 3.2f, kDefuseTakes = 10, kKitTakes = 5;  // seconds the motions are made for
+// when in them a wire is cut, and with a kit when a clip is on its wire and when a figure is found; heard then too
+inline constexpr float kWireCutAt[] = {2.90f, 5.90f, 8.90f}, kClipAt[] = {1.35f, 2.25f}, kFoundAt[] = {3.15f, 3.45f, 3.75f, 4.05f, 4.35f};
 
 // held: where the bomb was in the hands as the planting began, if it was in them
-// ground: where the bomb to defuse lies, from which it comes nearer
-BombHands PoseBombHands(BombAct act, float part, const bones::M& ground, bool kit = false,
+BombHands PoseBombHands(BombAct act, float part, bool kit = false,
                         const bones::M* held = nullptr);
 int BombWiresCut(float part);                    // of the three, by how far the defusing is
-int BombKeysPressed(float part);                 // by how far the planting is: four figures, then the red key
-inline constexpr char kBombKeys[] = "4196";
+bool BombKeyBeeps(float part);                   // one of them has just been pressed
+int BombKeysPressed(float part);                 // by how far the planting is: five figures, then the red key
+inline constexpr char kBombKeys[] = "41968";
+inline constexpr int kBombFigures = int(sizeof kBombKeys) - 1;
 int BombFiguresFound(float part);                // of those, by how far the kit is
 // a lead of the kit, from its clip to its socket in the Decryptor
 inline constexpr size_t kLeadPoints = 13;

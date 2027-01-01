@@ -10,6 +10,7 @@
 #include "d3d/occlusion.h"
 #include "game/blood.h"
 #include "game/bomb_draw.h"
+#include "game/crouch_height.h"
 #include "game/gadget_beam.h"
 #include "game/grapple_ropes.h"
 #include "game/gun_look.h"
@@ -272,6 +273,7 @@ X86_EXTERN_FUNC(__imp__sub_000A8A60);
 X86_FUNC(sub_000A8A60) {
     uint32_t player = R32(ctx.esp + 4);
     {
+        game::CrouchedEyes crouched(player);
         game::PcMapEyes eyes(player);
         __imp__sub_000A8A60(ctx, base);
     }

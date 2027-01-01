@@ -33,6 +33,7 @@ uint32_t BombWareRecord(uint8_t ware);       // of a gun in this match, 0 for no
 std::string BombGunPrompt(uint32_t player);  // what the action key would do with the gun lying there, empty for none
 
 bool HasDefuseKit(uint32_t slot);
-bool HasBombArmour(uint32_t slot);
+constexpr float kBombArmour = 50;    // all of it
+float BombArmour(uint32_t slot);     // what one has of it, bought or left from the round before
 
 }  // namespace game

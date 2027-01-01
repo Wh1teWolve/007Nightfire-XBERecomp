@@ -19,7 +19,8 @@ uint32_t HeldMatrix(uint32_t item, uint32_t matrix);
 uint32_t SecondPistol(uint32_t item, uint32_t matrix);
 // a point of a character, as the game has it: the muzzle goes where the weapon was moved to; matrix may be 0
 void MoveMuzzle(uint32_t object, uint32_t point, uint32_t position, uint32_t matrix);
-// a character's left hand moved as moved has it, its arm bent to follow; false if the arm does not reach
-bool MoveLeftHand(uint32_t instance, const bones::M& moved);
+// a character's left hand moved as moved has it, its arm bent to follow and, by part, turned with it; false if the arm
+// does not reach
+bool MoveLeftHand(uint32_t instance, const bones::M& moved, float part = 0);
 
 }  // namespace game

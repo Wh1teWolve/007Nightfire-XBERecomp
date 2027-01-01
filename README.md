@@ -63,7 +63,7 @@ Up to eight people and eight computer players in one match, over LAN or online, 
 - **Sharpshooter**: everyone has the same random weapon, which changes for all at once every 10 to 120 seconds.
 - **Infection**: the infected, with only a knife, turn whoever they kill.
 - **One in the Chamber**: a Golden Gun with one bullet, and a kill gives it back.
-- **Bomb Defusal**, **in beta, not thoroughly tested yet**: one side plants a bomb at A or B, the other stops it. New in 1.9.1: you earn credits and buy your weapons, armor and defuse kit before each round, an announcer calls the rounds, and the bomb can be held and thrown.
+- **Bomb Defusal**: one side plants a bomb at A or B, the other stops it. New in 1.9.1: you earn credits and buy your weapons, armor and defuse kit before each round, an announcer calls the rounds, and the bomb can be held and thrown.
 
 **Online**
 - **[LAN and online play](docs/FEATURES.md#general)** for up to eight PCs, with a list of the games to join. A game is open to everyone online, to friends with its eight-letter code, or to your own network. With a code the PCs connect directly where they can, so the players can learn each other's IP address. OBFUSCATE MY IP hides yours, and adds lag.
@@ -87,7 +87,7 @@ Up to eight people and eight computer players in one match, over LAN or online, 
 - **[Counter-Strike map support](docs/FEATURES.md#characters)** (**`Needs PC files`**): put a `.bsp` map from Counter-Strike: Source, CS:GO, 1.6 or Condition Zero in a folder and play it here. Weapons, computer players and the menu picture are added by themselves. No Counter-Strike maps are included.
 
 > [!WARNING]
-> LAN and online play have only been tested by a few players, so you may still run into problems. Everyone in a match needs the same release: 1.9.3 does not find or join games of earlier versions.
+> LAN and online play have only been tested by a few players, so you may still run into problems. Everyone in a match needs the same release: 1.9.4 does not find or join games of earlier versions.
 
 | Scoreboard | Split screen | LAN and online |
 |---|---|---|
@@ -117,7 +117,7 @@ Up to eight people and eight computer players in one match, over LAN or online, 
 - **Mission messages**, new in 1.8: objectives open in a gold box and decode themselves, and Mission Complete or Mission Failed runs across the screen, on foot and driving.
 - **[A new Dossier](docs/FEATURES.md#characters)**: each mission's records and your own best runs, and its rewards as foil cards that lean toward the mouse and catch the light.
 - **New mission results**: a 007 medal that slams in, your headshots and 007 tokens, and a reward card that spins into view the first time you earn it.
-- **53 achievements**, with a Bond moment to find in almost every mission, a photo mode and a list of every cheat.
+- **54 achievements**, with a Bond moment to find in almost every mission, a photo mode and a list of every cheat.
 - **Ways to play the driving missions**: the assisted or the manual Paris drive, an SUV or a bonus race in Enemies Vanquished, and modifiers such as super bullets and double speed for all of them.
 - **Loading screens with the mission's objective and a hint**, as on the PS2 and GameCube.
 - **Unused voice lines**, new in 1.9.1: talk to Kiko at the party in The Exchange, shoot Mayhew's things in Double Cross, and hear more of Drake in Equinox. A few of the lines need your PC version.

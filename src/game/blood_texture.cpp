@@ -65,8 +65,8 @@ void Fill(uint32_t texture, uint32_t format, std::vector<Picture>& levels, game:
             for (uint32_t x = rect.x0; x <= rect.x1; x++) {
                 uint32_t i = y * p.width + x;
                 uint32_t alpha = p.alpha[i], grey = p.grey[i], texel = alpha << 8 | grey;
-                // the red alone: the blood's green and blue are under one of its 16 steps
-                if (format == kA4R4G4B4) texel = (alpha * 15 + 127) / 255 << 12 | (grey * 15 + 127) / 255 << 8;
+                // wine: red and a little blue, the green is under one of its 16 steps
+                if (format == kA4R4G4B4) texel = (alpha * 15 + 127) / 255 << 12 | (grey * 15 + 127) / 255 << 8 | (grey * 3 + 127) / 255;
                 texels[across[x] | down] = uint16_t(texel);
             }
         }

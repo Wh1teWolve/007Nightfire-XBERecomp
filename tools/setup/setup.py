@@ -52,6 +52,18 @@ def made_as(path, before):
     return found.group(1) if found else before
 
 
+def maps_made_as():
+    """convert.py's number, and after a dot the highest of those maps that alone were changed since (its LATER)."""
+    source = open(tool("pc_maps", "convert.py"), encoding="utf-8").read()
+    later = re.search(r"^LATER = \{(.*)\}", source, re.M)
+    return ".".join([made_as(tool("pc_maps", "convert.py"), "2")] + ([max(re.findall(r": (\d+)", later[1]), key=int)] if later else []))
+
+
+def few_maps(done):
+    """Whether only those are to be made again."""
+    return done.get("maps", "").split(".")[0] == maps_made_as().split(".")[0]
+
+
 def retrowars_made_as():
     return made_as(tool("retrowars", "import_retrowars.py"), "1")
 
@@ -95,13 +107,15 @@ def steps(args, assets):
         # the menu pictures of the mission characters that are fighters in a match (src/game/pc_fighters.cpp)
         Step("mission_skins", "extras", "Pictures of the mission characters", 0.5, made_as(tool("mission_skins", "mission_pictures.py"), "1"),
              [tool("mission_skins", "mission_pictures.py"), "--assets", assets, "--out", xray]),
-        Step("dossier", "extras", "Pictures for the dossier", 0.5, "3" + guns, [tool("dossier", "make_pictures.py"), "--assets", assets]),
+        Step("alura", "extras", "Alura's rounder model", 0.2, made_as(tool("alura", "make_alura.py"), "1"),
+             [tool("alura", "make_alura.py"), "--assets", assets, "--out", xray]),
+        Step("dossier", "extras", "Pictures for the dossier", 1.5, "4" + guns, [tool("dossier", "make_pictures.py"), "--assets", assets]),
         Step("wheel", "extras", "Icons for the weapon wheel", 2, "5" + guns, [tool("wheel_icons", "game", "game_icons.py"), "--assets", assets]),
         Step("custom", "pc", "What your own maps are made with", 1, "2", [tool("pc_maps", "custom.py"), "--setup", pc, "--assets", assets]),
         # convert.py's MADE_AS (2 was 1.6's first: props block, Caviar's water, armour and windows). make.py keeps the number
         # beside each map: those of an older one are made again, and a run cut short carries on where it was. The HD textures
         # stay: what changes in a map is not its pictures, and one it has new goes without
-        Step("maps", "maps", "The PC version's maps", 20, made_as(tool("pc_maps", "convert.py"), "2"),
+        Step("maps", "maps", "The PC version's maps", 6 if few_maps(done) else 20, maps_made_as(),
              content + ["--only", "maps"] + ([] if args.again else ["--missing"]), r"^map \w+", 12),
         # its maps are in retrowars_maps beside the game, the rest in resources/xray; the import knows what of an older number stays
         Step("retrowars", "retrowars", "RetroWars maps, fighters and weapons", 4 if looks_alone(done) else 18, retrowars_version(),
@@ -116,6 +130,9 @@ def steps(args, assets):
              r"^(\d+) of (\d+) done"),
         Step("famas_hd", "hd", "HD textures for the FAMAS", 0.5, "1",
              [tool("famas", "make_famas.py"), "--assets", assets, "--hd", hd]),
+        # its pictures are the HD textures' where they are there, so after them
+        Step("combat_suit", "extras", "Bond's combat suit", 0.8, made_as(tool("combat_suit", "make_suit.py"), "1") + ("+hd" if has["hd"] else ""),
+             [tool("combat_suit", "make_suit.py"), "--assets", assets, "--out", xray, "--hd", hd]),
     ]
     return out
 

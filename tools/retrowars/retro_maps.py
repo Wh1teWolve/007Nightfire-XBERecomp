@@ -13,6 +13,7 @@ import fill
 import pcbsp
 import pcwrite
 import render
+import fountain
 import retro_pictures
 from retro_decals import made
 from retro_light import PLAIN, LightMap
@@ -69,7 +70,7 @@ LEFT_OUT = {"BlocHalloween": {"hw_contest01"}, "CADORO": {"ghost_wall"}}
 # What is flagged to be cut out is walked through (leaves, curtains, awnings, posters, rubble), but not these pictures:
 # things of one piece whose picture has next to no holes, as metal stairs, a truck and the top of a bell tower,
 WHOLE = {"sm_church_base", "ob_metal_stair", "ob_metal_wire", "ob_ladder", "60-1", "fm105_server", "wh_toolbox02_fm002",
-         "fm105_booth03", "fountain_texture_1", "city_table_01", "city_book01", "ob_cart", "santo_window", "fm001_door1"}
+         "fm105_booth03", "city_table_01", "city_book01", "ob_cart", "santo_window", "fm001_door1"}
 # gratings, shelves, railings, gates, wire and panes, which stop who walks but not shots,
 FENCES = {"ob_metal_floor", "cm_m_01", "aoto_floor06", "metal_wire_00_fm106", "metal_wire_01_fm106", "box_rack",
           "sm_metal", "sm_metal_01", "sm_metal_02", "city_wallmetal", "m_rail01_fm102", "m_rail02_fm201", "santo_fence",
@@ -85,8 +86,8 @@ SHUT = {"BlueStorm": [([(94.4, 185.9), (94.4, 188.7), (93.3, 189.3), (93.3, 201)
 # Cadoro: from the woodpile at the defenders' start one gets on the wall round it, and over
 SHUT["CADORO"] = [([(75.5, 112.5), (75.5, 95.5), (76.9, 93.5), (90, 93.5)], 10, 32)]
 # Leaves of doors that are part of a mesh and stand ajar, too little for Nightfire's players: a place on the outer edge of
-# each and on its hinge, on the ground in metres, and by how many degrees it is opened further
-AJAR = {"CADORO": ("t01", [((146.04, 126.86), (145.70, 125.33), -72), ((144.88, 127.14), (145.72, 128.50), -53)])}
+# each and on its hinge, on the ground in metres, and by how many degrees it is opened further: to half open, for one to peek past them
+AJAR = {"CADORO": ("t01", [((146.04, 126.86), (145.70, 125.33), -32), ((144.88, 127.14), (145.72, 128.50), -13)])}
 # Beringia's oil drums with the sign for danger of fire: they explode when shot, as the PC version's red barrels
 BARRELS = {"fm106_obj_drum"}
 DRAWN, SOLID, FENCE, BOUND, BARREL = range(5)
@@ -246,6 +247,16 @@ class Pictures:
             self.pictures[key] = name, image.size
         return self.pictures[key]
 
+    def own(self, name, make):
+        """A picture drawn by our own code."""
+        if name not in self.pictures:
+            image = make()
+            path = self.output / "rw" / f"{len(self.pictures):04d}_{name}.png"
+            path.parent.mkdir(exist_ok=True)
+            image.save(path)
+            self.pictures[name] = f"rw/{path.stem}", image.size
+        return self.pictures[name]
+
     def ground(self, base, fine, kind):
         """The ground from above beside two by two of the fine picture that lies on each of its squares, as
         src/d3d/paint.cpp reads them. kind: a word for what it is made of (convert.py's MATERIALS)."""
@@ -312,6 +323,31 @@ def add_geometry(level, xyz, indices, uv, texture, size, normals=None, masked=Fa
             # the flat map from a place in the level to one in the picture that has the corners right
             across = (light_uv[i][1:] - light_uv[i][0]).T @ np.linalg.pinv(p[1:] - p[0]).T
             level.lights[face] = np.c_[across, light_uv[i][0] - across @ p[0]]
+
+
+def add_fountain(level, meshes, matrix, position, pictures, light):
+    """Its water and what floats on it, in place of the mesh's own."""
+    up = np.array([0, 0, 1.0])
+    # a leaf has the light of the nearest place of the mesh's own leaves
+    mesh, slots = next((m, s) for m, s in meshes if any(masked for _, _, masked, _ in s))
+    old = np.unique(mesh.indices[[slots[min(int(k), len(slots) - 1)][2] for k in mesh.material]])
+    number = light.picture(fountain.MESH, position) if mesh.light_uv is not None else 0
+    lit = light.place(number, mesh.light_uv)[np.isin(mesh.indices, old)] if number else None
+    for (points, uv), (picture, size), masked, kind in (
+            (fountain.water(), pictures.own("fountain" + convert.POND, fountain.water_picture), False, "info_imported_water"),
+            (fountain.leaves(), pictures.own("fountain_leaves", fountain.leaves_picture), True, "func_illusionary")):
+        first, xyz = len(level.faces), points.reshape(-1, 3) @ matrix + position[[0, 2, 1]]
+        corners = np.arange(len(xyz)).reshape(-1, 3)
+        normals = np.tile(up, (len(xyz), 1))
+        on_light = None
+        if masked:
+            on_light = light.by_side(normals[corners])
+            if number:
+                there = mesh.xyz[mesh.indices[np.isin(mesh.indices, old)]]
+                near = np.linalg.norm(points.mean(1)[:, None] - there[None], axis=2).argmin(1)
+                on_light = np.repeat(lit[near][:, None], 3, 1)
+        add_geometry(level, xyz, corners, uv, picture, size, normals, masked, light_uv=on_light)
+        level.entities.append({"classname": kind, "model": f"*{level.model(first)}"})
 
 
 def shut(level, name):
@@ -500,6 +536,8 @@ def bsp_from_map(assets, folder, bsp, pictures):
                     on_light = light.by_side((normals / length)[mesh.indices])
                 for slot in np.unique(mesh.material):
                     path, rgb, masked, stops = slots[min(int(slot), len(slots) - 1)]
+                    if name == fountain.MESH and masked:
+                        continue  # add_fountain
                     if part != (BARREL if name in BARRELS else DRAWN if climbed else stops):
                         continue
                     faces = mesh.material == slot
@@ -514,6 +552,9 @@ def bsp_from_map(assets, folder, bsp, pictures):
         elif len(level.faces) != first:
             kind = {FENCE: "func_imported_fence", BOUND: "func_imported_bound", DRAWN: "func_illusionary"}[part]
             level.entities.append({"classname": kind, "model": f"*{level.model(first)}"})
+    for prop in props:
+        if prop["Name"].lower() == fountain.MESH:
+            add_fountain(level, assets.geometry(fountain.MESH), transform(prop), vector(prop["Position"]), pictures, light)
     shut(level, folder.name)
     environment(level, assets, folder, ini, pictures)
     level.write(bsp)

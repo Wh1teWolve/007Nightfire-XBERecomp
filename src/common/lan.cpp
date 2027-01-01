@@ -37,7 +37,7 @@ namespace {
 
 using namespace lan;
 
-constexpr uint32_t kMagic = 0x534C464E;  // NFLS: NFL and the version: copies of another do not meet
+constexpr uint32_t kMagic = 0x544C464E;  // NFLT: NFL and the version: copies of another do not meet
 constexpr uint16_t kPort = 27788;
 constexpr int64_t kThingsEvery = 50, kTouchKept = 250, kHookKept = 400;  // ms
 constexpr int64_t kDoorsEvery = 50, kDoorsAtRest = 400, kDoorsLate = 1500, kUseTold = 1500;  // ms

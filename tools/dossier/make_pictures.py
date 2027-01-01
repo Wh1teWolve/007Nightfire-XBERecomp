@@ -6,7 +6,9 @@ Every gun on the dossier's weapons page is drawn the same way, from its model: s
 green dial of the game's own pictures (found by what those have in common), at the size the page shows them and many
 times finer inside, without the console's compression. The game's guns come from its own models with their pictures,
 the Glock 17 with its parts from src/game/glock.cpp, the guns of the .pcg files in the xray folder (tools/xray,
-tools/famas) from theirs, and gold PPK and P99 for the pistol upgrades. Grenades, gadgets and the car's weapons keep the game's own pictures. Writes dossier_*.xrp
+tools/famas) from theirs, and gold PPK and P99 for the pistol upgrades. What we have models of our own of (tools/gadgets,
+the models folder) is drawn from those, the gadgets too, with some the game has no picture of. Other grenades,
+gadgets and the car's weapons keep the game's own pictures. Writes dossier_*.xrp
 beside the .pcg files, in resources/xray, where nightfire.exe looks for them (src/game/dossier.cpp). They are the game's art: they stay
 out of git, and only your own build has them. Make them again after installing pictures from anywhere else: an older
 copy of any of them (XRP1, DXT1) is blocky. They stay 128: the page shows the top left 128 texels of a larger one.
@@ -17,7 +19,7 @@ import struct
 import sys
 
 import numpy as np
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
@@ -67,6 +69,26 @@ PC_GUNS = {"p90": (-1, None), "mp9s": (-1, None), "minigun": (-1, None), "famas"
 # bolt and its cap after it (tools/retrowars/retro_guns.py make_fitting)
 RETRO_GUNS = {"aiaw": 2}
 SHINE = 0.7  # of their metal
+# our own models, by the game's picture they stand for or a name: the file in the models folder, which of its models, and how
+# it lies, None for a gun: to show its back, its muzzle up, tipped towards the eye (degrees), and how much of the dial it takes
+OUR_MODELS = {
+    "30000f6": ("sg552", 4, None), "30000ec": ("spas12", 5, None), "30000f1": ("mgl", 4, None),
+    "30000f8": ("mp9", 5, None), "30000e9": ("mp5k", 5, None), "30000e8": ("xm29", 5, None),
+    "3000191": ("scorpion", 2, None), "30000f5": ("sentinel", 2, None),
+    "sg552_arctic": ("sg552_arctic", 4, None), "delta_repeater": ("delta_repeater", 7, None),
+    "30000e1": ("decryptor", 0, (0, 25, 12, 0.72)), "30000f4": ("timed_charge", 0, (80, 8, 40, 0.84)),
+    "3000100": ("proximity_grenade", 3, (20, 35, 12, 0.85)), "phone": ("phone", 0, (20, -14, 8, 0.86)),
+    "30000e2": ("grapple", 1, (BACK, UP, 12, 0.8)), "knife": ("knife", 0, (BACK, UP, 12, 0.8)),
+    "exploding_arrow": ("delta_repeater_exp", 7, None),
+}
+# where the phone's two halves lie in their meshes, as in tools/gadgets/make_phone.py, which players don't have: the middle
+# of the screen, the ways right and up, and the hinge (up and out from there, cm)
+PHONE_MIDDLE = np.array([.0077, .0567, .0138])
+PHONE_ACROSS, PHONE_UPWARD = np.array([-.0092, .0203, -.0786]), np.array([-.0046, .0750, .0199])
+PHONE_HINGE = -9.55, .45
+OPEN, CLOSER = 155, 1.3  # the phone's halves: degrees between them, and what the hand hides between them, cm
+HEAD = 2  # how much larger than it is the head of the exploding arrow is drawn
+LIGHTER = 0.72  # the guns' painted light is a dark one: this power of it
 
 GLOCK, GLOCK_PICTURES = ("Glock_3rd_LOD0", 508), {0: "Metal_Darkx", 1: "GLOCK_ALL", 2: "Metal_Stripes"}
 CUT = 100  # its own finish
@@ -163,6 +185,109 @@ def on_dial(dial, gun, mask):
     return Image.fromarray(np.clip(out + 0.5, 0, 255).astype("u1"))
 
 
+def joined(models):
+    """Several models as one."""
+    points, group = 0, 0
+    tris, material, pictures = [], [], {}
+    for m in models:
+        tris.append(m.tris + points)
+        material.append(m.material + group)
+        pictures.update({k + group: p for k, p in m.pictures.items()})
+        points += len(m.places)
+        group += max(int(m.material.max()), *m.pictures) + 1
+    return render.Model(*(np.concatenate([getattr(m, k) for m in models]) for k in ("places", "normals", "uvs")),
+                        np.concatenate(tris), np.concatenate(material), pictures)
+
+
+def phone_screen():
+    """What the open phone shows: the radar of gadget_art.cpp, more simply."""
+    image = Image.new("RGB", (1024, 1024), (22, 12, 3))
+    d = ImageDraw.Draw(image)
+    amber, dim = (255, 186, 74), (150, 98, 32)
+    for i in range(4):
+        d.rectangle((70 + i * 34, 110 - i * 16, 92 + i * 34, 120), fill=amber)
+    d.rectangle((850, 62, 950, 118), outline=amber, width=8)
+    d.rectangle((864, 76, 920, 104), fill=amber)
+    d.line((60, 160, 964, 160), fill=dim, width=6)
+    for radius, colour in ((300, amber), (200, dim), (100, dim)):
+        d.ellipse((512 - radius, 500 - radius, 512 + radius, 500 + radius), outline=colour, width=12)
+    d.line((512, 200, 512, 800), fill=dim, width=5)
+    d.line((212, 500, 812, 500), fill=dim, width=5)
+    d.polygon(((512, 430), (560, 560), (512, 530), (464, 560)), fill=amber)
+    for i in range(3):
+        d.rounded_rectangle((90 + i * 295, 852, 344 + i * 295, 970), 20, outline=amber if not i else dim, width=8)
+    return np.asarray(image).astype(float)
+
+
+def phone_axes(turned):
+    a = PHONE_ACROSS / np.linalg.norm(PHONE_ACROSS)
+    u = PHONE_UPWARD - a * (PHONE_UPWARD @ a)
+    u /= np.linalg.norm(u)
+    out = np.cross(a, u)
+    return np.array([-out, -u, -a] if turned else [out, u, -a])
+
+
+def open_phone(path):
+    """The phone's two halves as they lie open: x right, y up and z to the eyes, in centimetres."""
+    keypad = 180 - OPEN
+    c, s = np.cos(np.radians(keypad)), np.sin(np.radians(keypad))
+    tilt = np.array([[1, 0, 0], [0, c, s], [0, -s, c]])
+    made = []
+    for part, turned in ((0, False), (1, False), (2, True), (3, True)):
+        m = game_guns.pc_model(path, part)
+        # out of the renderer's axes, then of the mesh's
+        own = lambda v: np.c_[-v[:, 2], v[:, 1], -v[:, 0]] @ phone_axes(turned).T
+        m.places, m.normals = own(m.places - np.array([-PHONE_MIDDLE[2], PHONE_MIDDLE[1], -PHONE_MIDDLE[0]])) * 100, own(m.normals)
+        m.places, m.normals = (np.c_[-v[:, 2], v[:, 1], v[:, 0]] for v in (m.places, m.normals))
+        if turned:  # its hinge to the other's, and bent about it
+            hinge = np.array([0, PHONE_HINGE[0], PHONE_HINGE[1]])
+            m.places = (m.places - [0, -PHONE_HINGE[0] - CLOSER, PHONE_HINGE[1]]) @ tilt.T + hinge
+            m.normals = m.normals @ tilt.T
+        if part == 1:
+            m.pictures = {k: phone_screen() for k in m.pictures}
+        if part == 3:  # the shining letters, over the keys' own grey
+            m.pictures = {k: np.maximum(p, (38, 40, 45)) for k, p in m.pictures.items()}
+        made.append(m)
+    return joined(made)
+
+
+def own_model(folder, file, which, view):
+    """One of our own models on a square of the dial's size, as (colours, mask)."""
+    path = os.path.join(folder, file + ".pcg")
+    if file == "phone":
+        model = open_phone(path)
+        back, up, tip, fill = view
+        return render.draw(model, render.Camera(turned=render.side_on(back, up, tip), away=None, diagonal=True, fill=fill), SIDE, FINE)
+    if file == "delta_repeater_exp":  # its head over the point of the bow's arrow, both as others hold them
+        bow, head = os.path.join(folder, "delta_repeater.pcg"), game_guns.pc_model(path, 1)
+        model = game_guns.pc_model(bow, which)
+        model.pictures = {k: 255 * (p / 255) ** LIGHTER for k, p in game_guns.pc_model(bow, 0).pictures.items()}
+        head.pictures = game_guns.pc_model(path, 0).pictures
+        base = np.array([head.places[:, 0].max(), *(head.places.min(0) + head.places.max(0))[1:] / 2])
+        head.places = base + (head.places - base) * HEAD  # to be told from the other's on so small a picture
+        return drawn(joined([model, head]), False)
+    model = game_guns.pc_model(path, which)
+    if which and next(iter(model.pictures.values())).shape[0] < 8:  # the light ones share the held one's picture
+        model.pictures = game_guns.pc_model(path, 0).pictures
+    if view is None:
+        model.pictures = {k: 255 * (p / 255) ** LIGHTER for k, p in model.pictures.items()}
+        return drawn(model, False)
+    back, up, tip, fill = view
+    model.shine = {k: SHINE * 0.6 for k in model.pictures}
+    camera = render.Camera(turned=render.side_on(back, up, tip), away=None, diagonal=True, fill=fill)
+    return render.draw(model, camera, SIDE, FINE)
+
+
+def write_own(models, xray, dial, only=None):
+    """The pictures of what we have models of our own of, where those are there."""
+    for name, (file, which, view) in OUR_MODELS.items():
+        if (only and name not in only) or not os.path.exists(os.path.join(models, file + ".pcg")):
+            continue
+        image = on_dial(dial, *own_model(models, file, which, view))
+        write(os.path.join(xray, f"dossier_{name}.xrp"), image)
+        yield name, image
+
+
 # the pistol upgrades of the end-of-mission Rewards page (src/game/dossier.cpp): its first a gold PPK, its third a gold
 # P99, drawn as the others and their metal turned to gold
 GOLD_PISTOLS = {"gold_ppk": "Ppk_3rd_LOD0", "gold_p99": "Handgun_3rd_LOD0"}
@@ -203,7 +328,12 @@ def main():
     ap.add_argument("--preview", help="a picture of them all, the game's before ours")
     ap.add_argument("--cache", default=os.path.join(REPO, ".local", "dossier"), help="where the game's files are unpacked")
     ap.add_argument("--retro", metavar="HANDGUNS", help="only RetroWars's guns; which of them are small, by commas")
+    ap.add_argument("--models", help="our own models, if not the release's or the source's")
+    ap.add_argument("--own", metavar="NAMES", nargs="?", const="", help="only what is drawn from those; which, by commas")
     args = ap.parse_args()
+    # a release has them in models, a build of the source beside its exe, the source itself all but the knife
+    places = ("models",), ("out", "build", "release", "models"), ("src", "data")
+    models = args.models or next(filter(os.path.isdir, (os.path.join(REPO, *p) for p in places)), "")
     game_icons.CACHE = args.cache
     os.makedirs(game_icons.CACHE, exist_ok=True)
     game_icons.make_blob(os.path.join(args.assets, "default.xbe"))
@@ -211,11 +341,19 @@ def main():
         for _ in write_retro(args.assets, args.xray, args.retro.split(",")):
             pass
         return
+    if args.own is not None:
+        dial = empty_dial(menu_pictures(args.assets).values())
+        for name, _ in write_own(models, args.xray, dial, args.own.split(",") if args.own else None):
+            print("written:", f"dossier_{name}.xrp", flush=True)
+        return
     own = menu_pictures(args.assets)
     dial = empty_dial(own.values())
     found = game_guns.unpacked(args.assets, game_icons.CACHE)
     made, before = {}, {}
     for number, name in GAME_GUNS.items():
+        if f"{number:x}" in OUR_MODELS and os.path.exists(os.path.join(models, OUR_MODELS[f"{number:x}"][0] + ".pcg")):
+            before[f"{number:x}"] = own[number]
+            continue
         model, _ = game_guns.model(found, name)
         made[f"{number:x}"] = on_dial(dial, *drawn(model, name in HANDGUNS))
         before[f"{number:x}"] = own[number]
@@ -236,6 +374,7 @@ def main():
     for name, image in made.items():
         write(os.path.join(args.xray, f"dossier_{name}.xrp"), image)
         print("written:", f"dossier_{name}.xrp")
+    made.update(write_own(models, args.xray, dial))
     if args.preview:
         shown = 192
         sheet = Image.new("RGB", (shown * 8, shown * 2 * ((len(made) + 7) // 8)))

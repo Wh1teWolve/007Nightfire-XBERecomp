@@ -6,7 +6,9 @@
 #include <cstdlib>
 #include <string>
 
+#include "game/bomb_mode.h"
 #include "game/hud_marks.h"
+#include "game/round_modes.h"
 #include "game/sharp_hud.h"
 #include "kernel/memory.h"
 
@@ -22,9 +24,9 @@ constexpr uint32_t kColour = 0x7D6D59;  // that of the ammo and the firing mode 
 constexpr float kAlpha = 0.9f;
 constexpr float kGameHigh = 17;  // the game's numbers, on the frame, up from the item's place
 
-// The last half minute: the numbers turn red as two lines open from their middle and run off to the sides, then a short
+// The last 40 seconds, a planted bomb's: the numbers turn red as two lines open from their middle and run off to the sides, then a short
 // line on each side of them beats with the seconds, harder in the last ten.
-constexpr int kLast = 30, kHardest = 10;
+constexpr int kLast = 40, kHardest = 10;
 constexpr uint32_t kRed = 0x7F2118;
 
 struct Watch {
@@ -38,7 +40,8 @@ struct Watch {
     void See(const std::string& text, size_t colon) {
         const int now = colon == std::string::npos ? -1 : std::atoi(text.c_str()) * 60 + std::atoi(text.c_str() + colon + 1);
         if (now == shown) return;
-        const bool falls = now >= 0 && now < shown;
+        // or it is set to a planted bomb's time, which may be more than there was
+        const bool falls = now >= 0 && (now < shown || (now > shown + 1 && shown >= 0 && game::BombDefusal() && game::BombPlanted()));
         if (now > kLast || now < 0 || now > shown) last = false;
         if (falls && now <= kLast && !last) last = true, began = Clock::now();
         shown = now, beat = Clock::now();

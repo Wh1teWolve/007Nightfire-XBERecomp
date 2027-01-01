@@ -167,6 +167,7 @@ constexpr Feat kFeats[] = {
     {"say_cheese", "Say Cheese", "Take a picture in photo mode.", 10, nullptr, 0x030000DF},
     {"world_is_not_enough", "The World Is Not Enough", "Play on 10 different multiplayer maps.", 25, nullptr,
      0x03000137, 0, 10},
+    {"right_on_time", "Right on Time", "Defuse the bomb with 7 seconds left in Bomb Defusal.", 15, nullptr, kBombBadge},
     {"licence_to_kill", "Licence to Kill", "Take down 500 enemies.", 50, nullptr, 0x030000F2, 0, 500},
 };
 constexpr size_t kCount = kMissionCount + std::size(kFeats);

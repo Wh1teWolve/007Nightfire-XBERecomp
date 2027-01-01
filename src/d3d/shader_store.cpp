@@ -169,6 +169,9 @@ void Open(Store& s) {
     auto visit = [&](bool seed, const Record& r, std::span<const uint8_t> body) {
         // a build's own marks, which another build's seed can't hold
         if (seed && (r.kind == Kind::Renewed || r.kind == Kind::Tried)) return;
+        // an older build's: not kept, so this build's own of the same shader is
+        if (r.kind == Kind::Recipe && !(body.size() > 16 && ReadsRecipe(body.data() + 16, body.size() - 16))) return;
+        if (r.kind == Kind::Template && !ReadsTemplate(body.data(), body.size())) return;
         if (!s.kept.insert(r.key).second) return;
         if (r.kind == Kind::Shader) s.shaders[r.key] = body;
         for (Pipes p : {Pipes::D3D12, Pipes::D3D11, Pipes::Vulkan}) {
@@ -176,12 +179,12 @@ void Open(Store& s) {
                 std::memcpy(&s.pipelines[size_t(p)].emplace_back(), body.data(), sizeof(PsoKey));
             }
         }
-        if (r.kind == Kind::Recipe && body.size() > 16) {
+        if (r.kind == Kind::Recipe) {
             uint64_t head[2];
             std::memcpy(head, body.data(), sizeof(head));
             s.recipes.push_back({Code(head[0]), head[1], body.subspan(16)});
         }
-        if (r.kind == Kind::Template && body.size() > 16) {
+        if (r.kind == Kind::Template) {
             uint32_t kind;
             uint64_t from;
             std::memcpy(&kind, body.data(), 4);

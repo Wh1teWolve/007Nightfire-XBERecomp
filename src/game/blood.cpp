@@ -123,8 +123,8 @@ float Between(float a, float b) { return a + (b - a) * Unit(); }
 // The look. Sizes are in metres, speeds in metres a second, lives in sixtieths.
 
 constexpr float kGravity = 9.8f;
-constexpr Vec kRed{150.0f, 8.0f, 6.0f};  // in full light
-constexpr float kLeastLight = 0.32f;     // of it, so blood in a dark room still shows against black
+constexpr Vec kRed{94.0f, 5.0f, 15.0f};  // in full light: wine, as blood is
+constexpr float kLeastLight = 0.42f;     // of it, so blood in a dark room still shows against black
 // the sprite's mesh, from its middle to its sides and top: a size is this much larger when seen
 constexpr float kMeshAcross = 2.86f, kMeshAlong = 2.99f;
 constexpr float kForever = 1e9f;
@@ -180,7 +180,7 @@ float Smooth(float a, float b, float x) {
 struct Textures {
     std::vector<uint32_t> burst, jet, splat;
     uint32_t drop = 0;
-    std::vector<game::Picture> splat_pictures;
+    std::vector<game::Picture> splat_pictures, stain_pictures;
     std::vector<uint32_t> cut;  // for the splats that are cut, taken in turns
 };
 constexpr size_t kMostSplats = 36;
@@ -197,6 +197,7 @@ Textures MakeTextures() {
         if (texture) out.cut.push_back(texture);
     }
     out.splat_pictures = std::move(pictures.splat);
+    out.stain_pictures = std::move(pictures.stain);
     out.drop = game::MakeGreyTexture(std::move(pictures.drop));
     return out;
 }
@@ -574,15 +575,24 @@ void game::SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound, uint32
     if (!room) return;
     ForgetLastLevel();
     g_of = of;
+    // Hits that follow one another at once on the same one share a spray: a burst of fire, or a shotgun's pellets, drew
+    // as many over one another, a tangle of streaks every way. The rest of them add drops and stains.
+    constexpr float kApart = 9.0f;  // of the spray's 14 to 16 frames
+    const bool sprays = !of || std::ranges::none_of(g_blood, [&](const auto& each) {
+        const Blood& b = each.second;
+        return b.of == of && (b.kind == Kind::kBurst || b.kind == Kind::kJet) && b.age < kApart;
+    });
     auto vec = [](const float v[3]) { return Vec{v[0], v[1], v[2]}; };
     Vec at = vec(wound.at), shot = Unit(vec(wound.shot));
-    // out of the wound, a little back the way the shot came
-    Vec out = Unit(vec(wound.normal) - shot * 0.35f);
+    // back the way the shot came, leaning a little to where the skin faces: along the skin's own way, a shot into the
+    // side of a head sprayed across the shooter's view
+    constexpr float kLean = 0.3f;
+    Vec out = Unit(vec(wound.normal) * kLean - shot);
     bool crowded = g_blood.size() - std::min(g_splats.size(), g_blood.size()) > kPlenty;
-    int share = crowded ? 3 : 1;
+    int share = crowded || !sprays ? 3 : 1;
     bool land = g_throws.size() < kThrowsAtOnce;
     if (wound.body) {
-        SpawnSpray(ctx, room, at, out, Between(0.17f, 0.23f), 15.0f);
+        if (sprays) SpawnSpray(ctx, room, at, out, Between(0.17f, 0.23f), 15.0f);
         SpawnDrops(ctx, room, at, out, 14 / share, 0.8f, 3.4f, 0.45f, 0.8f);
         if (land) {
             Vec beside = Unit(Vec{out.x + Signed() * 0.6f, 0.0f, out.z + Signed() * 0.6f});
@@ -590,10 +600,10 @@ void game::SprayBlood(X86Context& ctx, uint32_t room, const Wound& wound, uint32
         }
         return;
     }
-    SpawnSpray(ctx, room, at, out, Between(0.17f, 0.23f), 14.0f);
+    if (sprays) SpawnSpray(ctx, room, at, out, Between(0.17f, 0.23f), 14.0f);
     SpawnDrops(ctx, room, at, out, 12 / share, 1.0f, 4.5f, 0.5f, 1.0f);
     Vec exit = wound.through ? vec(wound.exit) : at + shot * 0.25f;
-    SpawnSpray(ctx, room, exit, shot, Between(0.2f, 0.29f), 16.0f);
+    if (sprays) SpawnSpray(ctx, room, exit, shot, Between(0.2f, 0.29f), 16.0f);
     SpawnDrops(ctx, room, exit, shot, 14 / share, 2.5f, 8.0f, 0.28f, 1.0f);
     if (!land) return;
     // what left by the far side reaches a wall near enough, and the floor on its way
@@ -700,6 +710,8 @@ void game::PrepareBlood() { TexturesToCome(); }
 bool game::BloodReady() { return Ready(); }
 
 const game::Picture& game::SplatPicture(int which) { return TheTextures().splat_pictures[size_t(which)]; }
+
+const game::Picture& game::StainPicture(int which) { return TheTextures().stain_pictures[size_t(which)]; }
 
 void game::DrawStains(X86Context& ctx, const std::vector<std::vector<StainDraw>>& groups,
                       const std::function<void()>& draw) {

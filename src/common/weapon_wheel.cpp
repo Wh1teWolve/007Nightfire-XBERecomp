@@ -420,6 +420,12 @@ struct Texts {
     ImVec2 moved{};  // the icon and the text, from the slot's middle
 };
 
+// Whether an icon is inside the slot whole. Its picture is twice as wide as high: a rifle is as wide but low, a pistol
+// less wide, a grenade narrow and high.
+bool HoldsIcon(const Room& room, ImVec2 at, float icon) {
+    return room.Holds(at, icon * 2.0f, icon * 0.4f) && room.Holds(at, icon * 1.4f, icon * 0.7f) && room.Holds(at, icon * 0.7f, icon);
+}
+
 // how far an icon and its text may be moved in the slot, the shortest way first
 std::vector<ImVec2> Moves(float most) {
     constexpr int kSteps = 5;
@@ -431,8 +437,8 @@ std::vector<ImVec2> Moves(float most) {
 }
 
 // The icon with the text under it, in the slot's middle or a little beside it; the text as large as it is whole there: the
-// name on one line, or two where that would be much smaller, the ammo without what is spare where both don't fit.
-Texts FitTexts(const Room& room, ImVec2 middle, float icon, float space, const Item& item, bool with_name, float scale, float move) {
+// name on one line, or two where that would be much smaller or push the icon out of the slot, the ammo without what is spare where both don't fit.
+Texts FitTexts(const Room& room, ImVec2 middle, float icon, float space, const Item& item, bool with_name, float scale, float move, bool icon_too = false) {
     constexpr float kSmallest = 0.5f, kReadable = 0.7f, kOneLine = 0.85f, kStep = 0.04f, kAmmo = 0.78f, kLetters = 0.8f;  // a line's height without its leading
     std::vector<std::vector<std::string>> ways{{}};
     if (with_name) {
@@ -459,7 +465,7 @@ Texts FitTexts(const Room& room, ImVec2 middle, float icon, float space, const I
             for (const ImVec2& by : moves) {
                 const float x = middle.x + by.x;
                 float y = middle.y + by.y + top;
-                bool fits = true;
+                bool fits = !icon_too || HoldsIcon(room, {x, y - space - icon / 2}, icon);
                 for (float w : wide) {
                     fits = fits && room.Holds({x, y + line / 2}, w, line * kLetters);
                     y += line;
@@ -504,7 +510,9 @@ void DrawRing(ImDrawList* dl, ImVec2 c, float r0, float r1, const State& s, bool
         if (index < 0) continue;
         const Item& item = s.items[size_t(index)];
         const ImU32 colour = item.usable ? kText : kDim;
-        const Texts text = FitTexts(room(k), middle(k), icon, space, item, names, scale, gadget || !crowded ? thick * 0.22f : 0);
+        const float move = gadget || !crowded ? thick * 0.22f : 0;
+        Texts text = FitTexts(room(k), middle(k), icon, space, item, names, scale, move, move > 0);
+        if (!text.fits) text = FitTexts(room(k), middle(k), icon, space, item, names, scale, move);
         const ImVec2 centre{middle(k).x + text.moved.x, middle(k).y + text.moved.y};
         const float line = LetterSize() * text.name.scale, ammo_line = text.ammo.empty() ? 0.0f : LetterSize() * text.ammo_scale;
         float y = centre.y - (icon + space + line * float(text.name.lines.size()) + ammo_line) / 2.0f;

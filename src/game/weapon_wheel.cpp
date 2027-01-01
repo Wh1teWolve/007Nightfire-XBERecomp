@@ -185,6 +185,7 @@ void Add(X86Context& ctx, uint32_t controller, int in_hand, int first, int last,
         item.knife = base == int(game::kKnifeRecord) && game::KnifeInPlay();
         item.pair = base == wheel::kPairOfGlocks;
         item.scoped = base == kScopedSg5 && item.pc_gun < 0;
+        if (item.pair && item.pc_gun < 0) item.name = game::GameText("Dual Glock 17");  // the game names it as the one
         if (item.silenced) item.name += " Silenced";
         if (item.scoped) item.name += " Scoped";
         item.ammo = Ammo(controller, base, r);

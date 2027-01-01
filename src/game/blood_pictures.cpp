@@ -169,6 +169,8 @@ Picture SprayFrame(const std::vector<Droplet>& drops, bool jet, float time, floa
         y = cy - std::cos(a) * far * scale;
         if (jet) y += 0.16f * size * t * t * (1.0f - 0.5f * d.reach);  // it falls
     };
+    // towards the eye every thread is seen end on in the middle, one over another: there most of them thin out as they fly
+    const float opened = jet ? 0.0f : 0.45f + 0.35f * Smooth(0.0f, 0.4f, time), open_to = 0.15f + 0.3f * travelled(time);
     float left = 1.0f - Smooth(0.45f, 1.0f, time);  // blood drops out of the air, the finest first
     for (const Droplet& d : drops) {
         float now = time - d.born * 0.5f;
@@ -178,7 +180,9 @@ Picture SprayFrame(const std::vector<Droplet>& drops, bool jet, float time, floa
         place(d, now, bx, by);
         float spread = 1.0f - 0.45f * Smooth(0.0f, 0.5f, now);
         float radius = d.radius * spread * (0.35f + 0.65f * left) * (jet ? 0.8f : 1.0f);
-        canvas.Streak(ax, ay, bx, by, radius * size, 1.5f * (0.15f + 0.85f * left), d.light);
+        const float out = Smooth(0.0f, open_to, std::hypot(bx - cx, by - cy) / scale + 0.1f * (d.light - 0.85f));
+        const float kept = 1.0f - opened * (1.0f - out);
+        canvas.Streak(ax, ay, bx, by, radius * (0.45f + 0.55f * kept) * size, 1.5f * (0.15f + 0.85f * left) * kept, d.light);
     }
     // the wet heart of it, spreading and tearing into shreds; and a thin mist
     float tear = Smooth(0.0f, jet ? 0.4f : 0.42f, time);
@@ -199,6 +203,7 @@ Picture SprayFrame(const std::vector<Droplet>& drops, bool jet, float time, floa
             float core = (1.0f - tear) * 0.6f + 0.4f;
             core *= tear < 1.0f ? Smooth(bar, bar + 0.2f, solid) * (1.0f + 2.2f * fine) : 0.0f;
             if (far > heart_size * 1.6f) core = 0.0f;
+            core *= 1.0f - 0.6f * opened;
             float wisps = Rough(u * 11.0f, v * 11.0f + time * 3.0f, seed + 9);
             float haze = mist * std::exp(-3.0f * (haze_far / mist_size) * (haze_far / mist_size)) *
                          Smooth(0.25f, 0.75f, wisps);
@@ -222,8 +227,10 @@ std::vector<Picture> Spray(bool jet, uint32_t seed) {
 }
 
 // A splat: a few torn patches where the most fell, the surface showing between them, and drops around, longer the
-// further out they landed.
-Picture Splat(uint32_t seed) {
+// further out they landed. On a body few drops and round ones: hundreds with tails looked scratched into the skin once
+// several hits lay over one another.
+Picture Splat(uint32_t seed, bool on_body = false) {
+    const float torn = on_body ? 0.06f : 0.11f;
     Random r{seed};
     Canvas canvas(kSplatSize, kSplatSize);
     float size = float(kSplatSize), middle = size * 0.5f;
@@ -239,8 +246,8 @@ Picture Splat(uint32_t seed) {
     for (uint32_t y = 0; y < kSplatSize; y++) {
         for (uint32_t x = 0; x < kSplatSize; x++) {
             float u = (float(x) - middle) / size, v = (float(y) - middle) / size;
-            float wu = u + 0.11f * (Rough(u * 17.0f, v * 17.0f, seed + 3) - 0.5f);
-            float wv = v + 0.11f * (Rough(u * 17.0f, v * 17.0f, seed + 4) - 0.5f);
+            float wu = u + torn * (Rough(u * 17.0f, v * 17.0f, seed + 3) - 0.5f);
+            float wv = v + torn * (Rough(u * 17.0f, v * 17.0f, seed + 4) - 0.5f);
             float field = 0.0f;
             for (const Blob& b : blobs) {
                 float d2 = ((wu - b.x) * (wu - b.x) + (wv - b.y) * (wv - b.y)) / (b.radius * b.radius);
@@ -251,13 +258,14 @@ Picture Splat(uint32_t seed) {
             if (wet > 0.0f) canvas.Add(x, y, wet * (0.55f + 1.3f * Smooth(0.5f, 1.6f, field)), 0.66f + 0.2f * rough);
         }
     }
-    for (int i = 0; i < 760; i++) {
+    for (int i = 0; i < (on_body ? 46 : 760); i++) {
         float a = r.Unit() < 0.6f ? lean + r.Bell() * 1.0f : r.Unit() * kTurn;
         float u = r.Unit();
         float d = 0.05f + 0.41f * std::pow(r.Unit(), 1.6f);
         float radius = (0.0011f + 0.0115f * std::pow(u, 8.0f)) * (1.2f - d);
         // it lands as a drop with its tail ahead of it
         float length = radius * r.Between(0.0f, 1.5f + 12.0f * d), light = r.Between(0.62f, 0.85f);
+        if (on_body) radius = radius * 1.2f + 0.0028f, length = 0.0f;
         int parts = length > radius ? 6 : 1;
         for (int k = 0; k < parts; k++) {
             float t = float(k) / 6.0f, at = (d + length * t) * size;
@@ -291,6 +299,7 @@ game::BloodPictures game::MakeBloodPictures() {
     out.burst = Spray(false, 0x1234567u);
     out.jet = Spray(true, 0x89ABCDEu);
     for (uint32_t i = 0; i < uint32_t(kSplats); i++) out.splat.push_back(Splat(0x51F15Eu + i * 7919u));
+    for (uint32_t i = 0; i < uint32_t(kSplats); i++) out.stain.push_back(Splat(0x51F15Eu + i * 7919u, true));
     out.drop = Drop();
     return out;
 }

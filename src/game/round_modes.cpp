@@ -641,7 +641,7 @@ constexpr const char* kTexts[] = {
     "One in the Chamber",
     "One round in the Golden Gun and a knife. Every kill gives you another round. Die and you wait for the next round.",
     "Bomb Defusal",
-    "In beta, not thoroughly tested yet. Phoenix plants the bomb, MI6 stops it. Die and you wait for the next round.",
+    "Phoenix plants the bomb, MI6 stops it. Die and you wait for the next round.",
 };
 
 uint32_t Text(std::string_view english) {
@@ -963,7 +963,10 @@ X86_FUNC(sub_0009CC50) {
     G<float>(kAllowed) = RoundSeconds();
     G<uint8_t>(kReached) = 0;
     // the clock waits for the next round; Bomb Defusal's stands where the last one ended
-    if (g.phase == Phase::Over && game::BombDefusal()) G<float>(kPlayed) = RoundSeconds() - g_clock_left;
+    if (game::BombDefusal() && game::BombPlanted()) {  // one time for both, whatever each has counted by
+        g_clock_left = std::clamp(game::BombTimeLeft(), 0.05f, game::kBombFuse);
+        G<float>(kPlayed) = RoundSeconds() - g_clock_left;
+    } else if (g.phase == Phase::Over && game::BombDefusal()) G<float>(kPlayed) = RoundSeconds() - g_clock_left;
     else if (g.phase != Phase::Playing) G<float>(kPlayed) = 0;
     else g_clock_left = std::max(0.0f, RoundSeconds() - G<float>(kPlayed));
     __imp__sub_0009CC50(ctx, base);

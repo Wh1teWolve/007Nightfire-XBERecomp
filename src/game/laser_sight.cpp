@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "game/fpsfixes/step.h"
+#include "game/gadget_beam.h"
 #include "game/scope_pictures.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -29,6 +30,7 @@ constexpr uint32_t kEyePosition = 0xA89A0;  // cdecl (out, player, 0)
 constexpr uint32_t kAimPoint = 0xB85A0;     // cdecl (player, out), 256 units from the eyes
 // controller
 constexpr uint32_t kControllerModel = 0x778;  // the first person model
+constexpr uint32_t kControllerBeam = 0x77C;
 constexpr uint32_t kControllerDot = 0x7FC;     // the object that shows where the laser ends
 constexpr uint32_t kControllerPlayer = 0x8DE;  // byte
 // object
@@ -68,11 +70,13 @@ save::Keep g_keep{g_sights};
 struct Drawing {
     bool on = false;
     bool cast = false;  // the gun in hand has a laser and it is on
-    uint32_t controller;
+    bool ours = false;  // it is a gun of ours
+    uint32_t controller = 0;
     Vec eye, aim;  // the aim as far off as the barrel's end
     Vec end;       // where the laser is cast to
 };
 Drawing g_drawing;
+bool g_again = false;
 
 Sight& SightOf(uint32_t controller) { return g_sights[uint32_t(G<int8_t>(controller + kControllerPlayer)) % kPlayers]; }
 
@@ -108,7 +112,29 @@ void PlaceDot(uint32_t dot) {
     G<float>(dot + kObjectPosition + 8) = at.z;
 }
 
+// The game has put the beam where the gun was in the player's update; one of ours is drawn elsewhere, the view, the steps
+// and the sway having moved it. It is put once more as it is drawn (gadget_beam.cpp), to the same end, or to the crosshair
+// as far off if that is where it goes.
+void PutAgain(uint32_t beam) {
+    constexpr uint32_t kLength = 0xC4;
+    if (!beam) return;
+    const Vec way = g_drawing.end - g_drawing.eye;
+    const Vec along = way * (1 / std::max(Length(way), 1e-6f)), from = g_drawing.eye - Read(beam + kObjectPosition);
+    const float length = G<float>(beam + kLength), on = Dot(from, along);
+    const float reach = std::sqrt(std::max(on * on - Dot(from, from) + length * length, 0.0f)) - on;
+    if (!(reach > 0)) return;
+    const Vec end = g_drawing.eye + along * reach;
+    const bool aims = kernel::R16(R32(g_drawing.controller + kControllerModel) + kModelState) == kReady && SightOf(g_drawing.controller).aimed >= 1;
+    const float at[3] = {end.x, end.y, end.z};
+    game::SightPut(g_drawing.controller, at, aims ? reach : 0);
+}
+
 }  // namespace
+
+bool game::CastsLaserSight() { return g_drawing.on || g_again; }
+void game::LaserSightIsOurs() { g_drawing.ours = true; }
+game::LaserSightAgain::LaserSightAgain() { g_again = true; }
+game::LaserSightAgain::~LaserSightAgain() { g_again = false; }
 
 void game::AimLaserSight(uint32_t matrix) {
     if (!g_drawing.on || !matrix) return;
@@ -151,9 +177,10 @@ X86_FUNC(sub_000B8940) {
         kernel::CallGuest(ctx, kEyePosition, {eye, player, 0});
         kernel::CallGuest(ctx, kAimPoint, {player, aim});
         Vec to = Read(aim) - Read(eye);
-        g_drawing = {true, false, controller, Read(eye), Read(eye) + to * (kReach / Length(to)), {}};
+        g_drawing = {true, false, false, controller, Read(eye), Read(eye) + to * (kReach / Length(to)), {}};
     }
     __imp__sub_000B8940(ctx, base);
     if (g_drawing.cast) PlaceDot(R32(controller + kControllerDot));
+    if (g_drawing.cast && g_drawing.ours) PutAgain(R32(controller + kControllerBeam));
     g_drawing.on = false;
 }

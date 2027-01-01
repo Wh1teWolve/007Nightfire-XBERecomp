@@ -51,6 +51,7 @@ namespace slots = match_slots;
 
 constexpr uint32_t kHumans = 0x260044;
 constexpr uint32_t kPlayerArmour = 0x840;  // of its own
+constexpr float kFullArmour = game::kBombArmour;
 constexpr uint32_t kViews = 0x1F661C, kViewLeft = 0xDC, kViewRight = 0xE0, kViewTop = 0xE4, kViewBottom = 0xE8;
 constexpr uint32_t kStart = 30;  // the pause's value
 
@@ -88,7 +89,7 @@ struct Ware {
 constexpr Ware kWares[] = {
     {kAttackers, kPistols, Kind::Pistol, 0x0A, 0},                          // Glock
     {kDefenders, kPistols, Kind::Pistol, 0x06, 0},                          // Walther P99
-    {kAttackers, kPistols, Kind::Pistol, 0x0D, 500, 0, "Twin Glocks"},
+    {kAttackers, kPistols, Kind::Pistol, 0x0D, 500, 0, "Dual Glock 17"},
     {kDefenders, kPistols, Kind::Pistol, 0x02, 300},                        // Walther PPK
     {kDefenders, kPistols, Kind::Pistol, Retro(7), 500},                    // Colt
     {kBoth, kPistols, Kind::Pistol, 0x0E, 600},                             // Desert Eagles
@@ -146,6 +147,7 @@ struct Has {
 struct Buyer {
     int credits = kFirstCredits, losses = 0;
     std::vector<Has> has;
+    float armour = 0, armour_before = 0;  // what is left of it, and was before it was made whole this round
     bool alive = false, from_spawn = false;
     uint32_t hold = 0;  // a weapon to be taken out, asked for again until it is in hand
     Clock::time_point hold_until{};
@@ -184,6 +186,9 @@ size_t Free(uint8_t side) {
 bool Sold(size_t ware, uint8_t side) { return (kWares[ware].kind != Kind::Grapple || g_hooks) && (kWares[ware].sides & side) && (g_records[ware] || !kWares[ware].weapon); }
 auto Find(Buyer& b, size_t ware) { return std::ranges::find(b.has, ware, &Has::ware); }
 bool Owns(const Buyer& b, size_t ware) { return std::ranges::find(b.has, ware, &Has::ware) != b.has.end(); }
+// armour of an earlier round, with a part of it gone: a new one may be bought in its place
+bool Worn(const Buyer& b, size_t ware) { return kWares[ware].kind == Kind::Armour && Owns(b, ware) && b.armour < kFullArmour; }
+int ArmourPercent(const Buyer& b) { return (std::max)(int(std::lround(b.armour / kFullArmour * 100)), 1); }
 size_t Guns(const Buyer& b) { return size_t(std::ranges::count_if(b.has, [](const Has& h) { return IsGun(kWares[h.ware].kind); })); }
 // The order of what one has: guns from the dearest down, then frag, stun and smoke grenades, mines, the grapple gun, the
 // kit and the armour. The bomb comes after them all.
@@ -269,14 +274,29 @@ void Empty(uint32_t who, bool player, const Buyer& b) {
 
 // ---- buying ----
 
-int PaidBack(const Has& h) { return h.bought ? kWares[h.ware].price : 0; }
+constexpr int kArmourAgain = 300;  // in place of a worn one
+int Price(const Buyer& b, size_t ware) { return Worn(b, ware) ? kArmourAgain : kWares[ware].price; }
+int PaidBack(const Buyer& b, const Has& h) {
+    if (!h.bought) return 0;
+    return kWares[h.ware].kind == Kind::Armour && b.armour_before > 0 ? kArmourAgain : kWares[h.ware].price;
+}
 
 // With who the character it is for, or 0 for one not in the match yet; and which of theirs it is to replace, by its place
 // in what they have. A person with two guns is asked, a computer player gives away its cheaper one.
 bool Buy(X86Context& ctx, uint32_t slot, size_t ware, uint32_t who, size_t instead = kNone) {
     Buyer& b = g_buyers[slot];
     const Ware& w = kWares[ware];
-    if (!Sold(ware, SideOf(slot)) || Owns(b, ware)) return false;
+    if (!Sold(ware, SideOf(slot)) || (Owns(b, ware) && !Worn(b, ware))) return false;
+    if (w.kind == Kind::Armour) {
+        const int price = Price(b, ware);
+        if (price > b.credits) return Say(b, "Not enough credits"), false;
+        b.credits -= price;
+        b.armour_before = Owns(b, ware) ? b.armour : 0;
+        b.armour = kFullArmour;
+        std::erase_if(b.has, [&](const Has& h) { return h.ware == ware; });
+        Add(b, {ware, true});
+        return true;
+    }
     // theirs from an earlier round, and given for one bought in this: it comes back as it was
     const auto gave = std::ranges::find(b.has, ware, &Has::instead);
     const bool returns = gave != b.has.end();
@@ -295,7 +315,7 @@ bool Buy(X86Context& ctx, uint32_t slot, size_t ware, uint32_t who, size_t inste
         const size_t goes = instead < b.has.size() && IsGun(kWares[b.has[instead].ware].kind) ? instead : cheap;
         if (who) PackOf(who, player).Take(g_records[b.has[goes].ware]);
         replaced = b.has[goes].bought ? b.has[goes].instead : b.has[goes].ware;
-        b.credits = (std::min)(b.credits + PaidBack(b.has[goes]), kMostCredits);
+        b.credits = (std::min)(b.credits + PaidBack(b, b.has[goes]), kMostCredits);
         b.has.erase(b.has.begin() + ptrdiff_t(goes));
     }
     b.credits -= price;
@@ -320,8 +340,9 @@ bool GiveBack(X86Context& ctx, uint32_t slot, size_t ware, uint32_t who) {
     if (gun && !w.price && Guns(b) == 1) return false;  // never without one
     if (!it->bought) return Say(b, "Only what you bought this round can be given back"), false;
     const size_t instead = it->instead;
-    b.credits = (std::min)(b.credits + PaidBack(*it), kMostCredits);
+    b.credits = (std::min)(b.credits + PaidBack(b, *it), kMostCredits);
     b.has.erase(it);
+    if (w.kind == Kind::Armour && (b.armour = std::exchange(b.armour_before, 0.0f)) > 0) Add(b, {ware});  // the worn one again
     if (who && g_records[ware]) PackOf(who, player).Take(g_records[ware]);
     if (!gun) return true;
     if (instead != kNone && !Owns(b, instead)) {
@@ -367,15 +388,16 @@ void BotBuys(X86Context& ctx, uint32_t slot) {
     }
     for (size_t i = 0; i < kWareCount; i++) {
         const Ware& w = kWares[i];
-        if (IsGun(w.kind) || !Sold(i, side) || Owns(b, i) || w.price > b.credits) continue;
+        if (IsGun(w.kind) || !Sold(i, side) || (Owns(b, i) && !(Worn(b, i) && b.armour < kFullArmour / 2)) || Price(b, i) > b.credits) continue;
         const bool grenade = w.weapon == 0x34 || w.weapon == 0x35 || w.weapon == 0x36;
         if (w.kind == Kind::Armour ? chance(85) : w.kind == Kind::Kit ? chance(60) : grenade && b.credits > 700 && chance(30)) Buy(ctx, slot, i, 0);
     }
 }
 
 // what one who lived has now: guns may have been picked up, dropped or used up since
-void Carries(Buyer& b, uint32_t who, uint8_t side) {
+void Carries(Buyer& b, uint32_t slot, uint32_t who, uint8_t side) {
     const bool player = G<uint8_t>(who + kType) == kPlayer;
+    b.armour = std::clamp(player ? G<float>(R32(who + kOwn) + kPlayerArmour) : game::BombBotArmour(slot), 0.0f, kFullArmour);
     const Pack pack = PackOf(who, player);
     std::vector<Has> had = std::exchange(b.has, {});
     std::vector<size_t> guns;
@@ -395,7 +417,7 @@ void Carries(Buyer& b, uint32_t who, uint8_t side) {
     for (size_t i : guns) Add(b, {i});
     for (const Has& h : had) {
         const Kind kind = kWares[h.ware].kind;
-        if (kind == Kind::Kit || kind == Kind::Grapple || (kind == Kind::Armour && (!player || G<float>(R32(who + kOwn) + kPlayerArmour) > 0))) Add(b, {h.ware});
+        if (kind == Kind::Kit || kind == Kind::Grapple || (kind == Kind::Armour && b.armour > 0)) Add(b, {h.ware});
     }
 }
 
@@ -641,6 +663,13 @@ std::vector<std::pair<std::string, std::string>> Together(std::initializer_list<
     return keys;
 }
 
+// as it is shown: armour with how much of it is left
+wheel::Item ItemAs(const Buyer& b, size_t ware) {
+    wheel::Item item = g_items[ware];
+    if (kWares[ware].kind == Kind::Armour && Owns(b, ware)) item.name += " " + std::to_string(ArmourPercent(b)) + "%";
+    return item;
+}
+
 bomb_shop_ui::View ViewOf(uint32_t p, const Buyer& b) {
     using game::GameText;
     bomb_shop_ui::View v;
@@ -662,13 +691,13 @@ bomb_shop_ui::View ViewOf(uint32_t p, const Buyer& b) {
     for (size_t c = 0; c < kColumns; c++) {
         bomb_shop_ui::Column column{GameText(kColumnNames[c]), {}};
         for (size_t i : InColumn(side, c)) {
-            const int price = std::ranges::find(b.has, i, &Has::instead) != b.has.end() ? 0 : kWares[i].price;  // its own from before
-            column.wares.push_back({g_items[i], price, Owns(b, i), price <= b.credits});
+            const int price = std::ranges::find(b.has, i, &Has::instead) != b.has.end() ? 0 : Price(b, i);  // its own from before
+            column.wares.push_back({ItemAs(b, i), price, Owns(b, i) && !Worn(b, i), price <= b.credits});
         }
         v.columns.push_back(std::move(column));
     }
     v.column = b.column, v.row = b.row;
-    for (const Has& h : b.has) v.equipped.push_back(g_items[h.ware]);
+    for (const Has& h : b.has) v.equipped.push_back(ItemAs(b, h.ware));
     if (game::BombCarriedBy(p)) {
         wheel::Item bomb;
         bomb.bomb = bomb_icons::kBomb;
@@ -680,7 +709,7 @@ bomb_shop_ui::View ViewOf(uint32_t p, const Buyer& b) {
         v.equipped_title = text;
         v.swap = int(b.swap_for);
         for (const Has& h : b.has)
-            v.back.push_back(!IsGun(kWares[h.ware].kind) ? "" : "+" + Thousands(PaidBack(h)));
+            v.back.push_back(!IsGun(kWares[h.ware].kind) ? "" : "+" + Thousands(PaidBack(b, h)));
     }
     const bool keyboard = int(p) == input::KeyboardPlayer() && input::KeyboardActive();
     v.pad = !keyboard;
@@ -691,9 +720,9 @@ bomb_shop_ui::View ViewOf(uint32_t p, const Buyer& b) {
         v.keys = {{"D-PAD", GameText("Choose")}, {"A", GameText("Replace")}, {"B", GameText("Cancel")}};
     } else if (keyboard) {
         v.keys = Together({"move_forward", "strafe_left", "move_back", "strafe_right"}, GameText("Choose"));
-        v.keys.insert(v.keys.end(), {{input::FirstKey("action"), ""}, {"LMB", GameText("Buy")}, {input::FirstKey("reload"), ""}, {"RMB", GameText("Return")}, {input::FirstKey("loadout"), GameText("Close")}});
+        v.keys.insert(v.keys.end(), {{input::FirstKey("action"), ""}, {"LMB", GameText("Select")}, {input::FirstKey("reload"), ""}, {"RMB", GameText("Return")}, {input::FirstKey("loadout"), GameText("Close")}});
     } else {
-        v.keys = {{"D-PAD", GameText("Choose")}, {"A", GameText("Buy")}, {"X", GameText("Return")}, {"B", GameText("Close")}};
+        v.keys = {{"D-PAD", GameText("Choose")}, {"A", GameText("Select")}, {"X", GameText("Return")}, {"B", GameText("Close")}};
     }
     return v;
 }
@@ -761,9 +790,10 @@ void game::BombShopRound(X86Context& ctx, int round) {
         const uint8_t side = SideOf(slot);
         const bool here = who && R32(who + kOwn) && !LanPuppet(who);
         if (anew) b.credits = kFirstCredits, b.losses = 0, b.has.clear();
-        else if (here && Alive(ctx, who)) Carries(b, who, side);
+        else if (here && Alive(ctx, who)) Carries(b, slot, who, side);
         else b.has.clear();
         if (!Guns(b)) Add(b, {Free(side)});
+        b.armour_before = 0;
         b.alive = b.from_spawn = b.open = b.offered = false;
         b.hold = 0, b.swap = b.out = kNone;
         b.lies.clear();
@@ -943,6 +973,7 @@ std::string game::BombGunPrompt(uint32_t player) { return player < slots::kPeopl
 bool game::HasDefuseKit(uint32_t slot) {
     return slot < slots::kAll && std::ranges::any_of(g_buyers[slot].has, [](const Has& h) { return kWares[h.ware].kind == Kind::Kit; });
 }
-bool game::HasBombArmour(uint32_t slot) {
-    return slot < slots::kAll && std::ranges::any_of(g_buyers[slot].has, [](const Has& h) { return kWares[h.ware].kind == Kind::Armour; });
+float game::BombArmour(uint32_t slot) {
+    const bool has = slot < slots::kAll && std::ranges::any_of(g_buyers[slot].has, [](const Has& h) { return kWares[h.ware].kind == Kind::Armour; });
+    return has ? g_buyers[slot].armour : 0;
 }

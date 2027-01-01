@@ -47,7 +47,7 @@ constexpr uint32_t kRows = 0x17D168;  // picture, name, description, what improv
 constexpr uint32_t kRowSize = 0x18;
 constexpr uint32_t kGameRows = 27;
 
-constexpr uint32_t kGlock = 2, kMagnum = 3, kStorm = 5, kAims = 7, kShotgun = 8, kTactical = 10, kScorpion = 13, kSamurai = 14;  // rows
+constexpr uint32_t kGlock = 2, kMagnum = 3, kStorm = 5, kCommando = 6, kAims = 7, kShotgun = 8, kTactical = 10, kScorpion = 13, kSamurai = 14;  // rows
 // the first row is the one of Bond's four pistols he has earned last (0x869D0 sets it by the pistol's upgrade): a PPK,
 // gold PPK, P99, gold P99. Here all four are rows, the P99 and the PPK always, each gold one once it is earned.
 struct Pistol {
@@ -59,6 +59,7 @@ constexpr uint32_t kNever = 0x3F;  // what improves no weapon
 
 constexpr uint32_t kFirstText = 0x1000980;     // past the game's texts and our others: a name and a description each
 constexpr int kRetro = int(game::kPcGuns);  // the first of RetroWars's, in the order of g_guns (pc_guns.cpp)
+constexpr int kConsoles = -1, kOurs = -2;      // one of the console's; a model of ours, there if its picture is
 constexpr uint32_t kFirstPicture = 0x3000F80;  // past the game's pictures and our others
 
 struct Weapon {
@@ -66,7 +67,7 @@ struct Weapon {
     const char* name;   // null for a PC gun's own
     const char* about;
     const char* picture;  // null for that of the row
-    int gun;            // of pc_guns.h, -1 for the console's
+    int gun;            // of pc_guns.h, or one of the two above
 } constexpr kWeapons[] = {
     {kMagnum, "Desert Eagle .50", "Magnum handgun firing .50 rounds. Twice the damage of the .357 model, but only a 7-round clip.",
      "dossier_eagle50", -1},
@@ -91,6 +92,10 @@ struct Weapon {
     {kTactical, nullptr, "Semi-automatic sniper rifle with a 10-round clip and a 7x scope. Quick follow-up shots.", "dossier_rw_dragunov", kRetro + 12},
     {kTactical, nullptr, "Heavy .50 sniper rifle with a 5-round clip and a 12x scope. Its explosive rounds burst where they hit.", "dossier_rw_aw50f", kRetro + 13},
     {kScorpion, nullptr, "Shoulder-fired rocket launcher with a 4x scope. One fast rocket, then a slow reload.", "dossier_rw_rpg7", kRetro + 14},
+    {kCommando, "SG 552 Silenced", "Arctic assault rifle with a built-in silencer and a 30-round clip. Quiet, but without a scope.", "dossier_sg552_arctic", kOurs},
+    {kSamurai, "Delta Repeater", "Silent crossbow with a scope and three arrows. Hits hard, but is slow to shoot.", "dossier_delta_repeater", kOurs},
+    {kSamurai, "Delta Repeater (EXP)", "The Delta Repeater loaded with exploding arrows. They go off where they hit.", "dossier_exploding_arrow", kOurs},
+    {kSamurai, "Knife", "Combat knife for close quarters. Makes no noise.", "dossier_knife", kOurs},
 };
 constexpr uint32_t kCount = uint32_t(std::size(kWeapons));
 constexpr uint32_t kGlockPicture = kFirstPicture + kCount;  // of the Glock 17 as glock.h has it, in place of the game's
@@ -106,6 +111,8 @@ struct Redrawn {
     {0x30000FE, "dossier_30000fe"}, {0x30000FA, "dossier_30000fa"}, {0x30000F1, "dossier_30000f1"},
     {0x30000F5, "dossier_30000f5"}, {0x3000191, "dossier_3000191"}, {0x30000EF, "dossier_30000ef"},
     {0x300014F, "dossier_gold_ppk"}, {0x3000150, "dossier_gold_p99"},
+    // and of ours that has another shape than the game's: the satchel charge, the remote mine, the decryptor, the grapple gun
+    {0x30000F4, "dossier_30000f4"}, {0x3000100, "dossier_3000100"}, {0x30000E1, "dossier_30000e1"}, {0x30000E2, "dossier_30000e2"},
 };
 constexpr uint32_t kFirstRedrawn = kGlockPicture + 1;
 
@@ -137,8 +144,11 @@ uint32_t Shown(uint32_t picture) {
     return picture;
 }
 
+bool HasPicture(const char* picture) { return game::HasXrayFile((std::string(picture) + ".xrp").c_str()); }
+
 bool Here(const Weapon& weapon) {
-    if (weapon.gun < 0) return true;
+    if (weapon.gun == kConsoles) return true;
+    if (weapon.gun == kOurs) return HasPicture(weapon.picture);
     if (weapon.gun == int(game::kSilencedMp9Gun) && game::Mp9Here()) return false;  // one with the console's
     if (game::IsRetroGun(weapon.gun)) return game::RetroGunsHere();
     return weapon.gun == int(game::kFamas) ? game::FamasHere() : game::PcGunsHere();
@@ -182,6 +192,38 @@ Rows Ready() {
             if (kWeapons[i].picture) W32(row, Shown(kFirstPicture + i));
             W32(row + 4, kFirstText + i * 2);
             W32(row + 8, kFirstText + i * 2 + 1);
+            W32(row + 12, kNever);
+        }
+    }
+    return {rows, count};
+}
+
+// The gadgets page's list, the game's rows with ours after the last that Bond carries (the car's come after it)
+constexpr uint32_t kGadgetRows = 0x17D3F0, kGameGadgets = 14, kLastCarried = 9;
+struct Gadget {
+    const char *name, *about, *picture;
+} constexpr kGadgets[] = {
+    {"Phone", "Shows your objectives and a map, and takes calls from MI6.", "dossier_phone"},
+};
+constexpr uint32_t kGadgetCount = uint32_t(std::size(kGadgets));
+constexpr uint32_t kGadgetText = 0x10009C0;  // a name and a description each, past the weapons'
+constexpr uint32_t kGadgetPicture = kFirstLook + uint32_t(std::size(kLooks));
+static_assert(kFirstText + kCount * 2 <= kGadgetText && kGadgetText + kGadgetCount * 2 <= 0x10009F0);
+
+Rows ReadyGadgets() {
+    static const uint32_t rows = mem::AllocSystem((kGameGadgets + kGadgetCount) * kRowSize);
+    uint32_t count = 0;
+    for (uint32_t own = 0; own < kGameGadgets; own++) {
+        const uint32_t from = kGadgetRows + own * kRowSize, to = rows + count++ * kRowSize;
+        std::memcpy(&G<uint8_t>(to), &G<uint8_t>(from), kRowSize);
+        W32(to, Shown(R32(from)));
+        for (uint32_t i = 0; own == kLastCarried && i < kGadgetCount; i++) {
+            if (!HasPicture(kGadgets[i].picture)) continue;
+            const uint32_t row = rows + count++ * kRowSize;
+            std::memcpy(&G<uint8_t>(row), &G<uint8_t>(from), kRowSize);
+            W32(row, kGadgetPicture + i);
+            W32(row + 4, kGadgetText + i * 2);
+            W32(row + 8, kGadgetText + i * 2 + 1);
             W32(row + 12, kNever);
         }
     }
@@ -242,6 +284,17 @@ uint32_t game::DossierText(uint32_t id) {
         }
         return text;
     }
+    if (id >= kGadgetText && id < kGadgetText + kGadgetCount * 2) {
+        static uint32_t texts[kGadgetCount * 2] = {};
+        uint32_t& text = texts[id - kGadgetText];
+        if (!text) {
+            const Gadget& gadget = kGadgets[(id - kGadgetText) / 2];
+            const std::string words = GameText((id - kGadgetText) % 2 ? gadget.about : gadget.name);
+            text = mem::AllocSystem(uint32_t(words.size()) + 1);
+            std::memcpy(&G<char>(text), words.c_str(), words.size() + 1);
+        }
+        return text;
+    }
     if (id < kFirstText || id >= kFirstText + kCount * 2) return 0;
     const Weapon& weapon = kWeapons[(id - kFirstText) / 2];
     bool about = (id - kFirstText) % 2;
@@ -249,7 +302,7 @@ uint32_t game::DossierText(uint32_t id) {
     static uint32_t texts[kCount * 2] = {};
     uint32_t& text = texts[id - kFirstText];
     if (!text) {
-        std::string words = about ? GameText(weapon.about) : weapon.name;
+        std::string words = about ? GameText(weapon.about) : weapon.gun == kOurs ? GameText(weapon.name) : weapon.name;
         text = mem::AllocSystem(uint32_t(words.size()) + 1);
         std::memcpy(&G<char>(text), words.c_str(), words.size() + 1);
     }
@@ -257,6 +310,7 @@ uint32_t game::DossierText(uint32_t id) {
 }
 
 const char* game::DossierPicture(uint32_t id) {
+    if (id >= kGadgetPicture && id < kGadgetPicture + kGadgetCount) return kGadgets[id - kGadgetPicture].picture;
     if (id == kGlockPicture) return "dossier_glock";
     if (id >= kFirstRedrawn && id < kFirstRedrawn + std::size(kRedrawn)) return kRedrawn[id - kFirstRedrawn].file;
     if (id >= kFirstLook && id < kFirstLook + std::size(kLooks)) return kLooks[id - kFirstLook].file;
@@ -264,6 +318,7 @@ const char* game::DossierPicture(uint32_t id) {
 }
 
 uint32_t game::DossierHostPicture(uint32_t id) {
+    if (id >= kGadgetPicture && id < kGadgetPicture + kGadgetCount) return R32(kGadgetRows + kLastCarried * kRowSize);
     if (id >= kFirstLook && id < kFirstLook + std::size(kLooks)) id = kLooks[id - kFirstLook].picture;
     if (id < kFirstPicture) return id;
     if (id >= kFirstRedrawn && id < kFirstRedrawn + std::size(kRedrawn)) return kRedrawn[id - kFirstRedrawn].picture;
@@ -296,6 +351,42 @@ X86_FUNC(sub_00086AD0) {
         std::string about = &G<char>(kernel::CallGuest(ctx, kText, {R32(row + 8), 0}));
         if (improves == kSniper && (improved == 1 || improved == 2))
             about += std::string("\n") + &G<char>(kernel::CallGuest(ctx, kText, {kImprovedTexts + improved - 1, 0}));
+        constexpr uint32_t kMost = 0x200;
+        static const uint32_t shown = mem::AllocSystem(kMost);
+        strncpy_s(&G<char>(shown), kMost, about.c_str(), _TRUNCATE);
+        kernel::CallGuest(ctx, kTellPage, {page, kAbout, kSetText, shown, 0});
+    }
+    ctx = before;
+    kernel::Return(ctx, 1, 0);
+}
+
+// the same of the list of gadgets, whose upgrades add a line each to the description
+X86_EXTERN_FUNC(__imp__sub_00086CA0);
+X86_FUNC(sub_00086CA0) {
+    constexpr uint32_t kOpened = 0x49, kAsked = 0x51, kMoved = 0x54;
+    constexpr uint32_t kShowRows = 0x7F680, kTellWidget = 0x72630, kTellPage = 0x72820, kImprovement = 0x7CED0, kText = 0x6D460;
+    constexpr uint32_t kSetLast = 0x27, kRefresh = 0x2E, kGetRow = 0x40, kSetText = 0x18;
+    constexpr uint32_t kDial = 0x1000016A, kPicture = 0x1000016C, kAbout = 0x1000016B, kRing = 0x1000016D;
+    struct {
+        uint32_t improves, text;
+    } constexpr kImproved[] = {{0x03, 0x3B3}, {0x06, 0x3B4}, {0x0C, 0x3B5}, {0x0F, 0x3B6}, {0x12, 0x3B7}, {0x15, 0x3B8}};
+    const uint32_t page = R32(ctx.esp + 4), list = R32(ctx.esp + 8), event = R32(ctx.esp + 16);
+    if (event != kOpened && event != kAsked && event != kMoved) {
+        __imp__sub_00086CA0(ctx, base);
+        return;
+    }
+    const X86Context before = ctx;
+    const Rows rows = ReadyGadgets();
+    if (event == kAsked) {
+        kernel::CallGuest(ctx, kTellWidget, {list, kSetLast, 0, rows.count - 1});
+        kernel::CallGuest(ctx, kTellWidget, {list, kRefresh, 0, 0});
+    } else {
+        kernel::CallGuest(ctx, kShowRows, {page, list, rows.at, kDial, kPicture, kAbout, kRing, event == kOpened});
+        const uint32_t row = rows.at + kernel::CallGuest(ctx, kTellWidget, {list, kGetRow, 0, 0}) * kRowSize, improves = R32(row + 12);
+        std::string about = &G<char>(kernel::CallGuest(ctx, kText, {R32(row + 8), 0}));
+        if (kernel::CallGuest(ctx, kImprovement, {improves, 0}))
+            for (const auto& i : kImproved)
+                if (i.improves == improves) about += std::string("\n") + &G<char>(kernel::CallGuest(ctx, kText, {i.text, 0}));
         constexpr uint32_t kMost = 0x200;
         static const uint32_t shown = mem::AllocSystem(kMost);
         strncpy_s(&G<char>(shown), kMost, about.c_str(), _TRUNCATE);

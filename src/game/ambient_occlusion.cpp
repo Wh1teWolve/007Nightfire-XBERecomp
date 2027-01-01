@@ -13,6 +13,7 @@
 #include "game/bones.h"
 #include "game/explosions.h"
 #include "game/feats.h"
+#include "game/gadget_beam.h"
 #include "game/match_stats.h"
 #include "game/explosive_rounds.h"
 #include "game/pc_maps.h"
@@ -372,7 +373,13 @@ X86_FUNC(sub_000DA890) {
         FadeGameBlasts();
         game::HideUnderWaterBlasts();
     }
+    static bool over = false;
+    constexpr uint16_t kLastList = 2;
+    const uint32_t index = ctx.esi;
+    if (over) return __imp__sub_000DA890(ctx, base);
+    game::HoldSight(view, list);
     __imp__sub_000DA890(ctx, base);
+    if (list == kLastList) over = true, game::DrawHeldSight(ctx, view, index), over = false;
     game::SeaAfterSky(game::kNoSeaMesh);
     if (list == kOpaqueList) game::DrawPcMapMarks(ctx, view);
     if (list == kAdditiveList && game::Opt().water && Perspective()) game::ApplySurfaces(ctx, true);

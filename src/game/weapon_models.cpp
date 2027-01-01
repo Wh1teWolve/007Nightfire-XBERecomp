@@ -448,7 +448,7 @@ void game::GripMp5k(uint32_t instance) {
     const float part = ahead * (1 - std::clamp((off - kBeside) / (kFree - kBeside), 0.0f, 1.0f));
     if (!(part > 0)) return;  // also bones that are not numbers
     const M moved = bones::Then(from_palm, bones::Then(bones::Between(held, kGrip, part), right));
-    MoveLeftHand(instance, moved);
+    MoveLeftHand(instance, moved, part);
 }
 
 void game::FreeWeaponModels(X86Context& ctx) {

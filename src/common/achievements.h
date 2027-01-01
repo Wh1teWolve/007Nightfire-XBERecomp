@@ -12,6 +12,8 @@
 // (driving/bond_moves.cpp, driving/vehicle_hud.cpp). Unlocks are kept in achievements.toml beside the exe.
 namespace game {
 
+constexpr uint32_t kBombBadge = 0x0300FF01;  // among the images: the fork's own bomb in the menus' ring (game/menu_images.cpp)
+
 struct Achievement {
     std::string title;
     std::string description;

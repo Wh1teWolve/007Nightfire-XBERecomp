@@ -6,9 +6,11 @@
 #include <cstring>
 #include <unordered_map>
 
+#include "common/achievements.h"
 #include "core/log.h"
 #include "game/archive.h"
 #include "game/blood_texture.h"
+#include "game/bomb_badge.h"
 #include "game/xray.h"
 
 namespace {
@@ -97,11 +99,38 @@ std::vector<uint32_t> Darkened(std::vector<uint32_t> bgra) {
     return bgra;
 }
 
+// The bomb over the empty ring, as the Dossier's gadgets are over theirs. The ring has a small sign at the lower left, which
+// the medals' wide numbers leave less to see of: the lower right is there instead, turned round.
+void MakeBombBadge() {
+    const auto ring = g_images.find(game::kRing);
+    if (ring == g_images.end() || !ring->second.w) return;
+    Image made{ring->second.w, ring->second.h, ring->second.bgra};
+    constexpr float kWithinRim = 0.43f;  // of its side, from the middle
+    for (uint32_t i = 0; i < made.w * made.h; i++) {
+        const uint32_t x = i % made.w * bomb_badge::kSide / made.w, y = i / made.w * bomb_badge::kSide / made.h;
+        const uint32_t over = bomb_badge::kColours[y * bomb_badge::kSide + x], part = over >> 24;
+        const float right = (float(i % made.w) + 0.5f) / float(made.w) - 0.5f, down = (float(i / made.w) + 0.5f) / float(made.h) - 0.5f;
+        const bool sign = right < 0 && down > 0 && std::hypot(right, down) < kWithinRim;
+        const uint32_t under = ring->second.bgra[sign ? i / made.w * made.w + made.w - 1 - i % made.w : i];
+        uint32_t mixed = under & 0xFF000000;
+        for (int k = 0; k < 24; k += 8) mixed |= ((over >> k & 0xFF) * part + (under >> k & 0xFF) * (255 - part)) / 255 << k;
+        made.bgra[i] = mixed;
+    }
+    g_images[game::kBombBadge] = std::move(made);
+}
+
 }  // namespace
 
 void game::LoadMenuImages(X86Context& ctx, const std::vector<uint32_t>& hashes) {
     std::vector<uint32_t> wanted;
+    const bool bomb = std::ranges::find(hashes, kBombBadge) != hashes.end() && !g_images.contains(kBombBadge);
+    if (bomb && g_images.emplace(kRing, Image{}).second) wanted.push_back(kRing);
+    const struct Last {
+        bool made;
+        ~Last() { if (made) MakeBombBadge(); }
+    } last{bomb};
     for (uint32_t hash : hashes) {
+        if (hash == kBombBadge) continue;
         if (g_images.emplace(hash, Image{}).second) wanted.push_back(hash);
     }
     if (wanted.empty()) return;
