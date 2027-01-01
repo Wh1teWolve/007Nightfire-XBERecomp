@@ -147,10 +147,13 @@ void DrawView(const View& v) {
 
 }  // namespace
 
+// The first column, the equipment, is narrower than the others and as far from them as from the menu's edge.
 Box WareBox(size_t columns, size_t column, size_t count, size_t row) {
-    const float n = float((std::max)(columns, size_t(1))), wide = (kX1 - kX0 - 60 - kGap * (n - 1)) / n;
+    constexpr float kFirst = 0.85f, kEdge = 30, kApart = kEdge - kGap;
+    const float n = float((std::max)(columns, size_t(2))), other = (kX1 - kX0 - 2 * kEdge - kGap * (n - 1) - kApart) / (n - 1 + kFirst);
+    const float wide = column ? other : other * kFirst, left = column ? other * kFirst + kApart + kGap + float(column - 1) * (other + kGap) : 0;
     const float pitch = count <= kLargeWares ? kPitch : (kCardsHigh + 6) / float(count);
-    return {kX0 + 30 + float(column) * (wide + kGap), kCardsTop + float(row) * pitch, wide, pitch - 6};
+    return {kX0 + kEdge + left, kCardsTop + float(row) * pitch, wide, pitch - 6};
 }
 
 Box EquippedBox(size_t count, size_t i) {

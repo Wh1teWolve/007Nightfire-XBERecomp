@@ -7,6 +7,7 @@
 
 #include "common/save_keep.h"
 #include "game/exploding_arrows.h"
+#include "game/play_clock.h"
 #include "game/scope_pictures.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -75,7 +76,7 @@ void game::ScopeShot(uint32_t shooter, uint32_t record) {
         if (weapon >= s.first && weapon <= s.last) up = s.kick;
     kick->slope = std::tan(G<float>(view + kViewAngle) / 2 / std::max(G<float>(controller + kZoom), 1.0f));
     kick->speed += up * 2.7182818f * kStiff;
-    if (kick->at == 0) kick->last = Clock::now();
+    if (kick->at == 0) kick->last = game::PlayNow();
 }
 
 void game::LiftScopeKick(uint32_t controller) {
@@ -88,7 +89,7 @@ void game::LiftScopeKick(uint32_t controller) {
 void game::AddScopeKick(uint32_t controller) {
     Kick* kick = KickOf(controller);
     if (!kick || (kick->at == 0 && kick->speed == 0)) return;
-    Clock::time_point now = Clock::now();
+    Clock::time_point now = game::PlayNow();
     float passed = std::min(std::chrono::duration<float>(now - kick->last).count(), 0.05f);
     kick->last = now;
     float fades = std::exp(-kStiff * passed), run = kick->speed + kStiff * kick->at;

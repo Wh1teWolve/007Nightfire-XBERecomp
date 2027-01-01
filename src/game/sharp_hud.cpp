@@ -29,6 +29,7 @@
 #include "common/options.h"
 #include "common/save_keep.h"
 #include "core/log.h"
+#include "d3d/d3d8.h"
 #include "game/bar_art.h"
 #include "game/blood_texture.h"
 #include "game/camera_frame.h"
@@ -237,9 +238,9 @@ Picture DrawHand(uint32_t side) {
 }
 
 // The modern radars, see-through discs with a beam a quarter wide ahead: the first has a thin rim with ticks and two circles;
-// the second has four arcs for a rim, the one ahead brighter, over a dial of ticks, a circle and a cross. The picture has three
-// parts, each with a colour of its own: the disc, to its right the lines, and below it the mark of the player, which
-// points ahead. Others are drawn up to 0.45 of the side off the middle.
+// the second has four arcs for a rim, the one ahead brighter, over a dial of ticks, a circle and a cross. The picture has four
+// parts: the disc, to its right the lines, below it the mark of the player, which points ahead, and right of that the rim's
+// ticks, which turn with the camera. Others are drawn up to 0.45 of the side off the middle.
 Picture DrawRadar(uint32_t side, bool arcs) {
     constexpr float kReach = 0.49f;  // the rim's outer side, in sides; the rest in that
     constexpr float kCircles[] = {0.33f, 0.66f};
@@ -262,7 +263,7 @@ Picture DrawRadar(uint32_t side, bool arcs) {
         for (uint32_t x = 0; x < side; x++) {
             float dx = float(x) + 0.5f - middle, dy = float(y) + 0.5f - middle;
             float r = std::hypot(dx, dy), angle = std::atan2(dx, -dy);
-            float lines = 0;
+            float lines = 0, marks_shown = 0;
             auto circle = [&](float at, float shows) {
                 lines = std::max(lines, shows * In(line / 2 - std::fabs(r - at)));
             };
@@ -271,22 +272,22 @@ Picture DrawRadar(uint32_t side, bool arcs) {
                 float step = kTwoPi / float(marks);
                 return std::fabs(angle - std::round(angle / step) * step) * r;
             };
-            auto ticks = [&](int marks, float in, float out, float shows) {
+            auto ticks = [&](float& to, int marks, float in, float out, float shows) {
                 float tick = std::min({In(line / 2 - off(marks)), In(out * reach - r), In(r - in * reach)});
-                lines = std::max(lines, shows * tick);
+                to = std::max(to, shows * tick);
             };
             if (arcs) {
                 float within = In(kTwoPi / (2 * kArcs) * r - off(kArcs) - kArcGap / 2 * reach);
                 bool ahead = std::fabs(angle) < kTwoPi / (2 * kArcs);
                 circle(reach - line / 2, (ahead ? kRim : kArc) * within);
-                ticks(kDialTicks, kDial - kDialTick, kDial, kDialMark);
+                ticks(marks_shown, kDialTicks, kDial - kDialTick, kDial, kDialMark);
                 circle(kDialCircle * reach, kThin);
-                ticks(4, kCrossIn, kCrossOut, kCross);
+                ticks(lines, 4, kCrossIn, kCrossOut, kCross);
             } else {
                 circle(reach - line / 2, kRim);
                 for (float at : kCircles) circle(at * reach, kCircle);
-                ticks(kTicks, 1 - kTick, 1, kTickMark);
-                ticks(kLongTicks, 1 - kLongTick, 1, kLongMark);
+                ticks(marks_shown, kTicks, 1 - kTick, 1, kTickMark);
+                ticks(marks_shown, kLongTicks, 1 - kLongTick, 1, kLongMark);
             }
             // brighter away from the player
             float beam = std::min(In((kBeamHalf - std::fabs(angle)) * r), In(kBeamOut * reach - r));
@@ -298,6 +299,7 @@ Picture DrawRadar(uint32_t side, bool arcs) {
             top[0] = Byte(kDisc * In(reach - r));
             top[side] = Byte(lines);
             top[size_t(side) * p.width] = Byte(std::min(In(side_edge), In(back)));
+            top[size_t(side) * p.width + side] = Byte(marks_shown);
         }
     }
     return p;
@@ -1166,6 +1168,23 @@ const RadarColour& TheRadarColour() {
     return kRadarColours[colour < std::size(kRadarColours) ? colour : 0];
 }
 
+std::unordered_map<uint32_t, float> g_radar_turns;  // by item, radians clockwise
+float g_turn_cos = 1, g_turn_sin = 0;
+
+// the one sprite being drawn, turned about its middle
+void TurnVertices(uint32_t, uint32_t count, uint32_t vertices, uint32_t stride) {
+    if (count != 4) return;
+    auto at = [&](uint32_t i, uint32_t axis) -> float& { return G<float>(vertices + i * stride + axis * 4); };
+    const float middle_x = (at(0, 0) + at(2, 0)) / 2, middle_y = (at(0, 1) + at(2, 1)) / 2;
+    const float half_x = std::fabs(at(2, 0) - at(0, 0)) / 2, half_y = std::fabs(at(2, 1) - at(0, 1)) / 2;
+    if (half_x <= 0 || half_y <= 0) return;
+    for (uint32_t i = 0; i < 4; i++) {
+        const float x = (at(i, 0) - middle_x) / half_x, y = (at(i, 1) - middle_y) / half_y;
+        at(i, 0) = middle_x + half_x * (x * g_turn_cos - y * g_turn_sin);
+        at(i, 1) = middle_y + half_y * (x * g_turn_sin + y * g_turn_cos);
+    }
+}
+
 bool DrawRadarSprite(X86Context& ctx, const game::SharpSprite& s) {
     constexpr uint32_t kDisc = 0xFF060606;
     Screen screen = TheScreen();
@@ -1184,6 +1203,18 @@ bool DrawRadarSprite(X86Context& ctx, const game::SharpSprite& s) {
         Pixels p{std::round(middle_x - q / 2), std::round(s.y * down), q, q, false, false, i & 1 ? q : 0, i & 2 ? q : 0};
         Queue(ctx, p, screen, float(made->side), s.item, colours[i]);
     }
+    float turn = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        if (auto it = g_radar_turns.find(s.item); it != g_radar_turns.end()) turn = it->second;
+    }
+    kernel::CallGuest(ctx, kFlush, {});
+    kernel::CallGuest(ctx, kDeviceSetTexture, {0, made->texture});
+    Queue(ctx, {std::round(middle_x - q / 2), std::round(s.y * down), q, q, false, false, q, q}, screen, float(made->side), s.item, c.lines);
+    g_turn_cos = std::cos(turn), g_turn_sin = std::sin(turn);
+    d3d::EditUpVertices(TurnVertices);
+    kernel::CallGuest(ctx, kFlush, {});
+    d3d::EditUpVertices(nullptr);
     return true;
 }
 
@@ -1368,10 +1399,16 @@ void game::OwnSight(uint32_t item, uint32_t player) {
     if (player < g_sights.size()) g_sights[player] = item;
 }
 
+void game::TurnRadar(uint32_t item, float turn) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    g_radar_turns[item] = turn;
+}
+
 void game::ForgetSharp(uint32_t item) {
     std::lock_guard<std::mutex> lock(g_lock);
     g_items.erase(item);
     g_bars.erase(item);
+    g_radar_turns.erase(item);
 }
 
 game::Sharp game::SharpItem(uint32_t item) {

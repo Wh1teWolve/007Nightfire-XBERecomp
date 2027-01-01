@@ -29,6 +29,7 @@
 #include "game/exploding_arrows.h"
 #include "game/explosions.h"
 #include "game/knife.h"
+#include "game/play_clock.h"
 #include "game/weapon_sway.h"
 #include "game/loadouts.h"
 #include "game/pc_content.h"
@@ -97,8 +98,6 @@ constexpr uint32_t kLeftSleeve = 37;        // after them, in every weapon's
 constexpr uint32_t kModelRest = 0x24;       // in the model: a matrix a bone, its place the other way round
 constexpr uint32_t kSkinMade = 8;           // in bones::kMade
 
-constexpr uint32_t kGameState = 0x1F662C;
-constexpr uint32_t kPaused = 0x29;  // byte
 
 constexpr uint32_t kRecords = 0x18CFA0;
 constexpr uint32_t kRecordSize = 0x10C;
@@ -746,23 +745,21 @@ void Follow(Hands& hands, const Gun& gun, uint32_t record, uint32_t figure, int 
     const uint32_t raising = R32(record + kToScope);  // back down it plays backwards
     hands.raised = animation && raising && R32(animation + kAnimationId) == raising ? std::clamp(part, 0.0f, 1.0f) : 0;
     // the console figure is still when idle; the PC's breathes, by a clock that stops with the game
-    auto now = std::chrono::steady_clock::now();
+    auto now = game::PlayNow();
     float step = std::min(std::chrono::duration<float>(now - hands.last).count(), 0.1f);
     hands.last = now;
     hands.step = step;
-    uint32_t state = R32(kGameState);
-    const bool paused = state && G<uint8_t>(state + kPaused);
+    const bool paused = game::Paused();
     if (!paused) hands.since += step;
     constexpr float kStill = 0.3f;  // seconds to fade the breath out and in
     if (!paused) hands.walks = std::clamp(hands.walks + (speed > kWalks ? step : -step) / kStill, 0.0f, 1.0f);
     hands.rounds = rounds;
     if (gun.spins) {
-        bool running = !state || !G<uint8_t>(state + kPaused);
         bool turns = hands.trigger && rounds > 0 && (role <= kFire || role > kHolster);
-        if (running) hands.spin = std::clamp(hands.spin + (turns ? step / kSpinUpTime : -step / kSpinDownTime), 0.0f, 1.0f);
+        if (!paused) hands.spin = std::clamp(hands.spin + (turns ? step / kSpinUpTime : -step / kSpinDownTime), 0.0f, 1.0f);
         if (role == kDraw || role == kHolster) hands.spin = 0;
         constexpr float kFastest = 21;  // radians a second: a third of a barrel's place in each of 60 frames
-        if (running) hands.turned = std::fmod(hands.turned + step * kFastest * hands.spin, 2 * std::numbers::pi_v<float>);
+        if (!paused) hands.turned = std::fmod(hands.turned + step * kFastest * hands.spin, 2 * std::numbers::pi_v<float>);
         if (role <= kFire && hands.spin > 0) role = hands.spin == 1 ? kFire : turns ? kSpinUp : kSpinDown;
     }
     // The console's other idles are nothing to RetroWars's. Its own walk is not played: the figure is moved with the steps
@@ -982,7 +979,7 @@ bones::M RingTurn(uint32_t player, const float (&rest)[2], const bones::V& hangs
     struct Swing { float at[2] = {}, speed[2] = {}; std::chrono::steady_clock::time_point last{}; };
     static Swing swings[4];
     Swing& w = swings[player < 4 ? player : 0];
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = game::PlayNow();
     float dt = std::chrono::duration<float>(now - w.last).count();
     w.last = now;
     if (!(dt > 0) || dt > 0.1f) dt = 0;
@@ -1102,7 +1099,7 @@ void FollowPart(HeldParts& held, Part part, uint32_t matrix, uint32_t figure) {
 
 // how far back the cocking handle is, 1 at most
 float SlideBack(const HeldParts& held) {
-    float since = std::chrono::duration<float>(std::chrono::steady_clock::now() - held.shot).count();
+    float since = std::chrono::duration<float>(game::PlayNow() - held.shot).count();
     if (since < kSlideBack) return since / kSlideBack;
     return std::max(0.0f, 1 - (since - kSlideBack) / kSlideForth);
 }
@@ -1560,8 +1557,7 @@ void game::BeginHeldGun(X86Context& ctx, uint32_t object) {
             if (RopeOut(controller)) SendHook(ctx, g_hands[i].pose[kHook], gun, controller, object);
         }
         if (&gun == &g_guns[kGuns + kLookGrapple]) {
-            const uint32_t state = R32(kGameState);
-            TurnReel(g_hands[i], gun, controller, state && G<uint8_t>(state + kPaused) ? 0 : g_hands[i].step);
+            TurnReel(g_hands[i], gun, controller, game::Paused() ? 0 : g_hands[i].step);
             HookSmoke(i, controller, object);
             // put away as fast as it comes out: the game waits for the end of its own animation
             constexpr float kAway = 0.3f;  // seconds
@@ -1798,7 +1794,7 @@ void HookSmoke(uint32_t player, uint32_t controller, uint32_t object) {
 
 void game::PcGunShot(uint32_t shooter) {
     for (uint32_t i = 0; shooter && i < 4; i++)
-        if (R32(kPlayerObjects + i * 4) == shooter) g_held_parts[i].shot = std::chrono::steady_clock::now();
+        if (R32(kPlayerObjects + i * 4) == shooter) g_held_parts[i].shot = game::PlayNow();
 }
 
 bool game::PosesHeldArms(uint32_t object) { return g_drawing.arms && g_drawing.figure == object; }
@@ -2553,7 +2549,7 @@ void game::HoldFire(X86Context& ctx, uint16_t player, uint32_t action, uint32_t 
     // Not drawn of late: the player is at a turret or driving a mini-vehicle, whose own gun fires as the game's does. The
     // minigun stays the weapon in hand all the while, its barrels still.
     constexpr auto kUnseen = std::chrono::milliseconds(250);
-    if (std::chrono::steady_clock::now() - hands.last > kUnseen) return;
+    if (game::PlayNow() - hands.last > kUnseen) return;
     if (which == 1) hands.trigger = (ctx.eax & 0xFFFF) != 0;
     if (hands.rounds <= 0) return;
     // the press was before the barrels were ready: it counts for as long as it is held

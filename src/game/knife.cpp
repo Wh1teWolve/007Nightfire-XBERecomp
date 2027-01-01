@@ -28,6 +28,7 @@
 #include "game/pc_fighters.h"
 #include "game/pc_guns.h"
 #include "game/pc_model.h"
+#include "game/play_clock.h"
 #include "game/weapon_fixes.h"
 #include "kernel/memory.h"
 
@@ -426,7 +427,7 @@ void game::KnifeOutAgain(uint32_t object) {
 void game::KnifeFrame(X86Context& ctx) {
     constexpr uint32_t kTakeOut = 0x1E470;  // a computer player's (its own, weapon, 0, 1: that one)
     if (!KnifeInPlay()) return;
-    const float step = G<float>(kStepTime);
+    const float step = game::Paused() ? 0 : G<float>(kStepTime);
     g_clock += step;
     for (Lunged& l : g_lunged) {
         if (l.slash >= 0 && (l.slash += step) > game::kKnifeSlashTime) l.slash = -1;
@@ -488,7 +489,7 @@ void game::BeginKnife(uint32_t figure) {
         g_drawing.strike = 1;
         g_drawing.lunging = lunging;
         g_drawing.part = lunging ? t.lunge_at : t.lunge_at + (1 - t.lunge_at) * (1 - l.cut / kCutTime);
-        if (!lunging) l.cut -= G<float>(kStepTime);
+        if (!lunging && !game::Paused()) l.cut -= G<float>(kStepTime);
         return;
     }
     // the slash starts with the figure's punch, and plays on: a punch the knife did not make (resting) is no slash

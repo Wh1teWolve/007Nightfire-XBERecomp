@@ -1,4 +1,5 @@
 #include "game/bomb_hands.h"
+#include "game/play_clock.h"
 
 #include <algorithm>
 #include <chrono>
@@ -235,7 +236,7 @@ BombHands Plant(float t, const M* held) {
 constexpr Stand kCarried{{0, -0.150f, 0.365f}, 38}, kUnder{{0, -0.55f, 0.30f}, 20};
 
 // both hands under its ends, the elbows in, as one carries a box
-float Now() { return float(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), 1000.0)); }
+float Now() { return float(std::fmod(std::chrono::duration<double>(game::PlayNow().time_since_epoch()).count(), 1000.0)); }
 
 // The right hand swings it up from the side, turned, a little too high; the left comes after it and takes its end, and
 // it gives under that hand and settles.

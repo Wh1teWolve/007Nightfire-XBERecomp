@@ -15,6 +15,7 @@
 #include "game/gadget_art.h"
 #include "game/phone_calls.h"
 #include "game/phone_model.h"
+#include "game/play_clock.h"
 #include "game/radar_arrows.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
@@ -219,7 +220,7 @@ void game::PhoneFrame(X86Context& ctx, uint32_t player) {
     const uint32_t hand = controller ? R32(controller + kHand) : 0, view = R32(kViews);
     if (!hand || !character || !view) return;
     const X86Context before = ctx;
-    const auto now = Clock::now();
+    const auto now = game::PlayNow();
     const uint32_t slot = controller + kSlots + kPhoneRecord * kSlotSize;
     if (!G<uint8_t>(slot + kSlotHas) && R32(kLevel) != kEquinox) {
         constexpr auto kAgain = std::chrono::seconds(1);

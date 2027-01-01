@@ -456,6 +456,7 @@ constexpr Entry kEntries[] = {
     {"RIFLES", {u"FUSILS", u"GEWEHRE", u"FUCILI", u"FUSILES", u"GEWEREN", u"GEVÄR"}},
     {"POWER WEAPONS", {u"ARMES LOURDES", u"SCHWERE WAFFEN", u"ARMI PESANTI", u"ARMAS PESADAS", u"ZWARE WAPENS", u"TUNGA VAPEN"}},
     {"EQUIPMENT", {u"ÉQUIPEMENT", u"AUSRÜSTUNG", u"EQUIPAGGIAMENTO", u"EQUIPO", u"UITRUSTING", u"UTRUSTNING"}},
+    {"GRENADES & MINES", {u"GRENADES ET MINES", u"GRANATEN & MINEN", u"GRANATE E MINE", u"GRANADAS Y MINAS", u"GRANATEN & MIJNEN", u"GRANATER & MINOR"}},
     {"EQUIPPED", {u"ÉQUIPÉ", u"AUSGERÜSTET", u"IN DOTAZIONE", u"EQUIPADO", u"UITGERUST", u"UTRUSTAD MED"}},
     {"%s credits", {u"%s crédits", u"%s Credits", u"%s crediti", u"%s créditos", u"%s credits", u"%s krediter"}},
     {"Owned", {u"Acquis", u"Gekauft", u"Tua", u"Comprada", u"In bezit", u"Ägs"}},

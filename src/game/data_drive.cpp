@@ -13,6 +13,7 @@
 #include "d3d/surfaces.h"
 #include "game/pc_guns.h"
 #include "game/pc_model.h"
+#include "game/play_clock.h"
 #include "kernel/memory.h"
 
 namespace {
@@ -475,12 +476,12 @@ uint32_t game::DataDrive(X86Context& ctx, uint32_t mesh) {
 
 uint32_t game::DataDriveMatrix(uint32_t matrix) {
     using Clock = std::chrono::steady_clock;
-    static const Clock::time_point start = Clock::now();
+    static const Clock::time_point start = game::PlayNow();
     if (!g_matrix) g_matrix = mem::AllocSystem(64);
     if (!g_matrix || !matrix) return matrix;
     float m[4][4];
     std::memcpy(m, &G<float>(matrix), sizeof m);
-    float t = std::chrono::duration<float>(Clock::now() - start).count();
+    float t = std::chrono::duration<float>(game::PlayNow() - start).count();
     float turn = std::fmod(t * kTurn, 6.2831853f) + (m[3][0] + m[3][2]) * kApart;
     g_pulse = 1 + kPulse * std::sin(std::fmod(t * kPulseSpeed, 6.2831853f));
     float cs = std::cos(turn), sn = std::sin(turn), rise = kBob * std::sin(std::fmod(t * kBobSpeed, 6.2831853f) + turn);

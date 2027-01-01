@@ -25,6 +25,7 @@ private:
     float share_ = 1;
 };
 
+
 // the level of the deep water last swum in on this converted map, or kNoPcWater: the renderer lays caustics under it
 inline constexpr float kNoPcWater = -1000;
 float PcMapWaterLevel();

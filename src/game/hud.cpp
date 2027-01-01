@@ -742,9 +742,16 @@ void SizeRadar(uint32_t slot, uint32_t view) {
     }
 }
 
+// where the world's own z is from straight ahead of a player's camera, radians clockwise as seen from above
+float WorldTurn(uint32_t player) {
+    constexpr uint32_t kCamera = 0x108, kLeftZ = 0x08, kAheadZ = 0x28;  // its place in the world: left, up, ahead
+    const uint32_t view = player < kPlayerViews ? kernel::R32(kViews + player * 4) : 0;
+    return view ? std::atan2(-kernel::G<float>(view + kCamera + kLeftZ), kernel::G<float>(view + kCamera + kAheadZ)) : 0;
+}
+
 // The radar is the slot's own item. The first half of the added ones are the others on it, by kind from 0x1819A0: the
 // objectives keep their icons, 8 texels wide, and the players' 4 wide squares become dots.
-void MarkRadar(X86Context& ctx, uint32_t slot, uint32_t added, uint32_t count, uint32_t view, uint32_t seen_by) {
+void MarkRadar(X86Context& ctx, uint32_t slot, uint32_t added, uint32_t count, uint32_t view, uint32_t seen_by, float turn) {
     constexpr uint32_t kItemUw = 0x34;
     constexpr uint32_t kItemVh = 0x36;
     constexpr int16_t kPlayerSquare = 4;
@@ -759,6 +766,7 @@ void MarkRadar(X86Context& ctx, uint32_t slot, uint32_t added, uint32_t count, u
     bool by_gunfire = game::MatchRadar() == game::RadarMode::Gunfire;
     mark(radar, !modern && game::Opt().radar_colour, game::Sharp::RadarTinted);
     mark(radar, modern, game::Sharp::Radar);
+    if (radar && modern) game::TurnRadar(radar, turn);
     for (uint32_t i = 0; added && i < count / 2; i++) {
         uint32_t item = kernel::R32(added + i * 4);
         if (!item) continue;
@@ -841,13 +849,14 @@ X86_FUNC(sub_000B54D0) {
     const bool watching = game::SpectateCamera(uint32_t(g_names_view), true);
     __imp__sub_000B54D0(ctx, base);
     NamesOverHeads(ctx);
+    const float turn = WorldTurn(uint32_t(g_names_view));
     if (watching) game::SpectateCamera(uint32_t(g_names_view), false);
     kernel::W32(setting, own);
     // the colours as the one watched has them
     const int watched = watching ? game::SpectatedSlot(uint32_t(g_names_view)) : -1;
     const int seen_by = watched >= 0 ? watched : g_names_view;
     game::ColourNames(uint32_t(seen_by), added, count);
-    MarkRadar(ctx, slot, added, count, uint32_t(g_names_view), uint32_t(seen_by));
+    MarkRadar(ctx, slot, added, count, uint32_t(g_names_view), uint32_t(seen_by), turn);
 }
 
 void game::CenterItem(uint32_t item) {

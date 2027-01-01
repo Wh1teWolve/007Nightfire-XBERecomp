@@ -14,6 +14,7 @@
 #include "game/auto_switch.h"
 #include "game/exploding_arrows.h"
 #include "game/weapon_sway.h"
+#include "game/crouch_height.h"
 #include "game/decryptor_model.h"
 #include "game/mp9_silencer.h"
 #include "game/pc_guns.h"
@@ -94,6 +95,7 @@ X86_FUNC(sub_000BCAA0) {
     game::Mp9Frame(ctx, player);
     game::DecryptorFrame(player);
     game::SwayWeapon(player);
+    game::TrailCrouch(player);
     game::PhoneFrame(ctx, player);
     game::RanDryFrame(player);
     game::DropShaver(player);

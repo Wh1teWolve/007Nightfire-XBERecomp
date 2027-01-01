@@ -21,6 +21,7 @@
 #include "game/gadget_art.h"
 #include "game/mission_time.h"
 #include "game/phone_gadget.h"
+#include "game/play_clock.h"
 #include "kernel/memory.h"
 #include "xdk/hle.h"
 
@@ -307,7 +308,7 @@ void game::UpdateGadgetScreens() {
         return;
     }
     Clock::time_point now = Clock::now();
-    Moment moment = Now(HandState(R32(kPlayerObjects + which * 4)), gadget, now);
+    Moment moment = Now(HandState(R32(kPlayerObjects + which * 4)), gadget, game::PlayNow());
     Artist& a = TheArtist();
     std::call_once(a.started, [] { std::thread(Draw).detach(); });
     {

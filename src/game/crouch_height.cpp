@@ -41,12 +41,6 @@ struct Height {
 std::unordered_map<uint32_t, Height> g_heights;  // by object
 save::Keep g_keep{g_heights};
 
-// How high a player's eyes are kept while crouched, as the middle's height, by object: a crouched walk's, which is this
-// share of the standing one whoever it is
-constexpr float kWalkShare = 0.9f;
-std::unordered_map<uint32_t, float> g_walks;
-save::Keep g_keep_walks{g_walks};
-
 float Step(uint32_t object, float height) {
     int16_t posture = G<int16_t>(object + kPosture);
     uint32_t data = R32(object + kData), frame = R32(game::kFrameCount);
@@ -59,7 +53,6 @@ float Step(uint32_t object, float height) {
     Height& h = found->second;
     if (made || frame < h.frame || frame - h.frame > kAway) h = {posture, false, height, height, crouched};
     h.frame = frame;
-    if (posture == kCrouching && h.posture == kStanding && !h.easing) g_walks[object] = h.over * kWalkShare;
     if (posture != h.posture) {
         h.posture = posture;
         h.easing = true;
@@ -91,95 +84,164 @@ float Step(uint32_t object, float height) {
 }
 
 // ---- the eyes ----
+//
+// The original's go down with the body's animation and by a drop of their own at an even pace, and both jump; the weapon in
+// hand is placed a frame behind them, so it hopped up as the crouch began and back in the one frame that ended it. Here the
+// eyes go along one curve between two heights over the feet. The crouched one is the same in every mission, match
+// and map, whatever the character's height. The original's is 0.76 m in the missions, and in matches 0.87 m for who stands
+// still and 1.18 m for who walks.
 
 constexpr uint32_t kEyes = 0x898, kEyesDrop = 0x89C, kPlayer = 0x8DE;  // of the controller; over the middle, and less as one crouches
 constexpr uint32_t kViews = 0x1F661C, kCameraY = 0x13C;
+constexpr uint32_t kFigure = 0x778, kFigureUp = 0x28;
+constexpr float kCrouchedEyes = 0.9f;  // metres over the feet
+constexpr float kPace = 13.0f;    // of the curve, a second: most of the way in a third of one, as long as the original takes
+constexpr float kSettles = 10.0f;  // a second
+constexpr float kArmsTrail = 0.0085f, kArmsFollow = 15.0f;  // metres for a whole crouch a second, and how soon, a second
 
-struct Raise {
-    float by = 0;    // the eyes are up by it
-    float left = 0;  // the drop with it taken off, as it was left
-    uint32_t frame = 0;  // it was last moved in
+struct Eyes {
+    float by = 0;     // they are up by it, over where the game has them
+    float left = 0;   // the game's drop with it taken off, as it was left
+    bool kept = false;  // placed here, over the middle:
+    float over = 0;
+    float down = 0, speed = 0;  // 0 standing, 1 crouched, and a second
+    float stand = 0;            // the standing middle's height
+    float legs = 0, feet = 0;   // the last frame's
+    float gap = 0;              // what the feet jumped by, which the eyes did not
+    float moving = 0;           // seconds more that the legs are taken to be folding
+    float at = 0;               // where they are in the world
+    float arms = 0;             // the weapon in hand is up by it
+    int16_t posture = kStanding;
+    uint32_t frame = 0;
 };
-std::unordered_map<uint32_t, Raise> g_raises;  // by object
-save::Keep g_keep_raises{g_raises};
+std::unordered_map<uint32_t, Eyes> g_eyes;  // by object
+save::Keep g_keep_eyes{g_eyes};
 
-bool Crouched(uint32_t object) {
-    const auto h = g_heights.find(object);
-    return h != g_heights.end() && h->second.posture == kCrouching && R32(game::kFrameCount) - h->second.frame <= kAway;
-}
-
-// How far the eyes are from where they are kept: up as one stands still, and a little down with the steps of a walk. In
-// missions Bond is as low either way.
-float Wanted(uint32_t object) {
-    constexpr uint32_t kMatch = 0x260018;
-    constexpr float kMost = 0.45f, kSteps = 0.03f;  // metres
-    const auto h = g_heights.find(object);
-    const auto walk = g_walks.find(object);
-    if (!R32(kMatch) || h == g_heights.end() || walk == g_walks.end() || R32(game::kFrameCount) - h->second.frame > kAway) return 0;
-    return std::clamp(walk->second - h->second.over, h->second.posture == kCrouching && !h->second.easing ? -kSteps : 0.0f, kMost);
-}
-
-// once a frame, towards where the eyes are wanted
-void Move(Raise& raise, float wanted) {
-    constexpr float kFastest = 6;  // metres a second
+// once a frame, with the game's own drop in place
+void Move(uint32_t object, uint32_t data, Eyes& e) {
+    constexpr float kFolds = 0.6f, kAfter = 0.25f;  // metres a second, more than a walk's steps; seconds
+    constexpr float kMostGap = 0.4f, kNone = 0.0005f;
     const uint32_t frame = R32(game::kFrameCount);
-    if (raise.frame == frame) return;
-    raise.frame = frame;
-    const float most = kFastest * G<float>(game::kStepScale) / 60.0f;
-    raise.by += std::clamp(wanted - raise.by, -most, most);
+    if (e.frame == frame) return;
+    e.frame = frame;
+    const float seconds = G<float>(game::kStepScale) / 60.0f;
+    const auto h = g_heights.find(object);
+    if (h == g_heights.end() || frame - h->second.frame > kAway) {
+        // in the water, on a ladder, in a jump: the game's own, come back to
+        e.by *= std::exp(-kSettles * seconds);
+        if (std::abs(e.by) < kNone) e.by = 0;
+        e.kept = false, e.down = e.speed = e.gap = 0;
+        e.arms *= std::exp(-kArmsFollow * seconds);
+        return;
+    }
+    const int16_t posture = h->second.posture;
+    const bool crouched = posture == kCrouching;
+    const float legs = h->second.over, y = G<float>(object + kPositionY), feet = y - legs, eyes = G<float>(data + kEyes);
+    const bool begins = !e.kept;
+    if (begins) {
+        e.stand = crouched ? std::max(e.stand, legs) : legs;
+        e.legs = legs, e.feet = feet, e.posture = posture, e.moving = 0;
+        e.down = crouched ? 1.0f : 0.0f;
+    }
+    const float off = e.down - float(crouched), pull = (e.speed + kPace * off) * seconds, fades = std::exp(-kPace * seconds);
+    e.down = float(crouched) + (off + pull) * fades;
+    e.speed = (e.speed - kPace * pull) * fades;
+    e.arms += (e.speed * kArmsTrail - e.arms) * (1 - std::exp(-kArmsFollow * seconds));
+
+    const bool was_moving = e.moving > 0;
+    if (G<uint8_t>(data + kChanging) || posture != e.posture || std::abs(legs - e.legs) > kFolds * seconds) e.moving = kAfter;
+    else e.moving = std::max(e.moving - seconds, 0.0f);
+    if (was_moving || e.moving > 0) e.gap += e.feet - feet;
+    if (!crouched && e.moving <= 0) {
+        if (was_moving) e.gap += (e.stand - legs) * (1 - e.down);
+        e.stand = legs;
+    }
+    e.legs = legs, e.feet = feet, e.posture = posture;
+
+    const float stood = e.stand + eyes, over = feet + stood + (kCrouchedEyes - stood) * e.down - y;
+    if (begins) e.gap = eyes - G<float>(data + kEyesDrop) + e.by - over;
+    e.gap = std::clamp(e.gap * std::exp(-kSettles * seconds), -kMostGap, kMostGap);
+    if (!crouched && e.moving <= 0 && e.down < kNone && std::abs(e.gap) < kNone) e.down = e.speed = e.gap = 0;
+    e.over = over + e.gap;
+    e.at = y + e.over;
+    e.kept = true;
+}
+
+// The game's drop is in place, and goes down by what the eyes are up by. The ground pushes a player
+// whose legs unfold up after Move: the eyes stay where they are to be then.
+void Raise(uint32_t object, uint32_t data, Eyes& e) {
+    float& drop = G<float>(data + kEyesDrop);
+    if (e.kept) e.by = (e.moving > 0 ? e.at - G<float>(object + kPositionY) : e.over) - (G<float>(data + kEyes) - drop);
+    if (std::abs(e.by) < 1e-5f) e.by = 0;
+    e.left = drop -= e.by;
+}
+
+// the game's drop back in its place; not if it was set anew, as for another life
+void Lower(uint32_t data, Eyes& e) {
+    float& drop = G<float>(data + kEyesDrop);
+    if (drop == e.left) drop += e.by;
+    else e = {};
 }
 
 }  // namespace
 
-// The weapon in hand is placed after its player has moved and before the camera is, by the eyes as they were left: it went
-// down and up by what the player moves in a frame, each time the legs were folding or rising.
+// The weapon in hand is placed after its player has moved and before the camera is: the eyes are where the camera will be.
 void game::EyesWithLegs(uint32_t object) {
     const uint32_t data = object ? R32(object + kData) : 0;
-    const auto r = data ? g_raises.find(object) : g_raises.end();
-    if (r == g_raises.end()) return;
-    float& drop = G<float>(data + kEyesDrop);
-    if (drop != r->second.left) return;
-    drop += r->second.by;
-    Move(r->second, Wanted(object));
-    r->second.left = drop -= r->second.by;
+    const auto e = data ? g_eyes.find(object) : g_eyes.end();
+    if (e == g_eyes.end()) return;
+    Lower(data, e->second);
+    Move(object, data, e->second);
+    Raise(object, data, e->second);
+}
+
+// where a player's eyes are, which the weapon in hand, its shots and its laser go by, cdecl (out, player, 0)
+X86_EXTERN_FUNC(__imp__sub_000A89A0);
+X86_FUNC(sub_000A89A0) {
+    const uint32_t object = R32(ctx.esp + 8), data = object ? R32(object + kData) : 0;
+    const auto e = data ? g_eyes.find(object) : g_eyes.end();
+    if (e != g_eyes.end() && e->second.kept && G<float>(data + kEyesDrop) == e->second.left) {
+        Lower(data, e->second);
+        Raise(object, data, e->second);
+    }
+    __imp__sub_000A89A0(ctx, base);
+}
+
+// The arms come after the eyes: up a little as they go down, and down as they rise. The original's were as far off for as
+// long as its crouch took, 38 mm at 60 frames a second, there and back in a frame each.
+void game::TrailCrouch(uint32_t player) {
+    const uint32_t data = player ? R32(player + kData) : 0, figure = data ? R32(data + kFigure) : 0;
+    const auto e = figure ? g_eyes.find(player) : g_eyes.end();
+    if (e != g_eyes.end()) G<float>(figure + kFigureUp) += e->second.arms;
 }
 
 game::CrouchedEyes::CrouchedEyes(uint32_t object) {
     object_ = object;
     data_ = object ? R32(object + kData) : 0;
     if (!data_) return;
-    if (const auto r = g_raises.find(object); r != g_raises.end()) {
-        float& drop = G<float>(data_ + kEyesDrop);
-        if (drop == r->second.left) drop += r->second.by;
-        else r->second.by = 0;  // set anew, as for another life
-    }
+    auto [e, made] = g_eyes.try_emplace(object);
+    if (made) e->second.left = G<float>(data_ + kEyesDrop);
+    Lower(data_, e->second);
 }
 
 game::CrouchedEyes::~CrouchedEyes() {
     constexpr float kNear = 0.02f;  // metres; another camera, such as the dead's, is left alone
     if (!data_) return;
-    const float wanted = Wanted(object_);
-    auto r = g_raises.find(object_);
-    if (r == g_raises.end()) {
-        if (wanted <= 0 && !Crouched(object_)) return;
-        r = g_raises.try_emplace(object_).first;
-    }
-    Raise& raise = r->second;
-    Move(raise, wanted);
-    float& drop = G<float>(data_ + kEyesDrop);
-    const float eyes = G<float>(object_ + kPositionY) + G<float>(data_ + kEyes) - drop;
-    raise.left = drop -= raise.by;
+    const auto e = g_eyes.find(object_);
+    if (e == g_eyes.end()) return;
+    const float eyes = G<float>(object_ + kPositionY) + G<float>(data_ + kEyes) - G<float>(data_ + kEyesDrop);
+    Move(object_, data_, e->second);
+    Raise(object_, data_, e->second);
     const uint8_t player = G<uint8_t>(data_ + kPlayer);
     const uint32_t view = player < 4 ? R32(kViews + player * 4) : 0;
-    if (view && std::abs(G<float>(view + kCameraY) - eyes) < kNear) G<float>(view + kCameraY) += raise.by;
-    if (raise.by == 0 && wanted == 0 && !Crouched(object_)) g_raises.erase(r);
+    if (view && std::abs(G<float>(view + kCameraY) - eyes) < kNear) G<float>(view + kCameraY) += e->second.by;
 }
 
 float game::CrouchedBy(uint32_t object) {
     const uint32_t data = object ? R32(object + kData) : 0;
     if (!data) return 0;
-    const auto r = g_raises.find(object);
-    return G<float>(data + kEyesDrop) + (r == g_raises.end() ? 0.0f : r->second.by);
+    const auto e = g_eyes.find(object);
+    return G<float>(data + kEyesDrop) + (e == g_eyes.end() ? 0.0f : e->second.by);
 }
 
 game::SmoothHeight::SmoothHeight(uint32_t object, bool new_frame) {

@@ -73,8 +73,8 @@ int KillPays(Kind kind) {
 constexpr int kKnifePays = 800;
 
 enum : uint8_t { kAttackers = 1, kDefenders = 2, kBoth = 3 };
-enum : uint8_t { kPistols, kSmall, kRifles, kPowers, kEquipment, kColumns };
-constexpr const char* kColumnNames[kColumns] = {"PISTOLS", "SMGS & SHOTGUNS", "RIFLES", "POWER WEAPONS", "EQUIPMENT"};
+enum : uint8_t { kEquipment, kPistols, kSmall, kRifles, kPowers, kGrenades, kColumns };
+constexpr const char* kColumnNames[kColumns] = {"EQUIPMENT", "PISTOLS", "SMGS & SHOTGUNS", "RIFLES", "POWER WEAPONS", "GRENADES & MINES"};
 
 constexpr uint32_t Retro(uint32_t gun) { return game::kPcGun + uint32_t(game::kPcGuns) + gun; }
 constexpr uint32_t kGrappleGun = 0x50;  // and the longer one after it, of the same kind
@@ -125,12 +125,12 @@ constexpr Ware kWares[] = {
     {kDefenders, kPowers, Kind::Sniper, Retro(13), 7500, 0x24},             // AW50F
     {kBoth, kEquipment, Kind::Armour, 0, 650, 0, "Armor"},
     {kDefenders, kEquipment, Kind::Kit, 0, 400, 0, "Defuse Kit"},
-    {kBoth, kEquipment, Kind::Thrown, 0x35, 200},                           // stun
-    {kBoth, kEquipment, Kind::Thrown, 0x34, 300},                           // frag
-    {kBoth, kEquipment, Kind::Thrown, 0x36, 300},                           // smoke
-    {kBoth, kEquipment, Kind::Thrown, 0x37, 400},                           // remote mine
-    {kBoth, kEquipment, Kind::Thrown, 0x3A, 500},                           // laser trip mine
     {kBoth, kEquipment, Kind::Grapple, kGrappleGun, 500},                   // where there is something to hold on to
+    {kBoth, kGrenades, Kind::Thrown, 0x34, 300},                           // frag
+    {kBoth, kGrenades, Kind::Thrown, 0x35, 200},                           // stun
+    {kBoth, kGrenades, Kind::Thrown, 0x36, 300},                           // smoke
+    {kBoth, kGrenades, Kind::Thrown, 0x37, 400},                           // remote mine
+    {kBoth, kGrenades, Kind::Thrown, 0x3A, 500},                           // laser trip mine
 };
 constexpr size_t kWareCount = std::size(kWares);
 

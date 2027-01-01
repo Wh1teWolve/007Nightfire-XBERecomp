@@ -2,6 +2,20 @@
 
 What changed in each release of this fork of [TGP482's 007: Nightfire - XBE Recomp](https://github.com/TGP482/007Nightfire-XBERecomp). The [README](README.md) describes every feature in full.
 
+## 1.9.5
+
+### Changed
+- **Bomb Defusal's buy menu**: armor, the defuse kit and the grapple have their own Equipment column on the far left. Grenades and mines are together on the far right.
+- **Crouching** puts the camera at the same height, 0.90 m, in every mission, match and map, whoever you play as.
+- **The modern radars**: the marks around the edge turn with the camera. Your arrow and view cone stay where they are, and the original radar is unchanged.
+
+### Fixed
+- Crouching down and standing up could jolt the camera, and your arms with it. Both now move smoothly.
+- The knife, the minigun and some other weapons and gadgets kept moving while the game was paused.
+
+### When updating
+- Everyone needs the same version to play online.
+
 ## 1.9.4
 
 ### New

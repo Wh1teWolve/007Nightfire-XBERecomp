@@ -538,9 +538,10 @@ void driving::DrawRadar(X86Context& ctx) {
     pen.Draw(kBeam, kAt, kRadius * 2, gold(84));
     for (float part : {0.33f, 0.66f}) pen.Arc(kAt, kRadius * part, 0, 360, 1.4f, gold(97));
     pen.Arc(kAt, kRadius - 1, 0, 360, 2, gold(240));
+    const float turn = std::atan2(-ahead.x, ahead.z) * kDegrees;  // the marks stay with the world as the car turns
     for (int i = 0; i < 48; i++) {
         bool major = i % 6 == 0;
-        float angle = float(i) * 7.5f;
+        float angle = float(i) * 7.5f + turn;
         pen.Line(Pen::Around(kAt, kRadius * (major ? 0.9f : 0.955f), angle), Pen::Around(kAt, kRadius - 1, angle), 1.4f,
                  gold(major ? 230 : 115));
     }

@@ -21,6 +21,7 @@ struct BarLevels {
 };
 void MarkModernBar(uint32_t item, const BarLevels& levels);
 
+void TurnRadar(uint32_t item, float turn);  // the modern radar's marks round its rim, radians clockwise
 void CenterItem(uint32_t item);  // it keeps to the middle of its view, not to its panel's side
 
 // the pixels of the target the HUD draws on

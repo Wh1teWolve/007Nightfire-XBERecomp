@@ -21,6 +21,7 @@
 #include "game/gadget_body.h"
 #include "game/gun_look.h"
 #include "game/knife.h"
+#include "game/play_clock.h"
 #include "game/weapon_sets.h"
 #include "game/weapon_sway.h"
 #include "kernel/memory.h"
@@ -256,7 +257,7 @@ void Glow() {
     constexpr float kTurn = 2.2f, kLeast = 0.62f, kMost = 0.96f;  // seconds, and of 255: its pictures as they are at a half
     const uint32_t o = g_world.object;
     if (!o || !g_world.placed || !Lives() || (g_world.place.glows <= 0 && !g_world.glowed)) return;
-    const double turns = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() / kTurn;
+    const double turns = std::chrono::duration<double>(game::PlayNow().time_since_epoch()).count() / kTurn;
     const float light = 255 * (kLeast + (kMost - kLeast) * (0.5f + 0.5f * float(std::sin((turns - std::floor(turns)) * 6.283185307))));
     for (uint32_t i = 0; i < 3; i++) {
         const float room = g_world.light[i];
